@@ -7,7 +7,13 @@ import { normalizeRedirectType, type OfferRedirectType } from "./click-response"
 import { queryAll, queryOne } from "../infra/db";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
 import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
-import { parseOfferProbeStatus, type OfferOutboundMode } from "../../shared/offer-metadata";
+import {
+  parseOfferMetadata,
+  parseOfferProbeStatus,
+  serializeOfferMetadata,
+  type OfferMetadata,
+  type OfferOutboundMode,
+} from "../../shared/offer-metadata";
 
 export interface OfferConfig extends OfferLandingMetadata {
   offerId: string;
@@ -22,6 +28,7 @@ export interface OfferConfig extends OfferLandingMetadata {
   probeFirstHopDomain?: string | null;
   probeLastHopDomain?: string | null;
   probeIntermediateDomains?: string[];
+  offerMetadata?: OfferMetadata;
 }
 
 export function offerConfigKey(offerId: string): string {
@@ -75,6 +82,9 @@ export function buildOfferConfig(
     ...(row.outbound_mode === "redirect_302" ? { outboundMode: "redirect_302" as const } : {}),
     ...(row.hide_referer === 1 || row.hide_referer === true ? { hideReferer: true } : {}),
     ...buildProbeExtras(row.probe_status_json),
+    ...(serializeOfferMetadata(parseOfferMetadata(row.metadata_json))
+      ? { offerMetadata: parseOfferMetadata(row.metadata_json) }
+      : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 import type { ComponentConfig } from "@puckeditor/core";
 import { Badge, Group, Paper, Stack, Text } from "@mantine/core";
 import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor, makeImageField } from "./puck-block-shared";
+import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
 export function buildTrustHeaderBlock(accent: string): ComponentConfig {
   return {
@@ -158,6 +159,7 @@ export function buildOfferBoxBlock(
     defaultProps: defaultsFor("offer_box"),
     fields: {
       enabled: ENABLED_FIELD,
+      offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "推荐角标" },
       title: { type: "text", label: "产品名称" },
       rating: { type: "text", label: "评分 (如 9.8)" },
@@ -273,7 +275,7 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
             }}
           >
             <thead>
-              <tr style={{ borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
+              <tr style={{ borderBottom: "1px solid var(--tc-border)", textAlign: "left" }}>
                 <th style={{ padding: "4px 6px" }}>Product</th>
                 <th style={{ padding: "4px 6px" }}>Rating</th>
                 <th style={{ padding: "4px 6px" }}>Highlight</th>
@@ -282,7 +284,7 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
             </thead>
             <tbody>
               {list.map((r, i) => (
-                <tr key={i} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                <tr key={i} style={{ borderBottom: "1px solid var(--tc-border)" }}>
                   <td style={{ padding: "4px 6px", fontWeight: 600 }}>{String(r.name ?? "")}</td>
                   <td style={{ padding: "4px 6px" }}>{String(r.rating ?? "")}</td>
                   <td style={{ padding: "4px 6px" }}>{String(r.highlight ?? "")}</td>

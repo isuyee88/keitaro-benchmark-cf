@@ -84,6 +84,13 @@ import { registerSourceConnectorRoutes } from "../modules/sources/connector/rout
 import { isUniqueError } from "../modules/shared/db-util";
 import { simulateLandingByAlias, type LandingAliasRow } from "../lib/landing-alias";
 import { applyCampaignMabPlan, loadCampaignMabStats } from "../lib/campaign-mab";
+import { listCampaignOffers, replaceCampaignOffers } from "../lib/campaign-offer-pool";
+import { syncLandingOfferRefs } from "../lib/campaign-offer-pool";
+import {
+  compiledLandingKey,
+  extractLandingReferencedOfferIds,
+  invalidateCompiledLandingsForOffer,
+} from "../lib/landing-offer-inline";
 
 const DEFAULT_LIMIT = 100;
 // #55/#539：UI 页大小选项含 250/500/1000；上限须与前端对齐，否则列表 400。
@@ -155,14 +162,22 @@ async function syncOfferCache(
 ): Promise<void> {
   if (!row) return;
   try {
-    if (name === "offers") await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row, c.env.DB);
-    else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
+    if (name === "offers") {
+      await syncOfferConfig(c.env.DOMAIN_CONFIG_CACHE, row, c.env.DB);
+      await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, String(row.id));
+    } else if (name === "networks") await syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id));
     else if (name === "campaigns") await syncCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, row);
     else if (name === "flows")
       await syncCampaignFlows(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, row.campaign_id as string | null, c.env);
     else if (name === "landings") {
       await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, String(row.id), c.env);
       await syncLandingConfig(c.env.DOMAIN_CONFIG_CACHE, row);
+      const offerRefs = extractLandingReferencedOfferIds(
+        typeof row.html === "string" ? row.html : null,
+        typeof row.routing_rules === "string" ? row.routing_rules : null,
+      );
+      await syncLandingOfferRefs(c.env.DB, String(row.id), offerRefs, "html");
+      if (c.env.LANDING_PAGE_CACHE) await c.env.LANDING_PAGE_CACHE.delete(compiledLandingKey(String(row.id)));
     } else if (name === "sources") await syncSourceConfig(c.env.DOMAIN_CONFIG_CACHE, row);
   } catch {
     console.warn("[runtime] snapshot publication deferred", { entity: name, id: String(row.id) });
@@ -735,6 +750,7 @@ async function archiveEntityObject(
   if (name === "offers") {
     try {
       await removeOfferConfig(c.env.DOMAIN_CONFIG_CACHE, id);
+      await invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, id);
     } catch {
       console.warn("[runtime] archive publication deferred", { entity: name, id });
     }
@@ -1803,6 +1819,44 @@ export function entityRoutes(name: EntityName): Hono<{ Bindings: Env }> {
       });
       if (res.status >= 400) return res;
       return c.json({ ok: true, added: toAdd.length, rulesCount: next.length });
+    });
+
+    r.get("/:id/offers", async (c) => {
+      if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+      const id = c.req.param("id");
+      const exists = await queryOne(c.env.DB, "SELECT id FROM campaigns WHERE id = ? AND archived_at IS NULL", [id]);
+      if (!exists) return c.json({ ok: false, status: 404, error: "Campaign not found" }, 404);
+      const items = await listCampaignOffers(c.env.DB, id);
+      return c.json({ ok: true, items });
+    });
+
+    r.put("/:id/offers", async (c) => {
+      if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+      const id = c.req.param("id");
+      const exists = await queryOne(c.env.DB, "SELECT id FROM campaigns WHERE id = ? AND archived_at IS NULL", [id]);
+      if (!exists) return c.json({ ok: false, status: 404, error: "Campaign not found" }, 404);
+      const body = await readObject(c);
+      if (!body || !Array.isArray(body.items)) {
+        return c.json({ ok: false, status: 400, error: "items array required" }, 400);
+      }
+      const rawItems = body.items
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+        .map((item, idx) => ({
+          offerId: String(item.offerId ?? item.offer_id ?? "").trim(),
+          isPrimary: Boolean(item.isPrimary ?? item.is_primary),
+          sortOrder: typeof item.sortOrder === "number" ? item.sortOrder : idx,
+        }))
+        .filter((item) => item.offerId.length > 0);
+      const result = await replaceCampaignOffers(c.env.DB, id, rawItems);
+      if (!result.ok) return c.json({ ok: false, status: 400, error: result.error }, 400);
+      const campRow = await queryOne<Record<string, unknown>>(
+        c.env.DB,
+        "SELECT * FROM campaigns WHERE id = ? AND archived_at IS NULL",
+        [id],
+      );
+      if (campRow) await syncOfferCache(c, "campaigns", serializeEntityRow(campRow));
+      await invalidateConfigForEntity(c.env, "campaigns", id, "admin");
+      return c.json({ ok: true, items: result.items, primaryOfferId: result.primaryOfferId });
     });
   }
 
