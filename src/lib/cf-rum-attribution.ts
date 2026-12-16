@@ -68,11 +68,13 @@ function parseUrlHostPath(rawUrl: string | null | undefined): { host: string; pa
   }
 }
 
-async function queryOptional<T>(db: DbLike, sql: string): Promise<T[]> {
+async function queryOptionalTable<T>(db: DbLike, sql: string): Promise<T[]> {
   try {
     return await queryAll<T>(db, sql);
-  } catch {
-    return [];
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table/i.test(msg)) return [];
+    throw err;
   }
 }
 
@@ -238,15 +240,15 @@ function buildPrimaryLandings(
 
 export async function loadAttributionContext(db: DbLike): Promise<AttributionContext> {
   const [campaignsRaw, domainsRaw, landingsRaw, flowLinksRaw, poolLinksRaw] = await Promise.all([
-    queryOptional<{ id: unknown; alias?: string | null; domain_id?: unknown; state?: string | null }>(
+    queryAll<{ id: unknown; alias?: string | null; domain_id?: unknown; state?: string | null }>(
       db,
       "SELECT id, alias, domain_id, state FROM campaigns WHERE archived_at IS NULL",
     ),
-    queryOptional<{ id: unknown; hostname: string; campaign_id?: unknown; default_campaign_id?: unknown }>(
+    queryAll<{ id: unknown; hostname: string; campaign_id?: unknown; default_campaign_id?: unknown }>(
       db,
       "SELECT id, hostname, campaign_id, default_campaign_id FROM domains WHERE archived_at IS NULL",
     ),
-    queryOptional<{
+    queryAll<{
       id: unknown;
       campaign_id?: unknown;
       domain_id?: unknown;
@@ -258,14 +260,14 @@ export async function loadAttributionContext(db: DbLike): Promise<AttributionCon
       db,
       "SELECT id, campaign_id, domain_id, alias, url, routing_rules, state FROM landings WHERE archived_at IS NULL",
     ),
-    queryOptional<{ campaign_id: unknown; landing_id?: unknown; is_default?: unknown; state?: string | null }>(
+    queryOptionalTable<{ campaign_id: unknown; landing_id?: unknown; is_default?: unknown; state?: string | null }>(
       db,
       `SELECT cf.campaign_id, f.landing_id, cf.is_default, cf.state
          FROM campaign_flows cf
          JOIN flows f ON CAST(f.id AS TEXT) = CAST(cf.flow_id AS TEXT)
         WHERE f.archived_at IS NULL`,
     ),
-    queryOptional<{ landing_id: unknown; campaign_id: unknown }>(
+    queryOptionalTable<{ landing_id: unknown; campaign_id: unknown }>(
       db,
       `SELECT flp.landing_id, cf.campaign_id
          FROM flow_landing_pool flp

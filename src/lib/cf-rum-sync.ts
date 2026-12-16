@@ -328,8 +328,8 @@ const UPSERT_SQL = `INSERT INTO rum_vitals_hourly (
 ) VALUES (?, 'cf_rum', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ON CONFLICT(hour_utc, source_kind, request_host, request_path, country, device, browser)
 DO UPDATE SET
-  campaign_id = excluded.campaign_id,
-  landing_id = excluded.landing_id,
+  campaign_id = CASE WHEN excluded.campaign_id != '' THEN excluded.campaign_id ELSE rum_vitals_hourly.campaign_id END,
+  landing_id = CASE WHEN excluded.landing_id != '' THEN excluded.landing_id ELSE rum_vitals_hourly.landing_id END,
   samples = excluded.samples,
   ttfb_p50_ms = excluded.ttfb_p50_ms,
   ttfb_p75_ms = excluded.ttfb_p75_ms,

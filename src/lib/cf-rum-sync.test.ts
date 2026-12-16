@@ -489,4 +489,80 @@ describe("syncCfRumVitals", () => {
     const errorFetch = vi.fn(async () => makeGraphQlResponse([], [{ message: "unauthorized" }]));
     await expect(syncCfRumVitals(env, [HOUR], { fetchFn: errorFetch })).rejects.toThrow(/unauthorized/);
   });
+
+  it("propagates transient D1 attribution errors and preserves existing non-empty attribution on upsert", async () => {
+    db.raw.exec(`
+      INSERT INTO campaigns(id, name, state) VALUES (88, 'Preserved Camp', 'active');
+      INSERT INTO landings(id, campaign_id, name, type, state) VALUES (188, '88', 'Preserved LP', 'local', 'active');
+      INSERT INTO flows(id, campaign_id, name, landing_id, is_default, state) VALUES (288, '88', 'Default Flow', '188', 1, 'active');
+      INSERT INTO campaign_flows(campaign_id, flow_id, is_default, state) VALUES ('88', '288', 1, 'active');
+    `);
+
+    const env = { DB: db, CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct" } as unknown as Env;
+    const initialFetch = vi.fn(async () =>
+      makeGraphQlResponse([
+        {
+          count: 10,
+          dimensions: {
+            datetimeHour: HOUR,
+            requestHost: "trk.example",
+            requestPath: "/c/88",
+            countryName: "US",
+            deviceType: "desktop",
+            userAgentBrowser: "Chrome",
+          },
+          quantiles: { timeToFirstByteP75: 200_000 },
+        },
+      ]),
+    );
+    await syncCfRumVitals(env, [HOUR], { fetchFn: initialFetch });
+
+    // Simulate a transient D1 failure during attribution loading: must reject rather than wiping attribution to ''
+    const failingDb = {
+      prepare: (sql: string) => {
+        if (sql.includes("FROM campaigns")) {
+          return {
+            bind: () => ({
+              all: async () => {
+                throw new Error("D1 transient unavailable");
+              },
+            }),
+            all: async () => {
+              throw new Error("D1 transient unavailable");
+            },
+          };
+        }
+        return db.prepare(sql);
+      },
+      batch: db.batch.bind(db),
+    };
+    await expect(
+      syncCfRumVitals({ DB: failingDb, CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct" } as unknown as Env, [HOUR], {
+        fetchFn: initialFetch,
+      }),
+    ).rejects.toThrow(/D1 transient unavailable/);
+
+    // Even if the campaign is later archived so excluded.campaign_id becomes '', existing attribution is preserved
+    db.raw.exec("UPDATE campaigns SET archived_at = '2026-12-16T02:00:00Z' WHERE id = 88");
+    const lateFetch = vi.fn(async () =>
+      makeGraphQlResponse([
+        {
+          count: 25,
+          dimensions: {
+            datetimeHour: HOUR,
+            requestHost: "trk.example",
+            requestPath: "/c/88",
+            countryName: "US",
+            deviceType: "desktop",
+            userAgentBrowser: "Chrome",
+          },
+          quantiles: { timeToFirstByteP75: 250_000 },
+        },
+      ]),
+    );
+    await syncCfRumVitals(env, [HOUR], { fetchFn: lateFetch });
+
+    const rows = db.raw.prepare("SELECT campaign_id, landing_id, samples, ttfb_p75_ms FROM rum_vitals_hourly").all();
+    expect(rows).toEqual([{ campaign_id: "88", landing_id: "188", samples: 25, ttfb_p75_ms: 250 }]);
+  });
 });
