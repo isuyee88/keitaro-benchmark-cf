@@ -6,6 +6,8 @@ import {
   type CtaDeliveryTokenPayload,
 } from "./cta-token";
 import { decodeOutboundSubIdToUuid } from "./crockford-base32";
+import { buildGateHandoffResponse } from "./landing-gate-handoff";
+import { verifyLandingGateToken, verifyLandingSessionCookie } from "./landing-hmac-gate";
 import * as capacity from "./offer-capacity";
 import {
   saveFlowDeliveryVersion,
@@ -783,5 +785,55 @@ describe("immutable v2 Landing delivery executor", () => {
       }),
     ).resolves.toMatchObject({ ok: false });
     expect(f.writeProgression).toHaveBeenCalledTimes(1);
+  });
+
+  it("issues same-origin __lp_sess cookie via buildGateHandoffResponse and falls back when gate_enabled=0", async () => {
+    const f = await fixture({ kind: "redirect", redirectType: "302" });
+    const result = await enter(f);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.response.status).toBe(302);
+    expect(result.response.headers.get("Set-Cookie")).toBeNull();
+
+    const sameOriginRes = await buildGateHandoffResponse(f.env, {
+      sourceUrl: "https://landing.example/go",
+      targetUrl: "https://landing.example/lp/promo?kw=test",
+      landingId: "3",
+      campaignId: "1",
+      clickId: runtimeClick,
+      ttlSec: 600,
+    });
+    expect(sameOriginRes?.status).toBe(302);
+    const setCookie = sameOriginRes?.headers.get("Set-Cookie") ?? "";
+    expect(setCookie).toContain("__lp_sess=");
+    const cookiePair = setCookie.split(";")[0];
+    const verified = await verifyLandingSessionCookie(
+      f.env,
+      new Request("https://landing.example/lp/promo", { headers: { Cookie: cookiePair } }),
+      "3",
+    );
+    expect(verified).toEqual({ valid: true, clickId: runtimeClick });
+  });
+
+  it("issues cross-origin POST trampoline via buildGateHandoffResponse when gate_enabled=1", async () => {
+    const f = await fixture({ kind: "redirect", redirectType: "302" });
+    await f.DB.prepare(
+      "UPDATE landings SET gate_enabled=1, gate_mode='hmac_cookie', gate_ttl_seconds=300 WHERE id=3",
+    ).run();
+
+    const result = await enter(f);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.response.status).toBe(200);
+    const html = await result.response.text();
+    expect(html).toContain('action="https://landing.example/lp-gate/enter"');
+    const tokenMatch = html.match(/name="_lp_gate" value="([^"]+)"/);
+    expect(tokenMatch?.[1]).toBeTruthy();
+    const verified = await verifyLandingGateToken(f.env, tokenMatch![1], "3");
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.payload.clk).toBe(runtimeClick);
+      expect(verified.payload.cid).toBe("1");
+    }
   });
 });
