@@ -34,13 +34,16 @@
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
 | `docs/plans/` | 1 | 实施计划 |
 | `docs/superpowers/` | 6 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、演进实施计划与回写、跨仓接线契约与 Phase 1 实施计划 |
-| `docs/reviews/` | 25 | 评审报告（按日期） |
+| `docs/reviews/` | 26 | 评审报告（按日期） |
 | `docs/archive/` | 13 | 历史归档（12 篇快照 + 1 归档索引，不参与活文档维护） |
 
 ---
 
-## 评审报告（`docs/reviews/`，最新优先，25 篇）
+## 评审报告（`docs/reviews/`，最新优先，26 篇）
 
+> 2026-12-16 issue 全量分类、状态核对与优先级矩阵：[SUMMARY.md](reviews/2026-12-16-issue-triage/SUMMARY.md)
+> （配套机器可读 `matrix.json`；覆盖 49 个 open issue 的分类/影响/难度/处置）。
+>
 > 2026-12-15 管理端前端全面评审（逐页面/逐元素/逐交互，桌面/移动/明暗主题/浮层）：
 > 总报告为 [SUMMARY.md](reviews/2026-12-15-frontend-review/SUMMARY.md)，GitHub Issue 父项
 > [#1536](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1536)，原子子 issue #1537–#1550。
@@ -49,6 +52,7 @@
 > 并已建成 GitHub Issue 体系——父 [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185)，
 > 子项 #1186–#1198 通过 Sub-issues 嵌套（BRIEF + D1–D12）。
 
+- [reviews/2026-12-16-issue-triage/SUMMARY.md](reviews/2026-12-16-issue-triage/SUMMARY.md)
 - [reviews/2026-12-15-frontend-review/SUMMARY.md](reviews/2026-12-15-frontend-review/SUMMARY.md)
 - [reviews/2026-12-15-frontend-review/findings-dashboard-reports.md](reviews/2026-12-15-frontend-review/findings-dashboard-reports.md)
 - [reviews/2026-12-15-frontend-review/findings-logs.md](reviews/2026-12-15-frontend-review/findings-logs.md)
