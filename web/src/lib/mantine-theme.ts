@@ -30,6 +30,9 @@ import {
  * - danger 实底：`variant="filled" color="red"` → --tc-danger-filled + --tc-on-danger（6.47:1）。
  * - danger 柔和：`variant="light" color="red"` → --tc-danger-bg/--tc-danger-accent/--tc-danger。
  * - 其余 variant/color（如 subtle gray、light blue）保持 Mantine 语义，不改变无关设计。
+ * 注意：secondary 与 danger 柔和作用于全应用所有对应 Mantine Button（含迁移前既有的
+ * `variant="default"` 与 `light+red` 调用者）：dark 档 default 背景由 surface-muted 统一为
+ * surface（与旧手写 secondary 一致），light+red 由 Mantine red 调色改为 tc danger 令牌。
  * token 值来自 styles.css（单一真源），对应用例见 action-intents.test.ts / token-contrast.test.ts。
  */
 export function tcButtonVars(props: { color?: string; variant?: string }): { root: Record<string, string> } {
@@ -73,7 +76,8 @@ export function tcButtonVars(props: { color?: string; variant?: string }): { roo
         "--button-bg": "var(--tc-danger-bg)",
         "--button-color": "var(--tc-danger-accent)",
         "--button-bd": "1px solid var(--tc-danger)",
-        "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+        // 90/10：hover 文本仍需 ≥4.5（85/15 在 light/soft 仅 4.38:1，见 token-contrast hover 用例）。
+        "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
         "--button-hover-color": "var(--tc-danger-accent)",
       },
     };
@@ -85,7 +89,8 @@ export function tcButtonVars(props: { color?: string; variant?: string }): { roo
  * FE-P1b：ActionIcon 的语义色覆盖（与 Button 共用同一套 --tc-* 动作语义）。
  * - `variant="default"`：--tc-surface/--tc-text/--tc-border。
  * - `variant="light"|"default"` + `color="red"`：柔和危险（--tc-danger-bg/--tc-danger-accent/--tc-danger）。
- * - `subtle` 等保持 Mantine 默认（既有行内图标按钮不改观感）。
+ * - `subtle` 等保持 Mantine 默认（既有行内 subtle 图标按钮零影响）；既有 `variant="default"` 的
+ *   图标按钮同步走 secondary 令牌（dark 档背景统一为 --tc-surface）。
  */
 export function tcActionIconVars(props: { color?: string; variant?: string }): { root: Record<string, string> } {
   if ((props.variant === "light" || props.variant === "default") && props.color === "red") {
@@ -94,7 +99,7 @@ export function tcActionIconVars(props: { color?: string; variant?: string }): {
         "--ai-bg": "var(--tc-danger-bg)",
         "--ai-color": "var(--tc-danger-accent)",
         "--ai-bd": "1px solid var(--tc-danger)",
-        "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+        "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
         "--ai-hover-color": "var(--tc-danger-accent)",
       },
     };

@@ -15,7 +15,7 @@ const LEGACY_BTN = "tc-" + "btn";
 //   primary   = <Button>（默认 filled，无 color）或 color="green"
 //   secondary = <Button variant="default">
 //   danger    = <Button variant="filled" color="red">（实底） / <Button variant="light" color="red">（柔和）
-//   icon      = <ActionIcon variant="default"> / <ActionIcon color="red">（柔和危险）
+//   icon      = <ActionIcon variant="default"> / <ActionIcon variant="default"|"light" color="red">（柔和危险）
 
 describe("FE-P1b Button intents", () => {
   it("primary: default filled and explicit green both use project primary tokens", () => {
@@ -53,7 +53,7 @@ describe("FE-P1b Button intents", () => {
       "--button-bg": "var(--tc-danger-bg)",
       "--button-color": "var(--tc-danger-accent)",
       "--button-bd": "1px solid var(--tc-danger)",
-      "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+      "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
       "--button-hover-color": "var(--tc-danger-accent)",
     });
   });
@@ -81,7 +81,7 @@ describe("FE-P1b ActionIcon intents", () => {
       "--ai-bg": "var(--tc-danger-bg)",
       "--ai-color": "var(--tc-danger-accent)",
       "--ai-bd": "1px solid var(--tc-danger)",
-      "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+      "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
       "--ai-hover-color": "var(--tc-danger-accent)",
     };
     expect(tcActionIconVars({ variant: "light", color: "red" }).root).toEqual(danger);
@@ -102,20 +102,51 @@ describe("FE-P1b theme wiring and migration guard", () => {
     expect(typeof comps.ActionIcon?.vars).toBe("function");
   });
 
-  const migrated = [
-    "web/src/pages/settings/SettingsShell.tsx",
-    "web/src/pages/settings/SettingsPage.tsx",
-    "web/src/pages/settings/BrandingSettings.tsx",
-    "web/src/pages/Integrations.tsx",
-    "web/src/pages/Users.tsx",
-    "web/src/pages/Trends.tsx",
+  const migrated: Array<[string, string[]]> = [
+    [
+      "web/src/pages/settings/SettingsShell.tsx",
+      ['data-testid="settings-save"', "disabled={saving || !dirty}", "min-w-[61px]", "savingLabel : saveLabel"],
+    ],
+    [
+      "web/src/pages/settings/SettingsPage.tsx",
+      ['variant="default"', "onClick={() => void q.refetch()}", "disabled={q.isFetching}"],
+    ],
+    [
+      "web/src/pages/settings/BrandingSettings.tsx",
+      ['variant="default"', "data-testid={`branding-${kind}`}", "disabled={pending || q.isLoading}"],
+    ],
+    [
+      "web/src/pages/Integrations.tsx",
+      [
+        "data-testid={`capi-${card.platform}-save`}",
+        "data-testid={`capi-${card.platform}-test`}",
+        "data-testid={`capi-${card.platform}-dispatch`}",
+        'variant="default"',
+      ],
+    ],
+    [
+      "web/src/pages/Users.tsx",
+      [
+        'data-testid="user-create"',
+        'variant="light"',
+        'color="red"',
+        'data-testid="user-save"',
+        "onClick={requestClose}",
+        "disabled={submitting}",
+      ],
+    ],
+    [
+      "web/src/pages/Trends.tsx",
+      ["<ActionIcon", 'aria-label={t("trends.refresh"', 'size="input-sm"', "onClick={() => void refetch()}"],
+    ],
   ];
-  for (const page of migrated) {
+  for (const [page, markers] of migrated) {
     it(`${page} uses Mantine action components instead of the legacy button class`, () => {
       const source = read(page);
       expect(source).toContain('from "@mantine/core"');
       expect(source).not.toContain(LEGACY_BTN);
       expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      for (const marker of markers) expect(source, `${page} marker ${marker}`).toContain(marker);
     });
   }
 
