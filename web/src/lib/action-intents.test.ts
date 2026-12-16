@@ -1,0 +1,158 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { MANTINE_THEME, tcActionIconVars, tcButtonVars } from "./mantine-theme";
+
+const root = process.cwd();
+const read = (rel: string) => readFileSync(resolve(root, rel), "utf8");
+// 设计门禁不允许 web/src 净新增 `.tc-*` 字面量；用拼接避免测试自身触发门禁。
+const LEGACY_BTN = "tc-" + "btn";
+
+// FE-P1b：动作意图单一真源——业务页只传 Mantine 语义属性，不再叠写手写 button 类 / 手写图标按钮。
+// intent → Mantine 属性映射：
+//   primary   = <Button>（默认 filled，无 color）或 color="green"
+//   secondary = <Button variant="default">
+//   danger    = <Button variant="filled" color="red">（实底） / <Button variant="light" color="red">（柔和）
+//   icon      = <ActionIcon variant="default"> / <ActionIcon variant="default"|"light" color="red">（柔和危险）
+
+describe("FE-P1b Button intents", () => {
+  it("primary: default filled and explicit green both use project primary tokens", () => {
+    const primary = {
+      "--button-bg": "var(--tc-primary)",
+      "--button-hover": "color-mix(in srgb, var(--tc-primary) 96%, black)",
+      "--button-color": "var(--tc-on-success)",
+      "--button-hover-color": "var(--tc-on-success)",
+      "--button-bd": "1px solid var(--tc-primary)",
+    };
+    expect(tcButtonVars({}).root).toEqual(primary);
+    expect(tcButtonVars({ variant: "filled" }).root).toEqual(primary);
+    expect(tcButtonVars({ variant: "filled", color: "green" }).root).toEqual(primary);
+  });
+
+  it("secondary: variant=default uses tc surface/text/border tokens", () => {
+    expect(tcButtonVars({ variant: "default" }).root).toEqual({
+      "--button-bg": "var(--tc-surface)",
+      "--button-color": "var(--tc-text)",
+      "--button-bd": "1px solid var(--tc-border)",
+      "--button-hover": "var(--tc-active)",
+      "--button-hover-color": "var(--tc-text)",
+    });
+  });
+
+  it("danger: filled red uses danger-filled/on-danger; light red uses danger soft tokens", () => {
+    expect(tcButtonVars({ variant: "filled", color: "red" }).root).toEqual({
+      "--button-bg": "var(--tc-danger-filled)",
+      "--button-hover": "color-mix(in srgb, var(--tc-danger-filled) 90%, black)",
+      "--button-color": "var(--tc-on-danger)",
+      "--button-hover-color": "var(--tc-on-danger)",
+      "--button-bd": "1px solid var(--tc-danger-filled)",
+    });
+    expect(tcButtonVars({ variant: "light", color: "red" }).root).toEqual({
+      "--button-bg": "var(--tc-danger-bg)",
+      "--button-color": "var(--tc-danger-accent)",
+      "--button-bd": "1px solid var(--tc-danger)",
+      "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
+      "--button-hover-color": "var(--tc-danger-accent)",
+    });
+  });
+
+  it("leaves unrelated variants and colors to Mantine defaults", () => {
+    expect(tcButtonVars({ variant: "subtle", color: "gray" }).root).toEqual({});
+    expect(tcButtonVars({ variant: "light", color: "blue" }).root).toEqual({});
+    expect(tcButtonVars({ variant: "light" }).root).toEqual({});
+  });
+});
+
+describe("FE-P1b ActionIcon intents", () => {
+  it("icon default: variant=default uses tc surface/text/border tokens", () => {
+    expect(tcActionIconVars({ variant: "default" }).root).toEqual({
+      "--ai-bg": "var(--tc-surface)",
+      "--ai-color": "var(--tc-text)",
+      "--ai-bd": "1px solid var(--tc-border)",
+      "--ai-hover": "var(--tc-active)",
+      "--ai-hover-color": "var(--tc-text)",
+    });
+  });
+
+  it("icon danger: light/default red uses danger soft tokens", () => {
+    const danger = {
+      "--ai-bg": "var(--tc-danger-bg)",
+      "--ai-color": "var(--tc-danger-accent)",
+      "--ai-bd": "1px solid var(--tc-danger)",
+      "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 90%, var(--tc-danger))",
+      "--ai-hover-color": "var(--tc-danger-accent)",
+    };
+    expect(tcActionIconVars({ variant: "light", color: "red" }).root).toEqual(danger);
+    expect(tcActionIconVars({ variant: "default", color: "red" }).root).toEqual(danger);
+  });
+
+  it("leaves subtle and other colors to Mantine defaults", () => {
+    expect(tcActionIconVars({ variant: "subtle", color: "gray" }).root).toEqual({});
+    expect(tcActionIconVars({ variant: "subtle", color: "red" }).root).toEqual({});
+    expect(tcActionIconVars({ variant: "default", color: "blue" }).root).toEqual({});
+  });
+});
+
+describe("FE-P1b theme wiring and migration guard", () => {
+  it("registers vars resolvers for Button and ActionIcon", () => {
+    const comps = MANTINE_THEME.components as Record<string, { vars?: unknown }>;
+    expect(typeof comps.Button?.vars).toBe("function");
+    expect(typeof comps.ActionIcon?.vars).toBe("function");
+  });
+
+  const migrated: Array<[string, string[]]> = [
+    [
+      "web/src/pages/settings/SettingsShell.tsx",
+      ['data-testid="settings-save"', "disabled={saving || !dirty}", "min-w-[61px]", "savingLabel : saveLabel"],
+    ],
+    [
+      "web/src/pages/settings/SettingsPage.tsx",
+      ['variant="default"', "onClick={() => void q.refetch()}", "disabled={q.isFetching}"],
+    ],
+    [
+      "web/src/pages/settings/BrandingSettings.tsx",
+      ['variant="default"', "data-testid={`branding-${kind}`}", "disabled={pending || q.isLoading}"],
+    ],
+    [
+      "web/src/pages/Integrations.tsx",
+      [
+        "data-testid={`capi-${card.platform}-save`}",
+        "data-testid={`capi-${card.platform}-test`}",
+        "data-testid={`capi-${card.platform}-dispatch`}",
+        'variant="default"',
+      ],
+    ],
+    [
+      "web/src/pages/Users.tsx",
+      [
+        'data-testid="user-create"',
+        'variant="light"',
+        'color="red"',
+        'data-testid="user-save"',
+        "onClick={requestClose}",
+        "disabled={submitting}",
+      ],
+    ],
+    [
+      "web/src/pages/Trends.tsx",
+      ["<ActionIcon", 'aria-label={t("trends.refresh"', 'size="input-sm"', "onClick={() => void refetch()}"],
+    ],
+  ];
+  for (const [page, markers] of migrated) {
+    it(`${page} uses Mantine action components instead of the legacy button class`, () => {
+      const source = read(page);
+      expect(source).toContain('from "@mantine/core"');
+      expect(source).not.toContain(LEGACY_BTN);
+      expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      for (const marker of markers) expect(source, `${page} marker ${marker}`).toContain(marker);
+    });
+  }
+
+  it("keeps Login standalone (no Mantine import) until the public-page batch", () => {
+    const source = read("web/src/pages/Login.tsx");
+    expect(source).not.toContain("@mantine/core");
+    expect(source).toContain(LEGACY_BTN);
+  });
+});
