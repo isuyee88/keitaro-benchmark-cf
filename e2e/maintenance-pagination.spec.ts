@@ -320,9 +320,7 @@ test("empty history and a failed first load remain distinct and recoverable", as
   expect(state.unexpected).toEqual([]);
 });
 
-test("System log details open in the shared right-side drawer, close on Escape and restore focus", async ({
-  page,
-}) => {
+test("System log details open in the shared right-side drawer, close on Escape and restore focus", async ({ page }) => {
   const state = await fixture(page, {
     systemLogs: [
       {

@@ -254,12 +254,7 @@ export default function S2SLogs() {
         </Button>
       </form>
       {validation && <p role="alert">{validation}</p>}
-      <QueryErrorNotice
-        scope="log"
-        error={query.error}
-        fetching={query.isFetching}
-        onRetry={() => query.refetch()}
-      />
+      <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />
       {query.isFetching && <p role="status">{t("common.loading", { defaultValue: "Loading…" })}</p>}
       {data && (
         <>
