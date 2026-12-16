@@ -1,0 +1,98 @@
+name: pr-auto-merge
+
+# PR 自动合入（防假成功）：
+# 当 `ci` 在 pull_request 上完成时，先通过 `.github/scripts/pr-auto-merge-gate.mjs` 严格校验：
+#   1. `detect changes`、`lint + typecheck`、`ci summary gate` 必须全部为 `success`；
+#   2. 非纯文档 PR 时，`unit` / `ops-gate` / `qa` / `cloudflare` 必须全部为 `success`（禁止 `skipped` 假绿）；
+#   3. 任何失败/取消任务经 `ops/scripts/dev/deploy-gate.mjs` 校验必须属于 canonical 非阻塞（perf/e2e/codex），
+#      未知或阻塞任务一律 fail-closed 拦截；
+#   4. 跳过 draft、fork、非 main 目标分支、带 do-not-merge/hold 标签或 SHA 已过期的 PR。
+# 校验通过后自动 squash 合入 `main`，由 `ci` (on main) -> `deploy.yml` 自动完成生产上线。
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+concurrency:
+  group: pr-auto-merge-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'success' ||
+       github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/scripts
+            ops/scripts/dev
+
+      - name: Verify non-false-success CI & merge PR into main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          PR_HINT: ${{ github.event.workflow_run.pull_requests[0].number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER="${PR_HINT:-}"
+          if [ -z "$PR_NUMBER" ]; then
+            PR_NUMBER=$(gh api "repos/$REPO/pulls?state=open&per_page=50" \
+              --jq "[.[] | select(.head.sha == \"$HEAD_SHA\")] | .[0].number // \"\"")
+          fi
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No open PR matches SHA $HEAD_SHA; skipping auto-merge."
+            exit 0
+          fi
+
+          pr_json=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          files_json=$(gh api "repos/$REPO/pulls/$PR_NUMBER/files?per_page=100")
+          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '.jobs')
+
+          decision=$(node -e '
+            const payload = {
+              workflowRun: {
+                event: "pull_request",
+                head_sha: process.env.HEAD_SHA,
+                conclusion: process.env.RUN_CONCLUSION,
+              },
+              jobs: JSON.parse(process.argv[1]),
+              pr: JSON.parse(process.argv[2]),
+              prFiles: JSON.parse(process.argv[3]),
+              repoFullName: process.env.REPO,
+            };
+            process.stdout.write(JSON.stringify(payload));
+          ' "$jobs_json" "$pr_json" "$files_json" | node .github/scripts/pr-auto-merge-gate.mjs || true)
+
+          echo "Auto-merge gate decision: $decision"
+          allow=$(printf '%s' "$decision" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(Boolean(d.allow));')
+          skip=$(printf '%s' "$decision" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(Boolean(d.skip));')
+          reason=$(printf '%s' "$decision" | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(d.reason || "");')
+
+          if [ "$allow" != "true" ]; then
+            if [ "$skip" = "true" ]; then
+              echo "Skipping auto-merge: $reason"
+              exit 0
+            fi
+            echo "::error::Auto-merge blocked: $reason"
+            exit 1
+          fi
+
+          echo "Merging PR #$PR_NUMBER ($HEAD_SHA) into main: $reason"
+          gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"
+          echo "✅ PR #$PR_NUMBER merged; ci on main + deploy.yml will run automatically."
