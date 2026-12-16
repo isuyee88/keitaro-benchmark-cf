@@ -35,7 +35,7 @@ import {
   workbenchEntityRows,
 } from "../lib/entities";
 import { removeOfferConfig, syncOfferConfig, syncNetworkOffers } from "../lib/offer-config";
-import { handleOfferProbeOutcome, probeOfferLink } from "../lib/offer-link-probe";
+import { handleOfferProbeOutcome, isProbeAllowedUrl, probeOfferLink } from "../lib/offer-link-probe";
 import { syncCampaignConfig, tombstoneCampaignConfig } from "../lib/campaign-config";
 import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlowVersions } from "../lib/flow-config";
 import { writeFlow } from "../lib/flow-drafts";
@@ -241,7 +241,7 @@ async function createEntityObject(
     await invalidateConfigForEntity(c.env, name, String(newId), "admin");
   // #147 主动失效：域创建后清掉其 Host 策略缓存（否则最长 60s 用旧策略）。
   if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
-  if (name === "offers" && serialized && c.env.ENVIRONMENT !== "test") {
+  if (name === "offers" && serialized && c.env.ENVIRONMENT !== "test" && isProbeAllowedUrl(String(serialized.url))) {
     try {
       c.executionCtx.waitUntil(
         probeOfferLink(String(serialized.url)).then((probe) =>
