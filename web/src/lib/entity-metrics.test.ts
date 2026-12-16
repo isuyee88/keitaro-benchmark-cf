@@ -134,3 +134,59 @@ describe("#491 sources supplement columns formatting", () => {
     expect(totalsText("botShare" as MetricKey, [srow, second])).toBe(fmtPct(4 / 20));
   });
 });
+
+describe("Web Performance (RUM) metrics formatting and totals", () => {
+  const rumRow: ReportRow = {
+    ...row,
+    ttbAvg: 18,
+    ttfbP75: 620,
+    lcpP75: 2150,
+    clsP75: 0.085,
+    inpP75: 180,
+    fcpP75: 1450,
+    rumSamples: 1234,
+  };
+
+  it("formats RUM metrics and renders missing values as em-dash", () => {
+    expect(metricText("ttfbP75", rumRow)).toBe("620");
+    expect(metricText("lcpP75", rumRow)).toBe("2,150");
+    expect(metricText("clsP75", rumRow)).toBe("0.085");
+    expect(metricText("clsP75", { ...rumRow, clsP75: 0.1 })).toBe("0.100");
+    expect(metricText("inpP75", rumRow)).toBe("180");
+    expect(metricText("fcpP75", rumRow)).toBe("1,450");
+    expect(metricText("rumSamples", rumRow)).toBe("1,234");
+
+    for (const key of ["ttfbP75", "lcpP75", "clsP75", "inpP75", "fcpP75", "rumSamples"] as const) {
+      expect(metricText(key, row)).toBe("—");
+    }
+  });
+
+  it("returns null in totalsText for quantile/average RUM metrics", () => {
+    for (const key of ["ttfbP75", "lcpP75", "clsP75", "inpP75", "fcpP75", "ttbAvg"] as const) {
+      expect(totalsText(key, [rumRow, rumRow])).toBeNull();
+    }
+  });
+
+  it("applies CWV threshold tones for good, needs-improvement, and poor", () => {
+    expect(metricTone("ttfbP75", 800)).toContain("--tc-pos");
+    expect(metricTone("ttfbP75", 1200)).toContain("--tc-warning-text");
+    expect(metricTone("ttfbP75", 1801)).toContain("--tc-neg");
+
+    expect(metricTone("lcpP75", 2500)).toContain("--tc-pos");
+    expect(metricTone("lcpP75", 3000)).toContain("--tc-warning-text");
+    expect(metricTone("lcpP75", 4001)).toContain("--tc-neg");
+
+    expect(metricTone("clsP75", 0)).toContain("--tc-pos");
+    expect(metricTone("clsP75", 0.1)).toContain("--tc-pos");
+    expect(metricTone("clsP75", 0.2)).toContain("--tc-warning-text");
+    expect(metricTone("clsP75", 0.251)).toContain("--tc-neg");
+
+    expect(metricTone("inpP75", 200)).toContain("--tc-pos");
+    expect(metricTone("inpP75", 350)).toContain("--tc-warning-text");
+    expect(metricTone("inpP75", 501)).toContain("--tc-neg");
+
+    expect(metricTone("fcpP75", 1800)).toContain("--tc-pos");
+    expect(metricTone("fcpP75", 2400)).toContain("--tc-warning-text");
+    expect(metricTone("fcpP75", 3001)).toContain("--tc-neg");
+  });
+});

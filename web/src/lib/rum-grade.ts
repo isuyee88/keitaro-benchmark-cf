@@ -39,3 +39,25 @@ export function rumGradeClass(grade: RumGrade): string {
 export function rumGradeLabel(grade: RumGrade): string {
   return GRADE_LABEL[grade];
 }
+
+export type CwvMetricKey = "ttfbP75" | "lcpP75" | "clsP75" | "inpP75" | "fcpP75";
+
+const CWV_THRESHOLDS: Record<CwvMetricKey, { good: number; poor: number }> = {
+  ttfbP75: { good: 800, poor: 1800 },
+  lcpP75: { good: 2500, poor: 4000 },
+  clsP75: { good: 0.1, poor: 0.25 },
+  inpP75: { good: 200, poor: 500 },
+  fcpP75: { good: 1800, poor: 3000 },
+};
+
+export function isCwvMetricKey(key: string | undefined): key is CwvMetricKey {
+  return key === "ttfbP75" || key === "lcpP75" || key === "clsP75" || key === "inpP75" || key === "fcpP75";
+}
+
+export function gradeCwvMetric(key: CwvMetricKey, value: number | null | undefined): RumGrade {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "unknown";
+  const { good, poor } = CWV_THRESHOLDS[key];
+  if (value <= good) return "ok";
+  if (value <= poor) return "warn";
+  return "bad";
+}

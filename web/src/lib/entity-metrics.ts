@@ -1,5 +1,6 @@
 import type { MetricKey } from "./entity-ui";
 import { fmtInt, fmtMetricMoney, fmtPct, type ReportRow } from "./report";
+import { gradeCwvMetric, isCwvMetricKey, rumGradeClass } from "./rum-grade";
 
 /** Shared by table cells and CSV so optional columns retain the same values. */
 export function metricText(metric: MetricKey | undefined, stats: ReportRow | undefined): string {
@@ -43,14 +44,27 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
       return stats.lpCtr == null ? "—" : `${fmtInt(stats.lpCtr)}%`;
     case "ttbAvg":
       return stats.ttbAvg == null ? "—" : fmtInt(stats.ttbAvg);
+    case "ttfbP75":
+    case "lcpP75":
+    case "inpP75":
+    case "fcpP75":
+    case "rumSamples":
+      return stats[metric] == null ? "—" : fmtInt(stats[metric]);
+    case "clsP75":
+      return stats.clsP75 == null ? "—" : stats.clsP75.toFixed(3);
   }
 }
 
 /** #676：指标单元格色调类。正 profit/roi 用 tc-prof（绿字+喷涂底+左缘，区别于普通 tc-pos 绿字），
- *   负 profit/roi 用 tc-neg；revenue 沿用 tc-pos/tc-neg；zero/null 无色调（保持中性）。 */
+ *   负 profit/roi 用 tc-neg；revenue 沿用 tc-pos/tc-neg；CWV 指标按 P75 阈值分级；zero/null 无色调。 */
 export function metricTone(metric: MetricKey | undefined, value: number | null | undefined): string {
   const v = value == null ? null : Number.isFinite(value) ? value : null;
-  if (v == null || v === 0) return "";
+  if (v == null) return "";
+  if (isCwvMetricKey(metric)) {
+    const grade = gradeCwvMetric(metric, v);
+    return grade === "unknown" ? "" : rumGradeClass(grade);
+  }
+  if (v === 0) return "";
   if (metric === "profit" || metric === "roi") return v > 0 ? "tc-prof" : "tc-neg";
   if (metric === "revenue") return v > 0 ? "tc-pos" : "tc-neg";
   return "";
@@ -105,6 +119,13 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
         ? `${fmtInt((100 * sum("lpClicks")) / sum("lpViews"))}%`
         : null;
     case "ttbAvg":
-      return null; // TTB 为平均值，对平均值求和无意义；总行省略。
+    case "ttfbP75":
+    case "lcpP75":
+    case "clsP75":
+    case "inpP75":
+    case "fcpP75":
+      return null; // 均值/分位指标不可求和；总行省略。
+    case "rumSamples":
+      return all.some((row) => row.rumSamples != null) ? fmtInt(sum("rumSamples")) : null;
   }
 }

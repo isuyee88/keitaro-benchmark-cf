@@ -27,6 +27,14 @@ export interface Summary {
   profit: number;
   roi: number;
   conversionRate: number;
+  ttbAvg?: number;
+  ttfbP50?: number;
+  ttfbP75?: number;
+  lcpP75?: number;
+  clsP75?: number;
+  inpP75?: number;
+  fcpP75?: number;
+  rumSamples?: number;
   currencies?: string[];
   currencyBreakdown?: CurrencyBreakdownRow[];
 }

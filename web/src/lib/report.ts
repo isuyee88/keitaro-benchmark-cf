@@ -79,10 +79,18 @@ export const DIM_LABEL: Record<Dim, string> = {
  * 与 src/lib/report.ts TIME_DIMS 镜像；值格式由服务端日历桶表达式决定（weekday=1..7）。 */
 export type TimeDim = "year" | "month" | "week" | "weekday" | "day" | "hour";
 export const TIME_DIMS: TimeDim[] = ["year", "month", "week", "weekday", "day", "hour"];
-export type GroupingDim = Dim | TimeDim;
-export const GROUPING_DIMS: GroupingDim[] = [...DIMS, ...TIME_DIMS];
+export type RumDim = "rumHost" | "rumPath";
+export const RUM_DIMS: RumDim[] = ["rumHost", "rumPath"];
+export type FilterableDim = Dim | RumDim;
+export const FILTERABLE_DIMS: FilterableDim[] = [...DIMS, ...RUM_DIMS];
+export type GroupingDim = Dim | TimeDim | RumDim;
+export const GROUPING_DIMS: GroupingDim[] = [...DIMS, ...TIME_DIMS, ...RUM_DIMS];
 export function isGroupingDim(value: string): value is GroupingDim {
-  return (DIMS as string[]).includes(value) || (TIME_DIMS as string[]).includes(value);
+  return (
+    (DIMS as string[]).includes(value) ||
+    (TIME_DIMS as string[]).includes(value) ||
+    (RUM_DIMS as string[]).includes(value)
+  );
 }
 export const TIME_DIM_LABEL: Record<TimeDim, string> = {
   year: "Year",
@@ -92,9 +100,15 @@ export const TIME_DIM_LABEL: Record<TimeDim, string> = {
   day: "Day",
   hour: "Hour",
 };
-/** 分组维度显示名（实体/访问者维度走 DIM_LABEL；时间维度走 TIME_DIM_LABEL）。 */
+export const RUM_DIM_LABEL: Record<RumDim, string> = {
+  rumHost: "RUM Host",
+  rumPath: "RUM Path",
+};
+/** 分组维度显示名（实体/访问者维度走 DIM_LABEL；时间维度走 TIME_DIM_LABEL；RUM 维度走 RUM_DIM_LABEL）。 */
 export function groupingDimLabel(dim: GroupingDim): string {
-  return dim in TIME_DIM_LABEL ? TIME_DIM_LABEL[dim as TimeDim] : DIM_LABEL[dim as Dim];
+  if (dim in TIME_DIM_LABEL) return TIME_DIM_LABEL[dim as TimeDim];
+  if (dim in RUM_DIM_LABEL) return RUM_DIM_LABEL[dim as RumDim];
+  return DIM_LABEL[dim as Dim];
 }
 
 /** 单维度报表行：点击/成本来自 AE，转化/收入来自 D1 approved（metrics=1）。 */
@@ -116,6 +130,13 @@ export interface ReportRow {
   epc: number;
   roi: number;
   ttbAvg?: number;
+  ttfbP50?: number;
+  ttfbP75?: number;
+  lcpP75?: number;
+  clsP75?: number;
+  inpP75?: number;
+  fcpP75?: number;
+  rumSamples?: number;
   // #465：落地页 LP 指标（progression AE 衍生的 landingId 聚合）。可选：未取到/未接线时缺省。
   lpViews?: number;
   lpClicks?: number;
@@ -195,6 +216,33 @@ export function num(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function optNum(v: unknown): number | undefined {
+  if (v == null || v === "") return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+export function pickRumFields(r: Record<string, unknown>) {
+  const ttbAvg = optNum(r.ttbAvg);
+  const ttfbP50 = optNum(r.ttfbP50);
+  const ttfbP75 = optNum(r.ttfbP75);
+  const lcpP75 = optNum(r.lcpP75);
+  const clsP75 = optNum(r.clsP75);
+  const inpP75 = optNum(r.inpP75);
+  const fcpP75 = optNum(r.fcpP75);
+  const rumSamples = optNum(r.rumSamples);
+  return {
+    ...(ttbAvg !== undefined ? { ttbAvg: Math.round(ttbAvg) } : {}),
+    ...(ttfbP50 !== undefined ? { ttfbP50 } : {}),
+    ...(ttfbP75 !== undefined ? { ttfbP75 } : {}),
+    ...(lcpP75 !== undefined ? { lcpP75 } : {}),
+    ...(clsP75 !== undefined ? { clsP75 } : {}),
+    ...(inpP75 !== undefined ? { inpP75 } : {}),
+    ...(fcpP75 !== undefined ? { fcpP75 } : {}),
+    ...(rumSamples !== undefined ? { rumSamples: Math.round(rumSamples) } : {}),
+  };
+}
+
 /**
  * #662 R2 报表 90 天 AE 保留截断披露（前端镜像服务端 /over、/group 的 coverage 字段）。
  * 只透传、不在前端重算保留期；coverage.coverageTruncated=true 时 UI 必须提示「仅覆盖最近 N 天」，
@@ -241,6 +289,7 @@ export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "netwo
     revenueLead: num(r.revenueLead),
     revenueRejected: num(r.revenueRejected),
     revenueTrash: num(r.revenueTrash),
+    ...pickRumFields(r),
   };
 }
 
@@ -364,9 +413,16 @@ export interface GroupedRow {
   epc: number;
   roi: number;
   ttbAvg?: number;
+  ttfbP50?: number;
+  ttfbP75?: number;
+  lcpP75?: number;
+  clsP75?: number;
+  inpP75?: number;
+  fcpP75?: number;
+  rumSamples?: number;
 }
 
-export type ReportFilters = Partial<Record<Dim, string>>;
+export type ReportFilters = Partial<Record<FilterableDim, string>>;
 
 /** #170：报表过滤值操作符前缀编解码。服务端认 eq/neq/in/not_in（无前缀=eq）。 */
 const REPORT_RULE_OPERATORS = ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"] as const;
@@ -389,7 +445,7 @@ const OPERATOR_TO_HANDLE: Record<ReportRuleOperator, string> = {
  * 只在 report 维度白名单内生成规则，其余原样作为等值。
  */
 export function reportFiltersToRules(filters: ReportFilters): FilterRule[] {
-  return DIMS.filter((dim) => Boolean(filters[dim])).map((dim) => {
+  return FILTERABLE_DIMS.filter((dim) => Boolean(filters[dim])).map((dim) => {
     const raw = filters[dim]!;
     const idx = raw.indexOf(":");
     const handle = idx > 0 ? raw.slice(0, idx).toLowerCase() : "eq";
@@ -412,7 +468,7 @@ export function reportRulesToFilters(rules: FilterRule[]): ReportFilters {
   for (const rule of rules) {
     if (seen.has(rule.field)) throw new Error("Each report field may only appear once");
     if (
-      !DIMS.includes(rule.field as Dim) ||
+      !FILTERABLE_DIMS.includes(rule.field as FilterableDim) ||
       !REPORT_RULE_OPERATORS.includes(rule.operator as ReportRuleOperator) ||
       rule.values.length === 0 ||
       rule.values.some((value) => !value)
@@ -558,7 +614,7 @@ export async function fetchGroupedReport(
     cr: num(r.cr),
     epc: num(r.epc),
     roi: num(r.roi),
-    ...(r.ttbAvg != null ? { ttbAvg: Math.round(num(r.ttbAvg)) } : {}),
+    ...pickRumFields(r),
   }));
   return {
     rows,

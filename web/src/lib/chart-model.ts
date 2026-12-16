@@ -17,7 +17,24 @@ export const CHART_SERIES_DEFS = [
   { key: "roi", label: "ROI (confirmed)" },
 ] as const;
 
+export const WEB_PERF_SERIES_DEFS = [
+  { key: "ttbAvg", label: "TTB Avg (ms)" },
+  { key: "ttfbP75", label: "TTFB P75 (ms)" },
+  { key: "lcpP75", label: "LCP P75 (ms)" },
+  { key: "clsP75", label: "CLS P75" },
+  { key: "inpP75", label: "INP P75 (ms)" },
+  { key: "fcpP75", label: "FCP P75 (ms)" },
+  { key: "rumSamples", label: "RUM samples" },
+] as const;
+
 export type SeriesKey = (typeof CHART_SERIES_DEFS)[number]["key"];
+export type WebPerfSeriesKey = (typeof WEB_PERF_SERIES_DEFS)[number]["key"];
+export type ChartSeriesKey = SeriesKey | WebPerfSeriesKey;
+
+const ALL_SERIES_DEFS: ReadonlyArray<{ key: ChartSeriesKey; label: string }> = [
+  ...CHART_SERIES_DEFS,
+  ...WEB_PERF_SERIES_DEFS,
+];
 
 export interface GroupSeriesInput {
   id: string;
@@ -35,9 +52,10 @@ export interface DashboardChartModelInput {
   untilIso?: string;
   compareSinceIso?: string;
   compareUntilIso?: string;
-  seriesLabels?: Partial<Record<SeriesKey, string>>;
+  seriesLabels?: Partial<Record<ChartSeriesKey, string>>;
   groupSeries?: GroupSeriesInput[];
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
+  selectedMetric?: ChartSeriesKey | "all";
 }
 
 export interface ChartSeriesDescriptor {
@@ -68,17 +86,28 @@ export interface DashboardChartModel {
   rightDomain: [number, number];
   rightTicks: readonly number[];
   groupMode: boolean;
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
 }
 
 /** #498 分组模式：单个指标（tooltip 口径由 baseMetric 决定）跨维度值对比。 */
-export function formatGroupMetricValue(metric: SeriesKey, value: unknown): string {
+export function formatGroupMetricValue(metric: ChartSeriesKey, value: unknown): string {
   const v = finiteChartValue(value);
   if (v === null) return "—";
   if (metric === "cost") return fmtMetricMoney(v, "cost");
   if (metric === "revenue") return fmtMetricMoney(v, "revenue");
   if (metric === "profit") return fmtMetricMoney(v, "profit");
   if (metric === "roi") return fmtPct(v);
+  if (metric === "clsP75") return v.toFixed(3);
+  if (
+    metric === "ttbAvg" ||
+    metric === "ttfbP75" ||
+    metric === "lcpP75" ||
+    metric === "inpP75" ||
+    metric === "fcpP75"
+  ) {
+    return `${formatNumber(Math.round(v))} ms`;
+  }
+  if (metric === "rumSamples") return formatNumber(Math.round(v));
   return formatNumber(v, { maximumFractionDigits: 20 });
 }
 
@@ -86,7 +115,7 @@ export function formatChartSeriesValue(
   key: string,
   tooltipValues: Readonly<Record<string, unknown>> | undefined,
   groupMode: boolean,
-  groupMetricKey?: SeriesKey,
+  groupMetricKey?: ChartSeriesKey,
 ): string {
   if (groupMode && groupMetricKey) {
     return formatGroupMetricValue(groupMetricKey, tooltipValues?.[key]);
@@ -94,13 +123,13 @@ export function formatChartSeriesValue(
   return formatChartTooltipValue(key, tooltipValues);
 }
 
-function seriesMaxAbs(points: TimeSeriesPoint[], key: SeriesKey): number {
+function seriesMaxAbs(points: TimeSeriesPoint[], key: ChartSeriesKey): number {
   return points.reduce((acc, point) => Math.max(acc, Math.abs(finiteChartValue(point[key]) ?? 0)), 0);
 }
 
 function buildGroupModelData(
   groupSeries: GroupSeriesInput[],
-  groupMetricKey: SeriesKey,
+  groupMetricKey: ChartSeriesKey,
   bucket: Bucket,
   palette: string[],
   sinceIso?: string,
@@ -139,9 +168,9 @@ function buildGroupModelData(
 function buildStandardRow(
   point: TimeSeriesPoint,
   comparePoint: TimeSeriesPoint | undefined,
-  series: ReadonlyArray<(typeof CHART_SERIES_DEFS)[number]>,
-  max: Record<SeriesKey, number>,
-  compareMax: Record<SeriesKey, number>,
+  series: ReadonlyArray<{ key: ChartSeriesKey; label: string }>,
+  max: Record<string, number>,
+  compareMax: Record<string, number>,
   bucket: Bucket,
   conversionsAvailable: boolean,
 ): ChartDataRow {
@@ -173,16 +202,20 @@ function buildStandardRow(
 }
 
 function buildStandardSeriesDescriptors(
-  series: ReadonlyArray<(typeof CHART_SERIES_DEFS)[number]>,
+  series: ReadonlyArray<{ key: ChartSeriesKey; label: string }>,
   palette: string[],
   hasCompare: boolean,
-  seriesLabels?: Partial<Record<SeriesKey, string>>,
+  seriesLabels?: Partial<Record<ChartSeriesKey, string>>,
 ): ChartSeriesDescriptor[] {
-  const labelFor = (s: (typeof CHART_SERIES_DEFS)[number]) => seriesLabels?.[s.key] ?? s.label;
+  const labelFor = (s: { key: ChartSeriesKey; label: string }) => seriesLabels?.[s.key] ?? s.label;
+  const colorFor = (s: { key: ChartSeriesKey; label: string }) => {
+    const idx = ALL_SERIES_DEFS.findIndex((d) => d.key === s.key);
+    return palette[(idx >= 0 ? idx : 0) % palette.length];
+  };
   const current: ChartSeriesDescriptor[] = series.map((s) => ({
     key: s.key,
     label: labelFor(s),
-    color: palette[CHART_SERIES_DEFS.indexOf(s)],
+    color: colorFor(s),
     yAxisId: "left",
     strokeWidth: 2,
   }));
@@ -190,7 +223,7 @@ function buildStandardSeriesDescriptors(
   const compare: ChartSeriesDescriptor[] = series.map((s) => ({
     key: `prev_${s.key}`,
     label: `Comparison · ${labelFor(s)}`,
-    color: palette[CHART_SERIES_DEFS.indexOf(s)],
+    color: colorFor(s),
     yAxisId: "left",
     strokeWidth: 1.5,
     strokeDasharray: "4 4",
@@ -230,22 +263,36 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
     };
   }
 
-  const series = CHART_SERIES_DEFS.filter((s) => isReportMetricAvailable(s.key, conversionsAvailable));
+  const singleMetric =
+    input.selectedMetric && input.selectedMetric !== "all"
+      ? ALL_SERIES_DEFS.find((s) => s.key === input.selectedMetric)
+      : undefined;
+  const series: ReadonlyArray<{ key: ChartSeriesKey; label: string }> = singleMetric
+    ? isReportMetricAvailable(singleMetric.key, conversionsAvailable)
+      ? [singleMetric]
+      : []
+    : CHART_SERIES_DEFS.filter((s) => isReportMetricAvailable(s.key, conversionsAvailable));
   const filled = fillChartBuckets(input.points, input.bucket, input.sinceIso, input.untilIso);
   const comparison = input.comparePoints
     ? fillChartBuckets(input.comparePoints, input.bucket, input.compareSinceIso, input.compareUntilIso)
     : [];
-  const max = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(filled, s.key)])) as Record<SeriesKey, number>;
-  const compareMax = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(comparison, s.key)])) as Record<
-    SeriesKey,
-    number
-  >;
+  const max = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(filled, s.key)]));
+  const compareMax = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(comparison, s.key)]));
   const hasNegative = series.some((s) => filled.some((p) => (finiteChartValue(p[s.key]) ?? 0) < 0));
   const rows = filled.map((p, index) =>
-    buildStandardRow(p, comparison[index], series, max, compareMax, input.bucket, conversionsAvailable),
+    buildStandardRow(
+      p,
+      comparison[index],
+      series,
+      max,
+      compareMax,
+      input.bucket,
+      conversionsAvailable && !singleMetric,
+    ),
   );
   const plotSeries = buildStandardSeriesDescriptors(series, palette, !!input.comparePoints, input.seriesLabels);
-  const tooltipSeries: ChartSeriesDescriptor[] = conversionsAvailable
+  const showRightAxis = conversionsAvailable && !singleMetric;
+  const tooltipSeries: ChartSeriesDescriptor[] = showRightAxis
     ? [...plotSeries, { key: "cr", label: "CR", color: chrome.tick, yAxisId: "right", strokeWidth: 0 }]
     : plotSeries;
 
@@ -257,7 +304,7 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
     hasNegative,
     leftDomain: hasNegative ? [-1, 1] : [0, 1],
     leftTicks: hasNegative ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1],
-    showRightAxis: conversionsAvailable,
+    showRightAxis,
     rightDomain: [-1, 1],
     rightTicks: [-1, -0.5, 0, 0.5, 1],
     groupMode: false,

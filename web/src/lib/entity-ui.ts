@@ -31,7 +31,13 @@ export type MetricKey =
   | "revenueLead"
   | "revenueRejected"
   | "revenueTrash"
-  | "botShare";
+  | "botShare"
+  | "ttfbP75"
+  | "lcpP75"
+  | "clsP75"
+  | "inpP75"
+  | "fcpP75"
+  | "rumSamples";
 
 export interface ListColumn {
   key: string;
@@ -109,6 +115,11 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
       { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
+      { key: "ttfbP75", label: "TTFB P75 (ms)", metric: "ttfbP75", align: "right", defaultVisible: false },
+      { key: "lcpP75", label: "LCP P75 (ms)", metric: "lcpP75", align: "right", defaultVisible: false },
+      { key: "clsP75", label: "CLS P75", metric: "clsP75", align: "right", defaultVisible: false },
+      { key: "inpP75", label: "INP P75 (ms)", metric: "inpP75", align: "right", defaultVisible: false },
+      { key: "fcpP75", label: "FCP P75 (ms)", metric: "fcpP75", align: "right", defaultVisible: false },
     ],
     tabs: ["General", "Lists", "Tracking", "Parameters", "S2S postbacks", "Notes"],
     editor: "campaign",
@@ -194,6 +205,11 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
       { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
+      { key: "ttfbP75", label: "TTFB P75 (ms)", metric: "ttfbP75", align: "right", defaultVisible: false },
+      { key: "lcpP75", label: "LCP P75 (ms)", metric: "lcpP75", align: "right", defaultVisible: false },
+      { key: "clsP75", label: "CLS P75", metric: "clsP75", align: "right", defaultVisible: false },
+      { key: "inpP75", label: "INP P75 (ms)", metric: "inpP75", align: "right", defaultVisible: false },
+      { key: "fcpP75", label: "FCP P75 (ms)", metric: "fcpP75", align: "right", defaultVisible: false },
     ],
     editor: "landing",
     submitLabel: "Save",
