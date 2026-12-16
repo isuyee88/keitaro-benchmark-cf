@@ -102,11 +102,7 @@ export default function Archive() {
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">{t("maintenance.archive.title", { defaultValue: "Archive" })}</h1>
-        <button
-          type="button"
-          className="tc-link inline-flex items-center gap-1"
-          onClick={() => help.open("archive")}
-        >
+        <button type="button" className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
           {t("maintenance.archive.help", { defaultValue: "How to work with archive?" })}
         </button>
         <button

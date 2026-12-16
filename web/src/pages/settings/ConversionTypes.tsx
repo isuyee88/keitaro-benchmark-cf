@@ -300,7 +300,7 @@ export default function ConversionTypes({
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
               <select
-                className="tc-select w-full"
+                className="tc-input w-full"
                 aria-label={t("settings.conversionTypes.fieldOfferCapacity")}
                 value={draft.offerCapacity ?? "ignore"}
                 onChange={(event) =>
