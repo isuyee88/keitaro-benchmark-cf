@@ -17,7 +17,7 @@ async function database() {
 }
 
 describe("0084 ip_index_buckets migration", () => {
-  it("creates the narrow table with PK(generation, family, bucket), CHECK family and schema_version 1.70.0", async () => {
+  it("creates the narrow table with PK(generation, family, bucket), CHECK family and reaches latest schema_version", async () => {
     const db = await database();
     const cols = (db.raw.prepare("PRAGMA table_info(ip_index_buckets)").all() as Array<{ name: string }>).map(
       (c) => c.name,
@@ -27,7 +27,7 @@ describe("0084 ip_index_buckets migration", () => {
     const version = db.raw.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as {
       value: string;
     };
-    expect(version.value).toBe("1.70.0");
+    expect(version.value).toBe("1.71.0");
 
     // family CHECK 约束生效：只允许 v4 / v6。
     expect(() =>
