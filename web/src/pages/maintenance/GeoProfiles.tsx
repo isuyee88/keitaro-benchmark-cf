@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
+import { Button } from "@mantine/core";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -87,9 +88,9 @@ export default function GeoProfiles() {
               defaultValue: `Load failed: ${(q.error as Error).message}`,
             })}
           </span>
-          <button type="button" className="tc-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>
+          <Button type="button" variant="default" disabled={q.isFetching} onClick={() => void q.refetch()}>
             {t("common.retry", { defaultValue: "Retry" })}
-          </button>
+          </Button>
         </div>
       )}
       {error && !editing && (
@@ -98,15 +99,14 @@ export default function GeoProfiles() {
         </p>
       )}
 
-      <button
+      <Button
         type="button"
-        className="tc-btn tc-btn-primary disabled:opacity-50"
         disabled={q.isLoading || q.isError || saving}
         onClick={openNew}
         data-testid="geo-profile-create"
       >
         {t("common.create", { defaultValue: "Create" })}
-      </button>
+      </Button>
 
       <div className="mt-3" data-testid="geo-profiles-table">
         <TcDataTable<GeoProfile>
@@ -197,16 +197,12 @@ export default function GeoProfiles() {
               disabled={saving}
             />
             <div className="flex justify-end gap-2">
-              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+              <Button type="button" variant="default" onClick={() => setEditing(null)}>
                 {t("common.cancel", { defaultValue: "Cancel" })}
-              </button>
-              <button
-                type="submit"
-                className="tc-btn tc-btn-primary"
-                disabled={saving || !draft.name.trim() || draft.countries.length === 0}
-              >
+              </Button>
+              <Button type="submit" disabled={saving || !draft.name.trim() || draft.countries.length === 0}>
                 {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
-              </button>
+              </Button>
             </div>
           </form>
         </Modal>

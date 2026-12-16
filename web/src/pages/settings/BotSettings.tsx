@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Grid } from "@mantine/core";
+import { Button, Grid } from "@mantine/core";
 
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
@@ -67,9 +67,9 @@ function EntryEditor({
             }
           }}
         />
-        <button type="button" className="tc-btn" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
+        <Button type="button" variant="default" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
           + {addLabel}
-        </button>
+        </Button>
       </div>
       {entries.length > 0 && (
         <ul
@@ -79,14 +79,15 @@ function EntryEditor({
           {entries.map((entry) => (
             <li key={entry} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
               <span className="truncate">{entry}</span>
-              <button
+              <Button
                 type="button"
-                className="tc-btn shrink-0"
+                variant="default"
+                className="shrink-0"
                 aria-label={`${removeLabel} ${entry}`}
                 onClick={() => remove(entry)}
               >
                 − {removeLabel}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

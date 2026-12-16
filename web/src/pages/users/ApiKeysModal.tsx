@@ -91,9 +91,9 @@ function ApiKeysFooter({ onClose, disabled }: { onClose: () => void; disabled: b
   const { t } = useTranslation();
   return (
     <div className="flex justify-end">
-      <button type="button" className="tc-btn" onClick={onClose} disabled={disabled} data-testid="api-keys-close">
+      <Button type="button" variant="default" onClick={onClose} disabled={disabled} data-testid="api-keys-close">
         {t("users.apiKeys.close", "Close")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -168,9 +168,9 @@ function CreatedKeyPanel({ created }: { created: CreatedKeyState }) {
         {created.createdRaw}
       </code>
       <div className="mt-2 flex items-center gap-3">
-        <button type="button" className="tc-btn" onClick={created.copyRaw} data-testid="api-key-copy">
+        <Button type="button" variant="default" onClick={created.copyRaw} data-testid="api-key-copy">
           {created.hasCopied ? t("users.apiKeys.copied", "Copied") : t("users.apiKeys.copy", "Copy")}
-        </button>
+        </Button>
         <button type="button" className="tc-link" onClick={created.requestDismiss} data-testid="api-key-dismiss">
           {t("users.apiKeys.dismiss", "Dismiss")}
         </button>
@@ -236,15 +236,9 @@ function CreateKeyForm({
             if (e.key === "Enter") submit();
           }}
         />
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary"
-          disabled={!name.trim() || create.isPending}
-          onClick={submit}
-          data-testid="api-key-create"
-        >
+        <Button type="button" disabled={!name.trim() || create.isPending} onClick={submit} data-testid="api-key-create">
           {create.isPending ? "…" : t("users.apiKeys.create", "Create")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -277,15 +271,16 @@ function KeyRow({
           {active ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
         </span>
         {active && (
-          <button
+          <Button
             type="button"
-            className="tc-btn tc-btn-danger"
+            variant="light"
+            color="red"
             disabled={revoking}
             onClick={() => onRequestRevoke(apiKey)}
             data-testid={`api-key-revoke-${apiKey.id}`}
           >
             {revoking ? "…" : t("users.apiKeys.revoke", "Revoke")}
-          </button>
+          </Button>
         )}
       </div>
     </li>

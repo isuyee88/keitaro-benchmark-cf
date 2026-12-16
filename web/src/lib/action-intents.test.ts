@@ -228,3 +228,63 @@ describe("FE-P1c flow action convergence", () => {
     expect(favourite).toContain("submitting.current");
   });
 });
+
+describe("FE-P1d settings action convergence", () => {
+  const files: Array<[string, string[]]> = [
+    [
+      "web/src/pages/settings/CustomMetrics.tsx",
+      [
+        'data-testid="custom-metric-add"',
+        'data-testid="highlight-rule-add"',
+        "onClick={() => setEditing(null)}",
+        "disabled={saving || !validation.canSave}",
+      ],
+    ],
+    [
+      "web/src/pages/settings/ConversionTypes.tsx",
+      [
+        'data-testid="conversion-type-add"',
+        "onClick={() => setEditing(null)}",
+        "disabled={saving || !validation.canSave}",
+      ],
+    ],
+    [
+      "web/src/pages/maintenance/GeoProfiles.tsx",
+      [
+        'data-testid="geo-profile-create"',
+        "disabled={q.isFetching}",
+        'type="submit"',
+        "disabled={saving || !draft.name.trim() || draft.countries.length === 0}",
+      ],
+    ],
+    [
+      "web/src/pages/users/ApiKeysModal.tsx",
+      [
+        'data-testid="api-keys-close"',
+        'data-testid="api-key-copy"',
+        'data-testid="api-key-create"',
+        "data-testid={`api-key-revoke-${apiKey.id}`}",
+        'variant="light"',
+        'color="red"',
+      ],
+    ],
+    [
+      "web/src/pages/settings/BotSettings.tsx",
+      [
+        "aria-label={addLabel}",
+        "aria-label={`${removeLabel} ${entry}`}",
+        "disabled={!draft.trim()}",
+        'className="shrink-0"',
+      ],
+    ],
+  ];
+  for (const [file, markers] of files) {
+    it(`${file} uses Mantine action components instead of legacy hand-written buttons`, () => {
+      const source = read(file);
+      expect(source).toContain('from "@mantine/core"');
+      expect(source).not.toContain(LEGACY_BTN);
+      expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      for (const marker of markers) expect(source, `${file} marker ${marker}`).toContain(marker);
+    });
+  }
+});

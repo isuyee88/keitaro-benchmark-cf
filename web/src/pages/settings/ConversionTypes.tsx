@@ -1,7 +1,7 @@
 // ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NativeSelect } from "@mantine/core";
+import { Button, NativeSelect } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
@@ -102,9 +102,9 @@ export default function ConversionTypes({
       error={error}
       wide
     >
-      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="conversion-type-add">
+      <Button type="button" onClick={openNew} data-testid="conversion-type-add">
         {t("settings.conversionTypes.addNew")}
-      </button>
+      </Button>
 
       <div className="mt-3" data-testid="conversion-types-table">
         <TcDataTable<ConversionType>
@@ -354,17 +354,12 @@ export default function ConversionTypes({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+              <Button type="button" variant="default" onClick={() => setEditing(null)}>
                 {t("settings.conversionTypes.cancel")}
-              </button>
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary"
-                onClick={() => void commit()}
-                disabled={saving || !validation.canSave}
-              >
+              </Button>
+              <Button type="button" onClick={() => void commit()} disabled={saving || !validation.canSave}>
                 {saving ? t("settings.conversionTypes.saving") : t("settings.conversionTypes.save")}
-              </button>
+              </Button>
             </div>
           </div>
         </Modal>
