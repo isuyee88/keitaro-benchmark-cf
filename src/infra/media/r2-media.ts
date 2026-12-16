@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { R2Bucket } from "@cloudflare/workers-types";
 
 export const MAX_LANDING_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MiB
@@ -96,7 +95,7 @@ export async function uploadLandingMedia(
   }
 
   const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "") || "landings";
-  const id = randomUUID().replaceAll("-", "").slice(0, 16);
+  const id = crypto.randomUUID().replaceAll("-", "").slice(0, 16);
   const key = `${safePrefix}/${Date.now()}-${id}.${extForMime(detectedMime)}`;
 
   const obj = await bucket.put(key, bytes, {
