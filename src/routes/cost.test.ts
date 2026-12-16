@@ -109,7 +109,6 @@ describe("POST /api/admin/cost/writeback", () => {
     expect((await post({ ...body, fromISO: "2026-11-02T00:00:00Z", untilISO: "2026-11-01T00:00:00Z" })).status).toBe(
       400,
     );
-    expect((await post({ ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } })).status).toBe(400);
     expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
       0,
     );
@@ -131,6 +130,69 @@ describe("POST /api/admin/cost/writeback", () => {
       env(),
     );
     expect(res.status).toBe(401);
+  });
+});
+
+// #1193 F11：cpv 曾被 parseWritebackBasis 直接 400（更早为 CHECK 冲突 500）；现写 v2 账本并可回读。
+describe("#1193 F11：CPV 成本回写", () => {
+  it("cpv 回写 200：写 cost_writeback_ledger_v2、审计落库、GET/list 可读", async () => {
+    const cpvBody = { ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } };
+    const res = await post(cpvBody);
+    expect(res.status).toBe(200);
+    const json: any = await res.json();
+    expect(json.ok).toBe(true);
+    expect(json.persisted).toBe(true);
+    expect(json.auditInserted).toBe(1);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()).n).toBe(1);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger").first()).n).toBe(0);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
+      1,
+    );
+
+    const one = await get(`/api/admin/cost/writeback?fingerprint=${encodeURIComponent(json.fingerprint)}`);
+    expect(one.status).toBe(200);
+    const oneJson: any = await one.json();
+    expect(oneJson.ledger.basisModel).toBe("cpv");
+    expect(oneJson.ledger.totalCorrected).toBe(json.totalCorrected);
+
+    const list = await get("/api/admin/cost/writeback/list?from=2026-11-01T00:00:00Z");
+    expect(list.status).toBe(200);
+    expect(((await list.json()) as any).items.length).toBe(1);
+  });
+
+  it("COST_MODELS 全模型（cpc/cpm/cpv/cpa/fixed）都能落账本：v1=4 行、v2=1 行", async () => {
+    const models = ["cpc", "cpm", "cpv", "cpa", "fixed"] as const;
+    for (let i = 0; i < models.length; i++) {
+      const day = String(i + 1).padStart(2, "0");
+      const nextDay = String(i + 2).padStart(2, "0");
+      const res = await post({
+        ...body,
+        fromISO: `2026-11-${day}T00:00:00Z`,
+        untilISO: `2026-11-${nextDay}T00:00:00Z`,
+        basis: { model: models[i], staticCost: 1, costAuto: false },
+      });
+      expect(res.status, `model=${models[i]}`).toBe(200);
+      expect(((await res.json()) as any).persisted, `model=${models[i]}`).toBe(true);
+    }
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger").first()).n).toBe(4);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()).n).toBe(1);
+  });
+
+  it("账本写入失败 → 502（不 500、不静默）：返回指纹与审计状态，审计已落库可重试补齐", async () => {
+    db.raw.exec("DROP TABLE cost_writeback_ledger_v2");
+    const res = await post({ ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } });
+    expect(res.status).toBe(502);
+    const json: any = await res.json();
+    expect(json.ok).toBe(false);
+    expect(json.status).toBe(502);
+    expect(json.error).toContain("retry is idempotent");
+    expect(typeof json.fingerprint).toBe("string");
+    expect(json.auditInserted).toBe(1);
+    expect(json.auditAlreadyPresent).toBe(false);
+    // 半写不再静默：审计行存在、账本未落，响应明确告知可幂等重试。
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
+      1,
+    );
   });
 });
 

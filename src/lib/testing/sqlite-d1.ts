@@ -107,6 +107,8 @@ const MIGRATIONS = [
   "0084_ip_index_d1.sql",
   "0085_rum_vitals_hourly.sql",
   "0086_landing_modular_content.sql",
+  // #1193 F11：CPV 成本账本（expand-only 新表；cpv 写 v2，其余仍写 0054 原表，读路径 UNION）。
+  "0087_cost_ledger_v2.sql",
 ];
 
 interface SqliteStatement {
