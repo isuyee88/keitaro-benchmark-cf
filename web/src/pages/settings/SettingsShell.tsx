@@ -29,6 +29,45 @@ function HelpLink({ help, onOpen }: { help: string; onOpen: () => void }) {
   );
 }
 
+function hasShellActions(saved: boolean, dirty: boolean, onSave?: () => void): boolean {
+  return Boolean((saved && !dirty) || onSave);
+}
+
+function ShellActions({
+  saved,
+  dirty,
+  saving,
+  onSave,
+  savedLabel,
+  savingLabel,
+  saveLabel,
+}: {
+  saved: boolean;
+  dirty: boolean;
+  saving: boolean;
+  onSave?: () => void;
+  savedLabel: string;
+  savingLabel: string;
+  saveLabel: string;
+}) {
+  return (
+    <>
+      {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{savedLabel}</span>}
+      {onSave && (
+        <button
+          type="button"
+          className="tc-btn tc-btn-primary min-w-[61px]"
+          onClick={onSave}
+          disabled={saving || !dirty}
+          data-testid="settings-save"
+        >
+          {saving ? savingLabel : saveLabel}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function SettingsShell({
   title,
   pageId,
@@ -65,6 +104,7 @@ export function SettingsShell({
   const helpApi = useHelp();
   // dirty 由各设置子页派生（draft !== initial）；保存成功后 dirty 转 false，两个离开出口立即静默。
   const leaveGuard = useUnsavedChangesGuard({ dirty, message: unsavedMessage });
+  const showActions = hasShellActions(saved, dirty, onSave);
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
       <PageHeader
@@ -72,20 +112,17 @@ export function SettingsShell({
         actionsClassName="ml-auto flex items-center gap-3"
         help={help && <HelpLink help={help} onOpen={() => helpApi.open(helpTopic ?? "settings")} />}
         actions={
-          <>
-            {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{t("settings.shell.saved")}</span>}
-            {onSave && (
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary min-w-[61px]"
-                onClick={onSave}
-                disabled={saving || !dirty}
-                data-testid="settings-save"
-              >
-                {saving ? t("settings.shell.saving") : t("common.save")}
-              </button>
-            )}
-          </>
+          showActions ? (
+            <ShellActions
+              saved={saved}
+              dirty={dirty}
+              saving={saving}
+              onSave={onSave}
+              savedLabel={t("settings.shell.saved")}
+              savingLabel={t("settings.shell.saving")}
+              saveLabel={t("common.save")}
+            />
+          ) : undefined
         }
       />
 

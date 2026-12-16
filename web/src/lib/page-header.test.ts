@@ -51,18 +51,19 @@ describe("PageHeader shared page-title row", () => {
 });
 
 describe("FE-P1a: first-batch pages share PageHeader", () => {
-  const pages = [
-    "web/src/pages/settings/SettingsShell.tsx",
-    "web/src/pages/Integrations.tsx",
-    "web/src/pages/Users.tsx",
-    "web/src/pages/Trends.tsx",
+  const pages: Array<[string, string[]]> = [
+    ["web/src/pages/settings/SettingsShell.tsx", ['data-testid="settings-help"', "help={", "actionsClassName="]],
+    ["web/src/pages/Integrations.tsx", ["actions={", "shell.integrations.suggest"]],
+    ["web/src/pages/Users.tsx", ['data-testid="user-create"', "actions={", "isAdmin ?"]],
+    ["web/src/pages/Trends.tsx", ["actions={", "trends.granularity", "actionsClassName="]],
   ];
-  for (const page of pages) {
-    it(`${page} renders its page title through PageHeader`, () => {
+  for (const [page, markers] of pages) {
+    it(`${page} renders its page title and key actions through PageHeader`, () => {
       const source = read(page);
       expect(source).toMatch(/from "\.\.\/(?:\.\.\/)?components\/PageHeader"/);
       expect(source).toContain("<PageHeader");
       expect(source).not.toContain('<h1 className="page-title');
+      for (const marker of markers) expect(source, `${page} marker ${marker}`).toContain(marker);
     });
   }
 });
