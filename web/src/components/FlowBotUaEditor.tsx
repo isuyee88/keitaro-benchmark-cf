@@ -5,6 +5,7 @@
  */
 import { useId, useState, useEffect } from "react";
 import { Button, Textarea } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { parseBotUaPatterns, type BotUaPattern } from "../lib/entity-editor-json";
 
@@ -15,6 +16,7 @@ interface FlowBotUaEditorProps {
 }
 
 export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEditorProps) {
+  const { t } = useTranslation();
   const parsed = parseBotUaPatterns(value);
   const repairErrorId = useId();
   const [patterns, setPatterns] = useState<BotUaPattern[]>([]);
@@ -56,14 +58,8 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
   return (
     <div className="space-y-4" data-testid="flow-bot-ua-editor">
       <div className="text-sm text-[var(--tc-muted)]">
-        <p className="mb-2">
-          Mark matching User-Agents as bots in this Flow’s reporting. This does not change routing or click cost.
-        </p>
-        <p>
-          Use case-insensitive ASCII text, up to eight alternatives separated by |, and optional ^ or $ anchors. Escape
-          punctuation such as a literal dot (\.). Unsupported legacy rules are ignored; revise them before enabling or
-          saving changes to the rule list.
-        </p>
+        <p className="mb-2">{t("flowBotUa.intro1")}</p>
+        <p>{t("flowBotUa.intro2")}</p>
       </div>
 
       {!parsed.ok && (
@@ -74,10 +70,10 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
           data-testid="flow-bot-ua-repair"
         >
           <p id={repairErrorId} className="text-sm text-[var(--tc-neg)]">
-            Saved Bot UA patterns could not be read as JSON. Repair the original text below; it has not been cleared.
+            {t("flowBotUa.repair")}
           </p>
           <Textarea
-            aria-label="Bot UA patterns JSON (repair)"
+            aria-label={t("flowBotUa.repairAria")}
             aria-invalid
             aria-describedby={repairErrorId}
             autosize
@@ -103,7 +99,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
                 onChange={(e) => updatePattern(idx, "enabled", e.target.checked)}
                 className="h-4 w-4"
                 data-testid={`bot-ua-enabled-${idx}`}
-                aria-label={`Enable pattern ${idx + 1}`}
+                aria-label={t("flowBotUa.enableAria", { n: idx + 1 })}
               />
             </div>
             <div className="flex-1 space-y-2">
@@ -111,28 +107,28 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
                 type="text"
                 value={pat.pattern}
                 onChange={(e) => updatePattern(idx, "pattern", e.target.value)}
-                placeholder="UA text (e.g. qa-runner|testagent/)"
+                placeholder={t("flowBotUa.patternPlaceholder")}
                 className="tc-input w-full font-mono text-sm"
                 data-testid={`bot-ua-pattern-${idx}`}
-                aria-label={`Pattern ${idx + 1}`}
+                aria-label={t("flowBotUa.patternAria", { n: idx + 1 })}
               />
               <input
                 type="text"
                 value={pat.comment}
                 onChange={(e) => updatePattern(idx, "comment", e.target.value)}
-                placeholder="Comment (optional)"
+                placeholder={t("flowBotUa.commentPlaceholder")}
                 className="tc-input w-full text-sm"
                 data-testid={`bot-ua-comment-${idx}`}
-                aria-label={`Comment ${idx + 1}`}
+                aria-label={t("flowBotUa.commentAria", { n: idx + 1 })}
               />
             </div>
             <button
               type="button"
               onClick={() => removePattern(idx)}
               className="tc-btn tc-btn-danger shrink-0 self-start"
-              aria-label={`Remove pattern ${idx + 1}`}
+              aria-label={t("flowBotUa.removeAria", { n: idx + 1 })}
             >
-              Remove
+              {t("common.remove")}
             </button>
           </div>
         ))}
@@ -146,13 +142,15 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
         data-testid="add-bot-ua-pattern"
         hidden={!parsed.ok}
       >
-        Add Pattern
+        {t("flowBotUa.add")}
       </Button>
 
       {parsed.ok && patterns.length > 0 && (
         <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 text-sm text-[var(--tc-text)]">
-          {patterns.filter((p) => p.enabled).length} enabled pattern(s),{" "}
-          {patterns.length - patterns.filter((p) => p.enabled).length} disabled.
+          {t("flowBotUa.summary", {
+            enabled: patterns.filter((p) => p.enabled).length,
+            disabled: patterns.length - patterns.filter((p) => p.enabled).length,
+          })}
         </div>
       )}
     </div>

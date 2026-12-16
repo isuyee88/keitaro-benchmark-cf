@@ -300,10 +300,10 @@ test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }
   await expect(dialog).toContainText("e2e-postback-key");
   await expect(dialog).toContainText("x-postback-key");
 
-  await dialog.getByLabel("添加 subid 别名").fill("click_id");
-  await dialog.getByLabel("添加 subid 别名").press("Enter");
-  await dialog.getByLabel("添加 date 别名").fill("event_time");
-  await dialog.getByLabel("添加 date 别名").press("Enter");
+  await dialog.getByLabel("Add subid alias").fill("click_id");
+  await dialog.getByLabel("Add subid alias").press("Enter");
+  await dialog.getByLabel("Add date alias").fill("event_time");
+  await dialog.getByLabel("Add date alias").press("Enter");
   await expect(dialog).toContainText("click_id");
   await dialog.getByTestId("postback-save").click();
 

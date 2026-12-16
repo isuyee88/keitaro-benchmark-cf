@@ -3,6 +3,7 @@
 // #1546：统一接入页面级未保存离开保护（切换设置子页 = 路由导航时确认；刷新/关标签触发 beforeunload）。
 import type { ReactNode } from "react";
 import { Checkbox, NumberInput, Radio } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import { Icon } from "../../components/icons";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -42,6 +43,7 @@ export function SettingsShell({
   /** #1546：覆盖「放弃未保存设置」确认文案（默认英文，与设置页既有文案一致）。 */
   unsavedMessage?: string;
 }) {
+  const { t } = useTranslation();
   const helpApi = useHelp();
   // dirty 由各设置子页派生（draft !== initial）；保存成功后 dirty 转 false，两个离开出口立即静默。
   const leaveGuard = useUnsavedChangesGuard({ dirty, message: unsavedMessage });
@@ -64,7 +66,7 @@ export function SettingsShell({
           </a>
         )}
         <div className="ml-auto flex items-center gap-3">
-          {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">Saved</span>}
+          {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{t("settings.shell.saved")}</span>}
           {onSave && (
             <button
               type="button"
@@ -73,7 +75,7 @@ export function SettingsShell({
               disabled={saving || !dirty}
               data-testid="settings-save"
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("settings.shell.saving") : t("common.save")}
             </button>
           )}
         </div>

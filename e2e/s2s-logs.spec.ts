@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockSettingsApi } from "./helpers";
 
+// #1549 follow-up：S2S 日志页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 async function open(page: Page) {
   await page.route("**/api/admin/auth/me**", (r) => r.fulfill({ json: { ok: true, sub: "admin", exp: 9999999999 } }));
   await mockSettingsApi(page);

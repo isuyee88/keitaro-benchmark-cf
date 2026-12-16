@@ -7,6 +7,7 @@
 // 启动一次新文件读取即失效旧实例，只有最近一次选择的读取结果会更新视图。
 import { useMemo, useRef, useState } from "react";
 import type { DataTableColumn } from "mantine-datatable";
+import { useTranslation } from "react-i18next";
 
 import {
   IMPORT_CSV_TEMPLATE,
@@ -49,6 +50,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_DATA_ROWS = 50_000;
 
 export default function ImportConversions() {
+  const { t } = useTranslation();
   const help = useHelp();
   const [file, setFile] = useState<CsvFile | null>(null);
   const [mapping, setMapping] = useState<ImportMapping>({});
@@ -65,6 +67,8 @@ export default function ImportConversions() {
   const [reading, setReading] = useState(false);
   const [pasteText, setPasteText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const fieldLabel = (field: { key: string; label: string }) =>
+    t(`maintenance.import.field.${field.key}`, { defaultValue: field.label });
   // runRef/genRef/fingerprintRef 是同步事实源（React state 为渲染快照）。
   const runRef = useRef<ImportRunState | null>(null);
   const genRef = useRef(0);
@@ -163,18 +167,35 @@ export default function ImportConversions() {
     };
     try {
       if (f.size > MAX_FILE_BYTES) {
-        reject(`File is too large (${(f.size / 1024 / 1024).toFixed(1)} MB); max 10 MB.`);
+        const mb = (f.size / 1024 / 1024).toFixed(1);
+        reject(
+          t("maintenance.import.fileTooLarge", {
+            mb,
+            defaultValue: `File is too large (${mb} MB); max 10 MB.`,
+          }),
+        );
         return;
       }
       const text = await f.text();
       if (seq !== selectSeqRef.current) return; // 只接受最近一次选择
       const parsed = parseImportText(text);
       if (parsed.data.length === 0) {
-        reject("CSV needs a header row and at least one data row.");
+        reject(
+          t("maintenance.import.csvNeedsRows", {
+            defaultValue: "CSV needs a header row and at least one data row.",
+          }),
+        );
         return;
       }
       if (parsed.data.length > MAX_DATA_ROWS) {
-        reject(`Too many rows (${parsed.data.length}); max ${formatNumber(MAX_DATA_ROWS)} per file.`);
+        const rowsText = formatNumber(parsed.data.length);
+        reject(
+          t("maintenance.import.tooManyRows", {
+            rows: rowsText,
+            max: formatNumber(MAX_DATA_ROWS),
+            defaultValue: `Too many rows (${rowsText}); max ${formatNumber(MAX_DATA_ROWS)} per file.`,
+          }),
+        );
         return;
       }
       const nextFile = { name: f.name, headers: parsed.headers, data: parsed.data };
@@ -183,7 +204,12 @@ export default function ImportConversions() {
       setMapping(nextMapping);
       fingerprintRef.current = importFingerprint(nextFile, nextMapping);
     } catch (e: any) {
-      reject(`Cannot read file: ${e?.message || "unknown error"}`);
+      reject(
+        t("maintenance.import.cannotRead", {
+          message: e?.message || t("common.unknown", { defaultValue: "unknown error" }),
+          defaultValue: `Cannot read file: ${e?.message || "unknown error"}`,
+        }),
+      );
     } finally {
       if (seq === selectSeqRef.current) {
         readingRef.current = false;
@@ -202,10 +228,19 @@ export default function ImportConversions() {
     setProgress("");
     const gen = genRef.current;
     try {
-      const res = await importAll(rows, true, (done, total) => setProgress(`Processed ${done} / ${total} rows`));
+      const res = await importAll(rows, true, (done, total) =>
+        setProgress(
+          t("maintenance.import.progress", {
+            done,
+            total,
+            defaultValue: `Processed ${done} / ${total} rows`,
+          }),
+        ),
+      );
       if (genRef.current === gen) setDry(res); // 输入已变则丢弃旧预检结果
     } catch (e: any) {
-      if (genRef.current === gen) setError(e?.message || "Validation failed");
+      if (genRef.current === gen)
+        setError(e?.message || t("maintenance.import.validationFailed", { defaultValue: "Validation failed" }));
     } finally {
       busyRef.current = null;
       setBusy(null);
@@ -260,17 +295,29 @@ export default function ImportConversions() {
         isStale: () => !isActive(),
         onAdvance: commitRun,
         onProgress: (done, total) => {
-          if (isActive()) setProgress(`Processed ${done} / ${total} rows`);
+          if (isActive())
+            setProgress(
+              t("maintenance.import.progress", {
+                done,
+                total,
+                defaultValue: `Processed ${done} / ${total} rows`,
+              }),
+            );
         },
       });
     } catch (e: any) {
       if (e instanceof ImportAbortedError) {
         if (isActive())
-          setError("Import paused: the file or mapping changed; completed chunks are kept but cannot be resumed.");
+          setError(
+            t("maintenance.import.importPaused", {
+              defaultValue:
+                "Import paused: the file or mapping changed; completed chunks are kept but cannot be resumed.",
+            }),
+          );
       } else if (signal.aborted) {
         // 用户点取消 / 换文件取消：保持 unknown 状态供同代续传。
       } else if (isActive()) {
-        setError(e?.message || "Import failed");
+        setError(e?.message || t("maintenance.import.importFailed", { defaultValue: "Import failed" }));
       }
     } finally {
       busyRef.current = null;
@@ -305,12 +352,29 @@ export default function ImportConversions() {
         return;
       }
       if (parsed.data.length > MAX_DATA_ROWS) {
-        setError(`Too many rows (${parsed.data.length}); max ${formatNumber(MAX_DATA_ROWS)} per paste.`);
+        const rowsText = formatNumber(parsed.data.length);
+        setError(
+          t("maintenance.import.tooManyPasteRows", {
+            rows: rowsText,
+            max: formatNumber(MAX_DATA_ROWS),
+            defaultValue: `Too many rows (${rowsText}); max ${formatNumber(MAX_DATA_ROWS)} per paste.`,
+          }),
+        );
         return;
       }
-      applyTextInput(parsed.headerless ? "Pasted rows (no header)" : "Pasted rows", parsed);
+      applyTextInput(
+        parsed.headerless
+          ? t("maintenance.import.pastedRowsNoHeader", { defaultValue: "Pasted rows (no header)" })
+          : t("maintenance.import.pastedRows", { defaultValue: "Pasted rows" }),
+        parsed,
+      );
     } catch (e: any) {
-      setError(`Cannot parse pasted rows: ${e?.message || "unknown error"}`);
+      setError(
+        t("maintenance.import.cannotParsePaste", {
+          message: e?.message || t("common.unknown", { defaultValue: "unknown error" }),
+          defaultValue: `Cannot parse pasted rows: ${e?.message || "unknown error"}`,
+        }),
+      );
     }
   };
 
@@ -331,7 +395,10 @@ export default function ImportConversions() {
   // 重放片回执中的 skipped 只可记为「重放时已有或片内重复输入」，不能归属首次请求。
   const replayNote =
     runSummary && runSummary.replaySkipped > 0
-      ? `${runSummary.replaySkipped} row(s) reported as skipped by a replayed request — they may already have existed or been duplicate input, and cannot be attributed to the original request.`
+      ? t("maintenance.import.replayNote", {
+          count: runSummary.replaySkipped,
+          defaultValue: `${runSummary.replaySkipped} row(s) reported as skipped by a replayed request — they may already have existed or been duplicate input, and cannot be attributed to the original request.`,
+        })
       : null;
 
   const busyLocked = busy !== null || reading;
@@ -339,7 +406,7 @@ export default function ImportConversions() {
   return (
     <section data-testid="maintenance-import">
       <header className="mb-4 flex items-center gap-4">
-        <h1 className="page-title mb-0">Import conversions</h1>
+        <h1 className="page-title mb-0">{t("maintenance.import.title", { defaultValue: "Import conversions" })}</h1>
         <a
           className="tc-link"
           href="#"
@@ -348,14 +415,15 @@ export default function ImportConversions() {
             help.open("import");
           }}
         >
-          How to import conversions?
+          {t("maintenance.import.help", { defaultValue: "How to import conversions?" })}
         </a>
       </header>
 
       <p className="mb-4 max-w-3xl text-sm text-[var(--tc-muted)]">
-        Paste rows from Excel/Google Sheets or upload a CSV/TSV file, map its columns, then validate before importing.
-        Import is idempotent by Conversion ID, so re-running the same data only skips existing rows. Files larger than
-        200 rows are sent in chunks.
+        {t("maintenance.import.intro", {
+          defaultValue:
+            "Paste rows from Excel/Google Sheets or upload a CSV/TSV file, map its columns, then validate before importing. Import is idempotent by Conversion ID, so re-running the same data only skips existing rows. Files larger than 200 rows are sent in chunks.",
+        })}
       </p>
 
       <div
@@ -363,7 +431,9 @@ export default function ImportConversions() {
         data-testid="import-paste-panel"
       >
         <div className="mb-2 flex flex-wrap items-center gap-3">
-          <h2 className="text-base font-medium">Paste conversion rows</h2>
+          <h2 className="text-base font-medium">
+            {t("maintenance.import.pasteTitle", { defaultValue: "Paste conversion rows" })}
+          </h2>
           <button
             type="button"
             className="tc-link"
@@ -373,33 +443,58 @@ export default function ImportConversions() {
               setError("");
             }}
           >
-            Load sample
+            {t("maintenance.import.loadSample", { defaultValue: "Load sample" })}
           </button>
           <button type="button" className="tc-link" data-testid="import-template-download" onClick={downloadTemplate}>
-            Download CSV sample
+            {t("maintenance.import.downloadSample", { defaultValue: "Download CSV sample" })}
           </button>
         </div>
         <ul className="mb-3 list-disc space-y-1 pl-5 text-xs text-[var(--tc-muted)]">
           <li>
-            Paste <strong>10–50 rows</strong> directly from Excel/Google Sheets (Tab-separated) or CSV text separated by{" "}
-            <code>comma</code> or <code>semicolon</code>.
+            {t("maintenance.import.li1Before", { defaultValue: "Paste " })}
+            <strong>{t("maintenance.import.li1Rows", { defaultValue: "10–50 rows" })}</strong>
+            {t("maintenance.import.li1After", {
+              defaultValue: " directly from Excel/Google Sheets (Tab-separated) or CSV text separated by ",
+            })}
+            <code>{t("maintenance.import.comma", { defaultValue: "comma" })}</code>
+            {t("maintenance.import.or", { defaultValue: " or " })}
+            <code>{t("maintenance.import.semicolon", { defaultValue: "semicolon" })}</code>.
           </li>
           <li>
-            Required columns: <strong>Click ID / Sub ID</strong> and <strong>Revenue</strong> (headers like{" "}
-            <code>click_id</code>, <code>subid</code>, <code>revenue</code>, <code>amount</code> are auto-mapped).
-            <strong> Conversion ID is optional</strong> — if omitted, a stable ID is derived from Click ID + status.
+            {t("maintenance.import.li2Required", { defaultValue: "Required columns: " })}
+            <strong>{t("maintenance.import.li2ClickId", { defaultValue: "Click ID / Sub ID" })}</strong>
+            {t("maintenance.import.li2And", { defaultValue: " and " })}
+            <strong>{t("maintenance.import.li2Revenue", { defaultValue: "Revenue" })}</strong>
+            {t("maintenance.import.li2Headers", { defaultValue: " (headers like " })}
+            <code>click_id</code>, <code>subid</code>, <code>revenue</code>, <code>amount</code>
+            {t("maintenance.import.li2AutoMapped", { defaultValue: " are auto-mapped)." })}{" "}
+            <strong>{t("maintenance.import.li2Optional", { defaultValue: "Conversion ID is optional" })}</strong>
+            {t("maintenance.import.li2Derived", {
+              defaultValue: " — if omitted, a stable ID is derived from Click ID + status.",
+            })}
           </li>
           <li>
-            Optional columns: <code>conversion_id</code>, <code>status</code>, <code>payout</code> (commission),{" "}
-            <code>cost</code>, <code>currency</code> (default USD), <code>campaign_id</code>, <code>offer_id</code>,{" "}
-            <code>flow_id</code>, <code>landing_id</code>, <code>source_id</code>, <code>unique</code>.
+            {t("maintenance.import.li3Optional", { defaultValue: "Optional columns: " })}
+            <code>conversion_id</code>, <code>status</code>, <code>payout</code>
+            {t("maintenance.import.li3Commission", { defaultValue: " (commission)" })}, <code>cost</code>,{" "}
+            <code>currency</code>
+            {t("maintenance.import.li3DefaultUsd", { defaultValue: " (default USD)" })}, <code>campaign_id</code>,{" "}
+            <code>offer_id</code>, <code>flow_id</code>, <code>landing_id</code>, <code>source_id</code>,{" "}
+            <code>unique</code>.
           </li>
           <li>
-            Amounts are plain numbers; negative values are allowed for rejected clawbacks. Without a header row the
-            column order is: <code>click_id, revenue, status, payout, currency</code>.
+            {t("maintenance.import.li4", {
+              defaultValue:
+                "Amounts are plain numbers; negative values are allowed for rejected clawbacks. Without a header row the column order is: ",
+            })}
+            <code>click_id, revenue, status, payout, currency</code>.
           </li>
           <li>
-            Excel file? Copy the cells and paste here, or export/save as <strong>CSV UTF-8</strong> and upload below.
+            {t("maintenance.import.li5Before", {
+              defaultValue: "Excel file? Copy the cells and paste here, or export/save as ",
+            })}
+            <strong>{t("maintenance.import.csvUtf8", { defaultValue: "CSV UTF-8" })}</strong>
+            {t("maintenance.import.li5After", { defaultValue: " and upload below." })}
           </li>
         </ul>
         <pre
@@ -409,7 +504,7 @@ export default function ImportConversions() {
           {IMPORT_SAMPLE_TEXT}
         </pre>
         <label htmlFor="import-paste" className="mb-1 block text-sm font-medium">
-          Paste conversions
+          {t("maintenance.import.pasteLabel", { defaultValue: "Paste conversions" })}
         </label>
         <textarea
           id="import-paste"
@@ -427,11 +522,11 @@ export default function ImportConversions() {
             disabled={reading || busyLocked}
             onClick={applyPaste}
           >
-            Use pasted rows
+            {t("maintenance.import.usePasted", { defaultValue: "Use pasted rows" })}
           </button>
           {pasteText && (
             <button type="button" className="tc-link" onClick={() => setPasteText("")}>
-              Clear pasted text
+              {t("maintenance.import.clearPasted", { defaultValue: "Clear pasted text" })}
             </button>
           )}
         </div>
@@ -452,11 +547,15 @@ export default function ImportConversions() {
           }}
         />
         <button type="button" className="tc-btn" onClick={() => fileRef.current?.click()}>
-          Choose CSV / TSV
+          {t("maintenance.import.chooseFile", { defaultValue: "Choose CSV / TSV" })}
         </button>
         {file && (
           <span className="text-sm text-[var(--tc-muted)]" data-testid="import-file-name">
-            {file.name} · {file.data.length} data rows
+            {t("maintenance.import.dataRows", {
+              name: file.name,
+              count: formatNumber(file.data.length),
+              defaultValue: `${file.name} · ${file.data.length} data rows`,
+            })}
           </span>
         )}
         {file && (
@@ -477,7 +576,7 @@ export default function ImportConversions() {
               setPasteText("");
             }}
           >
-            Clear
+            {t("maintenance.import.clear", { defaultValue: "Clear" })}
           </button>
         )}
       </div>
@@ -498,11 +597,11 @@ export default function ImportConversions() {
             {IMPORT_FIELDS.map((f) => (
               <label key={f.key} className="flex flex-col gap-1 text-sm sm:flex-row sm:items-center sm:gap-3">
                 <span className="shrink-0 text-[var(--tc-muted)] sm:w-[130px]">
-                  {f.label}
+                  {fieldLabel(f)}
                   {f.required && <span className="text-[var(--tc-danger-accent)]"> *</span>}
                 </span>
                 <select
-                  aria-label={f.label}
+                  aria-label={fieldLabel(f)}
                   data-testid={`import-map-${f.key}`}
                   className="tc-select w-full"
                   value={mapping[f.key] ?? ""}
@@ -515,10 +614,10 @@ export default function ImportConversions() {
                     invalidateInput();
                   }}
                 >
-                  <option value="">— not mapped —</option>
+                  <option value="">{t("maintenance.import.notMapped", { defaultValue: "— not mapped —" })}</option>
                   {file.headers.map((h, i) => (
                     <option key={`${h}-${i}`} value={i}>
-                      {h || `Column ${i + 1}`}
+                      {h || t("maintenance.import.columnN", { n: i + 1, defaultValue: `Column ${i + 1}` })}
                     </option>
                   ))}
                 </select>
@@ -528,7 +627,9 @@ export default function ImportConversions() {
 
           {!mappedRequired && (
             <p className="mb-4 text-sm text-[var(--tc-danger-accent)]">
-              Map both Click ID (Sub ID) and Revenue to continue.
+              {t("maintenance.import.mapRequired", {
+                defaultValue: "Map both Click ID (Sub ID) and Revenue to continue.",
+              })}
             </p>
           )}
 
@@ -539,12 +640,12 @@ export default function ImportConversions() {
               resizableColumns
               storeColumnsKey="import-conversions.columns.v1"
               columnToggleKey="import-conversions.columns-visible.v1"
-              emptyText="No rows to preview."
+              emptyText={t("maintenance.import.noPreview", { defaultValue: "No rows to preview." })}
               columns={
                 [
                   ...IMPORT_FIELDS.map((f) => ({
                     accessor: f.key,
-                    title: f.label,
+                    title: fieldLabel(f),
                     render: (r: ImportInput & { __i: number }) => <>{r[f.key] || "—"}</>,
                   })),
                 ] satisfies DataTableColumn<ImportInput & { __i: number }>[]
@@ -560,7 +661,9 @@ export default function ImportConversions() {
               disabled={!mappedRequired || busyLocked}
               onClick={() => void runValidate()}
             >
-              {busy === "validate" ? "Validating…" : "Validate"}
+              {busy === "validate"
+                ? t("maintenance.import.validating", { defaultValue: "Validating…" })
+                : t("maintenance.import.validate", { defaultValue: "Validate" })}
             </button>
             <button
               type="button"
@@ -569,7 +672,9 @@ export default function ImportConversions() {
               disabled={!mappedRequired || busyLocked || run?.running === true}
               onClick={() => void runImport("auto")}
             >
-              {busy === "import" ? "Importing…" : "Import"}
+              {busy === "import"
+                ? t("maintenance.import.importing", { defaultValue: "Importing…" })
+                : t("maintenance.import.import", { defaultValue: "Import" })}
             </button>
             {resumeActive && (
               <button
@@ -579,7 +684,9 @@ export default function ImportConversions() {
                 disabled={busyLocked || run?.running === true}
                 onClick={() => void runImport("resume")}
               >
-                {busy === "import" ? "Importing…" : "Continue from next chunk"}
+                {busy === "import"
+                  ? t("maintenance.import.importing", { defaultValue: "Importing…" })
+                  : t("maintenance.import.continueChunk", { defaultValue: "Continue from next chunk" })}
               </button>
             )}
             {run?.running === true && (
@@ -590,7 +697,7 @@ export default function ImportConversions() {
                 disabled={busy === null}
                 onClick={cancelImport}
               >
-                Cancel
+                {t("common.cancel", { defaultValue: "Cancel" })}
               </button>
             )}
             {progress && (
@@ -608,26 +715,86 @@ export default function ImportConversions() {
             >
               {showingValidate ? (
                 <p>
-                  Validated: <strong>{dry!.valid}</strong> valid · <strong>{dry!.skipped}</strong> already exist ·{" "}
-                  <strong>{dry!.failed}</strong> invalid
+                  {t("maintenance.import.validatedPrefix", { defaultValue: "Validated: " })}
+                  <strong>
+                    {t("maintenance.import.valid", { count: dry!.valid, defaultValue: `${dry!.valid} valid` })}
+                  </strong>{" "}
+                  ·{" "}
+                  <strong>
+                    {t("maintenance.import.alreadyExist", {
+                      count: dry!.skipped,
+                      defaultValue: `${dry!.skipped} already exist`,
+                    })}
+                  </strong>{" "}
+                  ·{" "}
+                  <strong>
+                    {t("maintenance.import.invalid", {
+                      count: dry!.failed,
+                      defaultValue: `${dry!.failed} invalid`,
+                    })}
+                  </strong>
                 </p>
               ) : runSummary ? (
                 runSummary.completed ? (
                   <p>
-                    Imported: <strong>{runSummary.confirmedInserted}</strong> inserted ·{" "}
-                    <strong>{runSummary.confirmedSkipped}</strong> skipped ·{" "}
-                    <strong>{runSummary.confirmedFailed}</strong> failed
+                    {t("maintenance.import.importedPrefix", { defaultValue: "Imported: " })}
+                    <strong>
+                      {t("maintenance.import.inserted", {
+                        count: runSummary.confirmedInserted,
+                        defaultValue: `${runSummary.confirmedInserted} inserted`,
+                      })}
+                    </strong>{" "}
+                    ·{" "}
+                    <strong>
+                      {t("maintenance.import.skipped", {
+                        count: runSummary.confirmedSkipped,
+                        defaultValue: `${runSummary.confirmedSkipped} skipped`,
+                      })}
+                    </strong>{" "}
+                    ·{" "}
+                    <strong>
+                      {t("maintenance.import.failed", {
+                        count: runSummary.confirmedFailed,
+                        defaultValue: `${runSummary.confirmedFailed} failed`,
+                      })}
+                    </strong>
                   </p>
                 ) : (
                   <div className="space-y-1">
                     <p>
-                      Confirmed: <strong>{runSummary.confirmedInserted}</strong> inserted ·{" "}
-                      <strong>{runSummary.confirmedSkipped}</strong> skipped ·{" "}
-                      <strong>{runSummary.confirmedFailed}</strong> failed
+                      {t("maintenance.import.confirmedPrefix", { defaultValue: "Confirmed: " })}
+                      <strong>
+                        {t("maintenance.import.inserted", {
+                          count: runSummary.confirmedInserted,
+                          defaultValue: `${runSummary.confirmedInserted} inserted`,
+                        })}
+                      </strong>{" "}
+                      ·{" "}
+                      <strong>
+                        {t("maintenance.import.skipped", {
+                          count: runSummary.confirmedSkipped,
+                          defaultValue: `${runSummary.confirmedSkipped} skipped`,
+                        })}
+                      </strong>{" "}
+                      ·{" "}
+                      <strong>
+                        {t("maintenance.import.failed", {
+                          count: runSummary.confirmedFailed,
+                          defaultValue: `${runSummary.confirmedFailed} failed`,
+                        })}
+                      </strong>
                     </p>
                     <p>
-                      Sent, result unknown: <strong>{runSummary.unknownRows}</strong> rows · Not yet sent:{" "}
-                      <strong>{runSummary.unsentRows}</strong> rows
+                      {t("maintenance.import.sentUnknownPrefix", { defaultValue: "Sent, result unknown: " })}
+                      <strong>
+                        {formatNumber(runSummary.unknownRows)}
+                        {t("maintenance.import.rowsSuffix", { defaultValue: " rows" })}
+                      </strong>
+                      {t("maintenance.import.notYetSent", { defaultValue: " · Not yet sent: " })}
+                      <strong>
+                        {formatNumber(runSummary.unsentRows)}
+                        {t("maintenance.import.rowsSuffix", { defaultValue: " rows" })}
+                      </strong>
                     </p>
                     {run?.interruptedReason && (
                       <p className="text-xs text-[var(--tc-muted)]">{run.interruptedReason}</p>
@@ -636,14 +803,34 @@ export default function ImportConversions() {
                 )
               ) : dry ? (
                 <p>
-                  Validated: <strong>{dry!.valid}</strong> valid · <strong>{dry!.skipped}</strong> already exist ·{" "}
-                  <strong>{dry!.failed}</strong> invalid
+                  {t("maintenance.import.validatedPrefix", { defaultValue: "Validated: " })}
+                  <strong>
+                    {t("maintenance.import.valid", { count: dry!.valid, defaultValue: `${dry!.valid} valid` })}
+                  </strong>{" "}
+                  ·{" "}
+                  <strong>
+                    {t("maintenance.import.alreadyExist", {
+                      count: dry!.skipped,
+                      defaultValue: `${dry!.skipped} already exist`,
+                    })}
+                  </strong>{" "}
+                  ·{" "}
+                  <strong>
+                    {t("maintenance.import.invalid", {
+                      count: dry!.failed,
+                      defaultValue: `${dry!.failed} invalid`,
+                    })}
+                  </strong>
                 </p>
               ) : null}
               {showingValidate && runSummary && (
                 <p className="mt-2 text-xs text-[var(--tc-muted)]">
-                  Previous import: {runSummary.confirmedInserted} inserted · {runSummary.confirmedSkipped} skipped ·{" "}
-                  {runSummary.confirmedFailed} failed
+                  {t("maintenance.import.previousImport", {
+                    inserted: runSummary.confirmedInserted,
+                    skipped: runSummary.confirmedSkipped,
+                    failed: runSummary.confirmedFailed,
+                    defaultValue: `Previous import: ${runSummary.confirmedInserted} inserted · ${runSummary.confirmedSkipped} skipped · ${runSummary.confirmedFailed} failed`,
+                  })}
                 </p>
               )}
               {replayNote && !showingValidate && <p className="mt-2 text-xs text-[var(--tc-muted)]">{replayNote}</p>}
@@ -653,14 +840,18 @@ export default function ImportConversions() {
           {shownErrors.length > 0 && (
             <div className="mb-4" data-testid="import-errors">
               <div className="mb-2 flex items-center gap-3">
-                <h2 className="text-base font-medium">{showingRunErrors ? "Failed rows" : "Validation issues"}</h2>
+                <h2 className="text-base font-medium">
+                  {showingRunErrors
+                    ? t("maintenance.import.failedRows", { defaultValue: "Failed rows" })
+                    : t("maintenance.import.validationIssues", { defaultValue: "Validation issues" })}
+                </h2>
                 <button
                   type="button"
                   className="tc-link ml-auto"
                   data-testid="import-download-errors"
                   onClick={() => downloadErrors(shownErrors)}
                 >
-                  Download error report
+                  {t("maintenance.import.downloadReport", { defaultValue: "Download error report" })}
                 </button>
               </div>
               <TcDataTable<LocalIssue & { __i: number }>
@@ -669,19 +860,38 @@ export default function ImportConversions() {
                 resizableColumns
                 storeColumnsKey="import-conversions-issues.columns.v1"
                 columnToggleKey="import-conversions-issues.columns-visible.v1"
-                emptyText="No issues found."
+                emptyText={t("maintenance.import.noIssues", { defaultValue: "No issues found." })}
                 columns={
                   [
-                    { accessor: "row", title: "Row", render: (e) => <>{e.row}</> },
-                    { accessor: "conversionId", title: "Conversion ID", render: (e) => <>{e.conversionId || "—"}</> },
-                    { accessor: "field", title: "Field", render: (e) => <>{e.field || "—"}</> },
-                    { accessor: "message", title: "Message", render: (e) => <>{e.message}</> },
+                    {
+                      accessor: "row",
+                      title: t("maintenance.import.colRow", { defaultValue: "Row" }),
+                      render: (e) => <>{e.row}</>,
+                    },
+                    {
+                      accessor: "conversionId",
+                      title: t("maintenance.import.field.conversionId", { defaultValue: "Conversion ID" }),
+                      render: (e) => <>{e.conversionId || "—"}</>,
+                    },
+                    {
+                      accessor: "field",
+                      title: t("maintenance.import.colField", { defaultValue: "Field" }),
+                      render: (e) => <>{e.field || "—"}</>,
+                    },
+                    {
+                      accessor: "message",
+                      title: t("maintenance.import.colMessage", { defaultValue: "Message" }),
+                      render: (e) => <>{e.message}</>,
+                    },
                   ] satisfies DataTableColumn<LocalIssue & { __i: number }>[]
                 }
               />
               {shownErrors.length > 50 && (
                 <p className="mt-2 text-xs text-[var(--tc-muted)]" data-testid="import-errors-truncated">
-                  Showing the first 50 of {shownErrors.length} issues. Download the error report for the complete list.
+                  {t("maintenance.import.truncated", {
+                    total: shownErrors.length,
+                    defaultValue: `Showing the first 50 of ${shownErrors.length} issues. Download the error report for the complete list.`,
+                  })}
                 </p>
               )}
             </div>

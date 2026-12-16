@@ -453,6 +453,7 @@ test.describe("#1543 Logs / System / ColumnPicker 四主题对比度", () => {
     test(`${theme}: /maintenance/logs 成功状态 + Clean log 危险按钮 axe 0 serious`, async ({ page }) => {
       await stubApp(page);
       await stubLogSuccessRow(page);
+      await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
       await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
       await page.goto("/maintenance/logs");
       await expect(page.getByTestId("maintenance-logs")).toBeVisible();

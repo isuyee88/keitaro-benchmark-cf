@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import type { ProgressionReportRequest } from "../../../shared/progression-report-contract";
+import { currentFormatLocale } from "../lib/display-format";
 import {
   fetchProgressionSummary,
   formatProgressionMetric,
@@ -8,10 +10,10 @@ import {
 } from "../lib/progression";
 
 const metrics = [
-  { key: "lpViews", label: "LP views" },
-  { key: "lpClicks", label: "LP clicks" },
-  { key: "lpCtr", label: "LP CTR" },
-  { key: "offerVisits", label: "Offer visits" },
+  { key: "lpViews", labelKey: "ui.LP views" },
+  { key: "lpClicks", labelKey: "ui.LP clicks" },
+  { key: "lpCtr", labelKey: "ui.LP CTR" },
+  { key: "offerVisits", labelKey: "flowProgression.metric.offerVisits" },
 ] as const;
 export default function FlowProgressionSummary({
   request,
@@ -22,6 +24,7 @@ export default function FlowProgressionSummary({
   flowName: string;
   onRefresh: () => void;
 }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: progressionQueryKey(request),
     queryFn: ({ signal }) => fetchProgressionSummary(request, signal),
@@ -37,48 +40,50 @@ export default function FlowProgressionSummary({
   return (
     <section
       className="mt-4 rounded border border-[var(--tc-border)] p-4"
-      aria-label={`LP/Offer progression for ${flowName}`}
+      aria-label={t("flowProgression.aria", { name: flowName })}
       data-testid="flow-progression-summary"
       data-campaign-id={request.campaignId}
       data-flow-id={request.flowId}
       data-state={query.isFetching ? "loading" : query.isError ? "error" : result?.capture.state}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">LP/Offer progression · {flowName}</h3>
+        <h3 className="font-medium">{t("flowProgression.title", { name: flowName })}</h3>
         <button type="button" className="tc-btn ml-auto text-xs" disabled={query.isFetching} onClick={onRefresh}>
-          刷新 LP/Offer 指标
+          {t("flowProgression.refresh")}
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--tc-muted)]">
-        {request.since} — {request.until}（UTC，按采集记录时间）
+        {t("flowProgression.window", { since: request.since, until: request.until })}
       </p>
       {query.isFetching ? (
         <p role="status" className="mt-3 text-sm">
-          正在读取 LP/Offer 指标…
+          {t("flowProgression.loading")}
         </p>
       ) : query.isError ? (
         <p role="alert" className="mt-3 text-sm text-[var(--tc-danger)]">
-          LP/Offer 指标读取失败，请稍后手动刷新。
+          {t("flowProgression.loadFailed")}
         </p>
       ) : (
         result && (
           <p role="status" className="mt-3 text-sm">
-            {progressionStateLabel(result.capture.state)}
+            {progressionStateLabel(result.capture.state, (key, defaultValue, values) =>
+              t(key, defaultValue, values ?? {}),
+            )}
           </p>
         )
       )}
       <dl className="mt-3 grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {metrics.map(({ key, label }) => (
+        {metrics.map(({ key, labelKey }) => (
           <div key={key}>
-            <dt className="text-xs text-[var(--tc-muted)]">{label}（估计）</dt>
+            <dt className="text-xs text-[var(--tc-muted)]">{t("flowProgression.estimated", { label: t(labelKey) })}</dt>
             <dd className="mt-1 text-lg tabular-nums" data-testid={`flow-progression-${key}`}>
-              {result ? formatProgressionMetric(result.metrics[key], key === "lpCtr") : "—"}
+              {result ? formatProgressionMetric(result.metrics[key], key === "lpCtr", currentFormatLocale()) : "—"}
             </dd>
           </div>
         ))}
       </dl>
       {result?.metrics.lpCtr.reason === "zero_denominator" && (
-        <p className="mt-2 text-xs text-[var(--tc-muted)]">没有 LP views，无法计算 CTR。</p>
+        <p className="mt-2 text-xs text-[var(--tc-muted)]">{t("flowProgression.zeroDenominator")}</p>
       )}
     </section>
   );

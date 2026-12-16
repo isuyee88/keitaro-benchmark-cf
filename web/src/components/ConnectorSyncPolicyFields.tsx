@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Button, PasswordInput, Skeleton, TextInput } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 
 import ConfirmDialog from "./ConfirmDialog";
 
@@ -18,12 +19,13 @@ export function StoredCredentialBadge({
   busy: boolean;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   if (!cred?.hasStoredCredential) return null;
   return (
     <span className="flex items-center gap-1 text-[var(--tc-pos)]">
-      Stored ({cred.hint})
+      {t("connectors.stored", { hint: cred.hint })}
       <button type="button" className="tc-link text-xs" disabled={busy} onClick={onClear}>
-        Clear
+        {t("connectors.clear")}
       </button>
     </span>
   );
@@ -48,17 +50,18 @@ export function SyncPolicySelectors<P extends string>({
   onChangeInterval: (v: number) => void;
   onChangePolicy: (v: P) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       <label className="block text-xs text-[var(--tc-text-muted)]">
-        Sync Mode
+        {t("connectors.syncMode")}
         <select
           className="tc-input mt-1 w-full"
           value={syncMode}
           onChange={(e) => onChangeMode(e.target.value as "manual" | "scheduled")}
         >
-          <option value="manual">Manual only</option>
-          <option value="scheduled">Scheduled (Auto)</option>
+          <option value="manual">{t("connectors.mode.manual")}</option>
+          <option value="scheduled">{t("connectors.mode.scheduled")}</option>
         </select>
       </label>
       <label className="block text-xs text-[var(--tc-text-muted)]">
@@ -77,17 +80,17 @@ export function SyncPolicySelectors<P extends string>({
       </label>
       {syncMode === "scheduled" && (
         <label className="block text-xs text-[var(--tc-text-muted)] sm:col-span-2">
-          Auto-Sync Interval
+          {t("connectors.autoInterval")}
           <select
             className="tc-input mt-1 w-full"
             value={syncIntervalMinutes}
             onChange={(e) => onChangeInterval(Number(e.target.value))}
           >
-            <option value={15}>Every 15 minutes</option>
-            <option value={30}>Every 30 minutes</option>
-            <option value={60}>Every 1 hour</option>
-            <option value={360}>Every 6 hours</option>
-            <option value={1440}>Every 24 hours</option>
+            {[15, 30, 60, 360, 1440].map((minutes) => (
+              <option key={minutes} value={minutes}>
+                {t(`connectors.interval.${minutes}`)}
+              </option>
+            ))}
           </select>
         </label>
       )}
@@ -110,11 +113,12 @@ export function ConnectorLoadState({
   onRetry: () => void;
   testIdPrefix: string;
 }) {
+  const { t } = useTranslation();
   if (pending)
     return (
       <div className="space-y-2" data-testid={`${testIdPrefix}-loading`} aria-busy="true">
         <p role="status" className="text-xs text-[var(--tc-text-muted)]">
-          Loading connector configuration…
+          {t("connectors.loading")}
         </p>
         <Skeleton height={36} radius="sm" />
         <Skeleton height={36} radius="sm" />
@@ -125,13 +129,11 @@ export function ConnectorLoadState({
   return (
     <div className="space-y-2 text-sm" data-testid={`${testIdPrefix}-failed`}>
       <p role="alert" className="text-[var(--tc-neg)]">
-        Connector configuration could not be loaded: {error}
+        {t("connectors.loadFailed", { message: error })}
       </p>
-      <p className="text-xs text-[var(--tc-text-muted)]">
-        The stored connector is read-only until it loads successfully; nothing can be saved over it.
-      </p>
+      <p className="text-xs text-[var(--tc-text-muted)]">{t("connectors.readonly")}</p>
       <Button size="sm" variant="default" data-testid={`${testIdPrefix}-retry`} onClick={onRetry}>
-        Retry
+        {t("common.retry")}
       </Button>
     </div>
   );
@@ -150,12 +152,13 @@ export function ConnectorCredentialClearDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <ConfirmDialog
       open={open}
-      title="Clear stored credential"
+      title={t("connectors.clearTitle")}
       message={message}
-      confirmLabel="Clear credential"
+      confirmLabel={t("connectors.clearConfirm")}
       tone="danger"
       busy={busy}
       onCancel={onCancel}
@@ -187,6 +190,7 @@ export function ConnectorActionToolbar({
   apply?: ConnectorToolbarAction;
   balance?: ConnectorToolbarAction;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
       <Button
@@ -196,7 +200,7 @@ export function ConnectorActionToolbar({
         onClick={save.onClick}
         data-testid={save.testId}
       >
-        {saving ? "Saving…" : save.label}
+        {saving ? t("connectors.saving") : save.label}
       </Button>
       {preview && (
         <Button
@@ -280,12 +284,6 @@ export interface NetworkConnectorAuthForm {
   updatePolicy: "upsert" | "create_only" | "preview_only";
 }
 
-const NETWORK_POLICY_OPTIONS = [
-  { value: "upsert" as const, label: "Upsert (Create + Update)" },
-  { value: "create_only" as const, label: "Create only (Keep existing edits)" },
-  { value: "preview_only" as const, label: "Preview only" },
-];
-
 export function NetworkConnectorAuthFields({
   form,
   cred,
@@ -299,12 +297,18 @@ export function NetworkConnectorAuthFields({
   onClear: () => void;
   busy: boolean;
 }) {
+  const { t } = useTranslation();
+  const policyOptions = [
+    { value: "upsert" as const, label: t("connectors.networkPolicy.upsert") },
+    { value: "create_only" as const, label: t("connectors.networkPolicy.createOnly") },
+    { value: "preview_only" as const, label: t("connectors.networkPolicy.previewOnly") },
+  ];
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <TextInput
-        label="API Base URL (optional)"
+        label={t("connectors.apiBaseUrl")}
         type="url"
-        placeholder="https://api.network.example"
+        placeholder={t("connectors.apiBaseUrlPlaceholder")}
         value={form.baseUrl}
         onChange={(e) => onChange({ baseUrl: e.target.value })}
         size="sm"
@@ -312,12 +316,16 @@ export function NetworkConnectorAuthFields({
       />
       <div className="space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs text-[var(--tc-text-muted)]">API Token (Encrypted in D1)</span>
+          <span className="text-xs text-[var(--tc-text-muted)]">{t("connectors.apiTokenEncrypted")}</span>
           <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
         </div>
         <PasswordInput
-          aria-label="API Token (Encrypted in D1)"
-          placeholder={cred?.hasStoredCredential ? `Keep stored (${cred.hint})` : "Bearer API Token"}
+          aria-label={t("connectors.apiTokenEncrypted")}
+          placeholder={
+            cred?.hasStoredCredential
+              ? t("connectors.apiTokenKeepStored", { hint: cred.hint })
+              : t("connectors.bearerToken")
+          }
           value={form.apiToken}
           onChange={(e) => onChange({ apiToken: e.target.value })}
           size="sm"
@@ -328,8 +336,8 @@ export function NetworkConnectorAuthFields({
         syncMode={form.syncMode}
         syncIntervalMinutes={form.syncIntervalMinutes}
         updatePolicy={form.updatePolicy}
-        policyLabel="Offer Update Policy"
-        policyOptions={NETWORK_POLICY_OPTIONS}
+        policyLabel={t("connectors.offerUpdatePolicy")}
+        policyOptions={policyOptions}
         onChangeMode={(syncMode) => onChange({ syncMode })}
         onChangeInterval={(syncIntervalMinutes) => onChange({ syncIntervalMinutes })}
         onChangePolicy={(updatePolicy) => onChange({ updatePolicy })}
@@ -361,25 +369,26 @@ export function SourceCredentialFields({
   onPasswordChange: (value: string) => void;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   const isPassword = kind === "activerevenue";
   return (
     <div className="space-y-2 sm:col-span-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-medium text-[var(--tc-text)]">API Credentials (AES-256-GCM Encrypted in D1)</span>
+        <span className="font-medium text-[var(--tc-text)]">{t("connectors.apiCredentials")}</span>
         <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
       </div>
       {isPassword ? (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <TextInput
-            aria-label="API Username"
-            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored username" : "API Username"}
+            aria-label={t("connectors.apiUsername")}
+            placeholder={cred?.hasStoredCredential ? t("connectors.keepUsername") : t("connectors.apiUsername")}
             value={username}
             onChange={(e) => onUsernameChange(e.target.value)}
             size="sm"
           />
           <PasswordInput
-            aria-label="API Password"
-            placeholder={cred?.hasStoredCredential ? "Leave blank to keep stored password" : "API Password"}
+            aria-label={t("connectors.apiPassword")}
+            placeholder={cred?.hasStoredCredential ? t("connectors.keepPassword") : t("connectors.apiPassword")}
             value={password}
             onChange={(e) => onPasswordChange(e.target.value)}
             size="sm"
@@ -387,11 +396,11 @@ export function SourceCredentialFields({
         </div>
       ) : (
         <PasswordInput
-          aria-label="API Token"
+          aria-label={t("connectors.apiToken")}
           placeholder={
             cred?.hasStoredCredential
-              ? `Leave blank to keep stored token (${cred.hint})`
-              : "Paste API Token (encrypted at rest in D1; falls back to Worker Secret if empty)"
+              ? t("connectors.keepToken", { hint: cred.hint })
+              : t("connectors.tokenPlaceholder")
           }
           value={apiToken}
           onChange={(e) => onTokenChange(e.target.value)}

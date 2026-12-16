@@ -1,6 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { validateImportRow } from "../shared/import-conversions";
 
+// #1549 follow-up：导入转化页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 // F7 #10：CSV 上传 → 自动映射 → 服务端预检 → 导入 → 幂等重跑 → 错误报告下载。
 // 服务端逐行校验/幂等写由 src/lib/import-conversions.test.ts 与 src/routes/conversions.test.ts 覆盖；
 // 此处用路由桩验证前端映射、分片调用与结果呈现。

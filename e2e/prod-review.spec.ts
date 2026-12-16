@@ -112,7 +112,7 @@ const ROUTES: RouteReview[] = [
   { path: "/sources", slug: "sources", titleZh: "流量来源", content: MANTINE_TABLE },
   { path: "/networks", slug: "networks", titleZh: "联盟平台", content: MANTINE_TABLE },
   { path: "/domains", slug: "domains", titleZh: "域名", content: MANTINE_TABLE },
-  { path: "/users", slug: "users", titleZh: "用户", content: 'h1.page-title:has-text("Users")' },
+  { path: "/users", slug: "users", titleZh: "用户", content: 'h1.page-title:has-text("用户")' },
   { path: "/integrations", slug: "integrations", titleZh: "集成", content: 'h1.page-title:has-text("集成")' },
   { path: "/settings/main", slug: "settings-main", titleZh: "常规", content: "h1.page-title" },
   { path: "/settings/bots", slug: "settings-bots", titleZh: "机器人名单", content: "h1.page-title" },
@@ -138,7 +138,7 @@ const ROUTES: RouteReview[] = [
     titleZh: "地理配置",
     content: "h1.page-title",
   },
-  { path: "/maintenance/logs", slug: "maintenance-logs", titleZh: "日志", content: 'h1.page-title:has-text("Logs")' },
+  { path: "/maintenance/logs", slug: "maintenance-logs", titleZh: "日志", content: 'h1.page-title:has-text("日志")' },
   {
     path: "/maintenance/archive",
     slug: "maintenance-archive",
@@ -149,7 +149,7 @@ const ROUTES: RouteReview[] = [
     path: "/maintenance/import",
     slug: "maintenance-import",
     titleZh: "导入转化",
-    content: 'h1.page-title:has-text("Import conversions")',
+    content: 'h1.page-title:has-text("导入转化")',
   },
 ];
 
@@ -173,7 +173,7 @@ const ACTIONS: ActionReview[] = [
     group: "Settings",
     groupZh: "设置",
     slug: "modal-postback",
-    title: "Postback URL",
+    title: "回传 URL",
     loaded: '[data-testid="postback-panel"]',
   },
   {

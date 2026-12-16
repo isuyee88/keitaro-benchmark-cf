@@ -4,15 +4,17 @@
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import { fetchClicks } from "../../lib/clicks";
 import { fetchConversions } from "../../lib/conversions";
 import { apiFetch } from "../../lib/api";
 import { queryKeys } from "../../lib/query-keys";
-import { fmtDateTime } from "../../lib/report";
+import { formatDate, formatDateTime } from "../../lib/display-format";
 // #298：真实分支 → 可读文本映射（纯函数），缺省显示 —，不虚构管线步骤。
 import { receivedPostbackReason, trafficClickReason } from "../../lib/log-reasons";
 import { deriveSystemLogView } from "../../lib/system-log-meta";
+import type { LogLabelResolver } from "../../lib/system-log-meta";
 import { LOGS_TABS, logsQueryParams, parseLogsQuery, type LogsTab, type LogsUrlState } from "../../lib/maintenance-url";
 import { nextTabIndex } from "../../lib/tab-navigation";
 import type { DataTableColumn } from "mantine-datatable";
@@ -139,6 +141,14 @@ const TAB_SLUG: Record<Tab, string> = {
   SSL: "ssl",
 };
 
+const TAB_LABEL_KEY: Record<Tab, string> = {
+  System: "maintenance.logs.tab.system",
+  "Received postbacks": "maintenance.logs.tab.received",
+  "S2S postbacks": "maintenance.logs.tab.s2s",
+  "Traffic log": "maintenance.logs.tab.traffic",
+  SSL: "maintenance.logs.tab.ssl",
+};
+
 /** Clean log 的服务端 scope；S2S 保留独立记录，无清理入口。 */
 const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
   System: "system",
@@ -148,10 +158,15 @@ const CLEAN_SCOPE: Partial<Record<Tab, "system" | "postbacks" | "traffic">> = {
 
 /** 清理截止时间：默认保留最近 7 天，不限制历史只读列表的可达性。 */
 function defaultCutoff(): string {
-  return new Date(Date.now() - 7 * 24 * 3600_000).toISOString().slice(0, 10);
+  return formatDate(new Date(Date.now() - 7 * 24 * 3600_000).toISOString(), { zone: "UTC" });
 }
 
 export default function Logs() {
+  const { t } = useTranslation();
+  const logLabel = useMemo<LogLabelResolver>(
+    () => (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
+    [t],
+  );
   const help = useHelp();
   // #1547：Tab / 检索 / 级别 / 分类 / 动作入 URL（刷新、分享、后退恢复）。
   const [params, setParams] = useSearchParams();
@@ -285,7 +300,14 @@ export default function Logs() {
             ts: r.updatedAt,
             level: r.ok ? "OK" : "ERROR",
             context: "rollup",
-            message: `${r.hour} · ${r.rows} rows${r.error ? ` · ${r.error}` : ""}`,
+            message: t("maintenance.logs.rollupMessage", {
+              hour: r.hour,
+              rows: r.rows,
+              error: r.error
+                ? t("maintenance.logs.rollupErrorSuffix", { error: r.error, defaultValue: ` · ${r.error}` })
+                : "",
+              defaultValue: `${r.hour} · ${r.rows} rows${r.error ? ` · ${r.error}` : ""}`,
+            }),
             reason: null,
             detail: null,
           }))
@@ -295,7 +317,7 @@ export default function Logs() {
             const isErr = (l.status !== null && l.status >= 400) || Boolean(l.error);
             const ctx = l.entityId ? `${l.category}:${l.entityId}` : l.category;
             const msgParts = [l.method, l.action, l.status != null ? `HTTP ${l.status}` : null].filter(Boolean);
-            const view = deriveSystemLogView(l);
+            const view = deriveSystemLogView(l, logLabel);
             return {
               ts: l.createdAt,
               level: isErr ? "ERROR" : "OK",
@@ -319,8 +341,16 @@ export default function Logs() {
         ts: r.createdAt,
         level: r.status === "rejected" ? "REJECTED" : "APPROVED",
         context: "postback",
-        message: `${r.conversionId} · click ${r.clickId} · ${r.revenue} revenue`,
-        reason: receivedPostbackReason({ status: r.status, conversionType: r.conversionType, statusRaw: r.statusRaw }),
+        message: t("maintenance.logs.receivedMessage", {
+          conversionId: r.conversionId,
+          clickId: r.clickId,
+          revenue: r.revenue,
+          defaultValue: `${r.conversionId} · click ${r.clickId} · ${r.revenue} revenue`,
+        }),
+        reason: receivedPostbackReason(
+          { status: r.status, conversionType: r.conversionType, statusRaw: r.statusRaw },
+          logLabel,
+        ),
       }));
     }
     if (tab === "Traffic log") {
@@ -328,13 +358,29 @@ export default function Logs() {
         ts: r.ts,
         level: r.isBot ? "BOT" : "CLICK",
         context: r.campaignId || "—",
-        message: `${r.clickId} · ${r.country ?? "—"} · ${r.device ?? "—"} · offer ${r.offerId ?? "—"}`,
-        reason: trafficClickReason({ isBot: r.isBot, offerId: r.offerId }),
+        message: t("maintenance.logs.trafficMessage", {
+          clickId: r.clickId,
+          country: r.country ?? "—",
+          device: r.device ?? "—",
+          offerId: r.offerId ?? "—",
+          defaultValue: `${r.clickId} · ${r.country ?? "—"} · ${r.device ?? "—"} · offer ${r.offerId ?? "—"}`,
+        }),
+        reason: trafficClickReason({ isBot: r.isBot, offerId: r.offerId }, logLabel),
       }));
     }
     // #1547：SSL 没有日志存储/状态 API，不伪造当前时间的 OK 行；由独立的“未开放”说明呈现。
     return [];
-  }, [tab, rollupEnabled, systemAdminEnabled, rollup.data, systemAdminLogs.data, conversions.data, clicks.data]);
+  }, [
+    tab,
+    rollupEnabled,
+    systemAdminEnabled,
+    rollup.data,
+    systemAdminLogs.data,
+    conversions.data,
+    clicks.data,
+    t,
+    logLabel,
+  ]);
 
   // 三个数据 tab 的检索已在服务端完成（跨页），无需客户端过滤。
   const filtered = rows;
@@ -425,12 +471,18 @@ export default function Logs() {
   // 仅 System 支持清理；其余禁用并给出各自的 API 边界。
   const canClean = scope === "system";
   const cleanTitle = !scope
-    ? `${tab} has no log store to clean`
+    ? t("maintenance.logs.cleanTitleNoStore", {
+        tab: t(TAB_LABEL_KEY[tab]),
+        defaultValue: `${tab} has no log store to clean`,
+      })
     : canClean
-      ? "Delete System log entries older than the chosen date"
+      ? t("maintenance.logs.cleanTitle", { defaultValue: "Delete System log entries older than the chosen date" })
       : scope === "postbacks"
-        ? "Received conversion history has no clean API"
-        : "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only";
+        ? t("maintenance.logs.cleanTitlePostbacks", { defaultValue: "Received conversion history has no clean API" })
+        : t("maintenance.logs.cleanTitleTraffic", {
+            defaultValue:
+              "Traffic log is stored in Analytics Engine and cannot be deleted; it expires by retention only",
+          });
 
   const clean = async () => {
     if (!scope) return;
@@ -444,25 +496,36 @@ export default function Logs() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ scope, before }),
       });
-      setCleanResult(`Deleted ${res.deleted} row(s) older than ${before.slice(0, 10)}.`);
+      setCleanResult(
+        t("maintenance.logs.cleanResult", {
+          count: res.deleted,
+          date: formatDate(before, { zone: "UTC" }),
+          defaultValue: `Deleted ${res.deleted} row(s) older than ${before.slice(0, 10)}.`,
+        }),
+      );
       setCleanOpen(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["rollup-status"] }),
         qc.invalidateQueries({ queryKey: ["system-admin-logs"] }),
       ]);
     } catch (e) {
-      setCleanError(`Clean failed: ${(e as Error).message}`);
+      setCleanError(
+        t("maintenance.logs.cleanFailed", {
+          message: (e as Error).message,
+          defaultValue: `Clean failed: ${(e as Error).message}`,
+        }),
+      );
     } finally {
       setCleaning(false);
     }
   };
 
-  const selectedDetailView = selectedDetail ? deriveSystemLogView(selectedDetail) : null;
+  const selectedDetailView = selectedDetail ? deriveSystemLogView(selectedDetail, logLabel) : null;
 
   return (
     <section data-testid="maintenance-logs">
       <header className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="page-title !mb-0">Logs</h1>
+        <h1 className="page-title !mb-0">{t("maintenance.logs.title", { defaultValue: "Logs" })}</h1>
         <a
           className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
           href="#"
@@ -471,33 +534,33 @@ export default function Logs() {
             help.open("logs");
           }}
         >
-          How to work with logs?
+          {t("maintenance.logs.help", { defaultValue: "How to work with logs?" })}
         </a>
       </header>
 
       <div
         role="tablist"
-        aria-label="Log types"
+        aria-label={t("maintenance.logs.typesAria", { defaultValue: "Log types" })}
         onKeyDown={onTabKeyDown}
         className="mb-4 flex flex-wrap gap-x-4 gap-y-1 border-b border-[var(--tc-border)] text-sm sm:gap-x-6"
       >
-        {TABS.map((t) => (
+        {TABS.map((tabValue) => (
           <button
-            key={t}
-            id={`logs-tab-${TAB_SLUG[t]}`}
+            key={tabValue}
+            id={`logs-tab-${TAB_SLUG[tabValue]}`}
             type="button"
             role="tab"
-            aria-selected={tab === t}
+            aria-selected={tab === tabValue}
             aria-controls="logs-panel"
-            tabIndex={tab === t ? 0 : -1}
-            onClick={() => switchTab(t)}
+            tabIndex={tab === tabValue ? 0 : -1}
+            onClick={() => switchTab(tabValue)}
             className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-1 pb-2 ${
-              tab === t
+              tab === tabValue
                 ? "border-[var(--tc-text)] font-medium text-[var(--tc-text)]"
                 : "border-transparent text-[var(--tc-muted)]"
             }`}
           >
-            {t}
+            {t(TAB_LABEL_KEY[tabValue], { defaultValue: tabValue })}
           </button>
         ))}
       </div>
@@ -513,15 +576,20 @@ export default function Logs() {
             className="max-w-3xl rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-4 text-sm"
           >
             <h2 className="text-base font-medium text-[var(--tc-text)]">
-              SSL / TLS certificate status is not available in this deployment
+              {t("maintenance.logs.sslTitle", {
+                defaultValue: "SSL / TLS certificate status is not available in this deployment",
+              })}
             </h2>
             <p className="mt-2 text-[var(--tc-muted)]">
-              TLS certificates and renewal are managed by Cloudflare for the custom domain. This deployment does not
-              expose an SSL inspection log store or a certificate status API, so no log rows are shown and no live
-              certificate state is claimed here.
+              {t("maintenance.logs.sslBody", {
+                defaultValue:
+                  "TLS certificates and renewal are managed by Cloudflare for the custom domain. This deployment does not expose an SSL inspection log store or a certificate status API, so no log rows are shown and no live certificate state is claimed here.",
+              })}
             </p>
             <p className="mt-2 text-[var(--tc-muted)]">
-              To inspect certificates or renewal settings, use the Cloudflare dashboard for the zone.
+              {t("maintenance.logs.sslHint", {
+                defaultValue: "To inspect certificates or renewal settings, use the Cloudflare dashboard for the zone.",
+              })}
             </p>
           </div>
         ) : (
@@ -530,9 +598,21 @@ export default function Logs() {
               <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4" data-testid="logs-summary">
                 {(
                   [
-                    { key: "total", label: "Total", value: summary.total },
-                    { key: "approved", label: "Approved", value: summary.success },
-                    { key: "rejected", label: "Rejected", value: summary.failed },
+                    {
+                      key: "total",
+                      label: t("maintenance.logs.summaryTotal", { defaultValue: "Total" }),
+                      value: summary.total,
+                    },
+                    {
+                      key: "approved",
+                      label: t("maintenance.logs.summaryApproved", { defaultValue: "Approved" }),
+                      value: summary.success,
+                    },
+                    {
+                      key: "rejected",
+                      label: t("maintenance.logs.summaryRejected", { defaultValue: "Rejected" }),
+                      value: summary.failed,
+                    },
                   ] as const
                 ).map((c) => (
                   <div
@@ -548,27 +628,47 @@ export default function Logs() {
             )}
             {showSummary && (
               <p className="mb-3 text-sm text-[var(--tc-muted)]">
-                Conversion states in the loaded records for the current search. These are not outbound delivery results.
+                {t("maintenance.logs.summaryNote", {
+                  defaultValue:
+                    "Conversion states in the loaded records for the current search. These are not outbound delivery results.",
+                })}
               </p>
             )}
 
             {active && (
               <p className="mb-3 text-sm text-[var(--tc-muted)] [overflow-wrap:anywhere]">
                 {tab === "System"
-                  ? "Search runs on the server across hourly records before the current snapshot, not just this page."
-                  : "Search runs on the server and covers every record in the window, not just this page."}
+                  ? t("maintenance.logs.searchNoteSystem", {
+                      defaultValue:
+                        "Search runs on the server across hourly records before the current snapshot, not just this page.",
+                    })
+                  : t("maintenance.logs.searchNoteOther", {
+                      defaultValue:
+                        "Search runs on the server and covers every record in the window, not just this page.",
+                    })}
                 {tab === "System"
-                  ? " URL columns show the complete path/query with secret values masked. Hour or error text; newest first. ASCII letters ignore case; special characters match literally."
-                  : ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`}
+                  ? t("maintenance.logs.searchDetailSystem", {
+                      defaultValue:
+                        " URL columns show the complete path/query with secret values masked. Hour or error text; newest first. ASCII letters ignore case; special characters match literally.",
+                    })
+                  : t("maintenance.logs.searchDetailWindow", {
+                      since: formatDateTime(sinceIso, { zone: "UTC" }),
+                      until: formatDateTime(untilIso, { zone: "UTC" }),
+                      defaultValue: ` Seven-day window: ${sinceIso} to ${untilIso} (UTC, end excluded). ASCII letters ignore case; special characters match literally.`,
+                    })}
               </p>
             )}
 
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <input
-                aria-label="Log search"
+                aria-label={t("maintenance.logs.searchAria", { defaultValue: "Log search" })}
                 className="tc-input w-full sm:w-[320px]"
                 placeholder={
-                  tab === "System" ? "Search category, action, URL, subid, error, or metadata" : "Search by ID"
+                  tab === "System"
+                    ? t("maintenance.logs.searchPlaceholderSystem", {
+                        defaultValue: "Search category, action, URL, subid, error, or metadata",
+                      })
+                    : t("maintenance.logs.searchPlaceholderOther", { defaultValue: "Search by ID" })
                 }
                 value={search}
                 maxLength={64}
@@ -577,7 +677,7 @@ export default function Logs() {
               {tab === "System" && (
                 <>
                   <select
-                    aria-label="Log category"
+                    aria-label={t("maintenance.logs.categoryAria", { defaultValue: "Log category" })}
                     className="tc-select w-full sm:w-[160px]"
                     data-testid="logs-category"
                     value={category}
@@ -587,7 +687,7 @@ export default function Logs() {
                       updateLogsUrl({ category: nextCategory, action: nextAction }, { replace: true });
                     }}
                   >
-                    <option value="">All categories</option>
+                    <option value="">{t("maintenance.logs.allCategories", { defaultValue: "All categories" })}</option>
                     {availableCategories.map((c) => (
                       <option key={c} value={c}>
                         {c}
@@ -595,13 +695,13 @@ export default function Logs() {
                     ))}
                   </select>
                   <select
-                    aria-label="Log action"
+                    aria-label={t("maintenance.logs.actionAria", { defaultValue: "Log action" })}
                     className="tc-select w-full sm:w-[170px]"
                     data-testid="logs-action"
                     value={action}
                     onChange={(e) => updateLogsUrl({ action: e.target.value }, { replace: true })}
                   >
-                    <option value="">All actions</option>
+                    <option value="">{t("maintenance.logs.allActions", { defaultValue: "All actions" })}</option>
                     {KNOWN_POSTBACK_ACTIONS.map((a) => (
                       <option key={a} value={a}>
                         {a}
@@ -609,15 +709,15 @@ export default function Logs() {
                     ))}
                   </select>
                   <select
-                    aria-label="Log level"
+                    aria-label={t("maintenance.logs.levelAria", { defaultValue: "Log level" })}
                     className="tc-select w-full sm:w-[130px]"
                     data-testid="logs-level"
                     value={level}
                     onChange={(e) => updateLogsUrl({ level: e.target.value as "" | "ok" | "error" }, { replace: true })}
                   >
-                    <option value="">All levels</option>
-                    <option value="ok">OK</option>
-                    <option value="error">Error</option>
+                    <option value="">{t("maintenance.logs.allLevels", { defaultValue: "All levels" })}</option>
+                    <option value="ok">{t("maintenance.logs.levelOk", { defaultValue: "OK" })}</option>
+                    <option value="error">{t("maintenance.logs.levelError", { defaultValue: "Error" })}</option>
                   </select>
                 </>
               )}
@@ -627,7 +727,7 @@ export default function Logs() {
                 onClick={() => setWindow(newWindow())}
                 disabled={!active}
               >
-                Reload
+                {t("maintenance.logs.reload", { defaultValue: "Reload" })}
               </button>
               <button
                 type="button"
@@ -641,7 +741,7 @@ export default function Logs() {
                   setCleanOpen(true);
                 }}
               >
-                Clean log
+                {t("maintenance.logs.clean", { defaultValue: "Clean log" })}
               </button>
             </div>
 
@@ -652,12 +752,19 @@ export default function Logs() {
             )}
 
             {cleanOpen && (
-              <Modal title="Clean log" width={500} onClose={() => setCleanOpen(false)}>
+              <Modal
+                title={t("maintenance.logs.clean", { defaultValue: "Clean log" })}
+                width={500}
+                onClose={() => setCleanOpen(false)}
+              >
                 <p className="text-sm text-[var(--tc-muted)]">
-                  Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.
+                  {t("maintenance.logs.cleanBody", {
+                    defaultValue:
+                      "Delete System log entries (hourly rollup runs) older than the chosen date. This cannot be undone.",
+                  })}
                 </p>
                 <label className="mt-4 block text-xs text-[var(--tc-muted)]" htmlFor="clean-cutoff">
-                  Delete entries before
+                  {t("maintenance.logs.deleteBefore", { defaultValue: "Delete entries before" })}
                 </label>
                 <input
                   id="clean-cutoff"
@@ -673,7 +780,7 @@ export default function Logs() {
                 )}
                 <div className="mt-5 flex justify-end gap-2">
                   <button type="button" className="tc-btn" onClick={() => setCleanOpen(false)}>
-                    Cancel
+                    {t("common.cancel", { defaultValue: "Cancel" })}
                   </button>
                   <button
                     type="button"
@@ -681,7 +788,9 @@ export default function Logs() {
                     disabled={cleaning || !cutoff}
                     onClick={() => void clean()}
                   >
-                    {cleaning ? "Cleaning…" : "Delete"}
+                    {cleaning
+                      ? t("maintenance.logs.cleaning", { defaultValue: "Cleaning…" })
+                      : t("common.delete", { defaultValue: "Delete" })}
                   </button>
                 </div>
               </Modal>
@@ -689,9 +798,12 @@ export default function Logs() {
 
             {error && (
               <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
-                Load failed: {(error as Error).message}
+                {t("maintenance.logs.loadFailed", {
+                  message: (error as Error).message,
+                  defaultValue: `Load failed: ${(error as Error).message}`,
+                })}
                 <button type="button" className="tc-btn ml-2" disabled={isFetching} onClick={retryActive}>
-                  Retry page
+                  {t("maintenance.logs.retryPage", { defaultValue: "Retry page" })}
                 </button>
               </p>
             )}
@@ -700,7 +812,7 @@ export default function Logs() {
               <TcDataTable<LogRow>
                 rows={filtered}
                 getKey={(r) => (r.detail ? `admin-${r.detail.id}` : `${r.ts}-${r.level}-${r.context}-${r.message}`)}
-                emptyText="No data"
+                emptyText={t("common.noData", { defaultValue: "No data" })}
                 resizableColumns
                 storeColumnsKey="logs.columns.v1"
                 columnToggleKey="logs.columns-visible.v1"
@@ -712,7 +824,9 @@ export default function Logs() {
                     <table className="w-full">
                       <tbody>
                         <tr>
-                          <td className="py-6 text-center text-[var(--tc-muted)]">No data</td>
+                          <td className="py-6 text-center text-[var(--tc-muted)]">
+                            {t("common.noData", { defaultValue: "No data" })}
+                          </td>
                         </tr>
                       </tbody>
                     </table>
@@ -724,13 +838,13 @@ export default function Logs() {
                   [
                     {
                       accessor: "ts",
-                      title: "Date and time",
+                      title: t("maintenance.logs.colDateTime", { defaultValue: "Date and time" }),
                       width: 180,
-                      render: (r) => (r.ts ? fmtDateTime(r.ts) : "—"),
+                      render: (r) => (r.ts ? formatDateTime(r.ts) : "—"),
                     },
                     {
                       accessor: "level",
-                      title: "Level",
+                      title: t("maintenance.logs.colLevel", { defaultValue: "Level" }),
                       width: 90,
                       cellsClassName: (r) =>
                         r.level === "ERROR" || r.level === "REJECTED"
@@ -740,7 +854,7 @@ export default function Logs() {
                     },
                     {
                       accessor: "reason",
-                      title: "Reason",
+                      title: t("maintenance.logs.colReason", { defaultValue: "Reason" }),
                       width: 280,
                       cellsClassName: "[overflow-wrap:anywhere]",
                       // #298：实际管线分支原因；无分支信息显示 —。
@@ -748,21 +862,33 @@ export default function Logs() {
                     },
                     {
                       accessor: "context",
-                      title: "Context",
+                      title: t("maintenance.logs.colContext", { defaultValue: "Context" }),
                       width: 120,
                       cellsClassName: "[overflow-wrap:anywhere]",
                       render: (r) => r.context,
                     },
                     {
                       accessor: "conversionId",
-                      title: "Conversion / Click",
+                      title: t("maintenance.logs.colConversionClick", { defaultValue: "Conversion / Click" }),
                       width: 220,
                       cellsClassName: "[overflow-wrap:anywhere]",
                       render: (r) =>
                         r.conversionId && r.conversionId !== "—" ? (
                           <div className="whitespace-normal font-mono text-xs leading-4">
-                            <div>conv: {r.conversionId}</div>
-                            {r.clickId && r.clickId !== "—" && <div>click: {r.clickId}</div>}
+                            <div>
+                              {t("maintenance.logs.convInline", {
+                                id: r.conversionId,
+                                defaultValue: `conv: ${r.conversionId}`,
+                              })}
+                            </div>
+                            {r.clickId && r.clickId !== "—" && (
+                              <div>
+                                {t("maintenance.logs.clickInline", {
+                                  id: r.clickId,
+                                  defaultValue: `click: ${r.clickId}`,
+                                })}
+                              </div>
+                            )}
                           </div>
                         ) : (
                           "—"
@@ -770,21 +896,21 @@ export default function Logs() {
                     },
                     {
                       accessor: "requestUrl",
-                      title: "Request URL",
+                      title: t("maintenance.logs.colRequestUrl", { defaultValue: "Request URL" }),
                       width: 280,
                       cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs",
                       render: (r) => r.requestUrl ?? "—",
                     },
                     {
                       accessor: "destinationUrl",
-                      title: "Destination URL",
+                      title: t("maintenance.logs.colDestinationUrl", { defaultValue: "Destination URL" }),
                       width: 320,
                       cellsClassName: "[overflow-wrap:anywhere] font-mono text-xs whitespace-pre-line",
                       render: (r) => r.destinationUrl ?? "—",
                     },
                     {
                       accessor: "retryLabel",
-                      title: "Retry / Delivery",
+                      title: t("maintenance.logs.colRetryDelivery", { defaultValue: "Retry / Delivery" }),
                       width: 220,
                       cellsClassName: (r) =>
                         [
@@ -801,7 +927,7 @@ export default function Logs() {
                     },
                     {
                       accessor: "message",
-                      title: "Message",
+                      title: t("maintenance.logs.colMessage", { defaultValue: "Message" }),
                       cellsClassName: "text-[var(--tc-muted)] [overflow-wrap:anywhere]",
                       render: (r) => (
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -812,7 +938,7 @@ export default function Logs() {
                               className="tc-link shrink-0 text-xs"
                               onClick={() => setSelectedDetail(r.detail ?? null)}
                             >
-                              Details
+                              {t("maintenance.logs.detailsButton", { defaultValue: "Details" })}
                             </button>
                           )}
                         </div>
@@ -824,27 +950,39 @@ export default function Logs() {
             </div>
             {selectedDetail && (
               <Modal
-                title={`Log #${selectedDetail.id} · ${selectedDetail.category}`}
+                title={t("maintenance.logs.detailTitle", {
+                  id: selectedDetail.id,
+                  category: selectedDetail.category,
+                  defaultValue: `Log #${selectedDetail.id} · ${selectedDetail.category}`,
+                })}
                 width={800}
                 onClose={() => setSelectedDetail(null)}
               >
                 <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Time</dt>
-                    <dd>{fmtDateTime(selectedDetail.createdAt)}</dd>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailTime", { defaultValue: "Time" })}
+                    </dt>
+                    <dd>{formatDateTime(selectedDetail.createdAt)}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Action</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailAction", { defaultValue: "Action" })}
+                    </dt>
                     <dd>{selectedDetail.action}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Method / Status</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailMethodStatus", { defaultValue: "Method / Status" })}
+                    </dt>
                     <dd>
                       {selectedDetail.method ?? "—"} / {selectedDetail.status ?? "—"}
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Entity</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailEntity", { defaultValue: "Entity" })}
+                    </dt>
                     <dd>
                       {selectedDetail.entityType
                         ? `${selectedDetail.entityType}:${selectedDetail.entityId ?? ""}`
@@ -852,15 +990,21 @@ export default function Logs() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Conversion ID</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailConversionId", { defaultValue: "Conversion ID" })}
+                    </dt>
                     <dd className="break-all font-mono text-xs">{selectedDetailView?.conversionId ?? "—"}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-[var(--tc-muted)]">Click ID</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailClickId", { defaultValue: "Click ID" })}
+                    </dt>
                     <dd className="break-all font-mono text-xs">{selectedDetailView?.clickId ?? "—"}</dd>
                   </div>
                   <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--tc-muted)]">Retry / Delivery</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.colRetryDelivery", { defaultValue: "Retry / Delivery" })}
+                    </dt>
                     <dd
                       className={
                         selectedDetailView?.retryTone === "ok"
@@ -876,23 +1020,31 @@ export default function Logs() {
                     </dd>
                   </div>
                   <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--tc-muted)]">Request URL</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.colRequestUrl", { defaultValue: "Request URL" })}
+                    </dt>
                     <dd className="break-all font-mono text-xs">{selectedDetailView?.requestUrl ?? "—"}</dd>
                   </div>
                   <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--tc-muted)]">Destination URL</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.colDestinationUrl", { defaultValue: "Destination URL" })}
+                    </dt>
                     <dd className="whitespace-pre-line break-all font-mono text-xs">
                       {selectedDetailView?.destinationUrl ?? "—"}
                     </dd>
                   </div>
                   {selectedDetail.error && (
                     <div className="sm:col-span-2">
-                      <dt className="text-xs text-[var(--tc-muted)]">Error</dt>
+                      <dt className="text-xs text-[var(--tc-muted)]">
+                        {t("maintenance.logs.detailError", { defaultValue: "Error" })}
+                      </dt>
                       <dd className="text-[var(--tc-neg)]">{selectedDetail.error}</dd>
                     </div>
                   )}
                   <div className="sm:col-span-2">
-                    <dt className="text-xs text-[var(--tc-muted)]">Metadata</dt>
+                    <dt className="text-xs text-[var(--tc-muted)]">
+                      {t("maintenance.logs.detailMetadata", { defaultValue: "Metadata" })}
+                    </dt>
                     <pre className="mt-1 max-h-72 overflow-auto rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 font-mono text-xs">
                       {formatMetadataJson(selectedDetail.metadata)}
                     </pre>
@@ -901,16 +1053,19 @@ export default function Logs() {
               </Modal>
             )}
             {active && (
-              <nav aria-label="Log pages" className="mt-3 flex items-center gap-2">
+              <nav
+                aria-label={t("maintenance.logs.pagesAria", { defaultValue: "Log pages" })}
+                className="mt-3 flex items-center gap-2"
+              >
                 <CursorPager
                   onPrevious={() => setWindow((current) => ({ ...current, page: Math.max(0, current.page - 1) }))}
                   previousDisabled={window.page === 0 || isFetching}
                   onNext={next}
                   nextDisabled={!nextCursor || isFetching || !!error}
-                  textPrevious="Previous"
-                  textNext="Next"
-                  ariaPrevious="Previous log page"
-                  ariaNext="Next log page"
+                  textPrevious={t("maintenance.logs.prev", { defaultValue: "Previous" })}
+                  textNext={t("maintenance.logs.next", { defaultValue: "Next" })}
+                  ariaPrevious={t("maintenance.logs.prevAria", { defaultValue: "Previous log page" })}
+                  ariaNext={t("maintenance.logs.nextAria", { defaultValue: "Next log page" })}
                 />
                 <span data-testid="logs-page-range" className="text-sm text-[var(--tc-muted)]">
                   {!loading && !error && rows.length > 0

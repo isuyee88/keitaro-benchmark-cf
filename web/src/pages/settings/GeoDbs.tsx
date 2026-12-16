@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Tabs } from "@mantine/core";
 import { useSearchParams } from "react-router";
+import { useTranslation } from "react-i18next";
 
 import {
   IP_DB_SOURCES,
@@ -17,7 +18,7 @@ import {
 } from "../../../../shared/ip-reputation";
 import type { DataTableColumn } from "mantine-datatable";
 import { formatBytes } from "../../lib/exports";
-import { formatNumber } from "../../lib/display-format";
+import { formatDateTime, formatNumber } from "../../lib/display-format";
 import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry } from "../../lib/settings";
 import { isLastProxyClass, toggleProxyClass } from "../../lib/geo-db-form";
 import { geoDbsQueryParams, parseGeoDbsTab, type GeoDbsTab } from "../../lib/maintenance-url";
@@ -31,23 +32,6 @@ const CADENCE_MS = 86_400_000;
 
 const CADENCE_OPTIONS = ["daily", "weekly", "monthly"] as const;
 
-const PROXY_CLASS_LABEL: Record<IpProxyClass, string> = {
-  tor: "Tor exit",
-  vpn: "VPN",
-  hosting: "Data center / cloud",
-  abuse: "Abuse list",
-};
-
-const KIND_LABEL = { asn: "ASN", ip: "IP ranges", context: "Context" } as const;
-
-const STATUS_LABEL: Record<StatusKind, string> = {
-  disabled: "Disabled",
-  error: "Error",
-  never: "Never",
-  stale: "Stale",
-  ok: "OK",
-};
-
 const STATUS_CLASS: Record<StatusKind, string> = {
   disabled: "text-[var(--tc-muted)]",
   error: "text-[var(--tc-neg)]",
@@ -55,23 +39,6 @@ const STATUS_CLASS: Record<StatusKind, string> = {
   stale: "text-[var(--tc-warning-text)]",
   ok: "text-[var(--tc-pos)]",
 };
-
-const CLOUDFLARE_ROWS = [
-  {
-    name: "Cloudflare request.cf",
-    status: "OK",
-    statusClass: "text-[var(--tc-pos)]",
-    type: "Country · Region · City · ASN",
-    updated: "realtime",
-  },
-  {
-    name: "Cloudflare Bot Management",
-    status: "Not subscribed (Enterprise)",
-    statusClass: "text-[var(--tc-muted)]",
-    type: "Bot detection",
-    updated: "—",
-  },
-];
 
 function statusOf(entry: IpDbCatalogEntry, now: number): StatusKind {
   if (!entry.enabled) return "disabled";
@@ -88,9 +55,7 @@ function statusOf(entry: IpDbCatalogEntry, now: number): StatusKind {
 
 function formatUpdated(iso: string | null): string {
   if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toISOString().slice(0, 19).replace("T", " ");
+  return formatDateTime(iso) || "—";
 }
 
 /** 目录表的归一化行：Cloudflare 能力行 + 可更新源行共用同一个 TcDataTable 数据模型。 */
@@ -112,18 +77,16 @@ interface GeoDbRow {
   entryId?: string;
 }
 
-function geoDbRows(cloudflare: typeof CLOUDFLARE_ROWS, catalog: IpDbCatalogEntry[], now: number): GeoDbRow[] {
+interface GeoDbLabels {
+  status: (kind: StatusKind) => string;
+  kind: (kind: IpDbCatalogEntry["kind"]) => string;
+  recordsUnavailable: string;
+  cloudflareRows: GeoDbRow[];
+}
+
+function geoDbRows(catalog: IpDbCatalogEntry[], now: number, labels: GeoDbLabels): GeoDbRow[] {
   return [
-    ...cloudflare.map((row) => ({
-      key: row.name,
-      name: row.name,
-      status: row.status,
-      statusClass: row.statusClass,
-      type: row.type,
-      updated: row.updated,
-      size: "—" as const,
-      records: "—" as const,
-    })),
+    ...labels.cloudflareRows,
     ...catalog.map((entry) => {
       const status = statusOf(entry, now);
       const st = entry.state;
@@ -132,13 +95,13 @@ function geoDbRows(cloudflare: typeof CLOUDFLARE_ROWS, catalog: IpDbCatalogEntry
         rowId: entry.id,
         name: entry.name,
         nameSub: entry.attribution,
-        status: STATUS_LABEL[status],
+        status: labels.status(status),
         statusClass: STATUS_CLASS[status],
-        type: KIND_LABEL[entry.kind],
+        type: labels.kind(entry.kind),
         updated: formatUpdated(st.lastSuccessAt),
         size: typeof st.bytes === "number" ? formatBytes(st.bytes) : "—",
         records: typeof st.records === "number" ? formatNumber(st.records) : "—",
-        recordsSub: st.error?.startsWith("count:") ? "record count unavailable" : undefined,
+        recordsSub: st.error?.startsWith("count:") ? labels.recordsUnavailable : undefined,
         entryId: entry.id,
       };
     }),
@@ -172,6 +135,41 @@ export default function GeoDbs({
   saved: boolean;
   error?: string | null;
 }) {
+  const { t } = useTranslation();
+  const statusLabel = (kind: StatusKind) =>
+    t(`settings.geoDbs.status.${kind}`, {
+      defaultValue: { disabled: "Disabled", error: "Error", never: "Never", stale: "Stale", ok: "OK" }[kind],
+    });
+  const kindLabel = (kind: IpDbCatalogEntry["kind"]) =>
+    t(`settings.geoDbs.kind.${kind}`, {
+      defaultValue: { asn: "ASN", ip: "IP ranges", context: "Context" }[kind],
+    });
+  const proxyClassLabel = (value: IpProxyClass) =>
+    t(`settings.geoDbs.proxy.${value}`, {
+      defaultValue: { tor: "Tor exit", vpn: "VPN", hosting: "Data center / cloud", abuse: "Abuse list" }[value],
+    });
+  const cloudflareRows: GeoDbRow[] = [
+    {
+      key: "cloudflare-request-cf",
+      name: "Cloudflare request.cf",
+      status: statusLabel("ok"),
+      statusClass: "text-[var(--tc-pos)]",
+      type: t("settings.geoDbs.cfRequestType", { defaultValue: "Country · Region · City · ASN" }),
+      updated: t("settings.geoDbs.realtime", { defaultValue: "realtime" }),
+      size: "—",
+      records: "—",
+    },
+    {
+      key: "cloudflare-bot-management",
+      name: "Cloudflare Bot Management",
+      status: t("settings.geoDbs.cfBotStatus", { defaultValue: "Not subscribed (Enterprise)" }),
+      statusClass: "text-[var(--tc-muted)]",
+      type: t("settings.geoDbs.cfBotType", { defaultValue: "Bot detection" }),
+      updated: "—",
+      size: "—",
+      records: "—",
+    },
+  ];
   const qc = useQueryClient();
   const baseline = normalizeIpDbSettings(initial);
   const repBaseline = normalizeIpReputationSettings(reputation);
@@ -231,8 +229,8 @@ export default function GeoDbs({
 
   return (
     <SettingsShell
-      title="Geo & IP DBs"
-      help="How to work with GEO databases?"
+      title={t("settings.geoDbs.title", { defaultValue: "Geo & IP DBs" })}
+      help={t("settings.geoDbs.help", { defaultValue: "How to work with GEO databases?" })}
       helpTopic="geo-dbs"
       wide
       dirty={dirty}
@@ -244,32 +242,42 @@ export default function GeoDbs({
       {/* #1148/#1547：手写 tab → Mantine Tabs；Tab/Panel 自带 id、aria-controls、aria-labelledby 与方向键，
           Tab 写入 URL（?tab=settings），刷新/分享/后退恢复。 */}
       <Tabs value={tab} onChange={(value) => setTab(value === "settings" ? "settings" : "databases")}>
-        <Tabs.List className="mb-4" variant="default" aria-label="Geo DB views">
-          <Tabs.Tab value="databases">Databases</Tabs.Tab>
-          <Tabs.Tab value="settings">Settings</Tabs.Tab>
+        <Tabs.List
+          className="mb-4"
+          variant="default"
+          aria-label={t("settings.geoDbs.tabsAria", { defaultValue: "Geo DB views" })}
+        >
+          <Tabs.Tab value="databases">{t("settings.geoDbs.tab.databases", { defaultValue: "Databases" })}</Tabs.Tab>
+          <Tabs.Tab value="settings">{t("settings.geoDbs.tab.settings", { defaultValue: "Settings" })}</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="databases">
           <Button variant="default" onClick={() => update.mutate(undefined)} disabled={update.isPending || !anyEnabled}>
-            {update.isPending && pendingId === null ? "Updating…" : "Update all"}
+            {update.isPending && pendingId === null
+              ? t("settings.geoDbs.updating", { defaultValue: "Updating…" })
+              : t("settings.geoDbs.updateAll", { defaultValue: "Update all" })}
           </Button>
 
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[var(--tc-text-muted)]">
             <span data-testid="ipdb-index-status">
-              Reputation index:{" "}
+              {t("settings.geoDbs.reputationIndex", { defaultValue: "Reputation index:" })}{" "}
               {q.data?.index?.generation
                 ? `${q.data.index.generation} · ${q.data.index.buckets?.v4 ?? 0} v4 / ${q.data.index.buckets?.v6 ?? 0} v6 buckets`
                 : q.isError
-                  ? "unavailable"
-                  : "not built"}
+                  ? t("settings.geoDbs.indexUnavailable", { defaultValue: "unavailable" })
+                  : t("settings.geoDbs.indexNotBuilt", { defaultValue: "not built" })}
             </span>
             <Button variant="default" onClick={() => rebuild.mutate()} disabled={rebuild.isPending}>
-              {rebuild.isPending ? "Rebuilding…" : "Rebuild index"}
+              {rebuild.isPending
+                ? t("settings.geoDbs.rebuilding", { defaultValue: "Rebuilding…" })
+                : t("settings.geoDbs.rebuildIndex", { defaultValue: "Rebuild index" })}
             </Button>
           </div>
 
           {q.isSuccess && !anyEnabled && (
             <p className="mt-2 text-xs text-[var(--tc-text-muted)]">
-              No sources enabled. Enable at least one source in Settings to run Update all.
+              {t("settings.geoDbs.noSourcesEnabled", {
+                defaultValue: "No sources enabled. Enable at least one source in Settings to run Update all.",
+              })}
             </p>
           )}
 
@@ -285,7 +293,9 @@ export default function GeoDbs({
               data-testid="geo-dbs-loading"
               className="mt-3 space-y-2 rounded-md border border-[var(--tc-border)] p-4"
             >
-              <span className="sr-only">Loading IP database status…</span>
+              <span className="sr-only">
+                {t("settings.geoDbs.loading", { defaultValue: "Loading IP database status…" })}
+              </span>
               {[0, 1, 2, 3].map((row) => (
                 <div key={row} className="h-4 animate-pulse rounded bg-[var(--tc-surface-muted)]" />
               ))}
@@ -297,9 +307,14 @@ export default function GeoDbs({
               data-testid="geo-dbs-error"
               className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] px-3 py-2 text-sm text-[var(--tc-neg)]"
             >
-              <span>Failed to load IP database status: {(q.error as Error).message}</span>
+              <span>
+                {t("settings.geoDbs.loadFailed", {
+                  message: (q.error as Error).message,
+                  defaultValue: `Failed to load IP database status: ${(q.error as Error).message}`,
+                })}
+              </span>
               <Button variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
-                Retry
+                {t("common.retry", { defaultValue: "Retry" })}
               </Button>
             </div>
           )}
@@ -307,10 +322,17 @@ export default function GeoDbs({
           <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="geo-dbs-table">
             {!q.isLoading && !q.isError && (
               <TcDataTable<GeoDbRow>
-                rows={geoDbRows(CLOUDFLARE_ROWS, catalog, now)}
+                rows={geoDbRows(catalog, now, {
+                  status: statusLabel,
+                  kind: kindLabel,
+                  recordsUnavailable: t("settings.geoDbs.recordsUnavailable", {
+                    defaultValue: "record count unavailable",
+                  }),
+                  cloudflareRows,
+                })}
                 getKey={(row) => row.key}
                 getRowAttributes={(row) => (row.rowId ? { "data-testid": `ipdb-row-${row.rowId}` } : {})}
-                emptyText="No data"
+                emptyText={t("common.noData", { defaultValue: "No data" })}
                 resizableColumns
                 storeColumnsKey="geo-dbs.columns.v1"
                 columnToggleKey="geo-dbs.columns-visible.v1"
@@ -319,7 +341,7 @@ export default function GeoDbs({
                   [
                     {
                       accessor: "name",
-                      title: "Name",
+                      title: t("ui.Name", { defaultValue: "Name" }),
                       render: (row) =>
                         row.nameSub ? (
                           <div>
@@ -332,16 +354,31 @@ export default function GeoDbs({
                     },
                     {
                       accessor: "status",
-                      title: "Status",
+                      title: t("ui.Status", { defaultValue: "Status" }),
                       width: 130,
                       render: (row) => <span className={row.statusClass}>{row.status}</span>,
                     },
-                    { accessor: "type", title: "Type", width: 150, render: (row) => row.type },
-                    { accessor: "updated", title: "Updated", width: 170, render: (row) => row.updated },
-                    { accessor: "size", title: "Size", width: 90, render: (row) => row.size },
+                    {
+                      accessor: "type",
+                      title: t("settings.geoDbs.colType", { defaultValue: "Type" }),
+                      width: 150,
+                      render: (row) => row.type,
+                    },
+                    {
+                      accessor: "updated",
+                      title: t("settings.geoDbs.colUpdated", { defaultValue: "Updated" }),
+                      width: 170,
+                      render: (row) => row.updated,
+                    },
+                    {
+                      accessor: "size",
+                      title: t("settings.geoDbs.colSize", { defaultValue: "Size" }),
+                      width: 90,
+                      render: (row) => row.size,
+                    },
                     {
                       accessor: "records",
-                      title: "Records",
+                      title: t("settings.geoDbs.colRecords", { defaultValue: "Records" }),
                       width: 100,
                       render: (row) =>
                         row.recordsSub ? (
@@ -355,7 +392,7 @@ export default function GeoDbs({
                     },
                     {
                       accessor: "__actions",
-                      title: "Actions",
+                      title: t("ui.Actions", { defaultValue: "Actions" }),
                       width: 120,
                       sortable: false,
                       render: (row) =>
@@ -366,7 +403,9 @@ export default function GeoDbs({
                             onClick={() => update.mutate([row.entryId!])}
                             disabled={update.isPending}
                           >
-                            {pendingId === row.entryId ? "Updating…" : "Update"}
+                            {pendingId === row.entryId
+                              ? t("settings.geoDbs.updating", { defaultValue: "Updating…" })
+                              : t("settings.geoDbs.update", { defaultValue: "Update" })}
                           </button>
                         ) : null,
                     },
@@ -382,33 +421,37 @@ export default function GeoDbs({
               <CheckLine
                 checked={draft.autoUpdate}
                 onChange={(v) => setDraft((d) => ({ ...d, autoUpdate: v }))}
-                hint="Automatically fetch updated databases on the configured schedule."
+                hint={t("settings.geoDbs.autoUpdateHint", {
+                  defaultValue: "Automatically fetch updated databases on the configured schedule.",
+                })}
               >
-                Enable automatic updates
+                {t("settings.geoDbs.autoUpdateLabel", { defaultValue: "Enable automatic updates" })}
               </CheckLine>
             </CheckCard>
 
-            <SettingsRow label="Update time (UTC)">
+            <SettingsRow label={t("settings.geoDbs.updateTimeUtc", { defaultValue: "Update time (UTC)" })}>
               <div className="flex items-center gap-2">
                 <UnitInput
                   value={draft.updateHourUtc}
                   min={0}
                   max={23}
-                  unit="hour"
+                  unit={t("settings.geoDbs.unitHour", { defaultValue: "hour" })}
                   onChange={(v) => setDraft((d) => ({ ...d, updateHourUtc: v }))}
                 />
                 <UnitInput
                   value={draft.updateMinuteUtc}
                   min={0}
                   max={59}
-                  unit="minute"
+                  unit={t("settings.geoDbs.unitMinute", { defaultValue: "minute" })}
                   onChange={(v) => setDraft((d) => ({ ...d, updateMinuteUtc: v }))}
                 />
               </div>
             </SettingsRow>
 
             <div>
-              <h3 className="mb-2 text-sm font-medium text-[var(--tc-text)]">Sources</h3>
+              <h3 className="mb-2 text-sm font-medium text-[var(--tc-text)]">
+                {t("settings.geoDbs.sourcesTitle", { defaultValue: "Sources" })}
+              </h3>
               <div className="overflow-hidden rounded-md border border-[var(--tc-border)]">
                 {IP_DB_SOURCES.map((src) => {
                   const setting = draft.sources[src.id];
@@ -428,14 +471,19 @@ export default function GeoDbs({
                         <div className="mt-0.5 pl-6 text-xs text-[var(--tc-text-muted)]">{src.attribution}</div>
                       </div>
                       <select
-                        aria-label={`Cadence for ${src.name}`}
+                        aria-label={t("settings.geoDbs.cadenceAria", {
+                          name: src.name,
+                          defaultValue: `Cadence for ${src.name}`,
+                        })}
                         className="tc-select shrink-0"
                         value={setting.cadence}
                         onChange={(e) => setSource(src.id, { cadence: e.target.value as IpDbSourceSetting["cadence"] })}
                       >
                         {CADENCE_OPTIONS.map((c) => (
                           <option key={c} value={c}>
-                            {c[0].toUpperCase() + c.slice(1)}
+                            {t(`settings.geoDbs.cadence.${c}`, {
+                              defaultValue: c[0].toUpperCase() + c.slice(1),
+                            })}
                           </option>
                         ))}
                       </select>
@@ -446,27 +494,38 @@ export default function GeoDbs({
             </div>
 
             <div className="mt-6 space-y-3">
-              <h3 className="text-sm font-medium text-[var(--tc-text)]">IP reputation</h3>
+              <h3 className="text-sm font-medium text-[var(--tc-text)]">
+                {t("settings.geoDbs.ipRepTitle", { defaultValue: "IP reputation" })}
+              </h3>
               <CheckCard>
                 <CheckLine
                   checked={rep.enabled}
                   onChange={(v) => setRep((current) => ({ ...current, enabled: v }))}
-                  hint="Adds ip_class / ip_proxy / ip_score to clicks. Observation does not change isBot."
+                  hint={t("settings.geoDbs.ipRepHint", {
+                    defaultValue: "Adds ip_class / ip_proxy / ip_score to clicks. Observation does not change isBot.",
+                  })}
                 >
-                  Enable IP reputation
+                  {t("settings.geoDbs.enableIpRep", { defaultValue: "Enable IP reputation" })}
                 </CheckLine>
               </CheckCard>
               <CheckCard>
                 <CheckLine
                   checked={!rep.observeOnly}
                   onChange={(v) => setRep((current) => ({ ...current, observeOnly: !v }))}
-                  hint="Off = observe only: marks are recorded but Campaign ip_class rules and Flow proxy/ip_class filters do not act. On = those rules can 404, redirect or route traffic."
+                  hint={t("settings.geoDbs.applyIpClassHint", {
+                    defaultValue:
+                      "Off = observe only: marks are recorded but Campaign ip_class rules and Flow proxy/ip_class filters do not act. On = those rules can 404, redirect or route traffic.",
+                  })}
                 >
-                  Apply IP class to Campaign lists and Flow filters
+                  {t("settings.geoDbs.applyIpClassLabel", {
+                    defaultValue: "Apply IP class to Campaign lists and Flow filters",
+                  })}
                 </CheckLine>
               </CheckCard>
               <div>
-                <div className="mb-1 text-xs text-[var(--tc-text-muted)]">Classes counted as proxy</div>
+                <div className="mb-1 text-xs text-[var(--tc-text-muted)]">
+                  {t("settings.geoDbs.classesCounted", { defaultValue: "Classes counted as proxy" })}
+                </div>
                 <div className="flex flex-wrap gap-4 text-sm text-[var(--tc-text)]">
                   {(["tor", "vpn", "hosting", "abuse"] as const).map((value) => {
                     const last = isLastProxyClass(rep.proxyClasses, value);
@@ -476,7 +535,13 @@ export default function GeoDbs({
                           type="checkbox"
                           checked={rep.proxyClasses.includes(value)}
                           disabled={last}
-                          title={last ? "At least one class must remain counted as proxy." : undefined}
+                          title={
+                            last
+                              ? t("settings.geoDbs.lastClassLockedTitle", {
+                                  defaultValue: "At least one class must remain counted as proxy.",
+                                })
+                              : undefined
+                          }
                           onChange={(e) => {
                             const next = toggleProxyClass(rep.proxyClasses, value, e.target.checked);
                             if (!next.blocked) {
@@ -484,14 +549,17 @@ export default function GeoDbs({
                             }
                           }}
                         />
-                        {PROXY_CLASS_LABEL[value]}
+                        {proxyClassLabel(value)}
                       </label>
                     );
                   })}
                 </div>
                 {rep.proxyClasses.length === 1 && (
                   <p className="mt-1 text-xs text-[var(--tc-text-muted)]" data-testid="geo-proxy-min-note">
-                    At least one class must remain counted as proxy, so the last selected class is locked.
+                    {t("settings.geoDbs.lastClassLockedNote", {
+                      defaultValue:
+                        "At least one class must remain counted as proxy, so the last selected class is locked.",
+                    })}
                   </p>
                 )}
               </div>
@@ -499,16 +567,21 @@ export default function GeoDbs({
                 <CheckLine
                   checked={rep.useTrustedLists}
                   onChange={(v) => setRep((current) => ({ ...current, useTrustedLists: v }))}
-                  hint="Reuses the trusted IP/ASN lists from Bot settings; matches are classified clean with score 0."
+                  hint={t("settings.geoDbs.trustedHint", {
+                    defaultValue:
+                      "Reuses the trusted IP/ASN lists from Bot settings; matches are classified clean with score 0.",
+                  })}
                 >
-                  Use trusted IP / ASN lists
+                  {t("settings.geoDbs.useTrustedLabel", { defaultValue: "Use trusted IP / ASN lists" })}
                 </CheckLine>
               </CheckCard>
             </div>
 
             <p className="text-xs text-[var(--tc-text-muted)]">
-              Data: iplogs.com (CC BY 4.0), Tor Project, cloud providers (AWS, Google Cloud, Cloudflare, DigitalOcean,
-              Oracle, Fastly), FireHOL, Spamhaus.
+              {t("settings.geoDbs.dataNote", {
+                defaultValue:
+                  "Data: iplogs.com (CC BY 4.0), Tor Project, cloud providers (AWS, Google Cloud, Cloudflare, DigitalOcean, Oracle, Fastly), FireHOL, Spamhaus.",
+              })}
             </p>
           </div>
         </Tabs.Panel>

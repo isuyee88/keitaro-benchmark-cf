@@ -12,7 +12,7 @@ import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi, seed
 test.describe.configure({ timeout: 60_000 });
 // 标题锚点口径 = 默认 locale（zh-CN，playwright.config.ts 固定）：i18n 化的页面标题断言
 // 必须写 zh 渲染值（Clicks log→点击日志 / Conversions log→转化日志 / Users→用户）；
-// 仍硬编码英文的页面（Dashboard/Trends/Logs/Main settings…）保持英文锚点。
+// 仍硬编码英文的页面（Dashboard/Trends/Reports…）保持英文锚点。
 const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/", heading: "仪表盘" },
   { path: "/reports/trends", heading: "趋势" },
@@ -21,9 +21,9 @@ const PAGES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/reports/conversions", heading: "转化日志" },
   { path: "/offers", heading: "Offers", testId: "object-list-offers" },
   { path: "/settings/main", heading: "常规设置" },
-  { path: "/settings/custom-metrics", heading: "Custom metrics" },
+  { path: "/settings/custom-metrics", heading: "自定义指标" },
   { path: "/users", heading: "用户" },
-  { path: "/maintenance/logs", heading: "Logs" },
+  { path: "/maintenance/logs", heading: "日志" },
   { path: "/integrations", heading: "集成" },
   { path: "/login", heading: "管理员登录" },
 ];
@@ -153,7 +153,7 @@ test.describe("#1542 settings form focus and labels", () => {
     if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
     await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
     await sidebar.getByTestId("app-nav-action-postback").click();
-    const dialog = page.getByRole("dialog", { name: "Postback URL" });
+    const dialog = page.getByRole("dialog", { name: "回传 URL" });
     await expect(dialog).toBeVisible();
     const input = dialog.getByLabel("添加 subid 别名");
     await input.focus();
