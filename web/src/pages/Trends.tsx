@@ -163,7 +163,7 @@ const METRIC_EXPORT_TEXT: Partial<Record<MetricKey, (row: TrendMetricRow) => str
   ttbAvg: (row) => (row.ttbAvg == null ? "—" : fmtInt(row.ttbAvg)),
   ttfbP75: (row) => (row.ttfbP75 == null ? "—" : fmtInt(row.ttfbP75)),
   lcpP75: (row) => (row.lcpP75 == null ? "—" : fmtInt(row.lcpP75)),
-  clsP75: (row) => (row.clsP75 == null ? "—" : r_cls(row.clsP75)),
+  clsP75: (row) => (row.clsP75 == null ? "—" : row.clsP75.toFixed(3)),
   inpP75: (row) => (row.inpP75 == null ? "—" : fmtInt(row.inpP75)),
   fcpP75: (row) => (row.fcpP75 == null ? "—" : fmtInt(row.fcpP75)),
   rumSamples: (row) => (row.rumSamples == null ? "—" : fmtInt(row.rumSamples)),
