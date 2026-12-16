@@ -41,6 +41,7 @@ test("Landing type switching preserves drafts and submits only the selected vari
   const state = await fixture(page);
   await page.goto("/landings/new");
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("External journey");
+  await page.getByTestId("landing-tab-html").click();
   await page.getByRole("textbox", { name: "HTML", exact: true }).fill('<a href="{offer}">Continue</a>');
   await page
     .getByRole("group", { name: "Type", exact: true })
