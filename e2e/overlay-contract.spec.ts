@@ -1,12 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { mockCampaignClickApiMetadata, mockNotificationsApi, mockSettingsApi, seedLocale } from "./helpers";
+import {
+  mockCampaignClickApiMetadata,
+  mockEntityFallbackLists,
+  mockNotificationsApi,
+  mockSettingsApi,
+  seedLocale,
+} from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
-async function openLog(page: Page, log: "clicks" | "conversions") {
+async function openLog(
+  page: Page,
+  log: "clicks" | "conversions",
+  options: { beforeGoto?: () => Promise<void> } = {},
+) {
   await seedLocale(page);
   const requests: URL[] = [];
   await mockNotificationsApi(page);
+  // 日志页首屏会拉 campaigns/offers 快速筛选下拉；缺桩 401 会清 token 跳登录。
+  await mockEntityFallbackLists(page);
+  // 调用方若需要非空下拉选项，在 fallback 之后注册（后注册优先）再导航。
+  if (options.beforeGoto) await options.beforeGoto();
   await page.clock.setFixedTime(new Date("2026-11-11T04:00:00Z"));
   await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
   await page.route("**/api/admin/exports", (route) => route.fulfill({ json: { ok: true, row: { id: "export" } } }));
@@ -260,15 +274,18 @@ test("log quick-filter Select: portal dropdown uses --z-dropdown token and Esc c
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.route("**/api/admin/campaigns?*", (route) =>
-    route.fulfill({
-      json: { ok: true, rows: [{ id: "1", name: "Campaign One" }], total: 1, limit: 25, offset: 0 },
-    }),
-  );
-  await page.route("**/api/admin/offers?*", (route) =>
-    route.fulfill({ json: { ok: true, rows: [{ id: "2", name: "Offer Two" }], total: 1, limit: 25, offset: 0 } }),
-  );
-  await openLog(page, "clicks");
+  await openLog(page, "clicks", {
+    beforeGoto: async () => {
+      await page.route("**/api/admin/campaigns?*", (route) =>
+        route.fulfill({
+          json: { ok: true, rows: [{ id: "1", name: "Campaign One" }], total: 1, limit: 25, offset: 0 },
+        }),
+      );
+      await page.route("**/api/admin/offers?*", (route) =>
+        route.fulfill({ json: { ok: true, rows: [{ id: "2", name: "Offer Two" }], total: 1, limit: 25, offset: 0 } }),
+      );
+    },
+  });
   const trigger = page.getByTestId("quick-filter-campaign");
   await trigger.click();
   const listbox = page.getByRole("listbox");
