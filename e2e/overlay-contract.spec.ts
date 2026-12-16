@@ -9,11 +9,7 @@ import {
 } from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
-async function openLog(
-  page: Page,
-  log: "clicks" | "conversions",
-  options: { beforeGoto?: () => Promise<void> } = {},
-) {
+async function openLog(page: Page, log: "clicks" | "conversions", options: { beforeGoto?: () => Promise<void> } = {}) {
   await seedLocale(page);
   const requests: URL[] = [];
   await mockNotificationsApi(page);
