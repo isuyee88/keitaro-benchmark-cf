@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCtaRouter } from "./cta";
 import { signCtaToken } from "../lib/cta-token";
+import { PROGRESSION_SCHEMA } from "../../shared/progression-contract";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import {
   independentFixture,
@@ -109,6 +110,117 @@ describe("GET /cta/:capability", () => {
     const { f, token } = await setup();
     const app = new Hono<{ Bindings: Env }>().route("/cta", createCtaRouter());
     expect((await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env)).status).toBe(302);
+    expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /cta/beacon", () => {
+  it("accepts valid beacon payload and writes PROGRESSION_AE non-blockingly via waitUntil", async () => {
+    const { f, app } = await setup();
+    const pending: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: vi.fn((promise: Promise<unknown>) => {
+        pending.push(promise);
+      }),
+      passThroughOnException: vi.fn(),
+    } as unknown as ExecutionContext;
+
+    const response = await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/plain;charset=UTF-8",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36",
+        },
+        body: JSON.stringify({
+          click_id: runtimeClick,
+          offer_id: "12",
+          campaign_id: "5",
+          landing_id: "3",
+        }),
+      },
+      f.env,
+      executionCtx,
+    );
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("X-Beacon-Accepted")).toBe("1");
+    expect(executionCtx.waitUntil).toHaveBeenCalledTimes(1);
+    await Promise.all(pending);
+
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+    const point = f.writeProgression.mock.calls[0][0];
+    expect(point.indexes).toEqual(["5"]);
+    expect(point.blobs[0]).toBe(PROGRESSION_SCHEMA);
+    expect(point.blobs[1]).toBe("offer_visit");
+    expect(point.blobs[3]).toBe(runtimeClick);
+    expect(point.blobs[5]).toBe("3");
+    expect(point.blobs[6]).toBe("12");
+    expect(point.blobs[11]).toBe("beacon:direct-v1");
+    expect(point.doubles).toEqual([1, 1]);
+  });
+
+  it("uses encodeProgressionEvent when full schema fields including flow_id are present", async () => {
+    const { f, app } = await setup();
+    const pending: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: vi.fn((promise: Promise<unknown>) => {
+        pending.push(promise);
+      }),
+      passThroughOnException: vi.fn(),
+    } as unknown as ExecutionContext;
+
+    const response = await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          click_id: runtimeClick,
+          offer_id: "12",
+          campaign_id: "5",
+          flow_id: "2",
+          landing_id: "3",
+        }),
+      },
+      f.env,
+      executionCtx,
+    );
+
+    expect(response.status).toBe(204);
+    await Promise.all(pending);
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+    expect(f.writeProgression.mock.calls[0][0].blobs[4]).toBe("2");
+  });
+
+  it("never throws or blocks 204 when PROGRESSION_AE write fails or executionCtx is missing", async () => {
+    const { f, app } = await setup();
+    f.writeProgression.mockImplementation(() => {
+      throw new Error("AE unavailable");
+    });
+
+    const response = await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      {
+        method: "POST",
+        body: JSON.stringify({ click_id: runtimeClick, offer_id: "12", campaign_id: "5" }),
+      },
+      f.env,
+    );
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("X-Beacon-Accepted")).toBe("1");
+    await Promise.resolve();
+  });
+
+  it("ignores malformed or missing click_id payloads without writing PROGRESSION_AE", async () => {
+    const { f, app } = await setup();
+    for (const body of ["not-json", JSON.stringify({ offer_id: "12" }), JSON.stringify({ click_id: "   " })]) {
+      const res = await app.request(`${runtimeOrigin}/cta/beacon`, { method: "POST", body }, f.env);
+      expect(res.status).toBe(204);
+      expect(res.headers.get("X-Beacon-Accepted")).toBeNull();
+    }
+    await Promise.resolve();
     expect(f.writeProgression).not.toHaveBeenCalled();
   });
 });
