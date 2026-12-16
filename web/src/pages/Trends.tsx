@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
+import PageHeader from "../components/PageHeader";
 import { useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
@@ -530,8 +531,84 @@ export default function Trends() {
     <section>
       {/* #609/B02：工具栏与标题同排；粒度组窄屏 w-full + 组内 flex-wrap 降为 2×2/换行，
             内容不再越出 .tc-seg（overflow:hidden 因此不裁剪），1280 仍保持单行。 */}
-      <header className="mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("trends.title", { defaultValue: "Trends" })}</h1>
+      <PageHeader
+        title={t("trends.title", { defaultValue: "Trends" })}
+        className="mb-3 flex flex-wrap items-center gap-2"
+        titleClassName="!mb-0 mr-2 shrink-0"
+        actionsClassName="ml-auto flex flex-wrap items-center justify-end gap-2"
+        actions={
+          <>
+            {(() => {
+              const dateText =
+                dateValue.kind === "custom"
+                  ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
+                  : rangeLabel(dateValue.key, RANGES.find((range) => range.key === dateValue.key)?.label ?? "");
+              return (
+                <div className="relative">
+                  <button
+                    type="button"
+                    aria-label={
+                      dateText
+                        ? `${t("trends.timeRange", { defaultValue: "Time range" })}: ${dateText}`
+                        : t("trends.timeRange", { defaultValue: "Time range" })
+                    }
+                    className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
+                    aria-expanded={dateOpen}
+                    onClick={() => setDateOpen((open) => !open)}
+                  >
+                    <span className="truncate">{dateText}</span>
+                    <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-muted)]" />
+                  </button>
+                  {dateOpen && (
+                    <DateRange
+                      ariaLabel={t("trends.timeRange", { defaultValue: "Time range" })}
+                      value={dateValue}
+                      onChange={(value) => {
+                        setNowMs(Date.now());
+                        updateQuery({ dateValue: value });
+                      }}
+                      onClose={() => setDateOpen(false)}
+                    />
+                  )}
+                </div>
+              );
+            })()}
+            <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
+              {t("trends.filters", { defaultValue: "Filters" })}
+              {Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
+            </button>
+            <button
+              type="button"
+              aria-label={t("trends.refresh", { defaultValue: "Refresh" })}
+              className="tc-btn tc-icon-btn"
+              onClick={() => void refetch()}
+            >
+              <Icon
+                name="refresh"
+                width={18}
+                height={18}
+                className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+              />
+            </button>
+            <ColumnPicker
+              columns={METRICS.map((m) => ({
+                key: m.key,
+                label: t(`trends.metric.${m.key}`, { defaultValue: m.label }),
+              }))}
+              visible={visibleKeys}
+              onChange={changeColumns}
+              onReorder={columns.reorder}
+              onToggle={(key) =>
+                changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
+              }
+              onReset={() => {
+                changeColumns(DEFAULT_METRICS);
+                columns.reset(["day", ...DEFAULT_METRICS]);
+              }}
+            />
+          </>
+        }
+      >
         <div
           className="tc-seg max-sm:w-full max-sm:flex-wrap"
           role="group"
@@ -552,77 +629,7 @@ export default function Trends() {
             </button>
           ))}
         </div>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          {(() => {
-            const dateText =
-              dateValue.kind === "custom"
-                ? `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`
-                : rangeLabel(dateValue.key, RANGES.find((range) => range.key === dateValue.key)?.label ?? "");
-            return (
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-label={
-                    dateText
-                      ? `${t("trends.timeRange", { defaultValue: "Time range" })}: ${dateText}`
-                      : t("trends.timeRange", { defaultValue: "Time range" })
-                  }
-                  className="tc-select flex w-[190px] items-center justify-between px-3 text-left"
-                  aria-expanded={dateOpen}
-                  onClick={() => setDateOpen((open) => !open)}
-                >
-                  <span className="truncate">{dateText}</span>
-                  <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-muted)]" />
-                </button>
-                {dateOpen && (
-                  <DateRange
-                    ariaLabel={t("trends.timeRange", { defaultValue: "Time range" })}
-                    value={dateValue}
-                    onChange={(value) => {
-                      setNowMs(Date.now());
-                      updateQuery({ dateValue: value });
-                    }}
-                    onClose={() => setDateOpen(false)}
-                  />
-                )}
-              </div>
-            );
-          })()}
-          <button type="button" className="tc-btn" onClick={() => setFiltersOpen(true)}>
-            {t("trends.filters", { defaultValue: "Filters" })}
-            {Object.keys(filters).length > 0 ? ` (${Object.keys(filters).length})` : ""}
-          </button>
-          <button
-            type="button"
-            aria-label={t("trends.refresh", { defaultValue: "Refresh" })}
-            className="tc-btn tc-icon-btn"
-            onClick={() => void refetch()}
-          >
-            <Icon
-              name="refresh"
-              width={18}
-              height={18}
-              className={isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
-            />
-          </button>
-          <ColumnPicker
-            columns={METRICS.map((m) => ({
-              key: m.key,
-              label: t(`trends.metric.${m.key}`, { defaultValue: m.label }),
-            }))}
-            visible={visibleKeys}
-            onChange={changeColumns}
-            onReorder={columns.reorder}
-            onToggle={(key) =>
-              changeColumns(visible.includes(key) ? visible.filter((k) => k !== key) : [...visible, key])
-            }
-            onReset={() => {
-              changeColumns(DEFAULT_METRICS);
-              columns.reset(["day", ...DEFAULT_METRICS]);
-            }}
-          />
-        </div>
-      </header>
+      </PageHeader>
 
       {/* #498：非时间分组维度选择（dim 入 URL；No grouping = 全局时序）。 */}
       <div className="mt-[10px] flex flex-wrap items-center gap-x-2 gap-y-2">

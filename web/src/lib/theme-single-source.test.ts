@@ -80,6 +80,39 @@ describe("#1543 等值证明：ACCENT_VALUES.focusRing === styles.css --tc-focus
   }
 });
 
+// N5b：accent 主色系的 accent/link 也必须逐字同步（含 dark-hc 覆盖档）。
+// blue 在 dark-hc 档有独立提亮值（#4cc3ea/#8ac2ff），其余 accent/档位继承 dark 组。
+const ACCENT_FIELDS = ["accent", "link", "focusRing"] as const;
+function expectedAccentToken(accent: AccentKey, theme: ResolvedTheme4, field: (typeof ACCENT_FIELDS)[number]): string {
+  if (theme === "dark-hc") {
+    const darkHc = ACCENT_VALUES[accent].darkHc;
+    return darkHc?.[field] ?? ACCENT_VALUES[accent].dark[field];
+  }
+  const group = theme === "light" || theme === "soft" ? "light" : "dark";
+  return ACCENT_VALUES[accent][group][field];
+}
+
+describe("#N5b 等值证明：ACCENT_VALUES accent/link/focusRing === styles.css（四主题 × 三 accent）", () => {
+  for (const theme of THEMES) {
+    for (const accent of ACCENTS) {
+      it(`${theme}/${accent} --tc-accent / --tc-link / --tc-focus-ring 与 ACCENT_VALUES 一致`, () => {
+        const tokens: Record<(typeof ACCENT_FIELDS)[number], string> = {
+          accent: "--tc-accent",
+          link: "--tc-link",
+          focusRing: "--tc-focus-ring",
+        };
+        for (const field of ACCENT_FIELDS) {
+          const resolved = effectiveToken(blocks, theme, accent, tokens[field]);
+          expect(resolved, `${theme}/${accent} ${tokens[field]} 应从 styles.css 解析`).toBeDefined();
+          expect(expectedAccentToken(accent, theme, field).toLowerCase(), `${theme}/${accent} ${field}`).toBe(
+            resolved!.toLowerCase(),
+          );
+        }
+      });
+    }
+  }
+});
+
 describe("#1148 AppearanceSettings 不再保存第二份 accent 色值", () => {
   const source = read("web/src/pages/settings/AppearanceSettings.tsx");
 
