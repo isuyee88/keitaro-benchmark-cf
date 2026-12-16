@@ -1,7 +1,11 @@
+/**
+ * @module web/src/components/FlowFavouriteInsert
+ * Modal catalog picker for cloning a shared favourite Flow template into a Campaign.
+ */
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { Button } from "@mantine/core";
+import { Button, Radio, TextInput } from "@mantine/core";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
 import {
@@ -14,6 +18,7 @@ import {
 import { refreshEntityCache } from "../lib/entity-cache";
 import { closeIntent } from "../lib/dialog-layer";
 
+/** Button and modal picker for inserting a shared favourite Flow into a Campaign. */
 export default function FlowFavouriteInsert({
   campaignId,
   disabled,
@@ -161,15 +166,14 @@ export default function FlowFavouriteInsert({
                   setSelected(null);
                 }}
               >
-                <label className="flex-1 space-y-1 text-sm">
-                  <span className="block">Search favourite flows</span>
-                  <input
-                    className="tc-input w-full"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    disabled={insert.isPending}
-                  />
-                </label>
+                <TextInput
+                  label="Search favourite flows"
+                  size="xs"
+                  className="flex-1"
+                  value={search}
+                  onChange={(event) => setSearch(event.currentTarget.value)}
+                  disabled={insert.isPending}
+                />
                 <Button type="submit" variant="default" disabled={insert.isPending}>
                   Search
                 </Button>
@@ -208,18 +212,16 @@ export default function FlowFavouriteInsert({
                       accessor: "name",
                       title: "Flow",
                       render: (row) => (
-                        <label className="flex items-center gap-2">
-                          <input
-                            type="radio"
-                            name="favourite-flow-template"
-                            aria-label={`Select ${row.name}`}
-                            value={row.id}
-                            checked={selected?.id === row.id}
-                            onChange={() => setSelected(row)}
-                            disabled={insert.isPending}
-                          />
-                          <span>{row.name}</span>
-                        </label>
+                        <Radio
+                          size="sm"
+                          name="favourite-flow-template"
+                          label={row.name}
+                          aria-label={`Select ${row.name}`}
+                          value={row.id}
+                          checked={selected?.id === row.id}
+                          onChange={() => setSelected(row)}
+                          disabled={insert.isPending}
+                        />
                       ),
                     },
                     {
