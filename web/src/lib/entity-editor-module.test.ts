@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +9,14 @@ import { parseRules, parseRulesResult } from "./lists";
 // 实体编辑模块（#610/#612/#621/#615）静态回归：仓库 vitest 为 node 环境（无 DOM），
 // 几何/交互由 e2e 承担；本文件守卫源码关键结构与既有契约，防后续改动误删。
 
-const editor = readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8");
+const editorDir = fileURLToPath(new URL("../pages/entity-editor", import.meta.url));
+const editor = [
+  readFileSync(fileURLToPath(new URL("../pages/EntityEditor.tsx", import.meta.url)), "utf8"),
+  ...readdirSync(editorDir)
+    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+    .sort()
+    .map((f) => readFileSync(`${editorDir}/${f}`, "utf8")),
+].join("\n");
 const entityModal = readFileSync(fileURLToPath(new URL("../components/EntityModal.tsx", import.meta.url)), "utf8");
 const rowEditor = readFileSync(fileURLToPath(new URL("../components/RowFieldEditor.tsx", import.meta.url)), "utf8");
 const s2sEditor = readFileSync(fileURLToPath(new URL("../components/S2sPostbacksEditor.tsx", import.meta.url)), "utf8");
@@ -46,7 +53,7 @@ describe("#610 实体弹窗短视口布局", () => {
     expect(editor).not.toContain("max-h-[55vh]");
   });
   it("关闭/遮罩/Esc 仍走同一 close 路径；遮罩/内容 testid 契约经 EntityModal 透传", () => {
-    expect(editor).toContain("const close = () => navigate(leaveTo);");
+    expect(editor).toContain("close: () => go(leaveTo),");
     expect(editor).toContain('overlayTestId="entity-modal-backdrop"');
     expect(editor).toContain('contentTestId="entity-modal"');
     expect(entityModal).toContain("data-testid={overlayTestId}");
@@ -96,19 +103,20 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("submittedFormSnapshot");
     expect(editor).toContain("submittedPayloadSnapshot");
     expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current)");
-    expect(editor).toContain("flowPayloadCleanRef.current = submittedPayloadSnapshot.current");
+    expect(editor).toContain("flowPayloadCleanRef.current = payload ?? submittedPayloadSnapshot.current");
+    expect(editor).toContain("opts.markPayloadClean()");
     // Flow rows/pools/monitoring 计入脏。
     expect(editor).toContain("flowPayloadNowRef.current !== flowPayloadCleanRef.current");
   });
   it("Flow 内嵌 Esc 豁免保留；保存/删除成功先标记 clean 再导航", () => {
     // Campaign 页面 Esc 兜底：Flow 覆盖层 / Create Flow / Attach / MAB / 确认弹窗打开时不得抢先离开。
-    expect(editor).toContain("!flowOverlayId &&");
-    expect(editor).toContain("!flowOpen &&");
-    expect(editor).toContain("!attachOpen &&");
-    expect(editor).toContain("!mabOpen &&");
-    expect(editor).toContain("!editorConfirm");
-    expect(editor).toContain("navigate(leaveTo);");
-    expect(editor).toContain("markCleanSnapshot(submittedFormSnapshot.current);");
+    expect(editor).toContain("!params.flowOverlayId &&");
+    expect(editor).toContain("!params.flowOpen &&");
+    expect(editor).toContain("!params.attachOpen &&");
+    expect(editor).toContain("!params.mabOpen &&");
+    expect(editor).toContain("!params.editorConfirm");
+    expect(editor).toContain("opts.navigate(opts.leaveTo);");
+    expect(editor).toContain("opts.markCleanSnapshot(opts.submittedFormSnapshot.current);");
   });
   it("createFlow 内不再写父提交快照（子成功不可清父）", () => {
     const start = editor.indexOf("const createFlow =");
@@ -121,11 +129,11 @@ describe("#612 未保存草稿离开保护", () => {
     expect(guard).toContain("stillEditing(next");
   });
   it("Domains 批量追加：仅非空有效草稿计入脏；稳定 id 身份清理（成功且值相同）、primary 消费一次、batchBusy 防重", () => {
-    expect(editor).toContain('(name === "domains" && moreHosts.some((row) => row.value.trim() !== ""))');
+    expect(editor).toContain('(params.name === "domains" && params.moreHosts.some((row) => row.value.trim() !== ""))');
     expect(editor).toContain("succeededIds");
     expect(editor).toContain("stillSame && succeededIds.has(row.id)");
     expect(editor).toContain("if (batchBusy) return;");
-    expect(editor).toContain('String(formRef.current.hostname ?? "").trim() === primary');
+    expect(editor).toContain('String(opts.formRef.current.hostname ?? "").trim() === primary');
     expect(editor).toContain("batchBusy,");
     expect(editor).toContain('{ id: crypto.randomUUID(), value: "" }');
     expect(editor).toContain("x.id === row.id");
@@ -139,25 +147,25 @@ describe("#612 未保存草稿离开保护", () => {
     expect(editor).toContain("submittedFormSnapshot.current === currentForm");
     expect(editor).toContain("markCleanSnapshot(derived.form)");
     // 成功基线必须是同一请求的派生 payload，不能用响应时的 flowPayloadNowRef（异步导入竞态）。
-    expect(editor).toContain("flowPayloadCleanRef.current = derived.payload;");
+    expect(editor).toContain("flowState.markPayloadClean(derived.payload);");
     expect(editor).not.toContain("flowPayloadCleanRef.current = flowPayloadNowRef.current;");
     expect(editor).toContain('if (name === "campaigns") resetInlineFlow();');
   });
   it("Flow 恢复载荷防御不完整收据（缺省 monitoring/rows/pools 不崩溃）", () => {
     expect(editor).toContain("Array.isArray(payload.monitoring_tasks) ? payload.monitoring_tasks : []");
     expect(editor).toContain("Array.isArray(payload.rows) ? parseFlowRows(payload.rows) : []");
-    expect(editor).toContain('const safePool = (raw: unknown, key: "landing_id" | "offer_id"): FlowPoolEntry[] => {');
+    expect(editor).toContain('function safePool(raw: unknown, key: "landing_id" | "offer_id"): FlowPoolEntry[] {');
   });
   it("entityRef 字段带稳定 testid（#474/#621 同款实践，修复 i18n label 定位）", () => {
     expect(editor).toContain("testId={testId}");
   });
   it("Domains 批量 HTML required/业务校验按有效行语义；主域名单条保存、全部空拒绝提交", () => {
-    expect(editor).toContain("f.required &&");
+    expect(editor).toContain("required={Boolean(f.required) && !batchHostRelaxed}");
     expect(editor).toContain('moreHosts.some((row) => row.value.trim() !== "")');
     expect(editor).toContain("domainsBatchEmpty");
     // primary-only 必须走普通单条保存（旧 `if (validRows.length === 0) return;` 会吞掉提交）。
     expect(editor).toContain("if (!primary && validRows.length === 0) return;");
-    expect(editor).toContain("if (primary && validRows.length === 0) {");
+    expect(editor).toContain("if (primary && validRows.length === 0) return triggerSingleSave();");
     expect(editor).not.toContain("if (validRows.length === 0) return;");
   });
   it("Flow 脏签名排除随机 UI key；恢复触发用稳定业务签名", () => {
@@ -243,25 +251,28 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
   });
 
   it("F-EDITOR-01：Landing 分支三态——加载/查询失败 Retry/成功；失败不渲染可提交表单", () => {
-    const start = editor.indexOf('if (ui.editor === "landing")');
-    const end = editor.indexOf('if (ui.editor === "campaign")');
+    const start = editor.indexOf("function LandingWorkspaceBody(");
+    const end = editor.indexOf("export function LandingEditorSection(");
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const landing = editor.slice(start, end);
     expect(landing).toContain("detailError");
-    expect(landing).toMatch(/seenQData === null \? \([\s\S]*?\) : q\.isError \? \(/);
+    expect(landing).toContain("if (!isNew && !qIsError && seenQData === null) return");
+    expect(landing).toContain("if (qIsError) return <>{detailError}</>;");
     // 失败/未加载由同一 saveDisabled 门阻断提交（含 detailBlocked）。
-    expect(editor).toContain("detailBlocked,");
+    expect(editor).toContain("detailBlocked: !opts.isNew && (!opts.qIsSuccess || opts.seenQData === null),");
   });
 
   it("F-FORM-01：Save disabled 与 onSubmit/提交入口共用纯函数门，同步防重", () => {
     expect(editor).toContain("editorSubmitBlocked({");
-    expect(editor).toContain("if (saveDisabled || saveGate.current) return;");
-    expect(editor).toContain("saveGate.current = true;");
+    expect(editor).toContain("if (saveDisabled || saveGateRef.current) return;");
+    expect(editor).toContain("saveGateRef.current = true;");
     expect(editor).toContain("onSettled: () => {");
-    expect(editor).toContain("saveGate.current = false;");
+    expect(editor).toContain("saveGateRef.current = false;");
     // 三处表单 onSubmit 都不再只查 selectorCatalogBlocked。
-    expect((editor.match(/if \(saveDisabled\) return;/g) ?? []).length).toBeGreaterThanOrEqual(3);
+    expect(
+      (editor.match(/if \(!?(?:props\.)?saveDisabled\) (?:return|.*(?:onSubmit|submit)\(\))/g) ?? []).length,
+    ).toBeGreaterThanOrEqual(3);
     expect(editor).toContain("disabled={saveDisabled}");
     expect(editor).not.toContain("if (!selectorCatalogBlocked) submit();");
     expect(editor).not.toContain("if (!selectorCatalogBlocked) void submit();");
@@ -292,7 +303,7 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
     expect(editor).toContain("sticky bottom-0 z-10");
     // page 对象：form 改为流式布局让 form 内粘底 footer 相对视口生效；modal 回退保留 flex 填充。
     expect(editor).toContain('pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"');
-    expect(editor).toContain('{footer(isNew ? ui.submitLabel : "Save")}');
+    expect(editor).toContain('{renderFooter(isNew ? ui.submitLabel : "Save")}');
     expect(editor).toContain("const pageLayout = PAGE_EDITOR_ENTITIES.has(name);");
   });
 
@@ -302,7 +313,7 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
     expect(editor).toContain('params.delete("tab")');
     expect(editor).toContain("onClick={() => changeTab(t)}");
     // 无 Tab 的实体（landings/sources/...）不写 tab 参数：changeTab 仅由 tabs UI/内联动作调用。
-    expect(editor).toContain("const editorTabs = ui.tabs;");
+    expect(editor).toContain("export function useEditorTabsState(\n  editorTabs: readonly string[] | undefined,");
   });
 
   it("F-FORM-03：非法历史 JSON 保留原文并进入 repair 态，不在首次编辑时静默清空", () => {
@@ -329,16 +340,16 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
 
   it("F-MODAL-03：Create Flow 草稿计入编辑树 dirty；脏关闭弹确认，pending/locked 禁止关闭", () => {
     expect(editor).toContain("inlineFlowDraftDirty({");
-    expect(editor).toContain('(name === "campaigns" && inlineFlowDirty)');
+    expect(editor).toContain('(params.name === "campaigns" && params.inlineFlowDirty)');
     expect(editor).toContain("const flowCloseBlocked = creation.isPending || creation.locked;");
     expect(editor).toContain("const requestCloseInlineFlow = () => {");
     expect(editor).toContain("if (flowCloseBlocked) return;");
     expect(editor).toContain('title: t("editor.createFlow.discardTitle")');
     expect(editor).toContain('message: t("editor.createFlow.discardMessage")');
-    expect(editor).toContain("if (flowOpen) requestCloseInlineFlow();");
+    expect(editor).toContain("if (params.flowOpen) params.requestCloseInlineFlow();");
     // 遮罩（EntityModal onClose）、X、Cancel 与 Esc 全部走受保护关闭路径。
-    expect(editor).toContain("onClose={requestCloseInlineFlow}");
-    expect(editor).toContain("onClick={requestCloseInlineFlow}");
+    expect(editor).toContain("onClose={onRequestClose}");
+    expect(editor).toContain("onClick={onRequestClose}");
     expect(editor).toContain("disabled={flowCloseBlocked}");
   });
 
@@ -352,10 +363,11 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
   });
 
   it("F-CROSS-14：EntityEditor 字段错误以 aria-invalid/aria-describedby 关联错误文本 id", () => {
-    expect(editor).toContain("const fieldErrorId = (key: string) => `field-error-${name}-${key}`;");
+    expect(editor).toContain("fieldErrorId: (key: string) => `field-error-${name}-${key}`");
     expect(editor).toContain('"aria-invalid": true as const');
-    expect(editor).toContain('"aria-describedby": fieldErrorId(f.key)');
-    expect(editor).toContain("id={fieldErrorId(f.key)}");
+    expect(editor).toContain('"aria-describedby": errorId');
+    expect(editor).toContain("errorId={fieldErrorId(f.key)}");
+    expect(editor).toContain("id={errorId}");
     // 错误摘要保持可读的 role=alert。
     expect(editor).toContain('data-testid="entity-validation-error"');
     expect(editor).toContain('data-testid="entity-form-error"');
