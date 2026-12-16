@@ -1,0 +1,30 @@
+/* Sync Puck editor shell & canvas with Traffic Console light/dark/auto theme tokens */
+[data-testid="puck-editor-shell"] {
+  color: var(--tc-text);
+  background: var(--tc-surface);
+}
+
+[data-theme="dark"] [data-testid="puck-editor-shell"] {
+  color-scheme: dark;
+  --puck-color-white: var(--tc-surface);
+  --puck-color-black: var(--tc-text-strong);
+  --puck-color-grey-01: var(--tc-text-strong);
+  --puck-color-grey-02: var(--tc-text);
+  --puck-color-grey-03: var(--tc-text);
+  --puck-color-grey-04: var(--tc-muted);
+  --puck-color-grey-05: var(--tc-muted);
+  --puck-color-grey-06: var(--tc-text-muted);
+  --puck-color-grey-07: var(--tc-border-strong);
+  --puck-color-grey-08: var(--tc-border-divider);
+  --puck-color-grey-09: var(--tc-border);
+  --puck-color-grey-10: var(--tc-surface-muted2);
+  --puck-color-grey-11: var(--tc-surface-muted);
+  --puck-color-grey-12: var(--tc-bg);
+  --puck-color-border: var(--tc-border);
+  --puck-color-border-muted: var(--tc-divider);
+  --puck-color-border-hover: var(--tc-border-strong);
+  --puck-color-bg-disabled: var(--tc-surface-muted);
+  --puck-color-azure-10: var(--tc-active);
+  --puck-color-azure-11: var(--tc-surface-muted2);
+  --puck-color-azure-12: var(--tc-surface-muted);
+}

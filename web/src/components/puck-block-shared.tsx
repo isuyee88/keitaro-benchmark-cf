@@ -45,7 +45,9 @@ export function BlockShell({
       style={{
         opacity: active ? 1 : 0.45,
         borderLeft: `3px solid ${accent}`,
-        background: "#ffffff",
+        background: "var(--tc-surface)",
+        color: "var(--tc-text)",
+        border: "1px solid var(--tc-border)",
         borderRadius: 8,
         padding: "14px 16px",
         marginBottom: 10,

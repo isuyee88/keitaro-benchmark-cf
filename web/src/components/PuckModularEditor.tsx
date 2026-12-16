@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Puck, type Config, type Data } from "@puckeditor/core";
 import "@puckeditor/core/no-external.css";
+import "./puck-theme.css";
 import type { LandingThemeId } from "../../../shared/landing-modular";
 import { THEME_CATALOG } from "../../../shared/landing-presets";
 import {
