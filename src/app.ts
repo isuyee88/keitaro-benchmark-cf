@@ -59,6 +59,7 @@ import { cost } from "./routes/cost";
 import { ipDbs } from "./routes/ip-dbs";
 import { flowCapabilities } from "./routes/flow-capabilities";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
+import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
@@ -204,6 +205,7 @@ app.route("/lp-go", createHostedMiddlewareRouter());
 // 直访 HTML 与 /lp/<alias> 共用同一渲染器：Offer 宏按该 LP 所属 Campaign 的默认 Offer 展开，
 // CTA 指向 Campaign 点击入口 /c/<campaignId>（保留入站 query）——不再把发布契约的
 // 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
+app.route("/lp/media", createLandingMediaPublicRouter());
 app.route("/lp", createLandingSiteRouter());
 app.route(
   "/cta",
