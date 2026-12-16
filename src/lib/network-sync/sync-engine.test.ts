@@ -2,8 +2,8 @@ import { webcrypto } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import type { Env } from "../../types";
-import { executeSql, queryAll, queryOne } from "../../infra/db";
 import { encryptCredential } from "../credential-vault";
+import { fetchImpactOffers } from "./impact";
 import { syncNetworkOffersFromAdapter } from "./sync-engine";
 import { adminNetworksSync } from "../../routes/admin-networks-sync";
 
@@ -264,5 +264,111 @@ describe("Phase 4: network-sync engine & admin route", () => {
     const rawText = await getRes.text();
     expect(rawText).not.toContain("sid:token9876");
     expect(rawText).toContain("••••9876");
+  });
+
+  it("sync_locked_fields 保护 url/payout/currency/status/country 不被同步覆盖并失效 LANDING_PAGE_CACHE", async () => {
+    const { db, networks, offers } = createMockNetworkDb();
+    const { ciphertext } = await encryptCredential(VAULT_ENV, { apiToken: "pb-secret-9988" });
+    networks[0].api_key_encrypted = ciphertext;
+    offers.push({
+      id: 105,
+      name: "Locked Offer",
+      url: "https://locked.example/go",
+      payout: 99,
+      currency: "EUR",
+      status: "paused",
+      country: "DE",
+      network_id: 7,
+      values_json: "{}",
+      external_offer_id: "PB-LOCK",
+      sync_locked_fields: JSON.stringify(["url", "payout", "currency", "status", "country"]),
+      archived_at: null,
+    });
+
+    const deletedLandingKeys: string[] = [];
+    const deletedConfigKeys: string[] = [];
+    const landingKv = {
+      delete: async (k: string) => {
+        deletedLandingKeys.push(k);
+      },
+    } as unknown as KVNamespace;
+    const configKv = {
+      delete: async (k: string) => {
+        deletedConfigKeys.push(k);
+      },
+    } as unknown as KVNamespace;
+
+    // Extend mock db for landing_offer_refs lookup
+    const origPrepare = db.prepare.bind(db);
+    (db as unknown as { prepare: (sql: string) => unknown }).prepare = (sql: string) => {
+      if (sql.includes("FROM landing_offer_refs")) {
+        return {
+          bind: () => ({
+            all: async () => ({ results: [{ landing_id: 55 }] }),
+          }),
+        };
+      }
+      return origPrepare(sql);
+    };
+
+    const res = await syncNetworkOffersFromAdapter(
+      { ...VAULT_ENV, LANDING_PAGE_CACHE: landingKv, DOMAIN_CONFIG_CACHE: configKv },
+      db,
+      "7",
+      {
+        fetchImpl: (async () =>
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  offer_id: "PB-LOCK",
+                  name: "Updated Name",
+                  url: "https://remote.example/new",
+                  payout: 5,
+                  currency: "USD",
+                  status: "active",
+                  country: "US",
+                },
+              ],
+              has_more: false,
+            }),
+            { status: 200 },
+          )) as typeof fetch,
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.skippedLocked).toBe(1);
+    expect(offers[0].name).toBe("Updated Name");
+    expect(offers[0].url).toBe("https://locked.example/go");
+    expect(offers[0].payout).toBe(99);
+    expect(offers[0].currency).toBe("EUR");
+    expect(offers[0].status).toBe("paused");
+    expect(offers[0].country).toBe("DE");
+    expect(deletedLandingKeys).toContain("landing:compiled:55:v1");
+    expect(deletedConfigKeys).toContain("middleware:target-hosts:v1");
+  });
+
+  it("Impact @nextpageuri 仅允许同源分页 URL，拒绝跨域 SSRF/凭据泄露", async () => {
+    const calledUrls: string[] = [];
+    const fetchMock = (async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          Campaigns: [{ CampaignId: "IMP-1", CampaignName: "Cam", TrackingLink: "https://trk.example/1" }],
+          "@nextpageuri": "https://evil.attacker.example/steal-auth",
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    await expect(
+      fetchImpactOffers({
+        apiUrl: "https://api.impact.com/Mediapartners/123/Campaigns",
+        apiKey: "sid:secret",
+        fetchImpl: fetchMock,
+      }),
+    ).rejects.toThrow("Impact pagination URL origin mismatch");
+    expect(calledUrls).toEqual(["https://api.impact.com/Mediapartners/123/Campaigns"]);
   });
 });

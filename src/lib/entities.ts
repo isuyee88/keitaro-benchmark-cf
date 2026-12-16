@@ -691,7 +691,22 @@ export const landingSchema = z
     gate_enabled: bool01,
     gate_mode: z.enum(["off", "hmac_cookie"]).default("off"),
     gate_block_action: z.enum(["403", "safe_html", "redirect"]).default("403"),
-    gate_fallback_url: z.string().trim().max(2000).nullable().default(null),
+    gate_fallback_url: z
+      .string()
+      .trim()
+      .max(2000)
+      .transform((v) => (v === "" ? null : v))
+      .refine((v) => {
+        if (v == null) return true;
+        try {
+          const parsed = new URL(v);
+          return parsed.protocol === "https:" || parsed.protocol === "http:";
+        } catch {
+          return false;
+        }
+      }, "gate_fallback_url must be a valid http:// or https:// URL")
+      .nullable()
+      .default(null),
     gate_safe_html: z.string().max(65_536).nullable().default(null),
     gate_ttl_seconds: z.coerce.number().int().min(60).max(86_400).default(900),
   })

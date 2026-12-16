@@ -251,6 +251,12 @@
       "namespace_id": "1002",
       "simple": { "limit": 10, "period": 60 },
     },
+    {
+      // #1195 /api/rum 低流量限流：宽松阈值，防打爆；客户端另有节流+合并。
+      "name": "RUM_RATE_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 600, "period": 60 },
+    },
   ],
   // 顶层不设 ENVIRONMENT（#100）：不带 --var 的裸部署（如僵尸 Workers Builds 自动构建）上线时
   // health 兜底报 unknown（src/routes/health.ts `ENVIRONMENT || "unknown"`），不再伪装 prod；
