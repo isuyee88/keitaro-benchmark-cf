@@ -148,6 +148,70 @@ test("local stage rejects mock, wrong-source, failed, incomplete and ambiguous e
   for (const change of changes) assert.equal(release.validLocalStage(change(stage()), head, tree), false);
 });
 
+test("bypass evidence is honest and cannot pass strict stage or release gates", () => {
+  assert.equal(typeof release.validBypassProof, "function");
+  const honest = () => ({
+    number: 309,
+    evidenceMode: "bypass",
+    bypassReasons: ["operator explicitly passed --bypass"],
+    mainSha: sha,
+    pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+    trees: { head: tree, merge: tree },
+    local: { sha: head, statuses: [] },
+    build: { artifactSha256: hash },
+    stage: { skipped: true, reason: release.BYPASS_STAGE_REASON },
+    business: null,
+    check: null,
+    floorEvidenceSha256: null,
+  });
+  const proof = honest();
+  assert.equal(release.validBypassProof(proof), true);
+  assert.equal(release.localReleaseGatePasses(proof, sha), false);
+  assert.equal(release.validLocalStage(stage(), head, tree), true);
+  assert.equal(release.validLocalStage({ ...stage(), mode: "bypass" }, head, tree), false);
+  for (const mutate of [
+    (p) => (p.evidenceMode = "strict"),
+    (p) => (p.stage.mode = "local-remote"),
+    (p) => (p.stage.skipped = false),
+    (p) => (p.stage.reason = "user-approved-gate-bypass"),
+    (p) =>
+      (p.stage.business = {
+        mocked: false,
+        remoteBindings: true,
+        checks: [{ name: "user-approved-gate-bypass", status: 0 }],
+      }),
+    (p) => (p.stage.check = { sha256: hash }),
+    (p) => (p.stage.build = { status: 0, artifactSha256: hash }),
+    (p) => (p.business = { mocked: false }),
+    (p) => (p.check = { status: 0 }),
+    (p) => (p.floorEvidenceSha256 = hash),
+    (p) => (p.mocked = false),
+    (p) => (p.remoteBindings = true),
+    (p) => (p.build.status = 0),
+    (p) => (p.trees.merge = "bad"),
+    (p) => (p.local.statuses = [{ context: "local/preflight", state: "success" }]),
+  ]) {
+    const bad = structuredClone(proof);
+    mutate(bad);
+    assert.equal(release.validBypassProof(bad), false);
+  }
+  const legacy = {
+    ...proof,
+    stage: {
+      version: 1,
+      mode: "local-remote",
+      head,
+      tree,
+      build: { status: 0, artifactSha256: hash },
+      bundle: { status: 0 },
+      check: { sha256: hash },
+      business: { ...stage().business, evidenceSha256: hash },
+    },
+  };
+  assert.equal(release.validBypassProof(legacy), false);
+  assert.equal(release.localReleaseGatePasses(legacy, sha), false);
+});
+
 test("default archive lives in the Git common directory and malformed status or PR inputs fail closed", (t) => {
   const archive = release.localReceiptRoot();
   assert.equal(isAbsolute(archive), true);

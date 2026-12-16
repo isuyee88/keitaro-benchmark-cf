@@ -243,11 +243,12 @@ test("#1546 MAB 一键应用：确认弹窗展示影响 Flow/Offer 数；取消�
   await page.getByTestId("campaign-mab-open").click();
   await page.getByTestId("campaign-mab-apply").click();
 
-  const confirm = page.getByRole("dialog", { name: "一键应用 MAB 推荐权重", exact: true });
+  // #1576：MAB 确认弹窗文案已本地化；本文件 beforeEach 固定 en-US，因此断言英文文案。
+  const confirm = page.getByRole("dialog", { name: "Apply MAB recommended weights", exact: true });
   await expect(confirm).toBeVisible();
-  await expect(confirm).toContainText("1 个 Flow");
-  await expect(confirm).toContainText("2 个 Offer");
-  await expect(confirm).toContainText("立即改写线上流量分配");
+  await expect(confirm).toContainText("1 Flow(s)");
+  await expect(confirm).toContainText("2 Offer(s)");
+  await expect(confirm).toContainText("immediately rewrites live traffic allocation");
   // 取消：零 POST，推荐列表仍在。
   await confirm.getByTestId("confirm-cancel").click();
   await expect(confirm).toBeHidden();

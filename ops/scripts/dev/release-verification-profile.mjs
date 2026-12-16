@@ -114,8 +114,16 @@ export function deploymentSmokeVerification({
   assert.match(expected.accountId ?? "", /^[a-f0-9]{32}$/i, "smoke_target_account");
   assert.equal(expected.workerName, "keitaro-benchmark-cf", "smoke_target_worker");
   for (const key of ["sha", "tree", "stageHead"]) assert.match(source[key] ?? "", SHA, "smoke_stage_source");
-  for (const key of ["stageScriptSha256", "artifactSha256", "configSha256"])
-    assert.match(source[key] ?? "", HASH, "smoke_stage_artifact");
+  if (source.stageSkipped === true) {
+    // Explicit bypass: no stage script ran, so no script hash may be fabricated.
+    assert.equal(source.evidenceMode, "bypass", "smoke_stage_skipped_mode");
+    assert.equal(source.stageScriptSha256, null, "smoke_stage_skipped_script");
+  } else {
+    assert.equal(source.evidenceMode, undefined, "smoke_stage_bypass_mode");
+    assert.equal(source.stageSkipped, undefined, "smoke_stage_bypass_skip");
+    assert.match(source.stageScriptSha256 ?? "", HASH, "smoke_stage_artifact");
+  }
+  for (const key of ["artifactSha256", "configSha256"]) assert.match(source[key] ?? "", HASH, "smoke_stage_artifact");
   assert.equal(digest(configText), source.configSha256, "smoke_git_config_hash");
   const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", configText);
   assert.ok(!parsed.error && parsed.config?.name === expected.workerName, "smoke_git_config");
@@ -149,6 +157,7 @@ export function deploymentSmokeVerification({
   return {
     schemaVersion: 1,
     profile: "deployment-smoke",
+    ...(source.evidenceMode === "bypass" ? { evidenceMode: "bypass" } : {}),
     status: "all-passed",
     passed: SMOKE_CHECKS.length,
     failed: 0,
