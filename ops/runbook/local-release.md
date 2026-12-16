@@ -208,7 +208,8 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 2026-12-04 重新启用 GitHub Actions 生产部署。当前按用户授权的方案 C，workflow 只调用一次 `node ops/run.mjs deploy prod --yes --bypass`，自身不执行 `wrangler deploy`，也不改 tag/message。
 
 - 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 均显式走 **bypass**。成功收据记录 `evidenceMode=bypass`（`stage: null`、`floorEvidenceSha256: null`，见 §5.1），不能作为后续 strict 的 reader floor，也不能替代模块业务验收。
-- 精确 main、正常 merged PR、本地 build/bundle、标准版本身份、D1 drift/expand-only、DO 生命周期、capture、单次上传与上线核验仍由发布器执行。方案 C 当前未比较 PR head tree 与 merge tree，不得声称两者同树。
+  - 精确 main、正常 merged PR、本地 build/bundle、标准版本身份、D1 drift/expand-only、DO 生命周期、capture、单次上传与上线核验仍由发布器执行。方案 C 当前未比较 PR head tree 与 merge tree，不得声称两者同树。
+  - 部署门禁的阻塞/非阻塞判定复用 `ops/scripts/dev/delivery-gates.mjs` 的 canonical 映射（`deploy-gate.mjs`）：`quality/ops/qa/unit/cloudflare` 失败阻塞；`e2e/perf/codex` 失败允许；**未映射的新 job 名一律阻塞（fail-closed）**，不得用任务名子串放行。
 - 发布步骤不重试整个命令，直接保留完整输出和退出码。白名单只读查询沿用有界重试；失败先检查 `failedStep`、`uploadAttempted`、`recovery` 与 Cloudflare 权威版本。目标已激活时禁止重传，上传结果未知时按原收据恢复。
 - strict 仍是本地命令的默认模式，要求 `<git-common-dir>/local-release-evidence/<head>/` 的 preflight、stage/business 与 reader-floor 证据。workflow 不生成这些 strict 证据。
 - 存量缺口仍待独立修复：跨运行补发忽略失败运行、手动触发跳过 CI 步骤、额外健康探针传播延迟、失败收据缺发布模式与 runner 收据未归档。工作流失败本身不能证明上传失败，也不能授权补发。
