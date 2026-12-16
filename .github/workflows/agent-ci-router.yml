@@ -223,9 +223,9 @@ jobs:
           run_check "05-ops" "Ops Release-Gate Self-Tests" "true" "npm run test:ops"
 
           if [ "$SKIP_E2E" = "true" ]; then
-            write_meta "${REPORT_DIR}/99-e2e.meta.json" "99-e2e" "Playwright E2E (Core)" "npx playwright test --project=core" "policy_skipped" "0" "0" "true" "参数 skip_e2e=true"
+            write_meta "${REPORT_DIR}/99-e2e.meta.json" "99-e2e" "Playwright E2E (Chromium)" "npx playwright test --project=chromium" "policy_skipped" "0" "0" "true" "参数 skip_e2e=true"
           else
-            write_meta "${REPORT_DIR}/99-e2e.meta.json" "99-e2e" "Playwright E2E (Core)" "npx playwright test --project=core" "async_pending" "null" "0" "true" "已转入后台异步非阻塞执行，如遇非常规失败将追加汇报"
+            write_meta "${REPORT_DIR}/99-e2e.meta.json" "99-e2e" "Playwright E2E (Chromium)" "npx playwright test --project=chromium" "async_pending" "null" "0" "true" "已转入后台异步非阻塞执行，如遇非常规失败将追加汇报"
           fi
 
       - name: Deliver fast report (Gemini PR Comment / DeepSeek Webhook)
@@ -275,7 +275,7 @@ jobs:
         run: |
           mkdir -p .ci-e2e-report
           set +e
-          FLOW_LOCAL_FIXTURE=1 npx playwright test --project=core --retries=2 > .ci-e2e-report/e2e.log 2>&1
+          FLOW_LOCAL_FIXTURE=1 npx playwright test --project=chromium --retries=2 > .ci-e2e-report/e2e.log 2>&1
           rc=$?
           set -e
           exit "$rc"
