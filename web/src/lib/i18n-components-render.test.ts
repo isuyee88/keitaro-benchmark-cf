@@ -90,6 +90,22 @@ describe("#1549 priority-A shared component i18n", () => {
     expect(zh).toContain("正在加载 Geo 档案");
     expect(zh).toContain("缺少计数器、Geo 或 provider 数据的条件不会匹配");
     expect(zh).not.toContain("Loading Geo profiles");
+
+    // Existing country rows keep the original English aria labels under en-US and localize under zh-CN.
+    const value = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "country", values: ["US"], mode: "IS", valueMode: "OR", match: "exact" }],
+    });
+    const zhRow = render(createElement(FlowFiltersEditor, { value, active: false, onChange: () => {} }));
+    expect(zhRow).toContain('aria-label="过滤值选择 1"');
+    expect(zhRow).toContain('aria-label="移除过滤条件 1"');
+    expect(zhRow).toContain("条件 1");
+    await i18n.changeLanguage("en-US");
+    const enRow = render(createElement(FlowFiltersEditor, { value, active: false, onChange: () => {} }));
+    expect(enRow).toContain('aria-label="Filter values select 1"');
+    expect(enRow).toContain('aria-label="Remove filter 1"');
+    expect(enRow).toContain("Condition 1");
   });
 
   it("TemplateCombobox localizes search placeholder and options aria", async () => {
