@@ -3,7 +3,17 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { Z_INDEX, closeIntent, dropdownZIndex, layerZIndex, popupZIndex, pushLayer, topLayer } from "./dialog-layer";
+import {
+  NESTED_POPUP_STOP_PROPAGATION,
+  Z_INDEX,
+  closeIntent,
+  dropdownZIndex,
+  isNestedPopupTarget,
+  layerZIndex,
+  popupZIndex,
+  pushLayer,
+  topLayer,
+} from "./dialog-layer";
 
 /** 用最小结构体替代 hook 内部的 Layer：单测只锁定「谁有权消费 Escape」的栈序规则。 */
 type TestLayer = { depth: number; element: object | null };
@@ -100,5 +110,49 @@ describe("#1545 浮层关闭守卫（F-MODAL-08）", () => {
     expect(closeIntent(false, true)).toBe("confirm");
     expect(closeIntent(false, false)).toBe("close");
     expect(closeIntent(false)).toBe("close");
+  });
+});
+
+describe("#1641 Step 4 嵌套浮层让出 Escape（MultiSelect 下拉不关闭整个 dialog）", () => {
+  /**
+   * 迷你 DOM 替身：只实现 closest(selector) 的「自身/祖先属性匹配」语义，
+   * 用于验证纯决策逻辑不依赖浏览器 DOM。
+   */
+  const elementWith = (attributes: Record<string, string>[]) => ({
+    closest(selector: string) {
+      const match = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector);
+      if (!match) return null;
+      return attributes.some((node) => node[match[1]!] === match[2]) ? attributes[0] : null;
+    },
+  });
+  const marked = { "data-mantine-stop-propagation": "true" };
+
+  it("目标自身带 Mantine stop-propagation 标记时让出 Escape（先关下拉，不关 dialog）", () => {
+    expect(isNestedPopupTarget(elementWith([marked]))).toBe(true);
+  });
+
+  it("祖先带标记时同样让出（焦点落在下拉内任意子节点）", () => {
+    expect(isNestedPopupTarget(elementWith([{ "data-tabindex": "-1" }, marked]))).toBe(true);
+  });
+
+  it("普通目标 / 标记值不是 true / 非元素目标都不让出（dialog 继续拥有 Escape）", () => {
+    expect(isNestedPopupTarget(elementWith([]))).toBe(false);
+    expect(isNestedPopupTarget(elementWith([{ "data-mantine-stop-propagation": "false" }]))).toBe(false);
+    expect(isNestedPopupTarget(null)).toBe(false);
+    expect(isNestedPopupTarget(undefined)).toBe(false);
+    expect(isNestedPopupTarget({})).toBe(false);
+    expect(isNestedPopupTarget("text-node")).toBe(false);
+  });
+
+  it("选择器只认 Mantine 的精确 true 标记（与 Mantine ModalBase 口径一致）", () => {
+    const seen: string[] = [];
+    isNestedPopupTarget({
+      closest(selector: string) {
+        seen.push(selector);
+        return null;
+      },
+    });
+    expect(seen).toEqual([NESTED_POPUP_STOP_PROPAGATION]);
+    expect(NESTED_POPUP_STOP_PROPAGATION).toBe('[data-mantine-stop-propagation="true"]');
   });
 });
