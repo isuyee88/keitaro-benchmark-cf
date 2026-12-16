@@ -1,223 +1,115 @@
-# AGENTS.md
+# AGENTS.md — 仓库操作契约
 
-> **给 AI 编码代理的仓库契约。** 只写「能改变代理行为」的规则。
-> 不记录历史决策、变更日志、一次性事故——那些在 `git log` 与 `docs/`。
->
-> **基线**：`main` @ `3695ebd7` · **最后核对**：2026-12-10
-> ⚠️ 本文件是发布门禁的 evidence authority 文件之一：改动它会使已归档的发布证据失效（预期行为）。
+> 面向 AI 代理（Antigravity / Codex / Claude Code / T3）的本仓专属契约；通用协作准则遵循全局 `CLAUDE.md`，此处不重复。
+> **优先级**：用户当次指令 > 本文件 > 仓库 `.agents/skills/` 与 `docs/`。
+> **协作原则**：本文件只定**硬边界、唯一真相源指针与验收口径**；在红线内，代理自主决定调研路径、设计方案、拆分粒度与执行顺序，不微管理常规步骤。**严禁按日期追加补充段**，规则变更直接原地更新（注：本文件在发布证据 bootstrap 路径内，修改会使旧收据失效属预期行为）。
 
 ---
 
-## 0 · 60 秒上手
+## 1 · 仓库地图与按需 Skill 路由
 
-| 我要… | 去哪 |
+| 路径 | 职责 |
 |---|---|
-| 知道这是什么项目、边界在哪 | [`README.md`](README.md) |
-| 知道代码放哪 | §1 仓库地图 |
-| 把项目跑起来 / 验证 | §2 命令 |
-| 确认没破坏架构 | §3 架构不变量 |
-| 提交代码 | §4 变更流程 |
-| 判断「做完了」 | §5 完成定义 |
-| 查已知坑与文档谎言 | §9 已知偏差 |
-| 确认某个旧机制是否还有效 | §10 已废弃机制 |
+| `src/app.ts` · `src/routes/` · `src/entrypoints/` | Worker 入口与薄路由封装（`/c`、`/api/postback`、`/api/report`、`/api/admin/*`） |
+| `src/core/` | 纯领域与点击热路径内核（`src/core/click-kernel/` 严禁耦合 D1 / `infra/db` / `live-click-config`） |
+| `src/lib/` · `src/modules/` | 领域服务、流量源/联盟连接器（复用统一归一化器）、Landing 渲染 |
+| `src/infra/db/` · `src/infra/cache/` | **D1 唯一入口** · **KV / 边缘缓存唯一入口** |
+| `src/durable/` | 分片 DO：`UniqueShard` / `GlobalUniqueShard` / `ClickContextShard` |
+| `shared/` | Worker 与 Web 共享契约的唯一真相源（Zod schema / 枚举 / 过滤器 / 字段选项） |
+| `migrations/` | D1 expand-only 递增迁移链（`0000_` 起） |
+| `web/` | 管理端 SPA（React 19 + Mantine 9 + Tailwind 4） |
+| `e2e/` · `qa/` | Playwright 用例、隔离 Landing QA 接收器 |
+| `ops/` | 唯一发布入口 `ops/run.mjs`、门禁与交付工具 `ops/scripts/`、手册 `ops/runbook/` |
 
-**三条最常犯的错误**：① 把 `docs/` 里的机制性断言当事实（必须先回代码核实）；② 用裸 `wrangler deploy` 发布；③ 声称「测试通过」而没有退出码证据。
+**渐进式按需加载 `.agents/skills/<name>/SKILL.md`（勿全量预读）**：D1 迁移 → `d1-migrations` ｜ 前端 UI/Mantine → `track-design`（视觉/交互走查 → `gstack-design-review`、`impeccable-critique`）｜ 交付与量化验收 → `track-delivery`、`track-quality` ｜ Codex MCP/多代理 → `codex-lifecycle`。
 
 ---
 
-## 1 · 仓库地图
+## 2 · 标准命令与多代理 Worktree 护栏
 
-| 路径 | 内容 | 改动时注意 |
+| 目的 | 命令 | 说明 |
 |---|---|---|
-| `src/routes/` | Worker 路由（`/c`、`/api/postback`、`/api/report`、`/api/admin/*`） | 管理端点必须挂 `requireAdmin` |
-| `src/lib/` | 业务逻辑与契约实现 | 点击热路径不要放同步 I/O |
-| `src/infra/db/` | **D1 访问唯一入口** | 禁止在路由/业务层写裸 `.prepare()` |
-| `src/infra/cache/` | **缓存 / KV 访问唯一入口** | 同上，禁止绕过 |
-| `src/durable/` | DO：`UniqueShard` / `GlobalUniqueShard` / `ClickContextShard` | DO 类名一经上线不可改名（分片重排） |
-| `src/modules/` | 连接器（流量源 / 联盟网络）、Landing 站点 | 适配器必须复用统一归一化器 |
-| `shared/` | 前后端共享契约（过滤器、字段、导出格式） | 改这里会同时影响 web 与 worker |
-| `migrations/` | D1 迁移链（80 条，expand-only） | 只加不删；不可回滚 |
-| `web/` | 管理端 SPA（React 19 / Mantine 9） | 与 worker 类型通过 `shared/` 对齐 |
-| `e2e/` | Playwright 用例（独立异步 `e2e-report.yml`，非阻塞参考；见 §9） | UI 改动优先本地跑并贴结果 |
-| `ops/scripts/` · `ops/runbook/` | 运维脚本与运行手册 | 发布门禁实现在 `ops/run.mjs` |
-| `docs/` | 设计、契约、证据、评审 | 新增须入 [`docs/README.md`](docs/README.md) |
+| 本地离线全栈 | `npm run dev:local` | 独立哈希目录 + 迁移链 + 合成 fixture + workerd（不改 `.wrangler/state`） |
+| 远端模拟联调 | `npm run dev:remote` | 直连模拟生产 Worker/D1/AE（读写与删除边界见 §6） |
+| 静态与设计门禁 | `npm run lint` | `eslint` + `prettier` + `check-design-gates` + `check-ux-gates` + `check-backend-gates` |
+| 类型门禁 | `npm run typecheck` | Worker + Web（`tsconfig.web.json`）+ `qa/landing-receiver` 三重 `tsc` |
+| 单测 / 运维自测 | `npx vitest run <file>` · `npm run test:ops` | 本地优先跑定向测试；全量 `npm run test` 由 CI 执行 |
+| 定向 E2E | `npm run test:e2e -- <spec>` | 需先起本地服务；UI 改动按受影响流程定向跑 |
+| 绑定类型生成 | `npm run cf:typegen` | 改 `wrangler.jsonc` 后同步 `@generated` `worker-configuration.d.ts` |
+
+**Windows + WSL2 并行 Worktree 硬护栏（防清空主仓 `node_modules`）**：
+1. 建/删仅用 `node ops/scripts/dev/worktree-new.mjs` 与 `worktree-gc.mjs`。
+2. 默认 worktree 的 `node_modules` 为指向主仓的 junction（含 `.agent-no-install`）：禁在内跑 `npm ci`/`npm install`（改依赖加 `--isolated`），禁 `Remove-Item -Recurse` 直接删目录。
+3. 禁在 WSL 内对 `/mnt/*` Windows 盘 worktree 跑 `git`；WSL 操作仅限原生 Linux 克隆（`~/work/track`）。
+4. 最多 **2 个**写集互不重叠的模块并行；共享远端验证与发布严格串行。
 
 ---
 
-## 2 · 命令
+## 3 · 工程规范与架构硬不变量（自动化门禁优先）
 
-**一律照抄执行，不要自己拼命令。**
+> 机器能校验的规则以 `eslint.config.js` / `.prettierrc` / `tsconfig*.json` / `ops/scripts/dev/check-*-gates.mjs` 为唯一真相源，本节仅声明硬边界与架构约束。
 
-| 目的 | 命令 | 通过判据 |
-|---|---|---|
-| 装依赖 | `npm install` | exit 0 |
-| 本地全栈 | `npm run dev:local` | 迁移链 + fixture + workerd 起来 |
-| 连远端联调 | `npm run dev:remote` | 能读写模拟生产资源（授权边界见 §6） |
-| 格式 + lint | `npm run lint` | **exit 0**（eslint + prettier，含 Markdown） |
-| 类型检查 | `npm run typecheck` | **exit 0**（双 tsc + qa receiver） |
-| 单元 / 契约 | `npm run test` | **exit 0** |
-| ops 自测 | `npm run test:ops` | **exit 0** |
-| E2E | `npm run test:e2e` | **exit 0**（需先起服务；CI 异步 `e2e-report` 仅参考、不阻塞，见 §9） |
-| 环境自检 | `npm run doctor:cloudflare` | exit 0 |
-| 交付 | §4 | — |
+### 3.1 代码体量、模块化、SSOT 与合规标准
+1. **文件行数与复杂度上限**（以 `eslint.config.js` 棘轮门禁为准，存量白名单只减不增）：
+   - 业务代码（`src/**/*.ts`、`web/src/**/*.{ts,tsx}`、`shared/**/*.ts`，不含 `*.test.*`）：单文件 **`<= 400` 有效行**（不含空行与注释，`<= 300` 行建议拆分）、单函数 **`<= 80` 有效行**、圈复杂度 **`<= 15`**。
+   - 运维脚本（`ops/`）建议 `<= 400` 行；单测文件（`*.test.*`）按行为域拆分，避免超过 `800` 行。
+2. **单一事实真相源（SSOT，禁散布）**：跨端契约/枚举/过滤器只放 `shared/`，外部输入用 Zod 单点定义并经 `z.infer` 推导类型；CF 绑定以 `wrangler.jsonc` 为源经 `cf:typegen` 生成；配置常量、阈值与 CI 门禁定义禁止跨文件复制粘贴。
+3. **模块化与归一化**：严格单向分层（薄路由 → 纯领域/热路径核 → `src/infra/` 门面）；同类连接器、参数解析、校验与错误处理必须复用统一归一化器，禁止各模块重复实现。
+4. **语法、变量、常量与注释合规**：
+   - TS 开启 `strict: true`；新代码禁新增 `any`（边界用 `unknown` + Zod 校验），禁无说明的 `@ts-ignore` / `eslint-disable`（豁免须单行写明原因与 Issue）。
+   - 默认 `const`、禁 `var`；业务阈值/枚举/键名提取为具名常量（`UPPER_SNAKE_CASE` 或 `as const`），消除魔法数字/字符串；严禁硬编码密钥、生产 URL 或环境分支。
+   - 注释只解释 **Why**（设计动机、不变量、并发/时序假设、豁免原因），不复述 **What**；公共门面与导出契约提供简洁 JSDoc；禁止提交注释掉的死代码。
 
-**禁止**：裸 `wrangler deploy` / `wrangler versions upload`；直推 `main`；跳过 `ops/run.mjs`。
-
----
-
-## 3 · 架构不变量
-
-违反任何一条都会被拒收，即使测试全绿。
-
-1. **D1 访问只走 `src/infra/db/`**（`queryAll` / `queryOne` / `executeSql` / `executeBatch` / `prepareStmt` / `chunkedInQuery` / `dbSession`）。理由：统一参数上限、读写会话、用量归因。
-2. **缓存与 KV 只走 `src/infra/cache/`**。理由：分层 TTL 与失效契约集中，散落调用会让缓存一致性无法推理。
-3. **点击 302 路径禁止同步 D1 / Analytics 查询**；一切写用 `c.executionCtx.waitUntil()`。当前目标：客户端首跳 **P95 < 200ms**。
-4. **配置只有一个 TTL 真源**：`CLICK_CONFIG_CACHE_TTL`（路由配置 / Landing HTML / Offer 容量共用）。不要新增"看起来独立"的 TTL 开关。
-5. **迁移 expand-only**：只加表 / 列 / 索引，不改不删；发布时 upload 前自动 apply，不可回滚。改 schema 前加载 `d1-migrations` skill。
-6. **转化 + 归因 + 出站 outbox 同批原子写**。任何"先写转化再补归因"的拆分都会破坏 `|A−F| = 0` 对账。
-7. **金额允许负值**（rejected 退款扣回）。不要加非负校验。
-8. **管理端 CSP 用内联脚本内容哈希**，不加 `unsafe-inline`。
-9. **前端不得引入第二套状态/表格原语**：表格用共享 `TcDataTable`，列顺序只有一个状态源。
+### 3.2 架构与领域红线
+1. **基础设施单一入口**：D1 只走 `src/infra/db/`（禁裸 `.prepare/.batch/.withSession`）；KV 与边缘缓存只走 `src/infra/cache/`（禁直调 KV binding）。
+2. **管理端守卫与 CSP**：`/api/admin/*` 仅允许在 `src/app.ts` 经 `requireAdmin` 全局挂载；CSP 内联脚本用内容哈希，禁 `unsafe-inline`。
+3. **点击 `/c` 302 零同步查库**：热路径禁同步查 D1 / AE，`src/core/click-kernel/` 禁 import D1 / `infra/db` / `live-click-config`；写操作走 `c.executionCtx.waitUntil()`；目标客户端首跳 **P95 < 200ms**。
+4. **单一配置 TTL**：路由、Landing HTML、Offer 容量共用 `CLICK_CONFIG_CACHE_TTL`（支持 Flagship 热调），禁新增平行 TTL 开关。
+5. **存储演进红线**：D1 迁移 expand-only（只增不删改，不可回滚）；已上线 DO 类名禁改；`worker-configuration.d.ts` 禁手改。
+6. **账本原子性**：转化 + 归因 + 出站 postback outbox 必须同批原子写（`|A−F| = 0`）；**金额允许负值**（退款扣回），禁加非负校验。
+7. **前端原语与新增行门禁**：统一 Mantine 9 Token + `TcDataTable` 单一列状态源；新增 diff 行禁 `.tc-btn/.tc-select/.tc-input/.tc-modal` 与手写 `fixed inset-0`（改用 `Modal`/`Drawer`），新增交互控件显式尺寸 `>= 36px` 且零横向溢出。
 
 ---
 
-## 4 · 变更流程
+## 4 · 交付与发布闭环
 
-```
-① 建分支（不直推 main）
-② 本地快检：npm run lint && npm run typecheck && npm run test
-③ 交付：
-   node ops/scripts/dev/module-deliver.mjs autopilot \
-     --branch <branch> --title "<title>" --body <pr-body-file> \
-     [--tests a.test.ts,b.test.ts] --no-wait --auto-merge
-④ CI 阻塞门禁全绿：quality / ops / unit / qa / cloudflare
-⑤ 独立评审（非作者）
-⑥ 发布：node ops/run.mjs deploy prod --yes
-```
-
-- ③ 的本地失败会推事件到 `127.0.0.1:8788/local` 并 `exit 1`，不污染远端。
-- CI 门禁映射的唯一实现是 `ops/scripts/dev/delivery-gates.mjs`；**改门禁必须同时改它**。
-- **E2E 非阻塞（2026-12-15 用户决策）**：e2e 已迁至独立异步 workflow `e2e-report.yml`（Playwright core 4×shard），只产出 PR comment / job summary / 失败 artifacts；**不参与 ci-summary、合并、deploy 门禁**，失败仅作报告跟进。合并/部署只看 `quality / ops / unit / qa / cloudflare`；`merge-when-ready` 只等阻塞门禁。
-- 发布只允许**本机**执行；Git common-dir 排他锁跨 worktree 生效，残留锁不自动抢占。
+- **异步交付**：本地快检通过后走 `node ops/scripts/dev/module-deliver.mjs autopilot ... --no-wait --auto-merge`（参数、收件箱 `npm run inbox` 与重试口径见 `track-delivery` skill）；husky 已配置 `pre-commit`=`lint-staged`、`pre-push`=`npm run lint`。
+- **CI 门禁真源**：阻塞与非阻塞门禁映射以 [`ops/scripts/dev/delivery-gates.mjs`](ops/scripts/dev/delivery-gates.mjs) 为唯一真相源，调整 CI 门禁必须同步更新该文件。
+- **生产发布唯一入口**：仅本机在干净 `exact-main` 执行 `node ops/run.mjs deploy prod --yes`（QA 接收器用 `npm run deploy:qa -- --yes`；持 Git common-dir 锁，残留锁不抢占）。**严禁**裸 `wrangler deploy` / `versions upload` / 远端 `d1 migrations apply` / 直推 `main`。
 
 ---
 
-## 5 · 完成定义与证据
+## 5 · 验收分层与独立复核
 
-**「做完了」= 下列全部成立**，缺一项就是没做完：
-
-- [ ] 改动与需求逐条对应，无未声明范围扩张
-- [ ] `npm run lint` / `typecheck` / `test` 本地 exit 0（贴退出码）
-- [ ] 新行为有测试，且**先红后绿**（能说出反例）
-- [ ] 涉及 UI 的：本地跑过相关 Playwright 用例并贴结果（CI 异步 `e2e-report` 仅参考，不阻塞；失败按报告跟进）
-- [ ] 非作者评审通过
-- [ ] 没有留下"以后再说"的静默缺口（要么修，要么开 Issue 并写明）
-
-**证据四要素**——缺任一，该数字不可引用、不可写进 Issue 或文档：
-`基线 commit` · `核对日期` · `观测口径`（客户端 / Worker / 实验室）· `样本量 + 冷热分组`
-
-**分层记账，互不冒充**：
-
-| 层 | 证明什么 | 不能证明什么 |
-|---|---|---|
-| 本地 fixture / workerd | 逻辑正确、往返契约 | 真实边缘、真实 D1 会话、DO 跨区 |
-| 真实远端读写 | 数据链路通 | 性能达标、生产版本 |
-| CI 绿 | 回归未破 | 业务验收 |
-| 部署成功 + health | 版本上线 | 点击 / 转化 / 全流程 |
-
-**不得声称**：未跑的测试「通过」；未做的验收「已达标」；health 200「业务正常」。
+- **完成定义**：需求闭环 + 本地 `lint`/`typecheck`/定向单测 `exit 0` + 新行为先红后绿（UI 改动附本地定向 Playwright 结果）+ **非作者独立复核** + 未完项开 Issue 显式登记。
+- **指标四要素**（缺一禁入文档或 Issue）：`基线 commit` · `核对日期` · `观测口径(客户端/Worker/实验室)` · `样本量+冷热分组`。
+- **分层记账（禁越层冒充）**：`dev:local`（逻辑/往返）≠ `dev:remote`（远端数据链）≠ CI 绿（回归）≠ `health`+`wrangler deployments status` 100% 激活（仅证明上线，不冒充业务全流程验收）。
 
 ---
 
-## 6 · 安全与数据边界
+## 6 · 安全与生产资源授权
 
-- **secrets 不进仓库**：一律 `wrangler secret` 或 `.dev.vars`（gitignored）。日志禁止写入 token / 完整请求体（错误截断 4KB）。
-- **最短路径优先**：能本地复现的不要连远端；能只读的不要写。
-- **生产数据**：当前绑定内是**开发测试用模拟生产数据**。
-  - ✅ 用户已授权（2026-11-10）：本地开发服务器直接读写生产 Worker / D1 / AE，含新增与更新测试数据，**无需逐次申请**，不必改连 Preview。
-  - ❌ **仍需逐次明确批准**：删除数据、`purge`、任何不可逆清理。自动化验证**不得**自动删除远端数据。
-- **最小权限**：`.codex/config.toml` 的 MCP 只用 search/docs；不得向账户级 MCP 注入宽权限 Cloudflare token。GitHub 写操作只走已认证 `gh` CLI。
+- **模拟生产读写已授权**：生产绑定当前为测试用模拟数据，已长期授权本地直连生产 Worker/D1/AE **读取、新增、更新**（免逐次请示、免切 Preview）；**删除远端数据、`purge` 及任何不可逆清理必须逐次明确批准**（脚本禁自动删远端数据）。
+- **最小权限与脱敏**：Secrets 仅走 `wrangler secret` / `.dev.vars`；日志与 inbox 错误截断 4KB，禁落盘 token 或完整请求体。MCP 保持只读发现（CF MCP 仅 `search`/`docs` OAuth，禁 `execute` 与宽权限 token；GitHub 写只走 `gh` CLI）。D1 用量归因仅在 `x-d1-usage === D1_USAGE_TOKEN` 时启用。
 
 ---
 
-## 7 · 用户明令的硬约束（不可协商）
+## 7 · 用户明令硬约束（最高优先级，不可协商）
 
-### 7.1 清理不得丢失功能（2026-12-04，最高优先级）
+### 7.1 清理代码零功能损失（违反即回滚）
+- **判据从紧**：不得丢失功能、降级能力或影响性能/体验；**拿不准 → 不清理，先报告**。禁删**入站参数别名（inbound parameter aliases）**及任何用户可见、可配置、影响归因的功能面。
+- **删前必答三问并写进 PR**：① 全仓引用检索（含动态键、拼接、配置与数据键名）；② 存量数据依赖（D1 列/KV/AE 投影/用户配置）；③ 测试/文档/Issue 承诺。禁借「重构/精简」顺带删能力。
+- **读写往返对称**：写入端接受的输入，读取端必须无损解析（如全角标点双侧 NFKC 归一化，严禁「写宽读严」致配置静默失效）；改解析校验**必补往返单测**。
 
-> 清理代码时不得丢失功能、不得降级能力、不得影响性能与用户体验。**违反即回滚。**
+### 7.2 受控 `--bypass` 发布授权
+- 已授权模块迭代遇 `preflight / stage / reader-floor` 证据阻塞可直用 `deploy prod --yes --bypass`（免逐批请示），但**不豁免**已合并 PR、干净 `exact-main`、构建、D1/DO/capture、单次上传及权威版本+health 核验；须如实记 `evidenceMode=bypass`（不可作后续 strict floor）。
 
-- 判据从紧：必须确认目标确实是「应丢弃的 / 多余的 / 冗余且无意义的」。**拿不准 → 不清理，先报告。**
-- 明确不得清理：**参数别名（inbound parameter aliases）**，以及任何用户可见、可配置、影响投放效果的功能面。
-- 清理前回答三问并留证：① 全仓引用检索（含动态键、配置与数据里的键名）；② 是否有存量数据依赖（表列 / KV / AE 投影 / 用户配置）；③ 是否有测试、文档、Issue 仍在承诺它。
-- **往返契约**：写入端接受的输入，读取端必须能解析，反之亦然。「写入宽松、读取严格」是已知的功能丢失源，新增或修改此类校验**必须补往返测试**。
-- 清理 PR 必须声明：删了什么、为什么可删、引用检索证据、回归结果。不得以「重构 / 精简 / 瘦身」为名顺带删能力。
-
-> 事故背景（只此一句，防止重犯）：一次全角逗号 `，` 让整份别名映射被判无效，17 个槽位静默失效数小时，只有一条 `console.warn`。恢复手段曾被滥用为"静默降级"，现改为读写两侧 NFKC 归一化。
-
-### 7.2 发布 bypass（2026-11-28 授权）
-
-`--bypass` 跳过 preflight / stage / reader-floor 证据门禁，**仅限阻塞或事故场景**。
-
-- 用户原话：「当前项目授权绕过这个要求，因为你老是卡在这个地方。」——已授权模块迭代中遇到门禁阻塞可继续用，**无需每批再问**。
-- 但**不豁免**：正常 PR、干净 exact-main、本地 build/bundle、`gh-<sha>` tag、D1 / DO / capture / 单次上传 / 上线健康核验。
-- 必须如实记录缺失证据与 `evidenceMode=bypass` 发布身份；该发布**不得**作为后续 strict 的 reader floor。
-- ⚠️ 当前**自动部署恒走 bypass**（见 §9），已超出本授权范围。
-
-### 7.3 目标
-
-**完整替代 Keitaro，不止对齐**：优先用 Cloudflare 原生能力做 Keitaro 做不到的事（账户域名 / 三级域名管理、`request.cf` 全字段 Bot 判定、Workers 原生性能）。落后即换，但**先报告**（旧→新、范围、迁移与回滚路径）再替换。
+### 7.3 产品目标
+- **完整替代并超越 Keitaro**：优先用 Cloudflare 原生能力（账户/三级域名自动化、`request.cf` 全字段 Bot、Workers 边缘性能、Flagship 热配）。更优替代方案须**先报告**（旧→新、范围、迁移与回滚路径）确认后再替换。
 
 ---
 
-## 8 · 文档治理
+## 8 · 文档治理与核心索引
 
-本仓最大的隐性成本是**文档与代码漂移**（§9 即其产物）。
-
-1. 新增文档必须登记到 [`docs/README.md`](docs/README.md)；删除 / 重命名必须清链（含 Issue 正文）。
-2. 引用文件、命令、路径前先确认存在。
-3. 验收 / 状态类文档必须带 §5 的证据四要素。
-4. 历史结论不删除：在顶部加「已过时 → 指向新证据」，不静默改写。
-5. 评审报告放 `docs/reviews/<date>-<scope>/`，每条结论带 `文件:行号`；汇总报告作 GitHub Issue 父项，分维度作 Sub-issues。
-6. **本文件不按日期追加补充段**。规则变了就改规则本身。
-
----
-
-## 9 · 已知偏差（依赖前必读）
-
-以下是 2026-12-10 全平台评审（[#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185)，基线 `3695ebd7`）核实过的「文档说 A、代码是 B」：
-
-| 项 | 文档声称 | 代码事实 | 状态 |
-|---|---|---|---|
-| **CI 执行 e2e** | 早期 `ci.yml` 不跑 Playwright | 历史事实（#1185/#1195）；2026-12-15 用户决策后 e2e 迁至独立异步 `e2e-report.yml`（Playwright core 4×shard，非阻塞参考；不参与 ci-summary/合并/部署，失败只报告） | 🟢 已改（异步参考） |
-| **自动部署门禁** | `deploy prod --yes` strict 通过 | `deploy.yml:163` 硬编码 `--bypass` | 🔴 待修 [#1196](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1196) |
-| **302 P95** | 隐含已达标 | 无达标证据（AE d7 p95 ≈ 403ms，冷击 ≈ 728ms） | 🟡 目标有效，见 [#1187](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1187) |
-| **Keitaro 语义差异表** | 视为事实 | 15 处已过时或说反（最严重：缺 `status` 实际被记成 `approved`+`sale`） | 🔴 见 [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185) §6 |
-| **`docs/github-workflow.md`** | 被 README 与 `local-upload-confirmation-evidence.mjs:141` 引用 | 文件不存在 | 🟢 已修：README 移除、脚本清单移除该条（2026-12-10） |
-
-> 纪律：任何机制性断言，依赖前**回代码核实**。发现文档与代码相反时，先改文档或开 Issue，再继续。
-
----
-
-## 10 · 已废弃机制（不要复活）
-
-以下机制已废弃，在 `docs/` 中遇到时按历史归档对待，不要据此重建：
-
-- **三角色 A/B/C 分工制**（现以技能路由 + §5 独立复核替代，验收指标见 [`docs/acceptance-contract.md`](docs/acceptance-contract.md)）。
-- **mem0 记忆类目约定 / 按日期追加补充段 / #453 一次性权威契约 / Landing QA 细则 / MCP 手工清单 / `agent-inbox` 字段表**（均已迁入对应源码或 [`ops/runbook/local-release.md`](ops/runbook/local-release.md)）。
-
----
-
-## 11 · 参考文档
-
-| 主题 | 文档 |
-|---|---|
-| 项目定位、技术栈、快速开始 | [`README.md`](README.md) |
-| 量化验收指标（302 P95 / 缓存一致性 / Flow / 归因 / CWV） | [`docs/acceptance-contract.md`](docs/acceptance-contract.md) |
-| 发布与门禁实现 | [`ops/runbook/local-release.md`](ops/runbook/local-release.md) · `ops/run.mjs` |
-| 本地 / 远端 / 分层验证 | [`docs/local-fixture-development.md`](docs/local-fixture-development.md) · [`docs/local-remote-development.md`](docs/local-remote-development.md) |
-| 模块边界与交付粒度 | [`docs/module-delivery-plan.md`](docs/module-delivery-plan.md) |
-| 行业对标 | [`docs/industry-benchmark.md`](docs/industry-benchmark.md) |
-| 最近一次全平台评审 | [`docs/reviews/audit-2026-12-10/SUMMARY.md`](docs/reviews/audit-2026-12-10/SUMMARY.md) |
-| 文档全量索引 | [`docs/README.md`](docs/README.md) |
-
-**优先级**：用户当次明确指令 > 本文件 > 仓库 `docs/` 与 `skills`。遇到真实目标或安全冲突时先报告再执行。
+- **防漂移**：依赖任何机制断言前**先核源码**；易变状态（现存偏差、排期、已废弃历史）以源码与 GitHub Issues 为准，不硬编码进 `AGENTS.md`。新文档必入 [`docs/README.md`](docs/README.md)，删改清断链；旧文档顶置「已过时→新证据」横幅；评审入 `docs/reviews/<date>-<scope>/`（带 `文件:行号`）。
+- **核心入口**：[`README.md`](README.md) · [`docs/acceptance-contract.md`](docs/acceptance-contract.md) · [`ops/runbook/local-release.md`](ops/runbook/local-release.md) · [`docs/local-fixture-development.md`](docs/local-fixture-development.md) · [`docs/local-remote-development.md`](docs/local-remote-development.md) · [`docs/module-delivery-plan.md`](docs/module-delivery-plan.md) · [`docs/README.md`](docs/README.md)。
