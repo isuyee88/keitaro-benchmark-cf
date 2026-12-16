@@ -2,7 +2,9 @@
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
 import { useId, useState } from "react";
-import { Textarea } from "@mantine/core";
+import { Select, Textarea } from "@mantine/core";
+import { useQuery } from "@tanstack/react-query";
+import { apiFetch } from "../lib/api";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import FlowFiltersEditor from "./FlowFiltersEditor";
@@ -58,6 +60,16 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
       />
     );
   }
+  if (variant.type === "preload") {
+    return (
+      <input
+        className="tc-input w-full"
+        placeholder="https://example.com/landing (单跳 Preload 源站 URL)"
+        value={variant.url ?? ""}
+        onChange={(e) => onChange({ ...variant, url: e.target.value })}
+      />
+    );
+  }
   if (variant.type === "redirect") {
     return (
       <div className="grid gap-2 sm:grid-cols-[180px_1fr]">
@@ -107,14 +119,52 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
   );
 }
 
+function VariantOfferOverrideBar({
+  variant,
+  offerOptions,
+  onChange,
+}: {
+  variant: LandingVariant;
+  offerOptions: Array<{ value: string; label: string }>;
+  onChange: (next: LandingVariant) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Select
+        size="xs"
+        style={{ width: 220 }}
+        placeholder="跟随 Campaign 默认 Offer"
+        comboboxProps={{ zIndex: 350 }}
+        data={[
+          { value: "", label: "跟随 Campaign 默认" },
+          { value: "__none__", label: "无 Offer (禁用)" },
+          ...offerOptions,
+        ]}
+        value={variant.offer_id ?? ""}
+        onChange={(val) => onChange({ ...variant, offer_id: val || null })}
+      />
+      <label className="flex items-center gap-1.5 text-xs text-[var(--tc-text)]">
+        <input
+          type="checkbox"
+          checked={Boolean(variant.hide_referer)}
+          onChange={(e) => onChange({ ...variant, hide_referer: e.target.checked })}
+        />
+        <span>Hide Referer</span>
+      </label>
+    </div>
+  );
+}
+
 function VariantCard({
   variant,
   canRemove,
+  offerOptions,
   onChange,
   onRemove,
 }: {
   variant: LandingVariant;
   canRemove: boolean;
+  offerOptions: Array<{ value: string; label: string }>;
   onChange: (next: LandingVariant) => void;
   onRemove: () => void;
 }) {
@@ -163,6 +213,7 @@ function VariantCard({
           </button>
         )}
       </div>
+      <VariantOfferOverrideBar variant={variant} offerOptions={offerOptions} onChange={onChange} />
       <VariantBody variant={variant} onChange={onChange} />
     </div>
   );
@@ -171,12 +222,14 @@ function VariantCard({
 function RuleItem({
   rule,
   open,
+  offerOptions,
   onToggle,
   onUpdate,
   onDelete,
 }: {
   rule: LandingRoutingRule;
   open: boolean;
+  offerOptions: Array<{ value: string; label: string }>;
   onToggle: () => void;
   onUpdate: (patch: Partial<LandingRoutingRule>) => void;
   onDelete: () => void;
@@ -229,6 +282,7 @@ function RuleItem({
                   key={variant.id}
                   variant={variant}
                   canRemove={rule.variants.length > 1}
+                  offerOptions={offerOptions}
                   onChange={(nextVar) =>
                     onUpdate({ variants: rule.variants.map((item, idx) => (idx === vIdx ? nextVar : item)) })
                   }
@@ -274,6 +328,15 @@ export default function LandingRoutingPanel({
   onChange: (nextJson: string | null) => void;
 }) {
   const { t } = useTranslation();
+  const offersQ = useQuery({
+    queryKey: ["admin-offers-routing-options"],
+    queryFn: () =>
+      apiFetch<{ items?: Array<{ id: number | string; name?: string | null }> }>("/api/admin/offers?limit=500"),
+  });
+  const offerOptions = (offersQ.data?.items ?? []).map((o) => ({
+    value: String(o.id),
+    label: `#${o.id} ${o.name ?? "Unnamed"}`,
+  }));
   const parsed = parseLandingRoutingResult(value);
   const [rules, setRules] = useState<LandingRoutingRule[]>(() => (parsed.ok ? parsed.rules : []));
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() =>
@@ -330,6 +393,7 @@ export default function LandingRoutingPanel({
               key={rule.id}
               rule={rule}
               open={expandedRuleId === rule.id}
+              offerOptions={offerOptions}
               onToggle={() => setExpandedRuleId(expandedRuleId === rule.id ? null : rule.id)}
               onUpdate={(patch) => commit(rules.map((r, i) => (i === rIdx ? { ...r, ...patch } : r)))}
               onDelete={() => commit(rules.filter((_, i) => i !== rIdx))}

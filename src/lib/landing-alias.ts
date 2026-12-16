@@ -16,14 +16,21 @@
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
-import { isConfiguredBot, loadRuntimeSettings, type RuntimeSettings } from "./runtime-settings";
+import { loadRuntimeSettings } from "./runtime-settings";
 import { parseFlowFilters } from "../../shared/flow-filters";
-import { parseLandingRoutingRules, pickWeightedVariant, type LandingVariant } from "../../shared/landing-routing";
+import {
+  fnv1aUnitHash,
+  parseLandingRoutingRules,
+  pickWeightedVariant,
+  type LandingVariant,
+} from "../../shared/landing-routing";
+import { extractOfferIdsFromHtml, inlineOfferPlaceholders, loadOfferConfigsByIds } from "./landing-offer-inline";
+import { injectLandingRenderHooks } from "./landing-render-hooks";
+import { isProbeAllowedUrl } from "./offer-link-probe";
 import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
-import { writeClickDataPoint } from "./ae";
-import { extractDimensions, isLikelyBot } from "./dimensions";
-import { resolveLandingDirectTarget } from "./landing-site/direct-target";
+import { resolveCampaignDefaultOfferId, resolveLandingDirectTarget } from "./landing-site/direct-target";
+import { loadAliasRuntimeSettings, recordAliasClickAe } from "./landing-alias-ae";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 
 export interface LandingAliasRow {
@@ -150,29 +157,44 @@ async function deliverRedirectLanding(env: Env, row: LandingAliasRow): Promise<R
   );
 }
 
-function resolveVariantOverride(
-  row: LandingAliasRow,
-  request: Request | undefined,
-  rand?: number,
-): { effective: LandingAliasRow; variantName: string } {
-  if (!row.routing_rules || !request) return { effective: row, variantName: "default" };
-  const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
-  if (!rules.length) return { effective: row, variantName: "default" };
+function buildNormalizedAliasInput(request: Request) {
   const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
   const countryFallback = request.headers.get("cf-ipcountry") ?? undefined;
-  const normalized = normalizeClickInput({
+  return normalizeClickInput({
     url: new URL(request.url),
     headers: request.headers,
     cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
   });
+}
+
+function ruleMatchesRequest(
+  filtersJson: string | null | undefined,
+  normalized: ReturnType<typeof normalizeClickInput>,
+): boolean {
+  if (!filtersJson) return true;
+  const parsed = parseFlowFilters(filtersJson);
+  return parsed.ok && evaluateFlowFilters(parsed.config, normalized).state === "match";
+}
+
+function resolveVariantOverride(
+  row: LandingAliasRow,
+  request: Request | undefined,
+  rand?: number,
+): {
+  effective: LandingAliasRow;
+  variantName: string;
+  offerIdOverride?: string | null;
+  hideRefererOverride?: boolean;
+} {
+  if (!row.routing_rules || !request) return { effective: row, variantName: "default" };
+  const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
+  if (!rules.length) return { effective: row, variantName: "default" };
+  const normalized = buildNormalizedAliasInput(request);
+  const seed = `${request.headers.get("cf-connecting-ip") ?? ""}|${request.headers.get("user-agent") ?? ""}|${row.id}`;
+  const unitRand = rand ?? fnv1aUnitHash(seed);
   for (const rule of rules) {
-    if (rule.filters) {
-      const parsed = parseFlowFilters(rule.filters);
-      if (!parsed.ok) continue;
-      const evalResult = evaluateFlowFilters(parsed.config, normalized);
-      if (evalResult.state !== "match") continue;
-    }
-    const chosen: LandingVariant | null = pickWeightedVariant(rule.variants, rand);
+    if (!ruleMatchesRequest(rule.filters, normalized)) continue;
+    const chosen: LandingVariant | null = pickWeightedVariant(rule.variants, unitRand);
     if (!chosen) continue;
     return {
       effective: {
@@ -185,105 +207,26 @@ function resolveVariantOverride(
         action_payload: chosen.action_payload,
       },
       variantName: chosen.name || chosen.id,
+      offerIdOverride: chosen.offer_id,
+      hideRefererOverride: chosen.hide_referer,
     };
   }
   return { effective: row, variantName: "default" };
 }
 
-function queryParam(url: URL, ...keys: string[]): string {
-  for (const key of keys) {
-    const val = url.searchParams.get(key);
-    if (val) return val;
-  }
-  return "";
-}
-
-async function loadAliasRuntimeSettings(env: Env): Promise<RuntimeSettings | null> {
-  if (env.DOMAIN_CONFIG_CACHE) {
-    const cached = await loadRuntimeSettings(env).catch(() => null);
-    if (cached) return cached;
-  }
-  return null;
-}
-
-async function resolveAllowCollectingData(env: Env, runtime: RuntimeSettings | null): Promise<boolean> {
-  if (env.DB) {
-    const row = await queryOne<{ value: string }>(env.DB, "SELECT value FROM app_settings WHERE key = 'privacy'").catch(
-      () => null,
-    );
-    if (row?.value) {
-      try {
-        const parsed = JSON.parse(row.value) as { allowCollectingData?: unknown };
-        if (typeof parsed?.allowCollectingData === "boolean") {
-          return parsed.allowCollectingData;
-        }
-      } catch {
-        // Malformed stored privacy row falls back to runtime settings/default.
-      }
-    }
-  }
-  return runtime?.privacy.allowCollectingData ?? true;
-}
-
-function buildAliasClickRow(
-  row: LandingAliasRow,
-  variantName: string,
-  request: Request,
-  runtime: RuntimeSettings | null,
-) {
-  const parsedUrl = new URL(request.url);
-  const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
-  const ua = request.headers.get("user-agent") ?? "";
-  const ip = request.headers.get("cf-connecting-ip") ?? "";
-  const referrer = request.headers.get("referer") ?? "";
-  const countryRaw = (cf?.country as string | undefined) ?? request.headers.get("cf-ipcountry") ?? "";
-  const dims = extractDimensions(ua, countryRaw, parsedUrl, referrer);
-  const isBot = isLikelyBot(ua) || (runtime ? isConfiguredBot(ua, ip, runtime) : false);
-  const subId1 = queryParam(parsedUrl, "sub_id_1", "sub1");
-  const subId2 = queryParam(parsedUrl, "sub_id_2", "sub2");
-  const subId3 = queryParam(parsedUrl, "sub_id_3", "sub3");
-  return {
-    campaignId: row.campaign_id ? String(row.campaign_id) : "0",
-    clickId: `direct:${crypto.randomUUID()}`,
-    offerId: "",
-    flowId: "",
-    landingId: String(row.id),
-    sourceId: queryParam(parsedUrl, "source"),
-    subId: subId1,
-    country: dims.country,
-    device: isBot ? "bot" : dims.device,
-    os: dims.os,
-    browser: dims.browser,
-    isBot: isBot ? "1" : "0",
-    referrer: dims.referrer,
-    ts: new Date().toISOString(),
-    // 直访无点击上下文与 DO 判重，不得伪造 isUnique=1；显式标为 0 并注明 attribution="none"。
-    isUnique: 0,
-    cost: 0,
-    revenue: 0,
-    subIds: [subId1, subId2, subId3, "", variantName],
-    requestContext: {
-      path: parsedUrl.pathname,
-      attribution: "none",
-      ...(row.alias ? { landingAlias: row.alias } : {}),
-    },
-  };
-}
-
-async function recordAliasClickAe(
-  env: Env,
-  row: LandingAliasRow,
-  variantName: string,
-  request: Request | undefined,
-  runtimePromise: Promise<RuntimeSettings | null>,
-): Promise<void> {
-  if (!env.CLICK_AE || !request) return;
+async function fetchPreloadHtml(url: string): Promise<string | null> {
+  if (!isProbeAllowedUrl(url)) return null;
   try {
-    const runtime = await runtimePromise;
-    if (!(await resolveAllowCollectingData(env, runtime))) return;
-    writeClickDataPoint(env.CLICK_AE, buildAliasClickRow(row, variantName, request, runtime));
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "follow",
+      signal: AbortSignal.timeout(4000),
+      headers: { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8" },
+    });
+    if (!res.ok) return null;
+    return await res.text();
   } catch {
-    /* AE 写入异常不阻塞着陆页交付 */
+    return null;
   }
 }
 
@@ -331,13 +274,68 @@ export function simulateLandingByAlias(
 }
 
 /** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体 + AE 点击统计）。 */
+async function resolveAliasOfferContext(
+  env: Env,
+  effective: LandingAliasRow,
+  rawHtml: string,
+  offerIdOverride: string | null | undefined,
+) {
+  const target = await resolveLandingDirectTarget(env.DB, { campaignId: effective.campaign_id }).catch(() => null);
+  const referencedIds = extractOfferIdsFromHtml(rawHtml);
+  const explicitOfferId = offerIdOverride && offerIdOverride !== "__none__" ? offerIdOverride : null;
+  const defaultOfferId =
+    offerIdOverride === "__none__" || explicitOfferId
+      ? null
+      : await resolveCampaignDefaultOfferId(env.DB, target?.campaignId).catch(() => null);
+  const primaryId =
+    offerIdOverride === "__none__" ? null : (explicitOfferId ?? defaultOfferId ?? referencedIds[0] ?? null);
+  const allOfferIds = [...new Set([...referencedIds, ...(primaryId ? [primaryId] : [])])];
+  const offerMap = await loadOfferConfigsByIds(env.DOMAIN_CONFIG_CACHE, env.DB, allOfferIds);
+  return {
+    target,
+    offerMap,
+    effectiveOffer: primaryId ? (offerMap.get(primaryId) ?? null) : null,
+  };
+}
+
+function buildRenderHookOptions(
+  effectiveOffer: Awaited<ReturnType<typeof resolveAliasOfferContext>>["effectiveOffer"],
+  campaignId: string | null | undefined,
+  landingId: string,
+  hideRefererOverride: boolean | undefined,
+) {
+  const probe = effectiveOffer
+    ? {
+        firstHopDomain: effectiveOffer.probeFirstHopDomain,
+        lastHopDomain: effectiveOffer.probeLastHopDomain,
+        intermediateDomains: effectiveOffer.probeIntermediateDomains,
+      }
+    : undefined;
+  const beacon =
+    effectiveOffer && effectiveOffer.outboundMode !== "redirect_302"
+      ? {
+          beaconUrl: "/cta/beacon",
+          offerId: effectiveOffer.offerId,
+          campaignId: campaignId ?? undefined,
+          landingId,
+        }
+      : undefined;
+  return {
+    probe,
+    hideReferer: hideRefererOverride ?? Boolean(effectiveOffer?.hideReferer),
+    beacon,
+  };
+}
+
 export async function deliverLandingByAlias(
   env: Env,
   row: LandingAliasRow,
   request?: Request,
   rand?: number,
 ): Promise<Response> {
-  const { effective, variantName } = resolveVariantOverride(row, request, rand);
+  // 1. [Phase 3 Gate Hook Point]
+  // 2. [Routing Rules: FNV-1a A/B, single-hop Preload maxDepth=1, Offer override]
+  const { effective, variantName, offerIdOverride, hideRefererOverride } = resolveVariantOverride(row, request, rand);
   const shouldRecord =
     effective.type !== "action" || (effective.action_type !== "show_404" && effective.action_type !== "do_nothing");
   if (shouldRecord) {
@@ -345,13 +343,25 @@ export async function deliverLandingByAlias(
   }
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
-  // #1194 P0-4：local LP 直访必须走统一渲染器 —— CTA 指向所属 Campaign 的 /c/<id>（保留入站 query），
-  // 否则发布契约强制的 `<a href="{offer}">` 会以字面量交付给访客（零转化零归因）。
-  // 无 Campaign 归属时返回空目标（不触库），由渲染器给出「明确未配置」而不是破损链接。
-  const target = await resolveLandingDirectTarget(env.DB, { campaignId: effective.campaign_id }).catch(() => null);
-  return renderLandingForDirectVisit(effective.html ?? "", {
+
+  const rawHtml =
+    effective.type === "preload" && effective.url ? await fetchPreloadHtml(effective.url) : (effective.html ?? "");
+  if (rawHtml === null) {
+    return new Response("Preload upstream unavailable", { status: 502, headers: NO_STORE_HEADERS });
+  }
+
+  // 3. [Offer Resolution & Escaped Metadata Inline]
+  const { target, offerMap, effectiveOffer } = await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
+
+  // 4. [Phase 1 injectLandingRenderHooks() — preconnect 始终指向最终生效的 Offer]
+  return renderLandingForDirectVisit(rawHtml, {
     campaignId: target?.campaignId ?? null,
     search: request ? new URL(request.url).search : "",
     offer: target?.offer ?? null,
+    transformHtml: (html) =>
+      injectLandingRenderHooks(
+        inlineOfferPlaceholders(html, offerMap),
+        buildRenderHookOptions(effectiveOffer, target?.campaignId, String(row.id), hideRefererOverride),
+      ),
   });
 }
