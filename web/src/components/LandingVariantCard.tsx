@@ -11,7 +11,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
     return (
       <textarea
         rows={4}
-        className="tc-input h-auto w-full py-2 font-mono text-xs"
+        className="w-full rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 py-2 font-mono text-xs text-[var(--tc-text)]"
         placeholder={t("landingRouting.htmlPlaceholder")}
         value={variant.html ?? ""}
         onChange={(e) => onChange({ ...variant, html: e.target.value })}
@@ -32,7 +32,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
     return (
       <div className="grid gap-2 sm:grid-cols-[180px_1fr]">
         <select
-          className="tc-select w-full"
+          className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-full"
           value={variant.redirect_type}
           onChange={(e) => onChange({ ...variant, redirect_type: e.target.value as LandingVariant["redirect_type"] })}
         >
@@ -43,7 +43,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
           ))}
         </select>
         <input
-          className="tc-input w-full"
+          className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-full"
           placeholder={t("landingRouting.urlPlaceholder")}
           value={variant.url ?? ""}
           onChange={(e) => onChange({ ...variant, url: e.target.value })}
@@ -54,7 +54,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
   return (
     <div className="space-y-2">
       <select
-        className="tc-select w-full"
+        className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-full"
         value={variant.action_type ?? "show_404"}
         onChange={(e) => onChange({ ...variant, action_type: e.target.value as LandingVariant["action_type"] })}
       >
@@ -131,7 +131,7 @@ export default function LandingVariantCard({
     <div className="space-y-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3">
       <div className="flex flex-wrap items-center gap-2">
         <input
-          className="tc-input w-[160px]"
+          className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-[160px]"
           placeholder={t("landingRouting.variantNamePlaceholder")}
           value={variant.name}
           onChange={(e) => onChange({ ...variant, name: e.target.value })}
@@ -142,13 +142,13 @@ export default function LandingVariantCard({
             type="number"
             min={0}
             max={10000}
-            className="tc-input w-[84px] tabular-nums"
+            className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-[84px] tabular-nums"
             value={variant.weight}
             onChange={(e) => onChange({ ...variant, weight: Math.max(0, Number(e.target.value) || 0) })}
           />
         </label>
         <select
-          className="tc-select w-[120px]"
+          className="h-8 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2 text-xs text-[var(--tc-text)] w-[120px]"
           value={variant.type}
           onChange={(e) => {
             const nextType = e.target.value as LandingVariant["type"];
@@ -166,7 +166,11 @@ export default function LandingVariantCard({
           ))}
         </select>
         {canRemove && (
-          <button type="button" className="tc-btn ml-auto text-xs text-[var(--tc-neg)]" onClick={onRemove}>
+          <button
+            type="button"
+            className="ml-auto rounded border border-[var(--tc-border)] px-2 py-1 text-xs text-[var(--tc-neg)] hover:bg-[var(--tc-surface-alt)]"
+            onClick={onRemove}
+          >
             {t("common.remove")}
           </button>
         )}
