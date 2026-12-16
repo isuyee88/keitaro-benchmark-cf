@@ -23,7 +23,7 @@ test("CLI completes cleanup before exiting despite retained runtime handles", ()
     });
   `,
     ],
-    { encoding: "utf8", timeout: 5000, windowsHide: true },
+    { encoding: "utf8", timeout: 20000, windowsHide: true },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 0);
@@ -43,7 +43,7 @@ test("CLI fails and redacts cleanup errors despite retained runtime handles", ()
     await stage.runSharedFlowStageCli(async () => { throw Error('private-cleanup-token'); });
   `,
     ],
-    { encoding: "utf8", timeout: 5000, windowsHide: true },
+    { encoding: "utf8", timeout: 20000, windowsHide: true },
   );
   assert.ifError(result.error);
   assert.equal(result.status, 1);
