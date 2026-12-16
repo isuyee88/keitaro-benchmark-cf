@@ -1132,7 +1132,8 @@ export async function readLiveClickConfigCached(
         return config;
       });
       inFlight.set(memoKey, p);
-      p.finally(() => inFlight.delete(memoKey));
+      // #1187 F6：.finally() 会派生新 Promise；不接 catch 时 loader 失败会产生 unhandled rejection。
+      void p.finally(() => inFlight.delete(memoKey)).catch(() => undefined);
       fillPromise = p;
     }
     const config = await fillPromise;
@@ -1320,7 +1321,8 @@ export async function readLandingHtmlCached(
         return value;
       });
       inFlight.set(memoKey, p);
-      p.finally(() => inFlight.delete(memoKey));
+      // #1187 F6：同上，清理派生 Promise 的 rejection（调用方仍通过 p 收到原错误）。
+      void p.finally(() => inFlight.delete(memoKey)).catch(() => undefined);
       fillPromise = p as Promise<LandingHtmlValue | null>;
     }
     return fillPromise;
