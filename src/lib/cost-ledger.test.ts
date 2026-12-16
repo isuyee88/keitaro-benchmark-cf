@@ -2,9 +2,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 
 import { resolveCostWriteback, type ClickCostInput, type CostWritebackRequest } from "./cost-writeback";
-import type { ClickCostBasis } from "./cost-model";
+import { COST_MODELS, type ClickCostBasis } from "./cost-model";
 import { applyCostCorrections, withDerivedMetrics } from "./report-metrics";
 import {
+  costLedgerTableForModel,
   insertCostLedgerRow,
   getCostLedgerByFingerprint,
   listCostLedgers,
@@ -69,6 +70,63 @@ describe("#135 成本账本存储", () => {
     const c = costScopeEntityId("2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z", { sourceId: "src-A" });
     expect(a).toBe(b);
     expect(a).not.toBe(c);
+  });
+});
+
+// #1193 F11：0054 的 CHECK 只允许 cpc/cpm/cpa/fixed，cpv 无法写入 —— 新增 v2 表承载 CPV，
+// 读路径 UNION 两表；这里把「每个 COST_MODELS 值都能写一次账本并回读」钉成回归。
+describe("#1193 F11：CPV 与全成本模型账本", () => {
+  const models = COST_MODELS;
+
+  it.each(models)("成本模型 %s 可写账本并回读（cpv 写 v2，其余写 0054 原表）", async (model) => {
+    const resolution = resolveCostWriteback(clicks, {
+      ...req,
+      basis: { model, staticCost: 1, costAuto: false },
+    });
+    const row = toCostLedgerRow(resolution, {});
+    expect((await insertCostLedgerRow(db, row)).inserted).toBe(true);
+    expect(costLedgerTableForModel(model)).toBe(model === "cpv" ? "cost_writeback_ledger_v2" : "cost_writeback_ledger");
+    const got = await getCostLedgerByFingerprint(db, resolution.fingerprint);
+    expect(got?.basisModel).toBe(model);
+  });
+
+  it("cpv 账本写入 v2，绝不落到 0054 原表（CHECK 会被触发）", async () => {
+    const resolution = resolveCostWriteback(clicks, { ...req, basis: { model: "cpv", staticCost: 0.01 } });
+    const row = toCostLedgerRow(resolution, {});
+    await insertCostLedgerRow(db, row);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()).n).toBe(1);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger").first()).n).toBe(0);
+    // 0054 原表的 CHECK 仍然有效（直接越权写入必须被 SQLite 拒绝，证明分流是必要的）。
+    expect(() =>
+      db.raw.exec(`INSERT INTO cost_writeback_ledger(
+        basis_fingerprint,entity_id,period_from,operator,source,basis_model,clicks_count,
+        total_original,total_corrected,excluded_bots_count,explicit_applied_count,
+        corrections_json,aggregated_json,audit_log_fingerprint
+      ) VALUES ('legacy-cpv','scope','2026-11-01T00:00:00Z','admin','static','cpv',1,0,0,0,0,'[]','[]','audit')`),
+    ).toThrow();
+  });
+
+  it("读路径 UNION：旧表与 v2 行同时可读，overlay 合并两表", async () => {
+    const legacy = resolveCostWriteback(clicks, { ...req, skipBotCost: true });
+    await insertCostLedgerRow(db, toCostLedgerRow(legacy, {})); // cpc → 0054
+    const cpv = resolveCostWriteback([{ clickId: "c9", isBot: false, originalCost: 0, key: "src-CPV" }], {
+      ...req,
+      untilISO: "2026-11-03T00:00:00Z",
+      basis: { model: "cpv", staticCost: 0.02 },
+    });
+    await insertCostLedgerRow(db, toCostLedgerRow(cpv, {})); // cpv → v2
+    expect((await listCostLedgers(db, {})).length).toBe(2);
+    const overlay = await loadLedgerOverlay(db, { fromISO: "2026-11-01T00:00:00Z" });
+    expect(overlay["src-A"]).toBe(1);
+    expect(overlay["src-CPV"]).toBe(0.02);
+  });
+
+  it("同指纹幂等跨表一致：重复写 cpv 不新增行", async () => {
+    const resolution = resolveCostWriteback(clicks, { ...req, basis: { model: "cpv", staticCost: 0.01 } });
+    const row = toCostLedgerRow(resolution, {});
+    expect((await insertCostLedgerRow(db, row)).inserted).toBe(true);
+    expect((await insertCostLedgerRow(db, row)).inserted).toBe(false);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()).n).toBe(1);
   });
 });
 
