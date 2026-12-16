@@ -1419,6 +1419,37 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     expect(r3).toEqual(cfg());
   });
 
+  it("#1187 F6：singleflight loader 失败时等待者收到错误，且不产生 unhandled rejection", async () => {
+    const { kv, env } = makeEnv();
+    fakeCaches();
+    await seedVersion(kv, "v1");
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const loader = vi.fn(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+        throw new Error("d1 read failed");
+      });
+      const [r1, r2] = await Promise.allSettled([
+        readLiveClickConfigCached(env, "SF-REJ", "replica", loader as never),
+        readLiveClickConfigCached(env, "SF-REJ", "replica", loader as never),
+      ]);
+      expect(r1.status).toBe("rejected");
+      expect(r2.status).toBe("rejected");
+      // 给 Node 一个 event-loop turn 触发 unhandledRejection（若派生 Promise 未捕获）。
+      await new Promise((r) => setTimeout(r, 30));
+      expect(unhandled).toHaveLength(0);
+      // inFlight 已清理：下一次调用会重新回源。
+      await expect(readLiveClickConfigCached(env, "SF-REJ", "replica", loader as never)).rejects.toThrow(
+        "d1 read failed",
+      );
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("Landing 编辑触发 landingEpoch 轮换：不 bump 全局 version，≤2s 内读到新 HTML", async () => {
     const { kv, env } = makeEnv({
       DB: {
