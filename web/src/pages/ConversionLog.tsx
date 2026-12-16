@@ -159,7 +159,7 @@ function ConversionLogView({
   const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
-    JSON.stringify([since, until, filters, pageSize, page, cursor, search, log.revision]),
+    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, contextSnapshotIso, search, log.revision]),
     Boolean(log.error || query.error || query.isFetching || !log.ready),
   );
   const visibleColumns = useMemo(
@@ -217,6 +217,7 @@ function ConversionLogView({
 
   const qc = useQueryClient();
   const prefetchNext = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.nextBefore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort ? undefined : { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
@@ -254,6 +255,7 @@ function ConversionLogView({
   };
 
   const next = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.nextBefore) return;
     if (sort) {
@@ -428,7 +430,7 @@ function ConversionLogView({
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore)}
+        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore) && !query.isFetching}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}

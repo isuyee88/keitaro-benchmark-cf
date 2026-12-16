@@ -127,7 +127,19 @@ export default function MantineLogTable<T>({
             <button
               type="button"
               className="tc-log-sort"
-              aria-label={t("ui.column.sortBy", { label: column.label, defaultValue: `Sort by ${column.label}` })}
+              aria-label={
+                sort?.key === column.key
+                  ? sort.dir === "asc"
+                    ? t("ui.column.sortAsc", {
+                        label: column.label,
+                        defaultValue: `Sort by ${column.label} (ascending)`,
+                      })
+                    : t("ui.column.sortDesc", {
+                        label: column.label,
+                        defaultValue: `Sort by ${column.label} (descending)`,
+                      })
+                  : t("ui.column.sortBy", { label: column.label, defaultValue: `Sort by ${column.label}` })
+              }
               onClick={() => onSort?.(column.key)}
             >
               {column.label}

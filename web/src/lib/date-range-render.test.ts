@@ -13,7 +13,12 @@ vi.mock("../components/icons", () => ({ Icon: () => null }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDateRange(value = customRangeFromDayKeys("2026-11-01", "2026-11-05")!) {
+function renderDateRange(
+  value: Parameters<typeof DateRange>[0]["value"] = {
+    kind: "custom",
+    range: customRangeFromDayKeys("2026-11-01", "2026-11-05")!,
+  },
+) {
   vi.stubGlobal("React", { createElement });
   vi.stubGlobal("window", {
     matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
@@ -24,7 +29,7 @@ function renderDateRange(value = customRangeFromDayKeys("2026-11-01", "2026-11-0
       // env=test：禁用 Portal/Transition（SSR 无 document），让下拉内容进入静态标记。
       { env: "test" as const },
       createElement(DateRange, {
-        value: { kind: "custom", range: value },
+        value,
         onChange: () => {},
         onClose: () => {},
       }),
@@ -34,13 +39,17 @@ function renderDateRange(value = customRangeFromDayKeys("2026-11-01", "2026-11-0
 
 describe("DateRange preset + custom picker surfaces", () => {
   it("renders the quick presets and the custom range hint in SSR", () => {
-    const html = renderDateRange();
+    const presetHtml = renderDateRange({ kind: "preset", key: "7d" });
     // 快捷预设保留（#47 range=<key> 语义）：today/yesterday/7d/30d 均在场。
     for (const label of ["Today", "Yesterday", "This week", "Last 7 days", "Last 30 days"]) {
-      expect(html).toContain(label);
+      expect(presetHtml).toContain(label);
     }
-    // 自定义区间提示文案在场（DateRange 对外接口/交互不变量）。
-    expect(html).toContain("Pick dates for a custom range");
+    // 预设模式下无初始日历选区，提示用户点选区间。
+    expect(presetHtml).toContain("Pick dates for a custom range");
+
+    // custom 模式下反推 UTC+8 [startYmd, endYmd] 初始化 pick，展示已选区间状态。
+    const customHtml = renderDateRange();
+    expect(customHtml).toContain("Range selected");
   });
 
   it("restores the UTC+8 exact datetime inputs and apply action (#1544)", () => {
@@ -53,6 +62,21 @@ describe("DateRange preset + custom picker surfaces", () => {
     // 重新打开时把当前 custom 区间回填到 UTC+8 datetime-local（与 overlay-contract e2e 同口径）。
     expect(html).toContain('value="2026-11-01T00:00"');
     expect(html).toContain('value="2026-11-06T00:00"');
+  });
+
+  it("clamps initial customUntil to now when the custom end is in the future", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-05T04:00:00.000Z")); // UTC+8 2026-11-05 12:00
+      const html = renderDateRange({
+        kind: "custom",
+        range: customRangeFromDayKeys("2026-11-01", "2026-11-05")!,
+      });
+      expect(html).toContain('value="2026-11-01T00:00"');
+      expect(html).toContain('value="2026-11-05T12:00"');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
