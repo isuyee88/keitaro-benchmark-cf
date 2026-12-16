@@ -1,4 +1,12 @@
-import { DIMS, GROUPING_DIMS, type Dim, type GroupingDim, type ReportFilters } from "./report";
+import {
+  DIMS,
+  FILTERABLE_DIMS,
+  GROUPING_DIMS,
+  type Dim,
+  type FilterableDim,
+  type GroupingDim,
+  type ReportFilters,
+} from "./report";
 
 /**
  * #141：报表查询状态入 URL。Dashboard 已有 dashboard-state 承载日期/比较/Campaign；
@@ -13,15 +21,15 @@ export function reportFiltersFromParams(params: URLSearchParams): ReportFilters 
   const filters: ReportFilters = {};
   for (const [key, value] of params.entries()) {
     if (!key.startsWith(FILTER_KEY_PREFIX)) continue;
-    const dim = key.slice(FILTER_KEY_PREFIX.length) as Dim;
-    if (!value || !DIMS.includes(dim)) continue;
+    const dim = key.slice(FILTER_KEY_PREFIX.length) as FilterableDim;
+    if (!value || !FILTERABLE_DIMS.includes(dim)) continue;
     filters[dim] = value;
   }
   return filters;
 }
 
 export function appendReportFilterParams(target: URLSearchParams, filters: ReportFilters): void {
-  for (const dim of DIMS) {
+  for (const dim of FILTERABLE_DIMS) {
     if (filters[dim]) target.set(FILTER_KEY_PREFIX + dim, filters[dim]!);
   }
 }

@@ -479,6 +479,36 @@ function LandingZipPanel({ id, html }: { id: string; html: string }) {
   );
 }
 
+/** Redirect 着陆页的外部 CTA endpoint 说明与复制按钮（fullpage 与 modal 两个分支共用）。 */
+function ExternalLandingOfferLink() {
+  const [copied, setCopied] = useState(false);
+  return (
+    <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
+      <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
+      <p className="text-xs text-[var(--tc-muted)]">
+        Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL or take the
+        tracker origin from query parameters. Keep the no-referrer policy on the external page.
+      </p>
+      {/* 不再使用横向滚动容器（UX 门禁拦新增溢出）：whitespace-pre-wrap + break-words 已能换行。 */}
+      <pre className="whitespace-pre-wrap break-words text-xs" data-testid="external-landing-offer-example">
+        {externalLandingOfferExample(window.location.origin)}
+      </pre>
+      <Button
+        type="button"
+        variant="default"
+        onClick={() => {
+          void navigator.clipboard
+            .writeText(externalLandingOfferExample(window.location.origin))
+            .then(() => setCopied(true))
+            .catch(() => setCopied(false));
+        }}
+      >
+        {copied ? "Copied" : "Copy Offer link code"}
+      </Button>
+    </details>
+  );
+}
+
 function FlowSchemaFields({
   form,
   mode,
@@ -1053,7 +1083,6 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
   const flowType = flowTypeForm(form.is_default, requestedTab);
   const tab = name === "flows" ? flowType.effectiveTab : requestedTab;
   const [copied, setCopied] = useState(false);
-  const [landingExampleCopied, setLandingExampleCopied] = useState(false);
   // #71：tracking method 切换（链接签发期 UI 语义，不持久化）。
   const [trackingMethod, setTrackingMethod] = useState<"js" | "code">("js");
   const [flowOpen, setFlowOpen] = useState(false);
@@ -2686,6 +2715,13 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 </p>
               )}
               {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
+              {name === "offers" && !isNew && tab === "Main" && (
+                <OfferCapacityStatus
+                  offerId={id!}
+                  enabled={Number(q.data?.conversion_cap_enabled) === 1}
+                  identity={offersIdentity!}
+                />
+              )}
               <fieldset
                 disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
                 className="min-w-0 border-0 p-0"
@@ -2792,6 +2828,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                 </h2>
                 {formBody(tabKeys)}
                 {form.type === "local" && !isNew && <LandingZipPanel id={id!} html={String(form.html ?? "")} />}
+                {form.type === "redirect" && <ExternalLandingOfferLink />}
                 {!isNew && landingRefsQ.data && landingRefsQ.data.references.length > 0 && (
                   <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
                     <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
@@ -3746,33 +3783,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
             {name === "landings" && form.type === "local" && !isNew && (
               <LandingZipPanel id={id!} html={String(form.html ?? "")} />
             )}
-            {name === "landings" && form.type === "redirect" && (
-              <details className="mt-5 space-y-3 rounded border border-[var(--tc-border)] p-4" open>
-                <summary className="cursor-pointer text-sm font-medium">External Landing Offer link</summary>
-                <p className="text-xs text-[var(--tc-muted)]">
-                  Forward the single _cta capability to this fixed Tracker CTA endpoint. Do not provide an Offer URL or
-                  take the tracker origin from query parameters. Keep the no-referrer policy on the external page.
-                </p>
-                <pre
-                  className="overflow-x-auto whitespace-pre-wrap break-words text-xs"
-                  data-testid="external-landing-offer-example"
-                >
-                  {externalLandingOfferExample(window.location.origin)}
-                </pre>
-                <Button
-                  type="button"
-                  variant="default"
-                  onClick={() => {
-                    void navigator.clipboard
-                      .writeText(externalLandingOfferExample(window.location.origin))
-                      .then(() => setLandingExampleCopied(true))
-                      .catch(() => setLandingExampleCopied(false));
-                  }}
-                >
-                  {landingExampleCopied ? "Copied" : "Copy Offer link code"}
-                </Button>
-              </details>
-            )}
+            {name === "landings" && form.type === "redirect" && <ExternalLandingOfferLink />}
             {name === "domains" && (
               <p className="mt-4 text-xs text-[var(--tc-muted)]">
                 DNS and SSL status are managed by Cloudflare; this build does not expose per-zone DNS/SSL state.

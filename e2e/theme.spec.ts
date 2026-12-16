@@ -1,13 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
 // #57 主题：auto 跟随系统 / 显式固定优先于系统 / 顶栏切换+刷新持久化 / 暗色档 axe 无 critical。
 // 接口 mock（空 fixture）与 a11y.spec 同源，避免网络与数据波动影响判定。
 test.describe.configure({ timeout: 60_000 });
 
 async function stubApi(page: Page) {
+  // Dashboard 首屏请求 `/api/dashboard/bootstrap`（含统计/最近点击/对比区间）；缺桩 401 会跳登录。
+  await mockDashboardApi(page);
   await page.route("**/api/report/over**", (route) =>
     route.fulfill({
       status: 200,

@@ -1,3 +1,4 @@
+import type { RumVitalsMetrics } from "../../shared/rum-contract";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { statsCacheTtlSeconds } from "./env-tuning";
@@ -10,6 +11,7 @@ import {
   type MetricConversionType,
 } from "./report";
 import { queryConversionCurrencies, type ConversionCurrencyRow } from "./report-metrics";
+import { loadRumVitalsSummary } from "./rum-vitals-query";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { clickAeDataset } from "./ae-dataset";
 import { reportCacheKey } from "./report-cache-key";
@@ -19,6 +21,7 @@ interface ClickRow {
   clicks: number | string;
   uniques: number | string;
   cost?: number | string;
+  ttbAvg?: number | string | null;
 }
 
 interface ConversionRow {
@@ -31,7 +34,7 @@ interface ConversionRow {
   unconverted_count?: number;
 }
 
-export interface StatsSummaryPayload {
+export interface StatsSummaryPayload extends RumVitalsMetrics {
   ok: true;
   since: string;
   until?: string;
@@ -52,6 +55,7 @@ export interface StatsSummaryPayload {
   currencyBreakdown: ConversionCurrencyRow[];
   unconvertedCount: number;
   fxComplete: boolean;
+  ttbAvg?: number;
 }
 
 /** Normalize explicit ISO bounds so D1 text timestamps and AE share the same UTC interval. */
@@ -137,12 +141,18 @@ function resolveUnconvertedCount(
   return inferFallbackUnconvertedCount(currencyRows, options.accountCurrency ?? "USD");
 }
 
+function optionalRoundedTtb(raw: number | string | null | undefined): { ttbAvg?: number } {
+  if (raw == null) return {};
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? { ttbAvg: Math.round(parsed) } : {};
+}
+
 function buildSummaryPayload(
   params: { since: string; until?: string; campaignId?: string },
   click: ClickRow | undefined,
   conv: ConversionRow | null,
   currencyRows: ConversionCurrencyRow[],
-  options: { hasUnconvertedColumn?: boolean; accountCurrency?: string } = {},
+  options: { hasUnconvertedColumn?: boolean; accountCurrency?: string; rumVitals?: RumVitalsMetrics } = {},
 ): StatsSummaryPayload {
   const clicks = asNumber(click?.clicks);
   const uniques = asNumber(click?.uniques);
@@ -177,6 +187,8 @@ function buildSummaryPayload(
     currencyBreakdown: currencyRows,
     unconvertedCount,
     fxComplete: unconvertedCount === 0,
+    ...optionalRoundedTtb(click?.ttbAvg),
+    ...options.rumVitals,
   };
 }
 
@@ -225,14 +237,17 @@ export async function loadStatsSummary(
   // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
   const { types, accountCurrency } = await resolveSummaryRuntimeContext(env, options);
   const { sql, bindings, hasUnconvertedColumn } = buildFilteredSummaryQuery(params, types, accountCurrency);
-  const [clickRows, conv, currencyRows] = await Promise.all([
+  const hasD1 = Boolean(env.DB && typeof (env.DB as Partial<D1Database>).prepare === "function");
+  const [clickRows, conv, currencyRows, rumVitals] = await Promise.all([
     queryReport<ClickRow>(env.ANALYTICS_SQL, summaryClicksQuery(since, until, campaignId, dataset)),
     queryOne<ConversionRow>(env.DB, sql, bindings),
     queryConversionCurrencies(env.DB, since, until, campaignId, types),
+    hasD1 ? loadRumVitalsSummary(env.DB, { since, until, campaignId }) : Promise.resolve({}),
   ]);
   const body = buildSummaryPayload(params, clickRows[0], conv, currencyRows, {
     hasUnconvertedColumn,
     accountCurrency,
+    rumVitals,
   });
   await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env));
   return body;

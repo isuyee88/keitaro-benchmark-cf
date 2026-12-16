@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
+import {
+  mockArchiveApi,
+  mockBrandingApi,
+  mockEntityApi,
+  mockOfferCapacityApi,
+  mockSettingsApi,
+  seedLocale,
+} from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
@@ -132,6 +139,7 @@ async function mockShell(page: import("@playwright/test").Page) {
   );
   await page.route("**/api/admin/landings/*/zip", (r) => r.fulfill({ json: { ok: true, zip: null } }));
   await page.route("**/api/admin/landings/*/references", (r) => r.fulfill({ json: { ok: true, references: [] } }));
+  await mockOfferCapacityApi(page);
   await page.route("**/api/admin/sources/*/cost-connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
   await page.route("**/api/admin/networks/*/connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
   await page.route("**/api/admin/alarm-rules**", (r) => r.fulfill({ json: { ok: true, rules: [] } }));

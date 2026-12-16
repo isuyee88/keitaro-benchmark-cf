@@ -8,10 +8,7 @@ name: e2e-report
 #   失败 artifacts），不阻塞后续合并与部署。结果仅作参考。
 # - 如需本地阻塞验收：`npm run test:e2e`（需先起服务）。
 on:
-  pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+ 
   push:
     branches: [main]
     paths-ignore:

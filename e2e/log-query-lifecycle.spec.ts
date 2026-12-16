@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { seedLocale } from "./helpers";
+import { mockEntityFallbackLists, mockNotificationsApi, seedLocale } from "./helpers";
 
 const INITIAL = "2026-11-10T20:30:51.310Z";
 const REFRESHED = "2026-11-10T20:36:12.345Z";
@@ -8,6 +8,18 @@ type LogKind = "clicks" | "conversions";
 
 async function mockLog(page: Page, kind: LogKind, rowCount = 31) {
   await seedLocale(page);
+  // Shell 与日志页首屏会请求通知/bootstrap、campaigns/offers 下拉；缺桩会 401 清 token 并跳登录。
+  await mockNotificationsApi(page);
+  await mockEntityFallbackLists(page);
+  // URL 携带 filters 时，筛选值会按实体 id 解析展示名（如 campaign-a）；缺详情桩同样会 401 跳登录。
+  await page.route(
+    /\/api\/admin\/(campaigns|offers|flows|landings|sources|networks|domains|groups)\/[^/?]+$/,
+    (route) => {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop() ?? "");
+      return route.fulfill({ json: { ok: true, row: { id, name: `Entity ${id}` } } });
+    },
+  );
+  await page.route("**/api/rum", (route) => route.fulfill({ json: { ok: true } }));
   const requests: URL[] = [];
   const rows = Array.from({ length: rowCount }, (_, index) => {
     const timestamp = new Date(Date.parse(INITIAL) - (index + 1) * 1000).toISOString();
@@ -480,6 +492,9 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.goto(`/reports/${kind}?range=24h`);
     await expect.poll(() => requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-09T16:00:00.000Z");
     expect(requests.at(-1)!.searchParams.get("until_iso")).toBe("2026-11-10T15:59:59.999Z");
+    // 首屏会把初始 snapshot 规范化写入 URL（replace）；等它完成再点 Refresh，
+    // 避免规范化 replace 与刷新 replace 竞争把 snapshot 覆盖回初始窗口（曾导致 Back 后仍请求旧窗口）。
+    await expect.poll(() => new URL(page.url()).searchParams.get("snapshot")).toBe("2026-11-10T15:59:59.999Z");
     await page.clock.setFixedTime(new Date("2026-11-10T16:00:00.001Z"));
     await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
     await expect.poll(() => requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-10T16:00:00.000Z");
@@ -496,7 +511,11 @@ for (const kind of ["clicks", "conversions"] as const) {
     await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
     await page.goBack();
     await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("24h");
-    await expect.poll(() => requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-10T16:00:00.000Z");
+    // 后退恢复的是刷新后的 24h 观察快照（16:00:00.001），不是首屏的 15:59:59.999；
+    // 同一 query key 仍命中缓存时不会再发网络请求，因此不能拿「最后一条请求」判断恢复结果
+    // （最后一条可能是 yesterday 应用时的请求）。
+    await expect.poll(() => new URL(page.url()).searchParams.get("snapshot")).toBe("2026-11-10T16:00:00.001Z");
+    expect(requests.some((r) => r.searchParams.get("since_iso") === "2026-11-10T16:00:00.000Z")).toBe(true);
     expect(requests.at(-1)!.searchParams.has("before")).toBe(false);
   });
 }

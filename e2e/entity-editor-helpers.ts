@@ -1,6 +1,6 @@
 import type { Page, Request, Route } from "@playwright/test";
 
-import { mockSettingsApi } from "./helpers";
+import { mockOfferCapacityApi, mockSettingsApi } from "./helpers";
 
 // 编辑器模块（#610/#612/#621/#615）专属 e2e 桩基座：固定行的实体 store + 标准信封，
 // 不影响既有 spec；新建对象弹窗所需 settings/relations/report 一并覆盖。
@@ -36,6 +36,8 @@ export async function mockEditorApi(page: Page, seed: Partial<Record<string, Row
     json(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );
   await mockSettingsApi(page);
+  // Offer 编辑器 Main tab 读取实时容量；放在 500 兜底之后注册，避免误记 unmocked。
+  await mockOfferCapacityApi(page);
   await page.route("**/api/report/over**", (route) => json(route, 200, { ok: true, rows: [] }));
   // Campaign 整页编辑器的 Flows 面板会查 /api/report/group（flowStatsQ）；未桩时打到真实
   // Worker 返回 401 → api.ts 清 token 并把整个测试踢回 /login（campaign 编辑器用例假失败）。

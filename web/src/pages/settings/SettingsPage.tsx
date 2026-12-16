@@ -58,7 +58,11 @@ export default function SettingsPage() {
   if (!VALID.includes(section as Section)) return <Navigate to="/settings/main" replace />;
   if (isAudit) return <SettingsAudit />;
 
-  const save = async (key: SettingsKey, value: unknown): Promise<{ ok: boolean; error: string | null }> => {
+  const save = async (
+    key: SettingsKey,
+    value: unknown,
+    options: { invalidate?: boolean } = {},
+  ): Promise<{ ok: boolean; error: string | null }> => {
     setFeedback((current) => settingsSaveStarted(current, section, key));
     try {
       await saveSettings(key, value);
@@ -68,8 +72,13 @@ export default function SettingsPage() {
         setDisplayMoneyDecimals(main.moneyDecimals);
         setDisplayTimezone(main.reportTimezone);
       }
-      await qc.invalidateQueries({ queryKey: ["settings"] });
-      if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
+      // #1547 两键保存（ip_dbs + ip_reputation）时先不重取 settings：否则第一键成功后立即回填的
+      // 新 props 会触发 GeoDbs 的草稿同步，把第二键失败时仍应保留的草稿覆盖掉。两键都成功由
+      // 第二次 save 统一失效重取。
+      if (options.invalidate !== false) {
+        await qc.invalidateQueries({ queryKey: ["settings"] });
+        if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
+      }
       setFeedback((current) => settingsSaveSettled(current, section, key, null));
       return { ok: true, error: null };
     } catch (e) {
@@ -179,7 +188,7 @@ export default function SettingsPage() {
           initial={s.ip_dbs}
           reputation={s.ip_reputation}
           onSave={async (v, reputation) => {
-            const db = await save("ip_dbs", v);
+            const db = await save("ip_dbs", v, { invalidate: false });
             if (!db.ok) return;
             const rep = await save("ip_reputation", reputation);
             if (!rep.ok) {

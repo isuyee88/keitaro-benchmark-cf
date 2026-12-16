@@ -5,6 +5,7 @@ import {
   mockBrandingApi,
   mockCampaignClickApiMetadata,
   mockNotificationsApi,
+  mockOfferCapacityApi,
   mockSettingsApi,
 } from "../helpers";
 
@@ -413,6 +414,7 @@ export async function mockParityApi(page: Page): Promise<ParityMockState> {
   await page.route("**/api/admin/flows/*/monitoring-tasks", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, tasks: [] }) }),
   );
+  await mockOfferCapacityApi(page);
   await page.route(ENTITY_DETAIL_RE, (r) => {
     const parts = new URL(r.request().url()).pathname.split("/");
     const key = `${parts[parts.length - 2]}/${decodeURIComponent(parts[parts.length - 1])}`;

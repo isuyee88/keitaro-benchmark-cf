@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_REPORT_METRIC_KEYS, metricTotalValue, REPORT_METRICS, reportMetricByKey } from "./report-catalog";
-import type { GroupedRow } from "./report";
+import { fetchRangeReport, GROUPING_DIMS, groupingDimLabel, type GroupedRow } from "./report";
+import { displayReportMetric, isRumOnlyQuery } from "../../../shared/report-capabilities";
 
 const ROW: GroupedRow = {
   values: ["a"],
@@ -64,5 +65,88 @@ describe("#492/#494 report metric catalog (single source)", () => {
 
   it("keeps defaults clicks/uniques/conversions/roi", () => {
     expect(DEFAULT_REPORT_METRIC_KEYS).toEqual(["clicks", "uniques", "conversions", "roi"]);
+  });
+
+  it("registers all 6 RUM metrics with none totals for P75 quantiles and sum for rumSamples", () => {
+    const rumKeys = ["ttfbP75", "lcpP75", "clsP75", "inpP75", "fcpP75", "rumSamples"] as const;
+    const rumRow: GroupedRow = {
+      ...ROW,
+      ttfbP75: 500,
+      lcpP75: 1900,
+      clsP75: 0.085,
+      inpP75: 120,
+      fcpP75: 1100,
+      rumSamples: 40,
+    };
+    for (const key of rumKeys) {
+      const metric = reportMetricByKey(key);
+      expect(metric, `missing catalog metric ${key}`).toBeDefined();
+      if (key === "rumSamples") {
+        expect(metricTotalValue(metric!, [rumRow, { ...rumRow, rumSamples: 60 }])).toBe(100);
+      } else {
+        expect(metricTotalValue(metric!, [rumRow, rumRow])).toBeNull();
+      }
+    }
+    expect(reportMetricByKey("clsP75")!.kind).toBe("decimal3");
+  });
+
+  it("exposes rumHost/rumPath in GROUPING_DIMS and gates non-RUM metrics in rumOnly mode", () => {
+    expect(GROUPING_DIMS).toContain("rumHost");
+    expect(GROUPING_DIMS).toContain("rumPath");
+    expect(groupingDimLabel("rumHost")).toBe("RUM Host");
+    expect(groupingDimLabel("rumPath")).toBe("RUM Path");
+
+    const rumOnly = isRumOnlyQuery(["rumHost"], {});
+    expect(rumOnly).toBe(true);
+    expect(displayReportMetric("ttfbP75", false, () => "500", null, { rumOnly })).toBe("500");
+    expect(displayReportMetric("clicks", false, () => "100", null, { rumOnly })).toBe("—");
+    expect(displayReportMetric("ttbAvg", false, () => "18", null, { rumOnly })).toBe("—");
+    expect(displayReportMetric("conversions", false, () => "4", null, { rumOnly })).toBe("—");
+  });
+
+  it("fetchRangeReport preserves RUM fields on GroupedRow", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            ok: true,
+            dim: "country",
+            source: "d1",
+            rows: [
+              {
+                value: "US",
+                clicks: 50,
+                uniques: 40,
+                ttfbP75: 145,
+                lcpP75: 1120,
+                clsP75: 0.04,
+                inpP75: 85,
+                fcpP75: 690,
+                rumSamples: 30,
+              },
+            ],
+            hasMore: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    ) as unknown as typeof fetch;
+    try {
+      const page = await fetchRangeReport("country", "2026-01-01T00:00:00.000Z");
+      expect(page.rows).toHaveLength(1);
+      expect(page.rows[0]).toMatchObject({
+        values: ["US"],
+        clicks: 50,
+        uniques: 40,
+        ttfbP75: 145,
+        lcpP75: 1120,
+        clsP75: 0.04,
+        inpP75: 85,
+        fcpP75: 690,
+        rumSamples: 30,
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

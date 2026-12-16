@@ -11,11 +11,11 @@ beforeAll(async () => {
 afterAll(() => db?.close?.());
 
 describe("0083 v2 three-plane foundation schema", () => {
-  it("migration chain reaches 1.70.0 (0084 ip_index_d1) and keeps external_api_keys untouched", () => {
+  it("migration chain reaches 1.71.0 (0085 rum_vitals_hourly) and keeps external_api_keys untouched", () => {
     const version = db.raw.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").get() as {
       value: string;
     };
-    expect(version.value).toBe("1.70.0");
+    expect(version.value).toBe("1.71.0");
 
     const extKeys = db.raw
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'external_api_keys'")

@@ -15,6 +15,8 @@ import TrendsQuickFilters from "../components/TrendsQuickFilters";
 import DashboardChart from "../components/DashboardChart";
 import ToneValue from "../components/ToneValue";
 import { Icon } from "../components/icons";
+import type { ChartSeriesKey } from "../lib/chart-model";
+import { gradeCwvMetric, rumGradeClass } from "../lib/rum-grade";
 import { csvCell } from "../lib/csv";
 import { loadColumnPreferences, saveColumnPreferences } from "../lib/column-preferences";
 import { downloadRowsCsvAndRecord } from "../lib/exports";
@@ -87,6 +89,66 @@ const METRICS = [
   { key: "leads", label: "Leads", render: (r: TrendMetricRow) => fmtInt(r.leads) },
   { key: "rejected", label: "Rejected", render: (r: TrendMetricRow) => fmtInt(r.rejected) },
   { key: "cpc", label: "CPC", render: (r: TrendMetricRow) => fmtMetricMoney(r.cpc, "cpc") },
+  {
+    key: "ttbAvg",
+    label: "Worker avg (ms)",
+    render: (r: TrendMetricRow) => (r.ttbAvg == null ? "—" : fmtInt(r.ttbAvg)),
+  },
+  {
+    key: "ttfbP75",
+    label: "TTFB P75 (ms)",
+    render: (r: TrendMetricRow) =>
+      r.ttfbP75 == null ? (
+        "—"
+      ) : (
+        <span className={rumGradeClass(gradeCwvMetric("ttfbP75", r.ttfbP75))}>{fmtInt(r.ttfbP75)}</span>
+      ),
+  },
+  {
+    key: "lcpP75",
+    label: "LCP P75 (ms)",
+    render: (r: TrendMetricRow) =>
+      r.lcpP75 == null ? (
+        "—"
+      ) : (
+        <span className={rumGradeClass(gradeCwvMetric("lcpP75", r.lcpP75))}>{fmtInt(r.lcpP75)}</span>
+      ),
+  },
+  {
+    key: "clsP75",
+    label: "CLS P75",
+    render: (r: TrendMetricRow) =>
+      r.clsP75 == null ? (
+        "—"
+      ) : (
+        <span className={rumGradeClass(gradeCwvMetric("clsP75", r.clsP75))}>{r.clsP75.toFixed(3)}</span>
+      ),
+  },
+  {
+    key: "inpP75",
+    label: "INP P75 (ms)",
+    render: (r: TrendMetricRow) =>
+      r.inpP75 == null ? (
+        "—"
+      ) : (
+        <span className={rumGradeClass(gradeCwvMetric("inpP75", r.inpP75))}>{fmtInt(r.inpP75)}</span>
+      ),
+  },
+  {
+    key: "fcpP75",
+    label: "FCP P75 (ms)",
+    render: (r: TrendMetricRow) =>
+      r.fcpP75 == null ? (
+        "—"
+      ) : (
+        <span className={rumGradeClass(gradeCwvMetric("fcpP75", r.fcpP75))}>{fmtInt(r.fcpP75)}</span>
+      ),
+  },
+  {
+    key: "rumSamples",
+    label: "RUM samples",
+    render: (r: TrendMetricRow) => (r.rumSamples == null ? "—" : fmtInt(r.rumSamples)),
+  },
 ] as const;
 
 type MetricKey = (typeof METRICS)[number]["key"];
@@ -96,6 +158,13 @@ const METRIC_EXPORT_TEXT: Partial<Record<MetricKey, (row: TrendMetricRow) => str
   revenue: (row) => String(row.revenue ?? ""),
   profit: (row) => fmtMetricMoney(row.profit, "profit"),
   roi: (row) => fmtPct(row.roi),
+  ttbAvg: (row) => (row.ttbAvg == null ? "—" : fmtInt(row.ttbAvg)),
+  ttfbP75: (row) => (row.ttfbP75 == null ? "—" : fmtInt(row.ttfbP75)),
+  lcpP75: (row) => (row.lcpP75 == null ? "—" : fmtInt(row.lcpP75)),
+  clsP75: (row) => (row.clsP75 == null ? "—" : row.clsP75.toFixed(3)),
+  inpP75: (row) => (row.inpP75 == null ? "—" : fmtInt(row.inpP75)),
+  fcpP75: (row) => (row.fcpP75 == null ? "—" : fmtInt(row.fcpP75)),
+  rumSamples: (row) => (row.rumSamples == null ? "—" : fmtInt(row.rumSamples)),
 };
 const DEFAULT_METRICS: MetricKey[] = [
   "clicks",
@@ -123,11 +192,39 @@ const GROUP_METRICS = [
   { key: "revenue", label: "Revenue" },
   { key: "cost", label: "Cost" },
   { key: "profit", label: "Profit/Loss (all)" },
+  { key: "ttbAvg", label: "Worker avg (ms)" },
+  { key: "ttfbP75", label: "TTFB P75 (ms)" },
+  { key: "lcpP75", label: "LCP P75 (ms)" },
+  { key: "clsP75", label: "CLS P75" },
+  { key: "inpP75", label: "INP P75 (ms)" },
+  { key: "fcpP75", label: "FCP P75 (ms)" },
+  { key: "rumSamples", label: "RUM samples" },
+] as const;
+
+const PLAIN_CHART_WEB_PERF_METRICS = [
+  { key: "ttbAvg", label: "Worker avg (ms)" },
+  { key: "ttfbP75", label: "TTFB P75 (ms)" },
+  { key: "lcpP75", label: "LCP P75 (ms)" },
+  { key: "clsP75", label: "CLS P75" },
+  { key: "inpP75", label: "INP P75 (ms)" },
+  { key: "fcpP75", label: "FCP P75 (ms)" },
+  { key: "rumSamples", label: "RUM samples" },
 ] as const;
 
 type GroupMetricKey = (typeof GROUP_METRICS)[number]["key"];
 const GROUP_DEFAULT_METRIC: GroupMetricKey = "clicks";
 const GROUP_LIMIT = 10;
+const NON_CONVERSION_GROUP_METRICS = new Set<string>([
+  "clicks",
+  "uniques",
+  "ttbAvg",
+  "ttfbP75",
+  "lcpP75",
+  "clsP75",
+  "inpP75",
+  "fcpP75",
+  "rumSamples",
+]);
 
 /** 表格/CSV/图表共用的行类型：#498 分组模式行是 TrendDimensionPoint，全局时序行是 TimeSeriesPoint。 */
 type TrendRow = TimeSeriesPoint | TrendDimensionPoint;
@@ -167,6 +264,7 @@ export default function Trends() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   // #498 分组模式下的图表对比指标（本地显示偏好，不入 URL；维度/筛选/粒度才是查询状态）。
   const [groupMetric, setGroupMetric] = useState<GroupMetricKey>(GROUP_DEFAULT_METRIC);
+  const [chartMetric, setChartMetric] = useState<ChartSeriesKey | "all">("all");
   // URL 里存小写键；映射回 UI 的 Segment（大小写不同），未知值回落 Days。
   const segment = SEGMENTS.find((s) => s.key.toLowerCase() === segmentKey)?.key ?? "Days";
   const conf = SEGMENTS.find((s) => s.key === segment)!;
@@ -319,6 +417,14 @@ export default function Trends() {
         cr: row.cr,
         epc: row.epc,
         roi: row.roi,
+        ttbAvg: row.ttbAvg,
+        ttfbP50: row.ttfbP50,
+        ttfbP75: row.ttfbP75,
+        lcpP75: row.lcpP75,
+        clsP75: row.clsP75,
+        inpP75: row.inpP75,
+        fcpP75: row.fcpP75,
+        rumSamples: row.rumSamples,
       });
       byValue.set(row.dimValue, entry);
     }
@@ -331,10 +437,10 @@ export default function Trends() {
     }));
   }, [groupDim, trendRows, labels]);
 
-  // 分组模式图表指标：转化/金额类指标在维度不含 D1 归因时不可用 → 只留点击类。
+  // 分组模式图表指标：转化/金额类指标在维度不含 D1 归因时不可用 → 只留点击类与 Web 性能指标。
   const groupMetricOptions = conversionsAvailable
     ? GROUP_METRICS
-    : GROUP_METRICS.filter((m) => m.key === "clicks" || m.key === "uniques");
+    : GROUP_METRICS.filter((m) => NON_CONVERSION_GROUP_METRICS.has(m.key));
   const safeGroupMetric = groupMetricOptions.some((m) => m.key === groupMetric) ? groupMetric : GROUP_DEFAULT_METRIC;
 
   const [exportNote, setExportNote] = useState<string | null>(null);
@@ -559,6 +665,25 @@ export default function Trends() {
             ))}
           </div>
         )}
+        {!groupDim && (
+          <label className="flex items-center gap-2 text-sm text-[var(--tc-muted)]">
+            {t("trends.chartMetric", { defaultValue: "Chart metric" })}
+            <select
+              aria-label={t("trends.chartMetric", { defaultValue: "Chart metric" })}
+              data-testid="trends-chart-metric"
+              className="h-[36px] min-h-[36px] rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 text-sm text-[var(--tc-text)]"
+              value={chartMetric}
+              onChange={(event) => setChartMetric(event.target.value as ChartSeriesKey | "all")}
+            >
+              <option value="all">{t("trends.chartMetricOverview", { defaultValue: "Overview (all KPIs)" })}</option>
+              {PLAIN_CHART_WEB_PERF_METRICS.map((m) => (
+                <option key={m.key} value={m.key}>
+                  {t(`trends.metric.${m.key}`, { defaultValue: m.label })}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div
           className="tc-seg"
           role="group"
@@ -598,6 +723,7 @@ export default function Trends() {
       {filtersOpen && (
         <FilterDialog
           scope="report"
+          excludeKeys={["rumHost", "rumPath"]}
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {
@@ -656,6 +782,7 @@ export default function Trends() {
             bucket={conf.bucket}
             height={250}
             conversionsAvailable={conversionsAvailable}
+            selectedMetric={chartMetric}
             // #498：Trends 图例与表格共用 all 口径（Revenue/P·L/ROI）；Dashboard 默认 confirmed 不变。
             seriesLabels={{
               revenue: t("trends.metric.revenue", { defaultValue: "Revenue" }),

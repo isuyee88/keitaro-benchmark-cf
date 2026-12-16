@@ -270,7 +270,11 @@ test("zh-CN settings/maintenance keep their own language (Main, System, Audit, A
   await page.getByTestId("language-switcher").click();
   await expect(page.getByRole("heading", { name: "Archive", exact: true })).toBeVisible();
   await expect(page.getByRole("tablist", { name: "Archive object types" })).toBeVisible();
+  // seedLocale 是每次文档加载都会写入 zh-CN 的 initScript；整页 goto 会把语言重置回中文。
+  // 因此先进入 settings/main（仍为 zh-CN），再点语言切换器验证“原地翻译”。
   await page.goto("/settings/main");
+  await expect(page.getByRole("heading", { name: "常规设置", exact: true })).toBeVisible();
+  await page.getByTestId("language-switcher").click();
   await expect(page.getByRole("heading", { name: "Main settings", exact: true })).toBeVisible();
   await expect(page.locator("#settings-report-timezone")).toHaveAccessibleName("Report timezone");
 });
