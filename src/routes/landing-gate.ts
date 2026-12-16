@@ -50,6 +50,16 @@ landingGate.post("/enter", async (c) => {
   if (isPrefetchOrHeadRequest(c.req.raw)) {
     return c.text("Prefetch not allowed", 403);
   }
+  const ip = c.req.header("cf-connecting-ip")?.trim() || "anon";
+  try {
+    const rl = await c.env.RUM_RATE_LIMITER?.limit({ key: `lp-gate:${ip}`.slice(0, 128) });
+    if (rl && rl.success !== true) {
+      c.header("Retry-After", "60");
+      return c.text("Too Many Requests", 429);
+    }
+  } catch {
+    // 限流器不可用时 fail-open，避免阻断正常访客跳转
+  }
   const { token, next } = await readGateBody(c.req.raw);
   const safeNext = sanitizeSameOriginNext(next, c.req.url);
   if (!safeNext) return c.text("Invalid redirect target", 400);

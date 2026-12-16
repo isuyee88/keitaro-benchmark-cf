@@ -1,5 +1,5 @@
 import { webcrypto } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 if (!("crypto" in globalThis)) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto });
@@ -201,5 +201,45 @@ describe("Phase 3: landing-hmac-gate", () => {
     // 验证 mintLandingSessionCookie 默认带有 HttpOnly
     const rawCookie = await mintLandingSessionCookie(env, { landingId: "42", ttlSec: 300 });
     expect(rawCookie).toContain("HttpOnly");
+  });
+
+  it("POST /lp-gate/enter 按 cf-connecting-ip 限流：超限返回 429 且不写 KV，异常时 fail-open", async () => {
+    const kv = memoryKv();
+    const limit = vi.fn().mockResolvedValue({ success: false });
+    const env = { ...TEST_ENV, DOMAIN_CONFIG_CACHE: kv, RUM_RATE_LIMITER: { limit } } as unknown as Env;
+    const token = await mintLandingGateToken(env, { landingId: "42", clickId: "clk-rl", ttlSec: 300 });
+    const body = new URLSearchParams({ _lp_gate: token!, _lp_next: "https://brand-lp.example/promo" }).toString();
+
+    const blocked = await app.request(
+      "https://brand-lp.example/lp-gate/enter",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+        body,
+      },
+      env,
+    );
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    expect(limit).toHaveBeenCalledWith({ key: "lp-gate:203.0.113.9" });
+
+    // 限流器抛异常时 fail-open，前面被 429 拦截的 token 的 jti 未被消耗，仍可正常核销 303
+    limit.mockRejectedValueOnce(new Error("limiter unavailable"));
+    const allowed = await app.request(
+      "https://brand-lp.example/lp-gate/enter",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+        body,
+      },
+      env,
+    );
+    expect(allowed.status).toBe(303);
   });
 });

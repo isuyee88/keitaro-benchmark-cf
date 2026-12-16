@@ -97,4 +97,18 @@ describe("POST /api/rum", () => {
     expect(res.status).toBe(429);
     expect(writeDataPoint).not.toHaveBeenCalled();
   });
+
+  it("RUM_RATE_LIMITER 缺失或抛异常时 fail-open → 200 且写 AE", async () => {
+    const missing = makeEnv({ RUM_RATE_LIMITER: undefined });
+    const res1 = await post(missing.env, { name: "LCP", value: 120, id: "m7", delta: 120 });
+    expect(res1.status).toBe(200);
+    expect(missing.writeDataPoint).toHaveBeenCalledTimes(1);
+
+    const throwing = makeEnv({
+      RUM_RATE_LIMITER: { limit: vi.fn().mockRejectedValue(new Error("limiter down")) },
+    });
+    const res2 = await post(throwing.env, { name: "LCP", value: 130, id: "m8", delta: 130 });
+    expect(res2.status).toBe(200);
+    expect(throwing.writeDataPoint).toHaveBeenCalledTimes(1);
+  });
 });
