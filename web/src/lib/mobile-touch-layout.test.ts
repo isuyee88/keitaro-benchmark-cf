@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -17,7 +17,17 @@ const clickLog = read("../pages/ClickLog.tsx");
 const conversionLog = read("../pages/ConversionLog.tsx");
 const quickBar = read("../components/LogQuickFilterBar.tsx");
 const exported = read("../pages/reports/ExportedReports.tsx");
-const entityList = read("../components/MantineEntityList.tsx");
+const readEntityList = () => {
+  const dir = fileURLToPath(new URL("../components/entity-list", import.meta.url));
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+    .sort();
+  return [
+    read("../components/MantineEntityList.tsx"),
+    ...files.map((f) => read(`../components/entity-list/${f}`)),
+  ].join("\n");
+};
+const entityList = readEntityList();
 const pager = read("../components/MantinePager.tsx");
 const dashboard = read("../pages/Dashboard.tsx");
 const importPage = read("../pages/maintenance/ImportConversions.tsx");
