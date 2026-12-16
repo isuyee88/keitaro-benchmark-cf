@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/RouteErrorBoundary
+ * 路由级错误边界组件，区分 chunk 加载失败与常规路由异常。
+ */
 import { isRouteErrorResponse, useRouteError } from "react-router";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "./icons";
@@ -10,6 +15,7 @@ function isChunkLoadError(error: unknown): boolean {
   );
 }
 
+/** 路由级异常兜底视图，提供刷新或返回首页操作。 */
 export default function RouteErrorBoundary() {
   const { t } = useTranslation();
   const error = useRouteError();
@@ -25,14 +31,15 @@ export default function RouteErrorBoundary() {
         <section className="w-full max-w-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
           <h1 className="text-lg font-semibold">{t("errorBoundary.chunkTitle")}</h1>
           <p className="mt-2 text-sm text-[var(--tc-text-muted)]">{t("errorBoundary.chunkDescription")}</p>
-          <button
-            className="tc-btn tc-btn-primary mt-5 inline-flex items-center gap-2"
+          <Button
+            variant="filled"
+            mt="md"
+            leftSection={<Icon name="refresh" width={18} height={18} />}
             onClick={() => window.location.reload()}
             type="button"
           >
-            <Icon name="refresh" width={18} height={18} />
             {t("errorBoundary.reload")}
-          </button>
+          </Button>
           <a className="tc-link mt-5 ml-4 inline-block text-sm font-medium" href="/">
             {t("errorBoundary.home")}
           </a>
@@ -57,14 +64,15 @@ export default function RouteErrorBoundary() {
         <h1 className="text-lg font-semibold">{t("errorBoundary.title")}</h1>
         {detail ? <p className="mt-2 break-words text-sm text-[var(--tc-text)]">{detail}</p> : null}
         <p className="mt-2 text-sm text-[var(--tc-text-muted)]">{t("errorBoundary.description")}</p>
-        <button
-          className="mt-5 inline-flex items-center gap-2 rounded-md border border-[var(--tc-border)] px-3 py-2 text-sm font-medium hover:bg-[var(--tc-active)]"
+        <Button
+          variant="default"
+          mt="md"
+          leftSection={<Icon name="refresh" width={18} height={18} />}
           onClick={() => window.location.reload()}
           type="button"
         >
-          <Icon name="refresh" width={18} height={18} />
           {t("errorBoundary.retry")}
-        </button>
+        </Button>
         <a className="tc-link mt-5 ml-4 inline-block text-sm font-medium" href="/">
           {t("errorBoundary.home")}
         </a>

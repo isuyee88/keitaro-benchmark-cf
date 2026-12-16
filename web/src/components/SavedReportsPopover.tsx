@@ -1,5 +1,6 @@
 /**
- * SavedReportsPopover.tsx —— #492 Create Report 报表保存 / 加载 / 删除面板（Mantine 9 Popover）。
+ * @module web/src/components/SavedReportsPopover
+ * #492 Create Report 报表保存 / 加载 / 删除面板（Mantine 9 Popover）。
  */
 import { useContext, useState } from "react";
 import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput } from "@mantine/core";
@@ -64,7 +65,7 @@ function PresetList({
             </Text>
           </Button>
           <ActionIcon
-            size="sm"
+            size="md"
             variant="subtle"
             color="red"
             aria-label={t("report.saved.deleteAria", { name: preset.name, defaultValue: `Delete ${preset.name}` })}
@@ -224,9 +225,11 @@ function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: 
   const { t } = useTranslation();
   return (
     <Popover.Target>
-      <button
+      <ActionIcon
         type="button"
-        className="tc-btn tc-icon-btn"
+        variant="default"
+        size={36}
+        className="tc-icon-btn"
         data-testid="saved-reports-trigger"
         title={t("report.create.savedReportsOnPanel")}
         aria-label={t("report.create.savedReportsOnPanel")}
@@ -234,11 +237,14 @@ function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: 
         onClick={onToggle}
       >
         <Icon name="columns" width={18} height={18} className="mx-auto" />
-      </button>
+      </ActionIcon>
     </Popover.Target>
   );
 }
 
+/**
+ * Popover control for saving, loading, and deleting custom report presets in Create Report.
+ */
 export default function SavedReportsPopover({
   currentConfig,
   canSave,
@@ -248,7 +254,6 @@ export default function SavedReportsPopover({
   canSave: boolean;
   onApply: (preset: SavedReportPreset) => void;
 }) {
-  const { t } = useTranslation();
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SavedReportPreset | null>(null);

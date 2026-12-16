@@ -1,5 +1,10 @@
-import { useContext, useEffect, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { ActionIcon, Button, Popover } from "@mantine/core";
+/**
+ * @module web/src/components/ColumnPicker
+ * 表格列显隐与拖拽排序选择器：基于 Mantine Popover + Checkbox + ActionIcon，
+ * 支持搜索过滤、全选/反选、拖拽重排与移动端左右移按钮。
+ */
+import { useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ActionIcon, Button, Checkbox, Popover, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Icon } from "./icons";
 import DragHandle from "./DragHandle";
@@ -7,6 +12,9 @@ import { moveColumn, orderedColumns } from "../lib/column-order";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { useColumnReorder } from "../lib/use-column-reorder";
 
+/**
+ * 列选择器中的单个可选列描述。
+ */
 export interface PickerColumn<K extends string> {
   key: K;
   label: string;
@@ -75,7 +83,12 @@ export default function ColumnPicker<K extends string>({
   const applyReorder = onReorder ?? onChange;
   const allSelected = filtered.length > 0 && filtered.every((c) => visible.includes(c.key));
   const someSelected = filtered.some((c) => visible.includes(c.key));
-  const indeterminate = someSelected && !allSelected;
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someSelected && !allSelected;
+    }
+  }, [someSelected, allSelected]);
   return (
     <Popover
       /* #447：受控 open——非受控时父层重渲染（如窄视口关侧栏后全选列）会把面板关掉，
@@ -123,37 +136,35 @@ export default function ColumnPicker<K extends string>({
             {t("columnPicker.reset", { defaultValue: "Reset" })}
           </Button>
         </div>
-        <input
+        <TextInput
           type="search"
+          size="sm"
           aria-label={t("columnPicker.searchLabel", { defaultValue: "Search columns" })}
           data-testid="column-search"
           placeholder={t("columnPicker.searchPlaceholder", { defaultValue: "Search..." })}
-          className="tc-input mb-2 w-full"
+          className="mb-2"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => setSearch(event.currentTarget.value)}
         />
         {onChange && (
-          <label className="tc-column-picker-select-all mb-2 flex items-center gap-2 border-b border-[var(--tc-border)] pb-2 text-sm">
-            <input
-              ref={(el) => {
-                if (el) el.indeterminate = indeterminate;
-              }}
-              type="checkbox"
-              className="tc-check-hit"
-              checked={allSelected}
-              aria-checked={indeterminate ? "mixed" : allSelected}
-              disabled={filtered.length === 0}
-              onChange={() => {
-                const keys = new Set(filtered.map((c) => c.key));
-                onChange(
-                  allSelected
-                    ? visible.filter((key) => !keys.has(key))
-                    : [...visible, ...filtered.filter((c) => !visible.includes(c.key)).map((c) => c.key)],
-                );
-              }}
-            />
-            {t("columnPicker.selectAll", { defaultValue: "Select All" })}
-          </label>
+          <Checkbox
+            ref={selectAllRef}
+            className="tc-column-picker-select-all mb-2 border-b border-[var(--tc-border)] pb-2"
+            classNames={{ input: "tc-check-hit" }}
+            size="sm"
+            checked={allSelected}
+            indeterminate={someSelected && !allSelected}
+            disabled={filtered.length === 0}
+            label={t("columnPicker.selectAll", { defaultValue: "Select All" })}
+            onChange={() => {
+              const keys = new Set(filtered.map((c) => c.key));
+              onChange(
+                allSelected
+                  ? visible.filter((key) => !keys.has(key))
+                  : [...visible, ...filtered.filter((c) => !visible.includes(c.key)).map((c) => c.key)],
+              );
+            }}
+          />
         )}
         <div className="max-h-72 space-y-1 overflow-y-auto" data-testid="column-order-list" data-column-order-group>
           {filtered.length === 0 && (
@@ -167,30 +178,34 @@ export default function ColumnPicker<K extends string>({
               {...reorder.headerProps(c.key)}
               className={`tc-column-picker-row flex items-center gap-2 text-sm ${reorder.over === c.key ? "bg-[var(--tc-active)]" : ""}`}
             >
-              <label className="flex min-w-0 flex-1 items-center gap-2">
-                <input
-                  type="checkbox"
-                  className="tc-check-hit"
-                  aria-label={c.label}
-                  /* #474：稳定 testid，令 e2e 与列标签语言解耦。 */
-                  data-testid={`col-toggle-${c.key}`}
-                  checked={visible.includes(c.key)}
-                  onChange={() => onToggle(c.key)}
-                />
-                <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
-                {c.missing && (
-                  <span
-                    className="text-xs text-[var(--tc-text-muted)]"
-                    title={t("columnPicker.notCapturedHint", { defaultValue: "Not collected by this log source" })}
-                  >
-                    {t("columnPicker.notCaptured", { defaultValue: "not captured" })}
+              <Checkbox
+                classNames={{ root: "min-w-0 flex-1", input: "tc-check-hit" }}
+                size="sm"
+                aria-label={c.label}
+                /* #474：稳定 testid，令 e2e 与列标签语言解耦。 */
+                data-testid={`col-toggle-${c.key}`}
+                checked={visible.includes(c.key)}
+                onChange={() => onToggle(c.key)}
+                label={
+                  <span className="flex items-center gap-2">
+                    <span className={c.missing ? "text-[var(--tc-text-muted)]" : ""}>{c.label}</span>
+                    {c.missing && (
+                      <span
+                        className="text-xs text-[var(--tc-text-muted)]"
+                        title={t("columnPicker.notCapturedHint", { defaultValue: "Not collected by this log source" })}
+                      >
+                        {t("columnPicker.notCaptured", { defaultValue: "not captured" })}
+                      </span>
+                    )}
                   </span>
-                )}
-              </label>
+                }
+              />
               {visible.includes(c.key) && (onReorder || onChange) && (
                 <>
-                  <button
-                    type="button"
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    size="md"
                     className="tc-drag-handle"
                     data-drag-handle="true"
                     aria-label={t("ui.column.reorder", { label: c.label, defaultValue: "Reorder {{label}}" })}
@@ -198,7 +213,7 @@ export default function ColumnPicker<K extends string>({
                     {...reorder.handleProps(c.key)}
                   >
                     <DragHandle />
-                  </button>
+                  </ActionIcon>
                   {/* #1541：触摸端/窄屏隐藏拖拽握柄，改用左右移按钮作为可访问的列重排替代路径。 */}
                   <ActionIcon
                     variant="subtle"

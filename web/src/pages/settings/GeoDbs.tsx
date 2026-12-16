@@ -1,7 +1,11 @@
+/**
+ * @module web/src/pages/settings/GeoDbs
+ * Settings page for Geo & IP database catalog, manual/automatic updates, and IP reputation rules.
+ */
 // GeoDbs.tsx —— Settings → Geo & IP DBs：数据库目录/状态（GET /api/admin/ip-dbs）+ 自动更新设置（PUT ip_dbs）。
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Tabs } from "@mantine/core";
+import { Button, Checkbox, NativeSelect, Tabs } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -120,6 +124,7 @@ function sourceOverrides(sources: IpDbSettings["sources"]): Record<string, IpDbS
   return out;
 }
 
+/** Geo & IP database catalog and reputation settings page. */
 export default function GeoDbs({
   initial,
   reputation,
@@ -397,16 +402,17 @@ export default function GeoDbs({
                       sortable: false,
                       render: (row) =>
                         row.entryId ? (
-                          <button
+                          <Button
                             type="button"
-                            className="tc-btn"
+                            variant="default"
+                            size="xs"
                             onClick={() => update.mutate([row.entryId!])}
                             disabled={update.isPending}
                           >
                             {pendingId === row.entryId
                               ? t("settings.geoDbs.updating", { defaultValue: "Updating…" })
                               : t("settings.geoDbs.update", { defaultValue: "Update" })}
-                          </button>
+                          </Button>
                         ) : null,
                     },
                   ] satisfies DataTableColumn<GeoDbRow>[]
@@ -470,14 +476,17 @@ export default function GeoDbs({
                         />
                         <div className="mt-0.5 pl-6 text-xs text-[var(--tc-text-muted)]">{src.attribution}</div>
                       </div>
-                      <select
+                      <NativeSelect
                         aria-label={t("settings.geoDbs.cadenceAria", {
                           name: src.name,
                           defaultValue: `Cadence for ${src.name}`,
                         })}
-                        className="tc-select shrink-0"
+                        className="shrink-0"
+                        size="xs"
                         value={setting.cadence}
-                        onChange={(e) => setSource(src.id, { cadence: e.target.value as IpDbSourceSetting["cadence"] })}
+                        onChange={(e) =>
+                          setSource(src.id, { cadence: e.currentTarget.value as IpDbSourceSetting["cadence"] })
+                        }
                       >
                         {CADENCE_OPTIONS.map((c) => (
                           <option key={c} value={c}>
@@ -486,7 +495,7 @@ export default function GeoDbs({
                             })}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                     </div>
                   );
                 })}
@@ -530,27 +539,26 @@ export default function GeoDbs({
                   {(["tor", "vpn", "hosting", "abuse"] as const).map((value) => {
                     const last = isLastProxyClass(rep.proxyClasses, value);
                     return (
-                      <label key={value} className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={rep.proxyClasses.includes(value)}
-                          disabled={last}
-                          title={
-                            last
-                              ? t("settings.geoDbs.lastClassLockedTitle", {
-                                  defaultValue: "At least one class must remain counted as proxy.",
-                                })
-                              : undefined
+                      <Checkbox
+                        key={value}
+                        size="sm"
+                        label={proxyClassLabel(value)}
+                        checked={rep.proxyClasses.includes(value)}
+                        disabled={last}
+                        title={
+                          last
+                            ? t("settings.geoDbs.lastClassLockedTitle", {
+                                defaultValue: "At least one class must remain counted as proxy.",
+                              })
+                            : undefined
+                        }
+                        onChange={(e) => {
+                          const next = toggleProxyClass(rep.proxyClasses, value, e.currentTarget.checked);
+                          if (!next.blocked) {
+                            setRep((current) => ({ ...current, proxyClasses: next.classes }));
                           }
-                          onChange={(e) => {
-                            const next = toggleProxyClass(rep.proxyClasses, value, e.target.checked);
-                            if (!next.blocked) {
-                              setRep((current) => ({ ...current, proxyClasses: next.classes }));
-                            }
-                          }}
-                        />
-                        {proxyClassLabel(value)}
-                      </label>
+                        }}
+                      />
                     );
                   })}
                 </div>

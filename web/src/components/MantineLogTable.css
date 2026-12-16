@@ -25,11 +25,11 @@
 }
 
 .tc-log-sort-mark {
-  font-size: 11px;
-  color: var(--tc-muted);
+  font-size: 12px;
+  color: var(--tc-text-muted);
 }
 
 .tc-log-table .tc-col-resize {
-  right: 0;
+  right: -3px;
   z-index: 5;
 }

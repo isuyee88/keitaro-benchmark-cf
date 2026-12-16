@@ -1,8 +1,11 @@
-// LandingSimulatorDrawer.tsx —— 着陆页「模拟访问（Traffic Simulator）」轻量抽屉：
-// 输入国家、UA/设备、SubID1，直接调用 POST /api/admin/landings/:id/simulate 预览命中的 Flow 规则与 A/B 变体。
+/**
+ * @module web/src/components/LandingSimulatorDrawer
+ * 着陆页「模拟访问（Traffic Simulator）」轻量抽屉：输入国家、UA/设备、SubID1，
+ * 直接调用 POST /api/admin/landings/:id/simulate 预览命中的 Flow 规则与 A/B 变体。
+ */
 import { useContext, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Button, Modal } from "@mantine/core";
+import { Button, Modal, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { DialogDepth, closeIntent, layerZIndex, useEscapeLayer } from "../lib/dialog-layer";
@@ -56,6 +59,9 @@ function SimResultCard({ result }: { result: SimResult }) {
   );
 }
 
+/**
+ * 着陆页流量模拟抽屉按钮与弹窗组件。
+ */
 export default function LandingSimulatorDrawer({ landingId }: { landingId: string }) {
   const { t } = useTranslation();
   const tr = (key: string, defaultValue: string): string => t(key, defaultValue);
@@ -83,9 +89,9 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
 
   return (
     <>
-      <button type="button" className="tc-btn" data-testid="landing-simulate-open" onClick={() => setOpen(true)}>
+      <Button variant="default" size="sm" data-testid="landing-simulate-open" onClick={() => setOpen(true)}>
         {tr("landingSimulator.open", "Simulate")}
-      </button>
+      </Button>
       <Modal
         opened={open}
         onClose={close}
@@ -98,35 +104,32 @@ export default function LandingSimulatorDrawer({ landingId }: { landingId: strin
       >
         <div className="space-y-3 text-sm">
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="text-xs text-[var(--tc-muted)]">
-                {tr("landingSimulator.country", "Country (ISO-2)")}
-              </span>
-              <input className="tc-input w-full" value={country} onChange={(e) => setCountry(e.target.value)} />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-[var(--tc-muted)]">
-                {tr("landingSimulator.zoneId", "Zone ID (sub_id_1)")}
-              </span>
-              <input className="tc-input w-full" value={subId1} onChange={(e) => setSubId1(e.target.value)} />
-            </label>
+            <TextInput
+              label={tr("landingSimulator.country", "Country (ISO-2)")}
+              size="sm"
+              value={country}
+              onChange={(e) => setCountry(e.currentTarget.value)}
+            />
+            <TextInput
+              label={tr("landingSimulator.zoneId", "Zone ID (sub_id_1)")}
+              size="sm"
+              value={subId1}
+              onChange={(e) => setSubId1(e.currentTarget.value)}
+            />
           </div>
-          <label className="block space-y-1">
-            <span className="text-xs text-[var(--tc-muted)]">{tr("landingSimulator.userAgent", "User-Agent")}</span>
-            <input className="tc-input w-full font-mono text-xs" value={ua} onChange={(e) => setUa(e.target.value)} />
-          </label>
+          <TextInput
+            label={tr("landingSimulator.userAgent", "User-Agent")}
+            size="sm"
+            classNames={{ input: "font-mono text-xs" }}
+            value={ua}
+            onChange={(e) => setUa(e.currentTarget.value)}
+          />
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              disabled={sim.isPending}
-              onClick={() => sim.mutate()}
-              data-testid="landing-simulate-run"
-            >
+            <Button size="sm" disabled={sim.isPending} onClick={() => sim.mutate()} data-testid="landing-simulate-run">
               {sim.isPending
                 ? tr("landingSimulator.running", "Simulating…")
                 : tr("landingSimulator.run", "Run Simulation")}
-            </button>
+            </Button>
           </div>
           {sim.isError && (
             <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-neg)]">

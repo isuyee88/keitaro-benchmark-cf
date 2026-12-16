@@ -1,3 +1,7 @@
+/**
+ * @module web/src/components/HeaderMenu
+ * Topbar APG menu-button primitive shared by Help, Account, and Notifications menus.
+ */
 import {
   useCallback,
   useEffect,
@@ -8,10 +12,13 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ActionIcon } from "@mantine/core";
 import { Icon, type IconName } from "./icons";
 
-/** 顶栏菜单按钮（W3C APG menu-button）：箭头/Home/End/Esc 键盘循环、外点关闭、触发按钮还焦。
- * 由 AppShell 顶栏的 Help/Account/Notifications 共用；通知面板作为 lazy 子组件引用本件。 */
+/**
+ * 顶栏菜单按钮（W3C APG menu-button）：箭头/Home/End/Esc 键盘循环、外点关闭、触发按钮还焦。
+ * 由 AppShell 顶栏的 Help/Account/Notifications 共用；通知面板作为 lazy 子组件引用本件。
+ */
 export function HeaderMenu({
   label,
   icon,
@@ -146,21 +153,23 @@ export function HeaderMenu({
 
   return (
     <div ref={ref} className="relative">
-      <button
+      <ActionIcon
         ref={triggerRef}
         id={triggerId}
         type="button"
+        variant="subtle"
+        size={40}
         aria-label={label}
         aria-expanded={open}
         aria-haspopup={menu ? "menu" : undefined}
         aria-controls={open ? menuId : undefined}
         onClick={toggle}
         onKeyDown={onTriggerKeyDown}
-        className="relative grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
+        className="relative text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name={icon} width={24} height={24} />
         {badge}
-      </button>
+      </ActionIcon>
       {open && (
         <div
           id={menuId}

@@ -1,16 +1,18 @@
-// LandingRoutingPanel.tsx —— 着陆页内置「Flow 条件分流 + A/B Test 变体池」编辑面板。
-// 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
-// 与项目既有的 --tc-* 设计令牌，不新造样式体系。
+/**
+ * @module web/src/components/LandingRoutingPanel
+ * 着陆页内置「Flow 条件分流 + A/B Test 变体池」编辑面板，复用 FlowFiltersEditor 与 --tc-* 设计令牌。
+ */
 import { useId, useState } from "react";
-import { Textarea } from "@mantine/core";
+import { Button, Checkbox, Group, NativeSelect, NumberInput, Textarea, TextInput } from "@mantine/core";
+import ConfirmDialog from "./ConfirmDialog";
+import StackedSelect from "./StackedSelect";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import ConfirmDialog from "./ConfirmDialog";
 import FlowFiltersEditor from "./FlowFiltersEditor";
-import LandingVariantCard from "./LandingVariantCard";
-import type { LandingRoutingRule, LandingVariant } from "../../../shared/landing-routing";
+import { LANDING_VARIANT_TYPES, type LandingRoutingRule, type LandingVariant } from "../../../shared/landing-routing";
+import VariantBody from "./LandingVariantBody";
 import { parseLandingRoutingResult } from "../lib/entity-editor-json";
 
 function emptyVariant(index: number, t: TFunction): LandingVariant {
@@ -43,6 +45,104 @@ function emptyRule(index: number, t: TFunction): LandingRoutingRule {
   };
 }
 
+function VariantOfferOverrideBar({
+  variant,
+  offerOptions,
+  onChange,
+}: {
+  variant: LandingVariant;
+  offerOptions: Array<{ value: string; label: string }>;
+  onChange: (next: LandingVariant) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <StackedSelect
+        size="xs"
+        style={{ width: 220 }}
+        placeholder="跟随 Campaign 默认 Offer"
+        data={[
+          { value: "", label: "跟随 Campaign 默认" },
+          { value: "__none__", label: "无 Offer (禁用)" },
+          ...offerOptions,
+        ]}
+        value={variant.offer_id ?? ""}
+        onChange={(val) => onChange({ ...variant, offer_id: val || null })}
+      />
+      <Checkbox
+        size="xs"
+        label="Hide Referer"
+        checked={Boolean(variant.hide_referer)}
+        onChange={(e) => onChange({ ...variant, hide_referer: e.currentTarget.checked })}
+      />
+    </div>
+  );
+}
+
+function VariantCard({
+  variant,
+  canRemove,
+  offerOptions,
+  onChange,
+  onRemove,
+}: {
+  variant: LandingVariant;
+  canRemove: boolean;
+  offerOptions: Array<{ value: string; label: string }>;
+  onChange: (next: LandingVariant) => void;
+  onRemove: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3">
+      <Group gap="xs" wrap="wrap">
+        <TextInput
+          size="xs"
+          w={160}
+          placeholder={t("landingRouting.variantNamePlaceholder")}
+          value={variant.name}
+          onChange={(e) => onChange({ ...variant, name: e.currentTarget.value })}
+        />
+        <Group gap={6} wrap="nowrap">
+          <span className="text-xs text-[var(--tc-muted)]">{t("landingRouting.weight")}</span>
+          <NumberInput
+            size="xs"
+            w={84}
+            min={0}
+            max={10000}
+            hideControls
+            value={variant.weight}
+            onChange={(val) => onChange({ ...variant, weight: Math.max(0, Number(val) || 0) })}
+          />
+        </Group>
+        <NativeSelect
+          size="xs"
+          w={120}
+          data={LANDING_VARIANT_TYPES.map((type) => ({
+            value: type,
+            label: t(`landingRouting.variantType.${type}`, { defaultValue: type }),
+          }))}
+          value={variant.type}
+          onChange={(e) => {
+            const nextType = e.currentTarget.value as LandingVariant["type"];
+            onChange({
+              ...variant,
+              type: nextType,
+              action_type: nextType === "action" ? (variant.action_type ?? "show_404") : null,
+            });
+          }}
+        />
+        {canRemove && (
+          <Button variant="subtle" color="red" size="xs" ml="auto" onClick={onRemove}>
+            {t("common.remove")}
+          </Button>
+        )}
+      </Group>
+      <VariantOfferOverrideBar variant={variant} offerOptions={offerOptions} onChange={onChange} />
+      <VariantBody variant={variant} onChange={onChange} />
+    </div>
+  );
+}
+
 function RuleItem({
   rule,
   open,
@@ -62,26 +162,26 @@ function RuleItem({
   const totalWeight = rule.variants.reduce((s, v) => s + Math.max(0, v.weight), 0);
   return (
     <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="checkbox"
+      <Group gap="xs" wrap="wrap">
+        <Checkbox
+          size="xs"
           checked={rule.enabled}
           aria-label={t("landingRouting.enableRuleAria")}
-          onChange={(e) => onUpdate({ enabled: e.target.checked })}
+          onChange={(e) => onUpdate({ enabled: e.currentTarget.checked })}
         />
-        <input className="tc-input w-[200px]" value={rule.name} onChange={(e) => onUpdate({ name: e.target.value })} />
+        <TextInput size="xs" w={200} value={rule.name} onChange={(e) => onUpdate({ name: e.currentTarget.value })} />
         <span className="text-xs text-[var(--tc-muted)]">
           {t("landingRouting.variantsSummary", { count: rule.variants.length, weight: totalWeight })}
         </span>
-        <div className="ml-auto flex items-center gap-2">
-          <button type="button" className="tc-btn text-xs" aria-expanded={open} onClick={onToggle}>
+        <Group gap="xs" ml="auto">
+          <Button variant="default" size="xs" onClick={onToggle}>
             {open ? t("landingRouting.collapse") : t("landingRouting.expand")}
-          </button>
-          <button type="button" className="tc-btn text-xs text-[var(--tc-neg)]" onClick={onDelete}>
+          </Button>
+          <Button variant="subtle" color="red" size="xs" onClick={onDelete}>
             {t("common.delete")}
-          </button>
-        </div>
-      </div>
+          </Button>
+        </Group>
+      </Group>
 
       {open && (
         <div className="mt-3 space-y-4 border-t border-[var(--tc-border)] pt-3">
@@ -92,17 +192,17 @@ function RuleItem({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-medium text-[var(--tc-text)]">{t("landingRouting.step2")}</h4>
-              <button
-                type="button"
-                className="tc-btn text-xs"
+              <Button
+                variant="default"
+                size="xs"
                 onClick={() => onUpdate({ variants: [...rule.variants, emptyVariant(rule.variants.length, t)] })}
               >
                 {t("landingRouting.addVariant")}
-              </button>
+              </Button>
             </div>
             <div className="space-y-2">
               {rule.variants.map((variant, vIdx) => (
-                <LandingVariantCard
+                <VariantCard
                   key={variant.id}
                   variant={variant}
                   canRemove={rule.variants.length > 1}
@@ -144,28 +244,30 @@ function LandingRoutingRepair({ value, onChange }: { value: string; onChange: (n
   );
 }
 
-function DeleteRuleDialog({
-  target,
-  onCancel,
+function DeleteRuleConfirm({
+  ruleName,
+  open,
   onConfirm,
+  onCancel,
 }: {
-  target: { id: string; name: string } | null;
+  ruleName: string;
+  open: boolean;
+  onConfirm: () => void;
   onCancel: () => void;
-  onConfirm: (id: string) => void;
 }) {
   const { t } = useTranslation();
   return (
     <ConfirmDialog
-      open={target !== null}
-      title={t("landingRouting.deleteTitle", { defaultValue: "Delete routing rule?" })}
-      message={t("landingRouting.deleteConfirm", {
-        name: target?.name ?? "",
-        defaultValue: 'Delete routing rule "{{name}}"?',
+      open={open}
+      title={t("landingRouting.deleteConfirmTitle", { defaultValue: "Delete routing rule" })}
+      message={t("landingRouting.deleteConfirmMessage", {
+        name: ruleName,
+        defaultValue: `Delete routing rule "${ruleName}"?`,
       })}
-      confirmLabel={t("common.delete")}
+      confirmLabel={t("common.delete", { defaultValue: "Delete" })}
       tone="danger"
+      onConfirm={onConfirm}
       onCancel={onCancel}
-      onConfirm={() => target && onConfirm(target.id)}
     />
   );
 }
@@ -178,19 +280,14 @@ function LandingRoutingHeader({ canAdd, onAdd }: { canAdd: boolean; onAdd: () =>
         <h3 className="text-sm font-medium text-[var(--tc-text)]">{t("landingRouting.title")}</h3>
         <p className="text-xs text-[var(--tc-muted)]">{t("landingRouting.description")}</p>
       </div>
-      <button
-        type="button"
-        className="tc-btn tc-btn-primary text-xs"
-        data-testid="landing-add-routing-rule"
-        hidden={!canAdd}
-        onClick={onAdd}
-      >
+      <Button size="xs" data-testid="landing-add-routing-rule" hidden={!canAdd} onClick={onAdd}>
         {t("landingRouting.addRule")}
-      </button>
+      </Button>
     </div>
   );
 }
 
+/** 着陆页 Flow 条件分流与 A/B Test 变体池编辑器。 */
 export default function LandingRoutingPanel({
   value,
   onChange,
@@ -213,7 +310,7 @@ export default function LandingRoutingPanel({
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() =>
     parsed.ok ? (parsed.rules[0]?.id ?? null) : null,
   );
-  const [pendingDeleteRule, setPendingDeleteRule] = useState<{ id: string; name: string } | null>(null);
+  const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
   // 渲染期重置（React 官方推荐，替代 effect 内 setState）：修复/回滚外部 value 时同步本地规则。
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
@@ -254,18 +351,20 @@ export default function LandingRoutingPanel({
               offerOptions={offerOptions}
               onToggle={() => setExpandedRuleId(expandedRuleId === rule.id ? null : rule.id)}
               onUpdate={(patch) => commit(rules.map((r, i) => (i === rIdx ? { ...r, ...patch } : r)))}
-              onDelete={() => setPendingDeleteRule({ id: rule.id, name: rule.name })}
+              onDelete={() => setPendingDeleteIndex(rIdx)}
             />
           ))}
         </div>
       )}
-      <DeleteRuleDialog
-        target={pendingDeleteRule}
-        onCancel={() => setPendingDeleteRule(null)}
-        onConfirm={(id) => {
-          setPendingDeleteRule(null);
-          commit(rules.filter((r) => r.id !== id));
+      <DeleteRuleConfirm
+        open={pendingDeleteIndex !== null}
+        ruleName={pendingDeleteIndex !== null ? (rules[pendingDeleteIndex]?.name ?? "") : ""}
+        onConfirm={() => {
+          if (pendingDeleteIndex === null) return;
+          commit(rules.filter((_, i) => i !== pendingDeleteIndex));
+          setPendingDeleteIndex(null);
         }}
+        onCancel={() => setPendingDeleteIndex(null)}
       />
     </section>
   );

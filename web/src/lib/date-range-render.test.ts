@@ -124,3 +124,20 @@ describe("validateCustomRangeInputs", () => {
     expect(current.range?.untilIso).toBe("2026-11-10T04:00:00.000Z");
   });
 });
+
+describe("DateRange reopen clamping (#1618 I-03) and mobile touch target (V-04)", () => {
+  it("clamps future end-exclusive untilIso to now when reopening a range ending today", () => {
+    vi.useFakeTimers();
+    const fakeNow = Date.parse("2026-11-10T04:00:00Z"); // UTC+8 2026-11-10 12:00
+    vi.setSystemTime(fakeNow);
+    try {
+      const todayRange = customRangeFromDayKeys("2026-11-10", "2026-11-10")!;
+      const html = renderDateRange({ kind: "custom", range: todayRange });
+      expect(html).toContain('value="2026-11-10T00:00"');
+      expect(html).toContain('value="2026-11-10T12:00"');
+      expect(html).not.toContain('value="2026-11-11T00:00"');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

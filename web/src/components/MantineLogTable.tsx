@@ -1,3 +1,7 @@
+/**
+ * @module web/src/components/MantineLogTable
+ * Shared Mantine DataTable wrapper for Clicks and Conversions logs with column sorting, resizing, and reordering.
+ */
 import {
   useCallback,
   useLayoutEffect,
@@ -9,7 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Skeleton } from "@mantine/core";
+import { Skeleton, UnstyledButton } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 
@@ -21,6 +25,7 @@ import { applyHeaderSemantics } from "../lib/table-header-semantics";
 
 const DEFAULT_WIDTH = 140;
 
+/** Column definition for {@link MantineLogTable}. */
 export interface MantineLogColumn<T> {
   key: string;
   label: string;
@@ -33,6 +38,7 @@ export interface MantineLogColumn<T> {
   render: (row: T) => ReactNode;
 }
 
+/** Props for {@link MantineLogTable}. */
 export interface MantineLogTableProps<T> {
   tableId: string;
   columns: MantineLogColumn<T>[];
@@ -55,6 +61,7 @@ export interface MantineLogTableProps<T> {
   pinFirst?: boolean;
 }
 
+/** Data table component for log views with sortable, resizable, and reorderable columns. */
 export default function MantineLogTable<T>({
   tableId,
   columns,
@@ -124,7 +131,7 @@ export default function MantineLogTable<T>({
       title: (
         <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
           {column.sortable ? (
-            <button
+            <UnstyledButton
               type="button"
               className="tc-log-sort"
               aria-label={
@@ -148,11 +155,11 @@ export default function MantineLogTable<T>({
                   {sort.dir === "asc" ? "▲" : "▼"}
                 </span>
               ) : null}
-            </button>
+            </UnstyledButton>
           ) : (
             <span>{column.label}</span>
           )}
-          <button
+          <UnstyledButton
             type="button"
             className="tc-drag-handle"
             aria-label={t("ui.column.reorder", { label: column.label, defaultValue: `Reorder ${column.label}` })}
@@ -160,7 +167,7 @@ export default function MantineLogTable<T>({
             {...reorder.handleProps(column.key)}
           >
             <DragHandle />
-          </button>
+          </UnstyledButton>
           {index < columns.length - 1 && (
             <span
               role="separator"
@@ -215,7 +222,7 @@ export default function MantineLogTable<T>({
         // 行详情改由行级 Enter/Space 触发（见下方 customRowAttributes），DOM 不再出现 button>a。
         if (column.interactive) return content;
         return (
-          <button
+          <UnstyledButton
             type="button"
             data-log-detail
             className="tc-link max-w-full truncate text-left"
@@ -224,7 +231,7 @@ export default function MantineLogTable<T>({
             onClick={() => firstColumnDetail.open(row)}
           >
             {content}
-          </button>
+          </UnstyledButton>
         );
       },
     };

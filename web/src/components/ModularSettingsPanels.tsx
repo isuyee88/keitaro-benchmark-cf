@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Button, Group, Modal, NumberInput, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
 import type { FloatingConfig, LandingThemeId, TrackingConfig, TrafficChannelId } from "../../../shared/landing-modular";
 import { getToken } from "../lib/auth";
+import { DialogDepth, layerZIndex, popupZIndex } from "../lib/dialog-layer";
 
 export interface SavedTemplateRecord {
   id: string;
@@ -224,6 +225,7 @@ function SaveTemplateFields({
         size="sm"
         label="适用流量渠道"
         value={channel}
+        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)) }}
         data={CHANNEL_OPTIONS}
         onChange={(v) => onChannel((v as TrafficChannelId) || "custom")}
       />
@@ -288,27 +290,30 @@ export function SaveTemplateModal({
     }
   };
 
+  const depth = useContext(DialogDepth) + 1;
   return (
-    <Modal opened={opened} onClose={onClose} title="另存为可复用模板 (Save as Template)">
-      <Stack gap="sm">
-        <SaveTemplateFields
-          name={name}
-          channel={channel}
-          description={description}
-          err={err}
-          onName={setName}
-          onChannel={setChannel}
-          onDescription={setDescription}
-        />
-        <Group justify="flex-end">
-          <Button type="button" size="sm" variant="default" onClick={onClose}>
-            取消
-          </Button>
-          <Button type="button" size="sm" loading={saving} disabled={!name.trim()} onClick={handleSave}>
-            保存模板
-          </Button>
-        </Group>
-      </Stack>
+    <Modal opened={opened} onClose={onClose} zIndex={layerZIndex(depth)} title="另存为可复用模板 (Save as Template)">
+      <DialogDepth.Provider value={depth}>
+        <Stack gap="sm">
+          <SaveTemplateFields
+            name={name}
+            channel={channel}
+            description={description}
+            err={err}
+            onName={setName}
+            onChannel={setChannel}
+            onDescription={setDescription}
+          />
+          <Group justify="flex-end">
+            <Button type="button" size="sm" variant="default" onClick={onClose}>
+              取消
+            </Button>
+            <Button type="button" size="sm" loading={saving} disabled={!name.trim()} onClick={handleSave}>
+              保存模板
+            </Button>
+          </Group>
+        </Stack>
+      </DialogDepth.Provider>
     </Modal>
   );
 }

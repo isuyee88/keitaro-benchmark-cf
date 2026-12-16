@@ -352,9 +352,8 @@ textarea {
   transform: translateY(0) scale(0.98);
 }
 .tc-btn:disabled {
-  color: var(--tc-text-muted);
+  color: var(--tc-border-strong);
   background: var(--tc-active);
-  opacity: 0.65;
   cursor: not-allowed;
 }
 .tc-btn-primary {
@@ -496,8 +495,8 @@ textarea {
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after,
 .tc-table th[aria-sort="descending"] .tc-th-sort::after {
-  font-size: 11px;
-  color: var(--tc-muted);
+  font-size: 12px;
+  color: var(--tc-text-muted);
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after {
   content: " ▲";
@@ -598,9 +597,23 @@ textarea {
   --mantine-datatable-row-border-color: var(--tc-divider);
   --mantine-datatable-row-color: var(--tc-text);
   --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
-  --mantine-datatable-pagination-active-background-color: var(--tc-primary);
+  --mantine-datatable-pagination-active-background-color: var(--tc-accent);
+  /* #1148：激活页文字取 --tc-text-invert（:root 恒为白，四档均无覆盖 → 渲染值与原字面量逐字相等）。 */
   --mantine-datatable-pagination-active-text-color: var(--tc-on-success);
   border-radius: 4px;
+}
+
+/* V-01: Pagination active state contrast >= 8.95:1 (--tc-primary + --tc-on-success) across all 4 themes. */
+.mantine-Pagination-control[data-active],
+.tc-pagination .mantine-Pagination-control[data-active],
+.tc-datatable .mantine-Pagination-control[data-active],
+.tc-mantine-table .mantine-Pagination-control[data-active],
+.tc-log-table .mantine-Pagination-control[data-active] {
+  --pagination-active-bg: var(--tc-primary);
+  --pagination-active-color: var(--tc-on-success);
+  background-color: var(--tc-primary);
+  border-color: var(--tc-primary);
+  color: var(--tc-on-success);
 }
 
 .tc-datatable thead th,
@@ -807,6 +820,80 @@ textarea {
   min-height: 0;
 }
 
+/* V-02: Badge contrast >= 4.5:1 across all 4 themes (filled targets 8.95:1 / 6.47:1). */
+.mantine-Badge-root[data-variant="filled"] {
+  background-color: var(--tc-primary);
+  border-color: var(--tc-primary);
+  color: var(--tc-on-success);
+}
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-red-"] {
+  background-color: var(--tc-danger-filled);
+  border-color: var(--tc-danger-filled);
+  color: var(--tc-on-danger);
+}
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-dark-"],
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-gray-"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: var(--tc-border-strong);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="light"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: color-mix(in srgb, var(--tc-link) 30%, transparent);
+  color: var(--tc-link);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-green-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-teal-"] {
+  background-color: var(--tc-prof-bg);
+  border-color: color-mix(in srgb, var(--tc-pos) 30%, transparent);
+  color: var(--tc-pos);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-red-"] {
+  background-color: var(--tc-danger-bg);
+  border-color: var(--tc-danger-border);
+  color: var(--tc-neg);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-yellow-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-orange-"] {
+  background-color: var(--tc-warning-bg);
+  border-color: color-mix(in srgb, var(--tc-warning-text) 30%, transparent);
+  color: var(--tc-warning-text);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-gray-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-dark-"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: var(--tc-border);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="outline"] {
+  border-color: var(--tc-border-strong);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-red-"] {
+  border-color: var(--tc-neg);
+  color: var(--tc-neg);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-green-"],
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-teal-"] {
+  border-color: var(--tc-pos);
+  color: var(--tc-pos);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-yellow-"],
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-orange-"] {
+  border-color: var(--tc-warning-text);
+  color: var(--tc-warning-text);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-blue-"] {
+  border-color: var(--tc-link);
+  color: var(--tc-link);
+}
+
+/* V-03: Ensure Portal ActionIcons outside .tc-mantine-page meet >= 28px touch target floor. */
+.mantine-ActionIcon-root {
+  min-width: 28px;
+  min-height: 28px;
+}
+
 /* 实体列表页：桌面紧凑但抬到项目 36px 下限（Mantine xs 的 18–30px 命中区不足）。 */
 .tc-mantine-page .mantine-Button-root {
   min-height: 36px;
@@ -835,8 +922,6 @@ textarea {
 }
 .tc-pagination {
   --pagination-control-size: 36px;
-  --pagination-active-bg: var(--tc-primary);
-  --pagination-active-color: var(--tc-on-success);
 }
 
 @media (max-width: 40em), (pointer: coarse) {
@@ -932,9 +1017,6 @@ textarea {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
-  }
-  .mantine-DatePicker-day {
-    --day-size: 44px;
   }
   /* 列表：行/表头为触控留出 44px 命中区；选择列整格可点（44px 由 selectionTrigger="cell" 提供）。 */
   .tc-mantine-table {

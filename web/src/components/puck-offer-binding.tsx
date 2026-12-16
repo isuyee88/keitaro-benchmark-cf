@@ -127,7 +127,7 @@ export function OfferBindingControl({
         searchable
         clearable
         placeholder="选择要绑定的 Offer"
-        comboboxProps={{ zIndex: popupZIndex(depth), width: "min(320px, calc(100vw - 24px))" }}
+        comboboxProps={{ zIndex: popupZIndex(useContext(DialogDepth)), width: "min(320px, calc(100vw - 24px))" }}
         data={offers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
         value={current.offerId ?? null}
         onChange={(id) => applyOffer(id, mode)}

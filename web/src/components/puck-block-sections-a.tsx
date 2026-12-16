@@ -1,8 +1,15 @@
+/**
+ * @module web/src/components/puck-block-sections-a
+ * Puck editor section block configs: Trust Header, Hero, Offer Box, Top List, and Comparison Table.
+ */
 import type { ComponentConfig } from "@puckeditor/core";
-import { Badge, Group, Paper, Stack, Text } from "@mantine/core";
+import { Badge, Group, Paper, Stack, Table, Text } from "@mantine/core";
 import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor, makeImageField } from "./puck-block-shared";
 import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
+/**
+ * Builds the Puck component config for the Trust Header section block.
+ */
 export function buildTrustHeaderBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("trust_header"),
@@ -31,6 +38,9 @@ export function buildTrustHeaderBlock(accent: string): ComponentConfig {
   };
 }
 
+/**
+ * Builds the Puck component config for the Hero section block.
+ */
 export function buildHeroBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -150,6 +160,9 @@ function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; ac
   );
 }
 
+/**
+ * Builds the Puck component config for the Offer Box section block.
+ */
 export function buildOfferBoxBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -176,6 +189,9 @@ export function buildOfferBoxBlock(
   };
 }
 
+/**
+ * Builds the Puck component config for the Top List section block.
+ */
 export function buildTopListBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("top_list"),
@@ -238,6 +254,9 @@ export function buildTopListBlock(accent: string): ComponentConfig {
   };
 }
 
+/**
+ * Builds the Puck component config for the Comparison Table section block.
+ */
 export function buildComparisonTableBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("comparison_table"),
@@ -265,34 +284,28 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
           <Text fw={700} size="md" mb={8}>
             {String(heading ?? "Comparison")}
           </Text>
-          <table
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: 13,
-              tableLayout: "fixed",
-              wordBreak: "break-word",
-            }}
-          >
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--tc-border)", textAlign: "left" }}>
-                <th style={{ padding: "4px 6px" }}>Product</th>
-                <th style={{ padding: "4px 6px" }}>Rating</th>
-                <th style={{ padding: "4px 6px" }}>Highlight</th>
-                <th style={{ padding: "4px 6px" }}>Price</th>
-              </tr>
-            </thead>
-            <tbody>
+          <Table fz={13} style={{ tableLayout: "fixed", wordBreak: "break-word" }}>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th p="4px 6px">Product</Table.Th>
+                <Table.Th p="4px 6px">Rating</Table.Th>
+                <Table.Th p="4px 6px">Highlight</Table.Th>
+                <Table.Th p="4px 6px">Price</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
               {list.map((r, i) => (
-                <tr key={i} style={{ borderBottom: "1px solid var(--tc-border)" }}>
-                  <td style={{ padding: "4px 6px", fontWeight: 600 }}>{String(r.name ?? "")}</td>
-                  <td style={{ padding: "4px 6px" }}>{String(r.rating ?? "")}</td>
-                  <td style={{ padding: "4px 6px" }}>{String(r.highlight ?? "")}</td>
-                  <td style={{ padding: "4px 6px" }}>{String(r.price ?? "")}</td>
-                </tr>
+                <Table.Tr key={i}>
+                  <Table.Td p="4px 6px" fw={600}>
+                    {String(r.name ?? "")}
+                  </Table.Td>
+                  <Table.Td p="4px 6px">{String(r.rating ?? "")}</Table.Td>
+                  <Table.Td p="4px 6px">{String(r.highlight ?? "")}</Table.Td>
+                  <Table.Td p="4px 6px">{String(r.price ?? "")}</Table.Td>
+                </Table.Tr>
               ))}
-            </tbody>
-          </table>
+            </Table.Tbody>
+          </Table>
         </BlockShell>
       );
     },

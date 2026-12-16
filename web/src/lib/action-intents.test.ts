@@ -150,10 +150,10 @@ describe("FE-P1b theme wiring and migration guard", () => {
     });
   }
 
-  it("keeps Login standalone (no Mantine import) until the public-page batch", () => {
+  it("web/src/pages/Login.tsx uses Mantine action components instead of the legacy button class", () => {
     const source = read("web/src/pages/Login.tsx");
-    expect(source).not.toContain("@mantine/core");
-    expect(source).toContain(LEGACY_BTN);
+    expect(source).toContain("@mantine/core");
+    expect(source).not.toContain(LEGACY_BTN);
   });
 });
 

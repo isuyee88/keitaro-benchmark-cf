@@ -1,22 +1,25 @@
-// ExportedReports.tsx —— Reports → Exported reports（F7 #34）。
-// 列出已导出报表（名称/格式/日期/大小），支持重下载与删除；空态有提示。
-// #497：整页双语（report.exported.*）；导出命名/保留策略见 PR 说明。
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import QueryErrorNotice from "../../components/QueryErrorNotice";
+/**
+ * @module web/src/pages/reports/ExportedReports
+ * Reports → Exported reports（F7 #34）：列出已导出报表（名称/格式/日期/大小），支持检索、重下载与删除。
+ */
 import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ActionIcon, Button, TextInput, UnstyledButton } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-
 import MantinePager from "../../components/MantinePager";
-
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import { Icon } from "../../components/icons";
 import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 import { deleteExport, fetchExportContent, formatBytes, listExportsPage, type ExportRecord } from "../../lib/exports";
 import { formatDateTime } from "../../lib/display-format";
 import { utcOffsetLabel, useDisplayTimezone } from "../../lib/display-timezone";
 
+/**
+ * Reports → Exported reports 页面组件。
+ */
 export default function ExportedReports() {
   const { t } = useTranslation();
   const displayTimezone = useDisplayTimezone();
@@ -135,8 +138,7 @@ export default function ExportedReports() {
       textAlign: "right",
       render: (row) => (
         <>
-          <button
-            type="button"
+          <UnstyledButton
             className="tc-link tc-row-link mr-4"
             data-testid={`exports-download-${row.id}`}
             disabled={download.isPending && download.variables?.id === row.id}
@@ -145,16 +147,15 @@ export default function ExportedReports() {
             {download.isPending && download.variables?.id === row.id
               ? t("report.exported.downloading")
               : t("report.exported.download")}
-          </button>
-          <button
-            type="button"
+          </UnstyledButton>
+          <UnstyledButton
             className="tc-link tc-row-link text-[var(--tc-neg)]"
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
             onClick={() => setPendingDelete(row)}
           >
             {t("report.exported.delete")}
-          </button>
+          </UnstyledButton>
         </>
       ),
     },
@@ -172,24 +173,26 @@ export default function ExportedReports() {
             change({ q: draftSearch.trim() || null, page: "1" });
           }}
         >
-          <input
+          <TextInput
             key={search}
             name="q"
             type="search"
+            size="sm"
             aria-label={t("report.exported.searchLabel")}
             maxLength={200}
             placeholder={t("report.exported.searchPlaceholder")}
-            className="tc-input w-full sm:w-56"
+            className="w-full sm:w-56"
             defaultValue={search}
           />
-          <button type="submit" className="tc-btn" disabled={q.isFetching}>
+          <Button type="submit" variant="default" size="sm" disabled={q.isFetching}>
             {t("report.exported.search")}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <ActionIcon
+            variant="default"
+            size="input-sm"
             aria-label={t("report.exported.refresh")}
             title={t("report.exported.refresh")}
-            className="tc-btn tc-icon-btn ml-auto"
+            className="ml-auto"
             disabled={q.isFetching}
             onClick={() => {
               if (snapshotId === undefined && page === 1) void q.refetch();
@@ -209,7 +212,7 @@ export default function ExportedReports() {
                   : "mx-auto text-[var(--tc-text-muted)]"
               }
             />
-          </button>
+          </ActionIcon>
         </form>
       </header>
       <p className="mb-3 text-xs text-[var(--tc-muted)]" data-testid="exports-timezone-note">

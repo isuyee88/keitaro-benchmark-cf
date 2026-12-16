@@ -2,7 +2,7 @@ import { useContext, useState } from "react";
 import { Badge, Button, Drawer, MultiSelect, Radio } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
-import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
+import { DialogDepth, layerZIndex, popupZIndex } from "../lib/dialog-layer";
 
 export interface CampaignOfferPoolItem {
   offerId: string;
@@ -185,48 +185,51 @@ function OfferPoolDrawer({
   error: unknown;
   onSave: () => void;
 }) {
-  const depth = useContext(DialogDepth);
+  const depth = useContext(DialogDepth) + 1;
   return (
     <Drawer
       opened={opened}
       onClose={onClose}
       position="right"
       size="lg"
+      zIndex={layerZIndex(depth)}
       title={`Campaign #${campaignId} Offer 池管理`}
       data-testid="campaign-offer-pool-drawer"
     >
-      <div className="space-y-4">
-        <MultiSelect
-          label="选择关联 Offers"
-          placeholder="搜索或选择 Offer"
-          searchable
-          clearable
-          comboboxProps={{ zIndex: popupZIndex(depth) }}
-          data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
-          value={draft.map((d) => d.offerId)}
-          onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}
-        />
-        <OfferPoolDraftList draft={draft} offersById={offersById} setDraft={setDraft} />
-        {Boolean(error) && (
-          <p role="alert" className="text-xs text-[var(--tc-neg)]">
-            {(error as Error).message}
-          </p>
-        )}
-        <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
-          <Button type="button" variant="default" onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="action-primary"
-            loading={saving}
-            data-testid="save-offer-pool-btn"
-            onClick={onSave}
-          >
-            保存 Offer 池
-          </Button>
+      <DialogDepth.Provider value={depth}>
+        <div className="space-y-4">
+          <MultiSelect
+            label="选择关联 Offers"
+            placeholder="搜索或选择 Offer"
+            searchable
+            clearable
+            comboboxProps={{ zIndex: popupZIndex(depth) }}
+            data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
+            value={draft.map((d) => d.offerId)}
+            onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}
+          />
+          <OfferPoolDraftList draft={draft} offersById={offersById} setDraft={setDraft} />
+          {Boolean(error) && (
+            <p role="alert" className="text-xs text-[var(--tc-neg)]">
+              {(error as Error).message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
+            <Button type="button" variant="default" onClick={onClose}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="action-primary"
+              loading={saving}
+              data-testid="save-offer-pool-btn"
+              onClick={onSave}
+            >
+              保存 Offer 池
+            </Button>
+          </div>
         </div>
-      </div>
+      </DialogDepth.Provider>
     </Drawer>
   );
 }

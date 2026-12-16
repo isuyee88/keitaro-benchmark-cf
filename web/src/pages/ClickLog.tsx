@@ -1,6 +1,10 @@
+/**
+ * @module web/src/pages/ClickLog
+ * Clicks log viewer with filtering, column ordering/sizing, sorting, pagination, and CSV/HTML export.
+ */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Group } from "@mantine/core";
+import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -57,6 +61,7 @@ import {
 
 type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
+/** Clicks log page with URL-synced sorting, column visibility, and cursor/offset pagination. */
 export default function ClickLog() {
   const [params] = useSearchParams();
   const { search, hash } = useLocation();
@@ -230,9 +235,8 @@ function ClickLogView({
 
   const qc = useQueryClient();
   const prefetchNext = () => {
-    if (query.isFetching) return;
     const d = query.data;
-    if (!d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
+    if (query.isFetching || !d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort
       ? undefined
       : d.nextBefore
@@ -269,9 +273,8 @@ function ClickLogView({
   };
 
   const next = () => {
-    if (query.isFetching) return;
     const d = query.data;
-    if (!d?.hasMore) return;
+    if (query.isFetching || !d?.hasMore) return;
     if (sort) {
       // #35：排序模式 = OFFSET 分页，页码即偏移，无需游标。
       log.next();
@@ -327,26 +330,36 @@ function ClickLogView({
     <section>
       <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
-        <button type="button" className="tc-btn shrink-0" onClick={() => setFiltersOpen(true)} data-testid="filters">
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          className="shrink-0"
+          onClick={() => setFiltersOpen(true)}
+          data-testid="filters"
+        >
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
-        </button>
+        </Button>
         <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} />
-        <input
+        <TextInput
           type="search"
+          size="xs"
           aria-label={t("logs.searchClicksAria", { defaultValue: "Search clicks by ID" })}
           data-testid="clicks-search"
           placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
-          className="tc-input tc-log-search"
+          className="tc-log-search"
           value={searchInput}
           maxLength={MAX_LOG_SEARCH_LENGTH}
-          onChange={(e) => setSearchInput(e.target.value)}
+          onChange={(e) => setSearchInput(e.currentTarget.value)}
         />
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button
+          <ActionIcon
             type="button"
+            variant="default"
+            size="input-xs"
             aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
-            className="tc-btn tc-icon-btn"
+            className="tc-icon-btn"
             disabled={query.isFetching}
             onClick={log.refresh}
           >
@@ -356,7 +369,7 @@ function ClickLogView({
               height={18}
               className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
             />
-          </button>
+          </ActionIcon>
           <ColumnPicker
             columns={CLICK_COLUMNS.map((c) => ({
               key: c.key,
@@ -384,9 +397,9 @@ function ClickLogView({
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
           {t("logs.clicksFailed", { message: log.error, defaultValue: `Clicks failed: ${log.error}` })}
           {log.error && (
-            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
+            <Button type="button" variant="default" size="xs" className="ml-2" onClick={log.resetQuery}>
               {t("logs.resetQuery", { defaultValue: "Reset query" })}
-            </button>
+            </Button>
           )}
         </p>
       )}
@@ -447,7 +460,7 @@ function ClickLogView({
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore) && !query.isFetching}
+        hasNext={!query.isFetching && log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}

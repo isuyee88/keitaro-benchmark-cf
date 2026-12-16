@@ -1,5 +1,10 @@
+/**
+ * @module web/src/components/CloudflareDomainsPanel
+ * Cloudflare account zone and Worker custom domain inventory panel with one-click domain import.
+ */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 import { apiFetch } from "../lib/api";
 import { createEntity } from "../lib/entities";
 import { refreshEntityCache } from "../lib/entity-cache";
@@ -48,15 +53,17 @@ function InventoryRow({
       {registeredId ? (
         <span className="shrink-0 text-[var(--tc-pos)]">Added (#{registeredId})</span>
       ) : (
-        <button
+        <Button
           type="button"
-          className="tc-btn shrink-0 px-2 py-0.5 text-xs"
+          variant="default"
+          size="xs"
+          className="shrink-0"
           disabled={importing}
           onClick={onImport}
           data-testid={`cf-import-${hostname}`}
         >
           {importing ? "Adding…" : "Import"}
-        </button>
+        </Button>
       )}
     </li>
   );
@@ -181,15 +188,15 @@ export default function CloudflareDomainsPanel() {
             Fetch all zones and Worker custom domains from your Cloudflare account and import them into Tracker.
           </p>
         </div>
-        <button
+        <Button
           type="button"
-          className="tc-btn tc-btn-primary text-xs"
+          size="xs"
           disabled={load.isPending}
           onClick={() => load.mutate()}
           data-testid="cf-domains-fetch"
         >
           {load.isPending ? "Loading…" : data ? "Refresh Cloudflare Domains" : "Load Cloudflare Domains"}
-        </button>
+        </Button>
       </div>
       {error && (
         <p role="alert" className="mt-2 text-xs text-[var(--tc-neg)]">

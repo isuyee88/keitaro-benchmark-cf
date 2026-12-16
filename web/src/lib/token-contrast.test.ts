@@ -289,7 +289,10 @@ describe("#1543 组件消费 AA token（源码回归守卫，e2e 另有真实渲
   const read = (rel: string) => readFileSync(resolve(process.cwd(), rel), "utf8");
 
   it("Logs 成功/重试状态文本使用 --tc-success-strong（不再用填充色 --tc-success）", () => {
-    const source = read("web/src/pages/maintenance/Logs.tsx");
+    const source =
+      read("web/src/pages/maintenance/logs/logsColumns.tsx") +
+      "\n" +
+      read("web/src/pages/maintenance/logs/LogsModals.tsx");
     expect(source).toContain("text-[var(--tc-success-strong)]");
     expect(source).not.toContain("text-[var(--tc-success)]");
   });

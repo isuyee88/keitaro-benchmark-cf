@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -17,7 +17,17 @@ const clickLog = read("../pages/ClickLog.tsx");
 const conversionLog = read("../pages/ConversionLog.tsx");
 const quickBar = read("../components/LogQuickFilterBar.tsx");
 const exported = read("../pages/reports/ExportedReports.tsx");
-const entityList = read("../components/MantineEntityList.tsx");
+const readEntityList = () => {
+  const dir = fileURLToPath(new URL("../components/entity-list", import.meta.url));
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+    .sort();
+  return [
+    read("../components/MantineEntityList.tsx"),
+    ...files.map((f) => read(`../components/entity-list/${f}`)),
+  ].join("\n");
+};
+const entityList = readEntityList();
 const pager = read("../components/MantinePager.tsx");
 const dashboard = read("../pages/Dashboard.tsx");
 const importPage = read("../pages/maintenance/ImportConversions.tsx");
@@ -130,8 +140,10 @@ describe("#1541 日志/导出工具栏：清理层叠冲突并把 1280 单行、
   });
 
   it("导出报表页 30px 控件移除，行内下载/删除提供移动触控高度", () => {
-    expect(exported).toContain(`${INPUT.slice(1)} w-full sm:w-56`);
-    expect(exported).toContain(`className="${BTN.slice(1)}"`);
+    expect(exported).toContain("w-full sm:w-56");
+    expect(exported).toContain("<TextInput");
+    expect(exported).toContain("<Button");
+    expect(exported).not.toContain("h-[30px]");
     expect(exported).toContain("tc-row-link");
     expect(mobile).toMatch(/\.tc-row-link\s*\{[^}]*min-height:\s*44px/s);
   });

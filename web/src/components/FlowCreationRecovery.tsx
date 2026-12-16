@@ -1,5 +1,11 @@
+/**
+ * @module web/src/components/FlowCreationRecovery
+ * Flow 创建请求未确认结果时的恢复提示与重试操作条。
+ */
+import { Button } from "@mantine/core";
 import type { useFlowCreation } from "../lib/use-flow-creation";
 
+/** 展示 Flow 创建失败/未确认恢复状态与重试按钮。 */
 export default function FlowCreationRecovery({ creation }: { creation: ReturnType<typeof useFlowCreation> }) {
   return (
     <div className="space-y-2 text-sm" data-testid="flow-creation-recovery">
@@ -18,9 +24,15 @@ export default function FlowCreationRecovery({ creation }: { creation: ReturnTyp
             Original Campaign: {creation.recovery.payload.campaign_id || "none"}. The submitted configuration is
             preserved.
           </p>
-          <button type="button" className="tc-btn" disabled={creation.isPending} onClick={() => void creation.retry()}>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            disabled={creation.isPending}
+            onClick={() => void creation.retry()}
+          >
             {creation.isPending ? "Recovering…" : "Retry original creation"}
-          </button>
+          </Button>
         </div>
       )}
     </div>

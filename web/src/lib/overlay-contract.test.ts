@@ -2,7 +2,7 @@
 // 仓库单测运行在 node（无 DOM）：可 SSR 的用 renderToStaticMarkup 断言初始无障碍契约；
 // 交互面（Esc 只关最上层、Portal 不被裁剪、焦点归还、拖拽取消）由
 // e2e/overlay-contract.spec.ts、column-picker-responsive.spec.ts、settings-responsive.spec.ts 覆盖。
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -183,7 +183,7 @@ describe("#1545 z-index 语义 token 替换散落硬编码", () => {
   });
 
   it("CreateReport 浮层使用 --z-popover token 而非 350 字面量", () => {
-    const page = read("../pages/CreateReport.tsx");
+    const page = read("../pages/create-report/ReportChipsBar.tsx");
     expect(page).toContain("Z_INDEX.popover");
     expect(page).not.toContain("zIndex={350}");
   });
@@ -302,7 +302,14 @@ describe("#1545 残余：共享 StackedSelect 统一 Mantine Select 浮层", () 
   });
 
   it("MantineEntityList / MantinePager / AlarmRulesSection：Select 浮层统一走 StackedSelect", () => {
-    const entityList = read("../components/MantineEntityList.tsx");
+    const entityListDir = fileURLToPath(new URL("../components/entity-list", import.meta.url));
+    const entityListFiles = readdirSync(entityListDir)
+      .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+      .sort();
+    const entityList = [
+      read("../components/MantineEntityList.tsx"),
+      ...entityListFiles.map((f) => read(`../components/entity-list/${f}`)),
+    ].join("\n");
     expect(entityList).toContain("StackedSelect");
     expect((entityList.match(/<StackedSelect/g) ?? []).length).toBe(3);
     expect(entityList).not.toMatch(/zIndex:\s*(?:350|1000)/);
@@ -396,5 +403,38 @@ describe("#1545 残余：Users / ApiKeysModal footer、守卫与重试", () => {
     expect(source).toContain('data-testid="api-keys-close"');
     // #1546 一次性明文未复制保护拆到 use-created-key.ts 后仍保留。
     expect(read("../pages/users/use-created-key.ts")).toContain("keyAtRisk");
+  });
+});
+
+describe("#1618 Track 3 interaction & overlay contracts", () => {
+  it("ConfirmDialog：passes closeDisabled={busy} to shared Modal", () => {
+    const source = read("../components/ConfirmDialog.tsx");
+    expect(source).toContain("closeDisabled={busy}");
+  });
+
+  it("CreateReport：chip Popover uses useEscapeLayer + closeOnEscape={false} instead of raw document keydown", () => {
+    const source = read("../pages/create-report/ReportChipsBar.tsx");
+    expect(source).toContain("useEscapeLayer");
+    expect(source).toContain("closeOnEscape={false}");
+    expect(source).not.toContain('document.addEventListener("keydown"');
+  });
+
+  it("LandingRoutingPanel：uses StackedSelect and ConfirmDialog for rule deletion", () => {
+    const source = read("../components/LandingRoutingPanel.tsx");
+    expect(source).toContain("StackedSelect");
+    expect(source).not.toContain("zIndex: 350");
+    expect(source).toContain("ConfirmDialog");
+  });
+
+  it("ColumnPicker：sets indeterminate state on Select All checkbox", () => {
+    const source = read("../components/ColumnPicker.tsx");
+    expect(source).toContain(".indeterminate =");
+  });
+
+  it("SettingsShell：uses semantic button for settings-help", () => {
+    const source = read("../pages/settings/SettingsShell.tsx");
+    expect(source).toContain('type="button"');
+    expect(source).toContain('data-testid="settings-help"');
+    expect(source).not.toContain('href="#"');
   });
 });
