@@ -13,6 +13,14 @@ export interface SavedTemplateRecord {
   modular_content_json: string;
 }
 
+const CHANNEL_OPTIONS = [
+  { value: "cps", label: "CPS 评测 / 榜单" },
+  { value: "native", label: "Native 原生广告" },
+  { value: "search", label: "Search 搜索广告" },
+  { value: "push", label: "Push 推送广告" },
+  { value: "custom", label: "通用自定义" },
+];
+
 function StickyBarInputs({ floating, onChange }: { floating: FloatingConfig; onChange: (n: FloatingConfig) => void }) {
   return (
     <div className="grid gap-2 sm:grid-cols-4">
@@ -185,6 +193,56 @@ async function postTemplateSave(payload: {
   return json.template;
 }
 
+function SaveTemplateFields({
+  name,
+  channel,
+  description,
+  err,
+  onName,
+  onChannel,
+  onDescription,
+}: {
+  name: string;
+  channel: TrafficChannelId;
+  description: string;
+  err: string | null;
+  onName: (v: string) => void;
+  onChannel: (v: TrafficChannelId) => void;
+  onDescription: (v: string) => void;
+}) {
+  return (
+    <>
+      <TextInput
+        size="sm"
+        label="模板名称"
+        placeholder="例如：Native 健康软文 + Offer Box"
+        value={name}
+        onChange={(e) => onName(e.currentTarget.value)}
+        required
+      />
+      <Select
+        size="sm"
+        label="适用流量渠道"
+        value={channel}
+        data={CHANNEL_OPTIONS}
+        onChange={(v) => onChannel((v as TrafficChannelId) || "custom")}
+      />
+      <TextInput
+        size="sm"
+        label="备注说明"
+        placeholder="简述适用 Offer 与注意事项"
+        value={description}
+        onChange={(e) => onDescription(e.currentTarget.value)}
+      />
+      {err ? (
+        <Text size="xs" c="red">
+          {err}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
 export function SaveTemplateModal({
   opened,
   onClose,
@@ -233,39 +291,15 @@ export function SaveTemplateModal({
   return (
     <Modal opened={opened} onClose={onClose} title="另存为可复用模板 (Save as Template)">
       <Stack gap="sm">
-        <TextInput
-          size="sm"
-          label="模板名称"
-          placeholder="例如：Native 健康软文 + Offer Box"
-          value={name}
-          onChange={(e) => setName(e.currentTarget.value)}
-          required
+        <SaveTemplateFields
+          name={name}
+          channel={channel}
+          description={description}
+          err={err}
+          onName={setName}
+          onChannel={setChannel}
+          onDescription={setDescription}
         />
-        <Select
-          size="sm"
-          label="适用流量渠道"
-          value={channel}
-          data={[
-            { value: "cps", label: "CPS 评测 / 榜单" },
-            { value: "native", label: "Native 原生广告" },
-            { value: "search", label: "Search 搜索广告" },
-            { value: "push", label: "Push 推送广告" },
-            { value: "custom", label: "通用自定义" },
-          ]}
-          onChange={(v) => setChannel((v as TrafficChannelId) || "custom")}
-        />
-        <TextInput
-          size="sm"
-          label="备注说明"
-          placeholder="简述适用 Offer 与注意事项"
-          value={description}
-          onChange={(e) => setDescription(e.currentTarget.value)}
-        />
-        {err ? (
-          <Text size="xs" c="red">
-            {err}
-          </Text>
-        ) : null}
         <Group justify="flex-end">
           <Button type="button" size="sm" variant="default" onClick={onClose}>
             取消
