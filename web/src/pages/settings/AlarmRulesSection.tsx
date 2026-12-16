@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, NumberInput, Select, Table, TextInput } from "@mantine/core";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { apiFetch } from "../../lib/api";
 import { validateAlarmRuleDraft } from "../../lib/alarm-rule-form";
@@ -15,16 +17,28 @@ export interface AlarmRuleDto {
   cooldownMs: number;
 }
 
-const METRIC_LABELS: Record<AlarmRuleDto["metric"], string> = {
-  roi: "ROI below threshold (%)",
-  conversionDrop: "Conversion drop rate (0.05–1.0)",
-  capHit: "Offer cap ratio (0.1–1.0)",
-};
+function metricLabel(t: TFunction, metric: AlarmRuleDto["metric"]) {
+  return t(`settings.alarms.metric.${metric}`, {
+    defaultValue: {
+      roi: "ROI below threshold (%)",
+      conversionDrop: "Conversion drop rate (0.05–1.0)",
+      capHit: "Offer cap ratio (0.1–1.0)",
+    }[metric],
+  });
+}
 
-function ruleThresholdText(rule: AlarmRuleDto): string {
-  if (rule.metric === "roi") return `< ${rule.roiBelow ?? 0}%`;
-  if (rule.metric === "conversionDrop") return `drop ≥ ${Math.round((rule.conversionDropRate ?? 0.5) * 100)}%`;
-  return `usage ≥ ${Math.round((rule.capRatio ?? 1) * 100)}%`;
+function ruleThresholdText(rule: AlarmRuleDto, t: TFunction): string {
+  if (rule.metric === "roi")
+    return t("settings.alarms.thresholdRoi", {
+      value: rule.roiBelow ?? 0,
+      defaultValue: `< ${rule.roiBelow ?? 0}%`,
+    });
+  if (rule.metric === "conversionDrop") {
+    const value = Math.round((rule.conversionDropRate ?? 0.5) * 100);
+    return t("settings.alarms.thresholdDrop", { value, defaultValue: `drop ≥ ${value}%` });
+  }
+  const value = Math.round((rule.capRatio ?? 1) * 100);
+  return t("settings.alarms.thresholdCap", { value, defaultValue: `usage ≥ ${value}%` });
 }
 
 function ChannelCooldownField({
@@ -40,22 +54,23 @@ function ChannelCooldownField({
   onChannel: (v: AlarmRuleDto["channel"]) => void;
   onCooldown: (v: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <Group gap="xs" align="flex-start" wrap="wrap">
       <Select
-        label="Channel"
+        label={t("settings.alarms.channel", { defaultValue: "Channel" })}
         size="xs"
         w={120}
         allowDeselect={false}
         data={[
-          { value: "feishu", label: "Feishu" },
-          { value: "console", label: "Console" },
+          { value: "feishu", label: t("settings.alarms.channel.feishu", { defaultValue: "Feishu" }) },
+          { value: "console", label: t("settings.alarms.channel.console", { defaultValue: "Console" }) },
         ]}
         value={channel}
         onChange={(v) => onChannel((v as AlarmRuleDto["channel"]) ?? "console")}
       />
       <NumberInput
-        label="Cooldown (min)"
+        label={t("settings.alarms.cooldown", { defaultValue: "Cooldown (min)" })}
         size="xs"
         min={1}
         max={10080}
@@ -75,6 +90,7 @@ function RuleCreateForm({
   busy: boolean;
   onCreate: (id: string, payload: Record<string, unknown>) => void;
 }) {
+  const { t } = useTranslation();
   const [id, setId] = useState("roi-loss");
   const [metric, setMetric] = useState<AlarmRuleDto["metric"]>("roi");
   const [channel, setChannel] = useState<AlarmRuleDto["channel"]>("feishu");
@@ -91,7 +107,7 @@ function RuleCreateForm({
   return (
     <div className="grid grid-cols-1 gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:grid-cols-2 lg:grid-cols-5">
       <TextInput
-        label="Rule ID"
+        label={t("settings.alarms.ruleId", { defaultValue: "Rule ID" })}
         size="xs"
         data-testid="alarm-rule-id"
         className="font-mono"
@@ -100,16 +116,16 @@ function RuleCreateForm({
         error={validation.errors.id}
       />
       <Select
-        label="Metric"
+        label={t("settings.alarms.metric", { defaultValue: "Metric" })}
         size="xs"
         data-testid="alarm-rule-metric"
         allowDeselect={false}
-        data={Object.entries(METRIC_LABELS).map(([k, label]) => ({ value: k, label }))}
+        data={(["roi", "conversionDrop", "capHit"] as const).map((k) => ({ value: k, label: metricLabel(t, k) }))}
         value={metric}
         onChange={(v) => handleMetricChange((v as AlarmRuleDto["metric"]) ?? "roi")}
       />
       <NumberInput
-        label="Threshold"
+        label={t("settings.alarms.threshold", { defaultValue: "Threshold" })}
         size="xs"
         data-testid="alarm-rule-threshold"
         value={threshold === "" ? undefined : Number(threshold)}
@@ -130,7 +146,7 @@ function RuleCreateForm({
           onClick={() => validation.payload && onCreate(id.trim(), validation.payload)}
           data-testid="alarm-rule-save"
         >
-          Save Rule
+          {t("settings.alarms.saveRule", { defaultValue: "Save Rule" })}
         </Button>
       </div>
     </div>
@@ -154,18 +170,34 @@ function AlarmRulesList({
   onRetry: () => void;
   onRequestDelete: (id: string) => void;
 }) {
-  if (isLoading) return <p className="text-xs text-[var(--tc-muted)]">Loading alarm rules…</p>;
+  const { t } = useTranslation();
+  if (isLoading)
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        {t("settings.alarms.loading", { defaultValue: "Loading alarm rules…" })}
+      </p>
+    );
   if (isError) {
     return (
       <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
-        <span>Failed to load alarm rules: {errorMessage}</span>
+        <span>
+          {t("settings.alarms.loadFailed", {
+            message: errorMessage ?? "",
+            defaultValue: `Failed to load alarm rules: ${errorMessage}`,
+          })}
+        </span>
         <Button size="xs" variant="default" onClick={onRetry}>
-          Retry
+          {t("common.retry", { defaultValue: "Retry" })}
         </Button>
       </div>
     );
   }
-  if (rules.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No active alarm rules configured.</p>;
+  if (rules.length === 0)
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        {t("settings.alarms.empty", { defaultValue: "No active alarm rules configured." })}
+      </p>
+    );
   return (
     <div className="overflow-x-auto">
       <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
@@ -173,8 +205,12 @@ function AlarmRulesList({
           {rules.map((r) => (
             <Table.Tr key={r.id}>
               <Table.Td>
-                <strong className="font-mono">{r.id}</strong> · {r.metric} ({ruleThresholdText(r)}) · {r.channel} ·{" "}
-                {Math.round(r.cooldownMs / 60_000)}m cooldown
+                <strong className="font-mono">{r.id}</strong> · {metricLabel(t, r.metric)} ({ruleThresholdText(r, t)}) ·{" "}
+                {t(`settings.alarms.channel.${r.channel}`, { defaultValue: r.channel })} ·{" "}
+                {t("settings.alarms.cooldownSuffix", {
+                  minutes: Math.round(r.cooldownMs / 60_000),
+                  defaultValue: `${Math.round(r.cooldownMs / 60_000)}m cooldown`,
+                })}
               </Table.Td>
               <Table.Td w={90} style={{ textAlign: "right" }}>
                 <Button
@@ -184,7 +220,7 @@ function AlarmRulesList({
                   onClick={() => onRequestDelete(r.id)}
                   data-testid={`alarm-rule-delete-${r.id}`}
                 >
-                  Delete
+                  {t("common.delete", { defaultValue: "Delete" })}
                 </Button>
               </Table.Td>
             </Table.Tr>
@@ -196,6 +232,7 @@ function AlarmRulesList({
 }
 
 function useAlarmRulesState() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -212,7 +249,7 @@ function useAlarmRulesState() {
       }),
     onSuccess: () => {
       setError(null);
-      setNotice("Alarm rule saved.");
+      setNotice(t("settings.alarms.saved", { defaultValue: "Alarm rule saved." }));
       void qc.invalidateQueries({ queryKey: ["alarm-rules"] });
     },
     onError: (e) => {
@@ -224,7 +261,7 @@ function useAlarmRulesState() {
     mutationFn: (id) => apiFetch(`/api/admin/alarm-rules/${encodeURIComponent(id)}`, { method: "DELETE" }),
     onSuccess: () => {
       setError(null);
-      setNotice("Alarm rule deleted.");
+      setNotice(t("settings.alarms.deleted", { defaultValue: "Alarm rule deleted." }));
       setPendingDeleteId(null);
       void qc.invalidateQueries({ queryKey: ["alarm-rules"] });
     },
@@ -238,15 +275,20 @@ function useAlarmRulesState() {
 }
 
 export default function AlarmRulesSection() {
+  const { t } = useTranslation();
   const { error, notice, pendingDeleteId, setPendingDeleteId, query, save, remove } = useAlarmRulesState();
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="alarm-rules-section">
       <div>
-        <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">Metric Alarm Rules (Feishu / Console)</h2>
+        <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">
+          {t("settings.alarms.title", { defaultValue: "Metric Alarm Rules (Feishu / Console)" })}
+        </h2>
         <p className="text-xs text-[var(--tc-text-muted)]">
-          Evaluated hourly by Cron. Fired alarms appear in the Notification Center and push to Feishu when
-          FEISHU_WEBHOOK_URL is configured.
+          {t("settings.alarms.description", {
+            defaultValue:
+              "Evaluated hourly by Cron. Fired alarms appear in the Notification Center and push to Feishu when FEISHU_WEBHOOK_URL is configured.",
+          })}
         </p>
       </div>
       <RuleCreateForm
@@ -274,9 +316,16 @@ export default function AlarmRulesSection() {
       />
       <ConfirmDialog
         open={pendingDeleteId !== null}
-        title="Delete alarm rule"
-        message={pendingDeleteId ? `Delete alarm rule "${pendingDeleteId}"?` : ""}
-        confirmLabel="Delete"
+        title={t("settings.alarms.deleteTitle", { defaultValue: "Delete alarm rule" })}
+        message={
+          pendingDeleteId
+            ? t("settings.alarms.deleteConfirm", {
+                id: pendingDeleteId,
+                defaultValue: `Delete alarm rule "${pendingDeleteId}"?`,
+              })
+            : ""
+        }
+        confirmLabel={t("common.delete", { defaultValue: "Delete" })}
         tone="danger"
         busy={remove.isPending}
         onCancel={() => setPendingDeleteId(null)}

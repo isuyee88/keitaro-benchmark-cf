@@ -3,6 +3,8 @@
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
 import { useId, useState } from "react";
 import { Textarea } from "@mantine/core";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import FlowFiltersEditor from "./FlowFiltersEditor";
 import {
   LANDING_REDIRECT_TYPES,
@@ -14,10 +16,15 @@ import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
 import { schemaActionLabel } from "../../../shared/flow-display-labels";
 import { parseLandingRoutingResult } from "../lib/entity-editor-json";
 
-function emptyVariant(index: number): LandingVariant {
+function emptyVariant(index: number, t: TFunction): LandingVariant {
   return {
     id: `v-${Date.now()}-${index}`,
-    name: index === 0 ? "Variant A" : index === 1 ? "Variant B" : `Variant ${index + 1}`,
+    name:
+      index === 0
+        ? t("landingRouting.variantA")
+        : index === 1
+          ? t("landingRouting.variantB")
+          : t("landingRouting.variantN", { n: index + 1 }),
     weight: 50,
     type: "local",
     html: "",
@@ -28,23 +35,24 @@ function emptyVariant(index: number): LandingVariant {
   };
 }
 
-function emptyRule(index: number): LandingRoutingRule {
+function emptyRule(index: number, t: TFunction): LandingRoutingRule {
   return {
     id: `rule-${Date.now()}-${index}`,
-    name: `Rule #${index + 1}`,
+    name: t("landingRouting.ruleName", { n: index + 1 }),
     enabled: true,
     filters: "",
-    variants: [emptyVariant(0), emptyVariant(1)],
+    variants: [emptyVariant(0, t), emptyVariant(1, t)],
   };
 }
 
 function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange: (next: LandingVariant) => void }) {
+  const { t } = useTranslation();
   if (variant.type === "local") {
     return (
       <textarea
         rows={4}
         className="tc-input h-auto w-full py-2 font-mono text-xs"
-        placeholder="HTML content for this variant (e.g. <h1>Offer A</h1>)"
+        placeholder={t("landingRouting.htmlPlaceholder")}
         value={variant.html ?? ""}
         onChange={(e) => onChange({ ...variant, html: e.target.value })}
       />
@@ -66,7 +74,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
         </select>
         <input
           className="tc-input w-full"
-          placeholder="https://target.example/page"
+          placeholder={t("landingRouting.urlPlaceholder")}
           value={variant.url ?? ""}
           onChange={(e) => onChange({ ...variant, url: e.target.value })}
         />
@@ -90,7 +98,7 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
         <textarea
           rows={3}
           className="tc-input h-auto w-full py-2 font-mono text-xs"
-          placeholder="HTML or text payload"
+          placeholder={t("landingRouting.payloadPlaceholder")}
           value={variant.action_payload ?? ""}
           onChange={(e) => onChange({ ...variant, action_payload: e.target.value })}
         />
@@ -110,17 +118,18 @@ function VariantCard({
   onChange: (next: LandingVariant) => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-3">
       <div className="flex flex-wrap items-center gap-2">
         <input
           className="tc-input w-[160px]"
-          placeholder="Variant name (e.g. Page A)"
+          placeholder={t("landingRouting.variantNamePlaceholder")}
           value={variant.name}
           onChange={(e) => onChange({ ...variant, name: e.target.value })}
         />
         <label className="flex items-center gap-1.5 text-xs text-[var(--tc-muted)]">
-          <span>Weight</span>
+          <span>{t("landingRouting.weight")}</span>
           <input
             type="number"
             min={0}
@@ -142,15 +151,15 @@ function VariantCard({
             });
           }}
         >
-          {LANDING_VARIANT_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t}
+          {LANDING_VARIANT_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {t(`landingRouting.variantType.${type}`, { defaultValue: type })}
             </option>
           ))}
         </select>
         {canRemove && (
           <button type="button" className="tc-btn ml-auto text-xs text-[var(--tc-neg)]" onClick={onRemove}>
-            Remove
+            {t("common.remove")}
           </button>
         )}
       </div>
@@ -172,6 +181,7 @@ function RuleItem({
   onUpdate: (patch: Partial<LandingRoutingRule>) => void;
   onDelete: () => void;
 }) {
+  const { t } = useTranslation();
   const totalWeight = rule.variants.reduce((s, v) => s + Math.max(0, v.weight), 0);
   return (
     <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] p-3">
@@ -179,19 +189,19 @@ function RuleItem({
         <input
           type="checkbox"
           checked={rule.enabled}
-          aria-label="Enable rule"
+          aria-label={t("landingRouting.enableRuleAria")}
           onChange={(e) => onUpdate({ enabled: e.target.checked })}
         />
         <input className="tc-input w-[200px]" value={rule.name} onChange={(e) => onUpdate({ name: e.target.value })} />
         <span className="text-xs text-[var(--tc-muted)]">
-          {rule.variants.length} 变体 · 总权重 {totalWeight}
+          {t("landingRouting.variantsSummary", { count: rule.variants.length, weight: totalWeight })}
         </span>
         <div className="ml-auto flex items-center gap-2">
           <button type="button" className="tc-btn text-xs" onClick={onToggle}>
-            {open ? "收起" : "展开配置"}
+            {open ? t("landingRouting.collapse") : t("landingRouting.expand")}
           </button>
           <button type="button" className="tc-btn text-xs text-[var(--tc-neg)]" onClick={onDelete}>
-            删除
+            {t("common.delete")}
           </button>
         </div>
       </div>
@@ -199,18 +209,18 @@ function RuleItem({
       {open && (
         <div className="mt-3 space-y-4 border-t border-[var(--tc-border)] pt-3">
           <div>
-            <h4 className="mb-2 text-xs font-medium text-[var(--tc-text)]">1. 流量过滤条件（留空 = 匹配全部）</h4>
+            <h4 className="mb-2 text-xs font-medium text-[var(--tc-text)]">{t("landingRouting.step1")}</h4>
             <FlowFiltersEditor value={rule.filters} active onChange={(filters) => onUpdate({ filters })} />
           </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-medium text-[var(--tc-text)]">2. A/B 变体与动作权重池</h4>
+              <h4 className="text-xs font-medium text-[var(--tc-text)]">{t("landingRouting.step2")}</h4>
               <button
                 type="button"
                 className="tc-btn text-xs"
-                onClick={() => onUpdate({ variants: [...rule.variants, emptyVariant(rule.variants.length)] })}
+                onClick={() => onUpdate({ variants: [...rule.variants, emptyVariant(rule.variants.length, t)] })}
               >
-                + 添加变体
+                {t("landingRouting.addVariant")}
               </button>
             </div>
             <div className="space-y-2">
@@ -235,14 +245,15 @@ function RuleItem({
 
 /** #1540/F-FORM-03：非法存量 routing_rules 不静默回退为「无规则」，保留原文并显式修复。 */
 function LandingRoutingRepair({ value, onChange }: { value: string; onChange: (nextJson: string | null) => void }) {
+  const { t } = useTranslation();
   const repairErrorId = useId();
   return (
     <div className="space-y-2" data-testid="landing-routing-repair">
       <p id={repairErrorId} role="alert" className="text-sm text-[var(--tc-danger)]">
-        Saved routing JSON could not be read. Repair the original text below; it has not been cleared.
+        {t("landingRouting.repair")}
       </p>
       <Textarea
-        aria-label="Landing routing JSON (repair)"
+        aria-label={t("landingRouting.repairAria")}
         aria-invalid
         aria-describedby={repairErrorId}
         autosize
@@ -262,6 +273,7 @@ export default function LandingRoutingPanel({
   value: string;
   onChange: (nextJson: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const parsed = parseLandingRoutingResult(value);
   const [rules, setRules] = useState<LandingRoutingRule[]>(() => (parsed.ok ? parsed.rules : []));
   const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() =>
@@ -287,10 +299,8 @@ export default function LandingRoutingPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tc-border)] pb-3">
         <div>
-          <h3 className="text-sm font-medium text-[var(--tc-text)]">Flow 过滤规则 &amp; A/B Test 分流</h3>
-          <p className="text-xs text-[var(--tc-muted)]">
-            按来访流量条件匹配规则，同一访问 URL 不变即可按权重展示 A/B 页面、跳转不同目标或返回 404/自定义 HTML。
-          </p>
+          <h3 className="text-sm font-medium text-[var(--tc-text)]">{t("landingRouting.title")}</h3>
+          <p className="text-xs text-[var(--tc-muted)]">{t("landingRouting.description")}</p>
         </div>
         <button
           type="button"
@@ -298,12 +308,12 @@ export default function LandingRoutingPanel({
           data-testid="landing-add-routing-rule"
           hidden={!parsed.ok}
           onClick={() => {
-            const added = emptyRule(rules.length);
+            const added = emptyRule(rules.length, t);
             commit([...rules, added]);
             setExpandedRuleId(added.id);
           }}
         >
-          + 添加分流规则
+          {t("landingRouting.addRule")}
         </button>
       </div>
 
@@ -311,7 +321,7 @@ export default function LandingRoutingPanel({
         <LandingRoutingRepair value={value} onChange={onChange} />
       ) : rules.length === 0 ? (
         <p className="rounded border border-dashed border-[var(--tc-border)] px-4 py-6 text-center text-xs text-[var(--tc-muted)]">
-          暂无分流规则，所有流量将直接使用左侧默认着陆页配置。点击右上角「+ 添加分流规则」即可开启条件分流与 A/B Test。
+          {t("landingRouting.empty")}
         </p>
       ) : (
         <div className="space-y-3">

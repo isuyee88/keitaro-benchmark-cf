@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
+import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -14,6 +15,7 @@ import { countryLabel, normalizeCountryValues } from "../../../../shared/countri
 import { useHelp } from "../../components/HelpPanel";
 
 export default function GeoProfiles() {
+  const { t } = useTranslation();
   const help = useHelp();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
@@ -64,7 +66,7 @@ export default function GeoProfiles() {
   return (
     <section data-testid="maintenance-geo-profiles">
       <header className="mb-5 flex flex-wrap items-center gap-4">
-        <h1 className="page-title !mb-0">Geo profiles</h1>
+        <h1 className="page-title !mb-0">{t("maintenance.geoProfiles.title", { defaultValue: "Geo profiles" })}</h1>
         <a
           className="tc-link inline-flex items-center gap-1"
           href="#"
@@ -73,15 +75,20 @@ export default function GeoProfiles() {
             help.open("geo-profiles");
           }}
         >
-          How to work with GEO profiles?
+          {t("maintenance.geoProfiles.help", { defaultValue: "How to work with GEO profiles?" })}
         </a>
       </header>
 
       {q.error != null && (
         <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-[var(--tc-neg)]">
-          <span>Load failed: {(q.error as Error).message}</span>
+          <span>
+            {t("maintenance.geoProfiles.loadFailed", {
+              message: (q.error as Error).message,
+              defaultValue: `Load failed: ${(q.error as Error).message}`,
+            })}
+          </span>
           <button type="button" className="tc-btn" disabled={q.isFetching} onClick={() => void q.refetch()}>
-            Retry
+            {t("common.retry", { defaultValue: "Retry" })}
           </button>
         </div>
       )}
@@ -98,14 +105,18 @@ export default function GeoProfiles() {
         onClick={openNew}
         data-testid="geo-profile-create"
       >
-        Create
+        {t("common.create", { defaultValue: "Create" })}
       </button>
 
       <div className="mt-3" data-testid="geo-profiles-table">
         <TcDataTable<GeoProfile>
           rows={items}
           getKey={(item) => item.id}
-          emptyText={q.isLoading ? "Loading…" : "No data"}
+          emptyText={
+            q.isLoading
+              ? t("common.loading", { defaultValue: "Loading…" })
+              : t("common.noData", { defaultValue: "No data" })
+          }
           resizableColumns
           storeColumnsKey="geo-profiles.columns.v1"
           columnToggleKey="geo-profiles.columns-visible.v1"
@@ -113,7 +124,7 @@ export default function GeoProfiles() {
             [
               {
                 accessor: "name",
-                title: "Name",
+                title: t("maintenance.geoProfiles.colName", { defaultValue: "Name" }),
                 width: 190,
                 render: (item) => (
                   <button type="button" className="tc-link" onClick={() => openEdit(item)}>
@@ -123,7 +134,7 @@ export default function GeoProfiles() {
               },
               {
                 accessor: "countries",
-                title: "Countries",
+                title: t("maintenance.geoProfiles.colCountries", { defaultValue: "Countries" }),
                 render: (item) => (
                   <span className="text-[var(--tc-muted)]">
                     {normalizeCountryValues(item.countries).map(countryLabel).join(", ")}
@@ -139,9 +150,12 @@ export default function GeoProfiles() {
                     type="button"
                     className="tc-link"
                     onClick={() => remove(item)}
-                    aria-label={`删除 ${item.name}`}
+                    aria-label={t("maintenance.geoProfiles.deleteAria", {
+                      name: item.name,
+                      defaultValue: `Delete ${item.name}`,
+                    })}
                   >
-                    Delete
+                    {t("common.delete", { defaultValue: "Delete" })}
                   </button>
                 ),
               },
@@ -151,7 +165,11 @@ export default function GeoProfiles() {
       </div>
 
       {editing && (
-        <Modal title="Geo profile" width={500} onClose={() => setEditing(null)}>
+        <Modal
+          title={t("maintenance.geoProfiles.editTitle", { defaultValue: "Geo profile" })}
+          width={500}
+          onClose={() => setEditing(null)}
+        >
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -165,10 +183,10 @@ export default function GeoProfiles() {
               </p>
             )}
             <label className="block text-sm">
-              <span className="mb-1 block">Name</span>
+              <span className="mb-1 block">{t("maintenance.geoProfiles.name", { defaultValue: "Name" })}</span>
               <input
                 className="tc-input w-full"
-                aria-label="Name"
+                aria-label={t("maintenance.geoProfiles.name", { defaultValue: "Name" })}
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
               />
@@ -180,14 +198,14 @@ export default function GeoProfiles() {
             />
             <div className="flex justify-end gap-2">
               <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
-                Cancel
+                {t("common.cancel", { defaultValue: "Cancel" })}
               </button>
               <button
                 type="submit"
                 className="tc-btn tc-btn-primary"
                 disabled={saving || !draft.name.trim() || draft.countries.length === 0}
               >
-                {saving ? "Saving…" : "Save"}
+                {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
               </button>
             </div>
           </form>
@@ -195,9 +213,16 @@ export default function GeoProfiles() {
       )}
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="Delete geo profile"
-        message={pendingDelete ? `Delete geo profile "${pendingDelete.name}"?` : ""}
-        confirmLabel="Delete"
+        title={t("maintenance.geoProfiles.deleteTitle", { defaultValue: "Delete geo profile" })}
+        message={
+          pendingDelete
+            ? t("maintenance.geoProfiles.deleteConfirm", {
+                name: pendingDelete.name,
+                defaultValue: `Delete geo profile "${pendingDelete.name}"?`,
+              })
+            : ""
+        }
+        confirmLabel={t("common.delete", { defaultValue: "Delete" })}
         tone="danger"
         busy={saving}
         onCancel={() => setPendingDelete(null)}

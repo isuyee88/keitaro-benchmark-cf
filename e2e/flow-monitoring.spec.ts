@@ -2,6 +2,11 @@ import { test, expect, type Page } from "@playwright/test";
 import { mockSettingsApi } from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
+// #1549 follow-up：Flow 监控面板已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 // Browser fixtures only; the real D1/action/lease contract is covered by server integration tests.
 async function monitoringApi(page: Page) {
   await mockSettingsApi(page);

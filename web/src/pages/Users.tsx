@@ -29,7 +29,6 @@ import ApiKeysModal from "./users/ApiKeysModal";
 type EditorState = { user: User | null } | null;
 type ApiKeyModalState = { user: User } | null;
 
-const ROLE_LABEL: Record<User["role"], string> = { member: "Member", administrator: "Administrator" };
 const ACTION_KEYS = ["read", "write"] as const;
 
 /** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户。 */
@@ -37,6 +36,12 @@ type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind:
 
 export default function Users() {
   const { t } = useTranslation();
+  const roleLabel = (role: User["role"] | undefined) =>
+    t(`users.role.${role ?? "administrator"}`, {
+      defaultValue: (role ?? "administrator") === "administrator" ? "Administrator" : "Member",
+    });
+  const objectLabel = (obj: string) => t(`users.object.${obj}`, { defaultValue: label(obj) });
+  const actionLabel = (action: "read" | "write") => t(`users.editor.${action}`, { defaultValue: label(action) });
   const queryClient = useQueryClient();
   const { me, loaded: meLoaded, error: meError, refetch: refetchMe } = useMe();
   const users = useQuery({ queryKey: ["users"], queryFn: fetchUsers, retry: false });
@@ -90,14 +95,19 @@ export default function Users() {
       <section data-testid="users-page">
         <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
         <div role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-          <p>Failed to load your session: {(meError as Error).message}</p>
+          <p>
+            {t("users.sessionFailed", {
+              message: (meError as Error).message,
+              defaultValue: `Failed to load your session: ${(meError as Error).message}`,
+            })}
+          </p>
           <button
             type="button"
             className="tc-link mt-2 font-medium"
             data-testid="users-session-retry"
             onClick={() => void refetchMe()}
           >
-            Retry
+            {t("users.retry", { defaultValue: "Retry" })}
           </button>
         </div>
       </section>
@@ -107,7 +117,7 @@ export default function Users() {
     return (
       <section data-testid="users-page">
         <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
-        <p className="mt-3 text-sm text-[var(--tc-muted)]">Loading…</p>
+        <p className="mt-3 text-sm text-[var(--tc-muted)]">{t("users.loading", { defaultValue: "Loading…" })}</p>
       </section>
     );
   if (users.error) {
@@ -115,7 +125,12 @@ export default function Users() {
       <section data-testid="users-page">
         <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
         <div role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
-          <p>Load failed: {(users.error as Error).message}</p>
+          <p>
+            {t("users.loadFailed", {
+              message: (users.error as Error).message,
+              defaultValue: `Load failed: ${(users.error as Error).message}`,
+            })}
+          </p>
           <button
             type="button"
             className="tc-link mt-2 font-medium disabled:opacity-50"
@@ -123,7 +138,9 @@ export default function Users() {
             disabled={users.isFetching}
             onClick={() => void users.refetch()}
           >
-            {users.isFetching ? "Retrying…" : "Retry"}
+            {users.isFetching
+              ? t("users.retrying", { defaultValue: "Retrying…" })
+              : t("users.retry", { defaultValue: "Retry" })}
           </button>
         </div>
       </section>
@@ -141,7 +158,7 @@ export default function Users() {
           data-testid="user-create"
           onClick={() => setEditor({ user: null })}
         >
-          Create
+          {t("common.create", { defaultValue: "Create" })}
         </button>
       )}
       {error && (
@@ -154,7 +171,7 @@ export default function Users() {
         <TcDataTable<TableRow>
           rows={rows}
           getKey={(row) => (row.kind === "environment-admin" ? "environment-admin" : String(row.user.id))}
-          emptyText="No data"
+          emptyText={t("common.noData", { defaultValue: "No data" })}
           resizableColumns
           storeColumnsKey="users.columns.v1"
           columnToggleKey="users.columns-visible.v1"
@@ -162,7 +179,7 @@ export default function Users() {
             [
               {
                 accessor: "username",
-                title: "Username",
+                title: t("users.columns.username", { defaultValue: "Username" }),
                 render: (row) =>
                   row.kind === "environment-admin" ? (
                     row.admin.username
@@ -172,9 +189,9 @@ export default function Users() {
               },
               {
                 accessor: "role",
-                title: "Role",
+                title: t("users.columns.role", { defaultValue: "Role" }),
                 render: (row) =>
-                  ROLE_LABEL[(row.kind === "environment-admin" ? row.admin.role : row.user.role) ?? "administrator"],
+                  roleLabel((row.kind === "environment-admin" ? row.admin.role : row.user.role) ?? "administrator"),
               },
               {
                 accessor: "language",
@@ -227,16 +244,19 @@ export default function Users() {
               },
               {
                 accessor: "access",
-                title: "Access",
+                title: t("users.columns.access", { defaultValue: "Access" }),
                 render: (row) => {
                   const isAdmin = row.kind === "environment-admin" || row.user.role === "administrator";
                   return (
                     <span className="text-xs text-[var(--tc-muted)]">
                       {isAdmin
-                        ? "All objects (read/write)"
+                        ? t("users.allObjects", { defaultValue: "All objects (read/write)" })
                         : `${
                             Object.entries(row.user.permissions ?? {})
-                              .map(([obj, actions]) => `${label(obj)}:${actions.join("/")}`)
+                              .map(
+                                ([obj, actions]) =>
+                                  `${objectLabel(obj)}:${actions.map((action) => actionLabel(action)).join("/")}`,
+                              )
                               .join(", ") || "—"
                           }`}
                     </span>
@@ -245,16 +265,18 @@ export default function Users() {
               },
               {
                 accessor: "__actions",
-                title: "Actions",
+                title: t("users.columns.actions", { defaultValue: "Actions" }),
                 render: (row) =>
                   row.kind === "environment-admin" ? (
                     <span className="text-xs text-[var(--tc-muted)]">
-                      Environment account. Create an administrator to manage it here.
+                      {t("users.envAccountHint", {
+                        defaultValue: "Environment account. Create an administrator to manage it here.",
+                      })}
                     </span>
                   ) : isAdmin ? (
                     <div className="flex gap-2">
                       <button type="button" className="tc-link" onClick={() => setEditor({ user: row.user })}>
-                        Edit
+                        {t("common.edit", { defaultValue: "Edit" })}
                       </button>
                       {row.user.role !== "administrator" && (
                         <button
@@ -267,7 +289,7 @@ export default function Users() {
                             setPendingArchive(row.user);
                           }}
                         >
-                          {archivingId === row.user.id ? "…" : "Archive"}
+                          {archivingId === row.user.id ? "…" : t("users.archive", { defaultValue: "Archive" })}
                         </button>
                       )}
                     </div>
@@ -305,13 +327,16 @@ export default function Users() {
       )}
       <ConfirmDialog
         open={pendingArchive !== null}
-        title="Archive user"
+        title={t("users.archiveTitle", { defaultValue: "Archive user" })}
         message={
           pendingArchive
-            ? `Archive user "${pendingArchive.username}"? They will immediately lose access to the platform.`
+            ? t("users.archiveConfirm", {
+                username: pendingArchive.username,
+                defaultValue: `Archive user "${pendingArchive.username}"? They will immediately lose access to the platform.`,
+              })
             : ""
         }
-        confirmLabel="Archive"
+        confirmLabel={t("users.archive", { defaultValue: "Archive" })}
         tone="danger"
         busy={archive.isPending}
         onCancel={() => setPendingArchive(null)}
@@ -323,9 +348,9 @@ export default function Users() {
       <DialogDepth value={1}>
         <ConfirmDialog
           open={blocker.state === "blocked"}
-          title="Unsaved changes"
-          message="Leave this page and discard unsaved user changes?"
-          confirmLabel="Discard changes"
+          title={t("users.leaveTitle", { defaultValue: "Unsaved changes" })}
+          message={t("users.leaveMessage", { defaultValue: "Leave this page and discard unsaved user changes?" })}
+          confirmLabel={t("users.leaveDiscard", { defaultValue: "Discard changes" })}
           tone="danger"
           onCancel={() => {
             if (blocker.state === "blocked") blocker.reset();
@@ -366,6 +391,11 @@ function EditorModal({
     permissions: PermissionMap;
   }) => Promise<void>;
 }) {
+  const { t } = useTranslation();
+  const objectLabel = (obj: string) => t(`users.object.${obj}`, { defaultValue: label(obj) });
+  const roleLabel = (value: User["role"]) =>
+    t(`users.role.${value}`, { defaultValue: value === "administrator" ? "Administrator" : "Member" });
+  const actionLabel = (action: "read" | "write") => t(`users.editor.${action}`, { defaultValue: label(action) });
   const [initial] = useState(() => ({
     username: user?.username ?? "",
     role: (user?.role ?? (firstUser ? "administrator" : "member")) as User["role"],
@@ -416,9 +446,10 @@ function EditorModal({
 
   const submit = async () => {
     if (submitting) return;
-    if (!username.trim()) return setFormError("Username required");
+    if (!username.trim())
+      return setFormError(t("users.editor.usernameRequired", { defaultValue: "Username required" }));
     if ((isNew || password.length > 0) && password.length < 8) {
-      return setFormError("Password required (min 8 chars)");
+      return setFormError(t("users.editor.passwordRequired", { defaultValue: "Password required (min 8 chars)" }));
     }
     setFormError(null);
     setSubmitting(true);
@@ -432,7 +463,15 @@ function EditorModal({
   };
 
   return (
-    <Modal title={isNew ? "New user" : `Edit ${user?.username}`} width={800} onClose={requestClose}>
+    <Modal
+      title={
+        isNew
+          ? t("users.editor.newTitle", { defaultValue: "New user" })
+          : t("users.editor.editTitle", { username: user?.username ?? "", defaultValue: `Edit ${user?.username}` })
+      }
+      width={800}
+      onClose={requestClose}
+    >
       <div data-testid="user-editor">
         {formError && (
           <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
@@ -441,9 +480,11 @@ function EditorModal({
         )}
 
         <fieldset className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <legend className="text-xs text-[var(--tc-muted)]">Account (Account)</legend>
+          <legend className="text-xs text-[var(--tc-muted)]">
+            {t("users.editor.account", { defaultValue: "Account" })}
+          </legend>
           <label className="block text-sm">
-            <span className="text-[var(--tc-muted)]">Username</span>
+            <span className="text-[var(--tc-muted)]">{t("users.editor.username", { defaultValue: "Username" })}</span>
             <input
               className="tc-input mt-1 w-full"
               value={username}
@@ -454,7 +495,9 @@ function EditorModal({
           </label>
           <div className="block text-sm">
             <label htmlFor="user-password" className="text-[var(--tc-muted)]">
-              Password ({isNew ? "required" : "blank = keep"})
+              {isNew
+                ? t("users.editor.passwordRequiredLabel", { defaultValue: "Password (required)" })
+                : t("users.editor.passwordKeepLabel", { defaultValue: "Password (blank = keep)" })}
             </label>
             <span className="relative mt-1 block">
               <input
@@ -468,7 +511,11 @@ function EditorModal({
               />
               <button
                 type="button"
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={
+                  showPassword
+                    ? t("users.editor.hidePassword", { defaultValue: "Hide password" })
+                    : t("users.editor.showPassword", { defaultValue: "Show password" })
+                }
                 aria-pressed={showPassword}
                 aria-controls="user-password"
                 onClick={() => setShowPassword((visible) => !visible)}
@@ -476,54 +523,60 @@ function EditorModal({
                 data-testid="user-password-toggle"
                 className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-[var(--tc-link)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {showPassword ? "Hide password" : "Show password"}
+                {showPassword
+                  ? t("users.editor.hidePassword", { defaultValue: "Hide password" })
+                  : t("users.editor.showPassword", { defaultValue: "Show password" })}
               </button>
             </span>
           </div>
           <NativeSelect
-            label="Role"
+            label={t("users.editor.role", { defaultValue: "Role" })}
             value={role}
             onChange={(e) => setRole(e.currentTarget.value as User["role"])}
             disabled={submitting}
             data-testid="user-role"
             data={[
-              { value: "member", label: "Member" },
-              { value: "administrator", label: "Administrator" },
+              { value: "member", label: roleLabel("member") },
+              { value: "administrator", label: roleLabel("administrator") },
             ]}
           />
           <div className="block text-sm">
             <label htmlFor="user-language" className="text-[var(--tc-muted)]">
-              Language
+              {t("users.editor.language", { defaultValue: "Language" })}
             </label>
             <input
               id="user-language"
               className="tc-input mt-1 w-full"
-              value="English"
+              value={t("users.editor.languageEnglish", { defaultValue: "English" })}
               disabled
               aria-describedby="user-language-hint"
             />
             <span id="user-language-hint" className="mt-1 block text-xs text-[var(--tc-text-muted)]">
-              Read-only: language and time zone cannot be edited from the admin yet.
+              {t("users.editor.languageReadonly", {
+                defaultValue: "Read-only: language and time zone cannot be edited from the admin yet.",
+              })}
             </span>
           </div>
         </fieldset>
 
         <fieldset className="mb-4">
-          <legend className="text-xs text-[var(--tc-muted)]">Access (per-object permissions)</legend>
+          <legend className="text-xs text-[var(--tc-muted)]">
+            {t("users.editor.access", { defaultValue: "Access (per-object permissions)" })}
+          </legend>
           <div className="mt-2">
             <TcDataTable
               rows={[...AUTH_OBJECTS]}
               getKey={(object) => object}
-              emptyText="No permission objects"
+              emptyText={t("users.editor.noObjects", { defaultValue: "No permission objects" })}
               columns={[
                 {
                   accessor: "object",
-                  title: "Object",
-                  render: (object) => <span className="text-sm">{label(object)}</span>,
+                  title: t("users.editor.object", { defaultValue: "Object" }),
+                  render: (object) => <span className="text-sm">{objectLabel(object)}</span>,
                 },
                 ...ACTION_KEYS.map((action) => ({
                   accessor: action,
-                  title: action === "read" ? "Read" : "Write",
+                  title: actionLabel(action),
                   width: 64,
                   textAlign: "center" as const,
                   render: (object: (typeof AUTH_OBJECTS)[number]) => {
@@ -531,7 +584,7 @@ function EditorModal({
                     return (
                       <input
                         type="checkbox"
-                        aria-label={`${object} ${action}`}
+                        aria-label={`${objectLabel(object)} ${actionLabel(action)}`}
                         disabled={submitting || role === "administrator"}
                         checked={role === "administrator" ? true : actions.has(action)}
                         onChange={() => toggle(object, action)}
@@ -543,16 +596,20 @@ function EditorModal({
             />
           </div>
           {role === "administrator" && (
-            <p className="mt-1 text-xs text-[var(--tc-muted)]">Administrator has full read/write on all objects.</p>
+            <p className="mt-1 text-xs text-[var(--tc-muted)]">
+              {t("users.editor.adminHint", { defaultValue: "Administrator has full read/write on all objects." })}
+            </p>
           )}
           {role !== "administrator" && (
-            <p className="mt-1 text-xs text-[var(--tc-muted)]">Write access includes read access.</p>
+            <p className="mt-1 text-xs text-[var(--tc-muted)]">
+              {t("users.editor.writeIncludesRead", { defaultValue: "Write access includes read access." })}
+            </p>
           )}
         </fieldset>
 
         <div className="flex justify-end gap-2">
           <button type="button" className="tc-btn" onClick={requestClose} disabled={submitting}>
-            Cancel
+            {t("common.cancel", { defaultValue: "Cancel" })}
           </button>
           <button
             type="button"
@@ -561,15 +618,17 @@ function EditorModal({
             onClick={() => void submit()}
             data-testid="user-save"
           >
-            {submitting ? "Saving…" : "Save"}
+            {submitting ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
           </button>
         </div>
         <ConfirmDialog
           open={confirmDiscard}
-          title="Discard unsaved changes?"
-          message="You have unsaved user changes. Discard them and close the editor?"
-          confirmLabel="Discard"
-          cancelLabel="Keep editing"
+          title={t("users.editor.discardTitle", { defaultValue: "Discard unsaved changes?" })}
+          message={t("users.editor.discardMessage", {
+            defaultValue: "You have unsaved user changes. Discard them and close the editor?",
+          })}
+          confirmLabel={t("users.editor.discard", { defaultValue: "Discard" })}
+          cancelLabel={t("users.editor.keepEditing", { defaultValue: "Keep editing" })}
           tone="danger"
           onCancel={() => setConfirmDiscard(false)}
           onConfirm={() => {

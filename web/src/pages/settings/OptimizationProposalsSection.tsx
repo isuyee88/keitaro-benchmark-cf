@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, Table } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../lib/api";
 import { decideProposal, type ProposalDecisionResult } from "../../lib/proposal-flow";
 
@@ -26,7 +27,13 @@ function ProposalsList({
   busy: boolean;
   onDecide: (id: string, decision: "approved" | "rejected") => void;
 }) {
-  if (items.length === 0) return <p className="text-xs text-[var(--tc-muted)]">No pending optimization proposals.</p>;
+  const { t } = useTranslation();
+  if (items.length === 0)
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        {t("settings.proposals.empty", { defaultValue: "No pending optimization proposals." })}
+      </p>
+    );
   return (
     <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
       <Table.Tbody>
@@ -39,10 +46,10 @@ function ProposalsList({
             <Table.Td w={170} style={{ textAlign: "right" }}>
               <Group gap={4} justify="flex-end" wrap="nowrap">
                 <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
-                  Approve &amp; apply
+                  {t("settings.proposals.approveApply", { defaultValue: "Approve & apply" })}
                 </Button>
                 <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
-                  Reject
+                  {t("settings.proposals.reject", { defaultValue: "Reject" })}
                 </Button>
               </Group>
             </Table.Td>
@@ -70,10 +77,11 @@ function ProposalListRegion({
   busy: boolean;
   onDecide: (id: string, decision: "approved" | "rejected") => void;
 }) {
+  const { t } = useTranslation();
   if (listQuery.isLoading) {
     return (
       <p role="status" data-testid="proposals-loading" className="text-xs text-[var(--tc-muted)]">
-        Loading optimization proposals…
+        {t("settings.proposals.loading", { defaultValue: "Loading optimization proposals…" })}
       </p>
     );
   }
@@ -84,9 +92,14 @@ function ProposalListRegion({
         data-testid="proposals-list-error"
         className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-neg)]"
       >
-        <span>Failed to load optimization proposals: {(listQuery.error as Error).message}</span>
+        <span>
+          {t("settings.proposals.loadFailed", {
+            message: (listQuery.error as Error).message,
+            defaultValue: `Failed to load optimization proposals: ${(listQuery.error as Error).message}`,
+          })}
+        </span>
         <Button size="xs" variant="default" onClick={() => void listQuery.refetch()} loading={listQuery.isFetching}>
-          Retry
+          {t("common.retry", { defaultValue: "Retry" })}
         </Button>
       </div>
     );
@@ -96,6 +109,7 @@ function ProposalListRegion({
 
 /** 扫描与审批动作：Approve 必须走后端 /review + /apply 两步（见 proposal-flow.ts）。 */
 function useProposalActions() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +121,13 @@ function useProposalActions() {
       }),
     onSuccess: (res) => {
       setError(null);
-      setNotice(`Scanned ${res.scannedZones} zones · ${res.created ?? 0} new proposals created.`);
+      setNotice(
+        t("settings.proposals.scanned", {
+          zones: res.scannedZones,
+          created: res.created ?? 0,
+          defaultValue: `Scanned ${res.scannedZones} zones · ${res.created ?? 0} new proposals created.`,
+        }),
+      );
       void qc.invalidateQueries({ queryKey: ["optimization-proposals"] });
     },
     onError: (e) => {
@@ -147,6 +167,7 @@ function useProposalActions() {
 }
 
 export default function OptimizationProposalsSection() {
+  const { t } = useTranslation();
   const { notice, error, scan, decide } = useProposalActions();
   const listQuery = useQuery({
     queryKey: ["optimization-proposals"],
@@ -159,15 +180,19 @@ export default function OptimizationProposalsSection() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">
-            Optimization Proposals (Approve &amp; Execute)
+            {t("settings.proposals.title", { defaultValue: "Optimization Proposals (Approve & Execute)" })}
           </h2>
           <p className="text-xs text-[var(--tc-muted)]">
-            Evaluates materialized zone performance and queues stop-loss / scale-up proposals for manual approval.
-            Approving executes the proposal immediately; rejecting only records the decision.
+            {t("settings.proposals.description", {
+              defaultValue:
+                "Evaluates materialized zone performance and queues stop-loss / scale-up proposals for manual approval. Approving executes the proposal immediately; rejecting only records the decision.",
+            })}
           </p>
         </div>
         <Button size="sm" disabled={scan.isPending} onClick={() => scan.mutate()} data-testid="proposals-scan-zones">
-          {scan.isPending ? "Scanning…" : "Scan Zones (24h)"}
+          {scan.isPending
+            ? t("settings.proposals.scanning", { defaultValue: "Scanning…" })
+            : t("settings.proposals.scan", { defaultValue: "Scan Zones (24h)" })}
         </Button>
       </div>
       {notice && (

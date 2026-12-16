@@ -14,6 +14,7 @@ import {
   PROGRESSION_UNAVAILABLE_REASONS,
 } from "../../../shared/progression-report-metadata";
 import { ApiError, apiFetch } from "./api";
+import { formatNumber } from "./display-format";
 
 type Metric = ProgressionSummary["metrics"]["lpViews"];
 type MissingInterval = ProgressionSummary["coverage"]["missingIntervals"][number];
@@ -252,17 +253,20 @@ export async function fetchProgressionSummary(
     request,
   );
 }
-const formatter = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 });
-export function formatProgressionMetric(value: Metric, percent = false): string {
+export function formatProgressionMetric(value: Metric, percent = false, locale = "en-US"): string {
   return value.state !== "available" || value.value === null || !Number.isFinite(value.value)
     ? "—"
-    : formatter.format(value.value) + (percent ? "%" : "");
+    : formatNumber(value.value, { maximumSignificantDigits: 6 }, locale) + (percent ? "%" : "");
 }
-export const progressionStateLabel = (value: ProgressionState): string =>
-  ({
-    not_enabled: "此 Flow 尚未启用 LP/Offer 事件采集。历史入口点击无法推算这些指标。",
-    pending: "采集数据仍在等待可用，请稍后刷新。",
-    partial: "请求时段覆盖不完整，无法给出完整指标。",
-    unavailable: "LP/Offer 指标暂时不可用。",
-    available: "服务器准备响应的采样估计；不代表浏览器加载、唯一访客或入口点击 cohort。",
-  })[value];
+export type ProgressionLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+const DEFAULT_STATE_LABELS: Record<ProgressionState, string> = {
+  not_enabled: "此 Flow 尚未启用 LP/Offer 事件采集。历史入口点击无法推算这些指标。",
+  pending: "采集数据仍在等待可用，请稍后刷新。",
+  partial: "请求时段覆盖不完整，无法给出完整指标。",
+  unavailable: "LP/Offer 指标暂时不可用。",
+  available: "服务器准备响应的采样估计；不代表浏览器加载、唯一访客或入口点击 cohort。",
+};
+
+export const progressionStateLabel = (value: ProgressionState, t?: ProgressionLabelResolver): string =>
+  t ? t(`flowProgression.state.${value}`, DEFAULT_STATE_LABELS[value] ?? String(value)) : DEFAULT_STATE_LABELS[value];
