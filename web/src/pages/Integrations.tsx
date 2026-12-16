@@ -8,6 +8,7 @@ import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import PageHeader from "../components/PageHeader";
 import { queryKeys } from "../lib/query-keys";
 import {
   dispatchCapiPlatform,
@@ -214,15 +215,17 @@ export default function Integrations() {
 
   return (
     <section data-testid="integrations-page">
-      <header className="mb-5 flex items-center gap-4">
-        <h1 className="page-title mb-0">{t("shell.nav.Integrations")}</h1>
-        <a
-          className="tc-link ml-auto inline-flex items-center gap-1"
-          href="mailto:support@example.com?subject=Suggest%20integration"
-        >
-          {t("shell.integrations.suggest")}
-        </a>
-      </header>
+      <PageHeader
+        title={t("shell.nav.Integrations")}
+        actions={
+          <a
+            className="tc-link inline-flex items-center gap-1"
+            href="mailto:support@example.com?subject=Suggest%20integration"
+          >
+            {t("shell.integrations.suggest")}
+          </a>
+        }
+      />
 
       {loadError && (
         <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 text-sm text-[var(--tc-neg)]">
