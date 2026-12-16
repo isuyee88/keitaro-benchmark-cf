@@ -1,4 +1,5 @@
 /**
+ * @module web/src/components/FlowBotUaEditor
  * Flow 级自定义 Bot UA 模式编辑器（#440）
  *
  * 独立表格，添加、编辑、删除和启停 Flow 级 UA 字面规则。
@@ -15,6 +16,7 @@ interface FlowBotUaEditorProps {
   active: boolean; // 当前 tab 是否激活
 }
 
+/** Flow 级自定义 Bot UA 规则列表编辑器。 */
 export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEditorProps) {
   const { t } = useTranslation();
   const parsed = parseBotUaPatterns(value);
@@ -27,7 +29,7 @@ export default function FlowBotUaEditor({ value, onChange, active }: FlowBotUaEd
   // 属于"从外部系统同步状态到 React"的正当场景（React 文档允许的模式之一）。
   useEffect(() => {
     const result = parseBotUaPatterns(value);
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync server JSON prop into local editable patterns state
     setPatterns(result.ok ? result.patterns : []);
   }, [value]); // 依赖 value 字符串，不是解析后的数组
 
