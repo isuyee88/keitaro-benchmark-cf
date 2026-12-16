@@ -711,6 +711,7 @@ test("changing page size or filters preserves the selected sort while resetting 
   await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
   await page.getByRole("combobox", { name: /每页条数|Items per page/ }).click();
   await page.getByRole("option", { name: "100", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("100");
