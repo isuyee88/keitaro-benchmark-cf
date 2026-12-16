@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { Button } from "@mantine/core";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
 import {
@@ -64,9 +65,9 @@ export default function FlowFavouriteInsert({
 
   return (
     <>
-      <button
+      <Button
         type="button"
-        className="tc-btn"
+        variant="default"
         disabled={disabled}
         title={disabled ? "Save the campaign first" : undefined}
         onClick={() => {
@@ -75,7 +76,7 @@ export default function FlowFavouriteInsert({
         }}
       >
         Insert favourite
-      </button>
+      </Button>
       {open && (
         <Modal
           title="Insert favourite Flow"
@@ -84,19 +85,19 @@ export default function FlowFavouriteInsert({
           footer={
             insert.data ? (
               <div className="flex justify-end gap-3">
-                <Link className="tc-btn" to={`/flows/${insert.data.row.id}`} onClick={close}>
+                <Button component={Link} variant="default" to={`/flows/${insert.data.row.id}`} onClick={close}>
                   Open inserted Flow
-                </Link>
-                <button type="button" className="tc-btn tc-btn-primary" onClick={close}>
+                </Button>
+                <Button type="button" onClick={close}>
                   Done
-                </button>
+                </Button>
               </div>
             ) : (
               <div className="flex justify-end gap-2">
                 {failure?.unknown && (
-                  <button
+                  <Button
                     type="button"
-                    className="tc-btn"
+                    variant="default"
                     onClick={() => {
                       onShowAllFlows();
                       void refreshEntityCache(client, "flows");
@@ -104,14 +105,13 @@ export default function FlowFavouriteInsert({
                     }}
                   >
                     Check Campaign flows
-                  </button>
+                  </Button>
                 )}
-                <button type="button" className="tc-btn" onClick={close} disabled={insert.isPending}>
+                <Button type="button" variant="default" onClick={close} disabled={insert.isPending}>
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
-                  className="tc-btn tc-btn-primary"
                   disabled={
                     !selectedVisible ||
                     catalogue.isFetching ||
@@ -127,7 +127,7 @@ export default function FlowFavouriteInsert({
                   }}
                 >
                   {insert.isPending ? "Inserting…" : "Insert Flow"}
-                </button>
+                </Button>
               </div>
             )
           }
@@ -170,9 +170,9 @@ export default function FlowFavouriteInsert({
                     disabled={insert.isPending}
                   />
                 </label>
-                <button type="submit" className="tc-btn" disabled={insert.isPending}>
+                <Button type="submit" variant="default" disabled={insert.isPending}>
                   Search
-                </button>
+                </Button>
               </form>
               {catalogue.isPending ? (
                 <p role="status" className="text-sm text-[var(--tc-muted)]">
@@ -181,14 +181,15 @@ export default function FlowFavouriteInsert({
               ) : catalogue.isError ? (
                 <div role="alert" className="text-sm text-[var(--tc-danger)]">
                   <p>{catalogue.error.message}</p>
-                  <button
+                  <Button
                     type="button"
-                    className="tc-btn mt-2"
+                    variant="default"
+                    className="mt-2"
                     onClick={() => void catalogue.refetch()}
                     disabled={insert.isPending}
                   >
                     Retry favourites
-                  </button>
+                  </Button>
                 </div>
               ) : rows.length === 0 ? (
                 <p className="text-sm text-[var(--tc-muted)]">
@@ -244,9 +245,9 @@ export default function FlowFavouriteInsert({
                   {total} favourite flows · Page {page} of {Math.max(1, Math.ceil(total / pageSize))}
                 </span>
                 <div className="flex gap-2">
-                  <button
+                  <Button
                     type="button"
-                    className="tc-btn"
+                    variant="default"
                     aria-label="Previous page"
                     disabled={page <= 1 || catalogue.isFetching || insert.isPending}
                     onClick={() => {
@@ -255,10 +256,10 @@ export default function FlowFavouriteInsert({
                     }}
                   >
                     Previous
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="tc-btn"
+                    variant="default"
                     aria-label="Next page"
                     disabled={page * pageSize >= total || catalogue.isFetching || insert.isPending}
                     onClick={() => {
@@ -267,7 +268,7 @@ export default function FlowFavouriteInsert({
                     }}
                   >
                     Next
-                  </button>
+                  </Button>
                 </div>
               </div>
               {failure && (

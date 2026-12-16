@@ -156,3 +156,46 @@ describe("FE-P1b theme wiring and migration guard", () => {
     expect(source).toContain(LEGACY_BTN);
   });
 });
+
+describe("FE-P1c flow action convergence", () => {
+  const files: Array<[string, string[]]> = [
+    [
+      "web/src/components/FlowMonitoringPanel.tsx",
+      [
+        'data-testid="monitoring-add"',
+        "data-testid={`monitoring-run-${task.id}`}",
+        "data-testid={`monitoring-delete-${task.id}`}",
+        'data-testid="monitoring-save"',
+        'variant="light"',
+        'color="red"',
+        'aria-label={t("flowMonitoring.nextAria")}',
+      ],
+    ],
+    [
+      "web/src/components/FlowFavouriteInsert.tsx",
+      ["component={Link}", "to={`/flows/${insert.data.row.id}`}", "Insert favourite", 'type="submit"', '"Insert Flow"'],
+    ],
+    [
+      "web/src/components/FlowAttachDialog.tsx",
+      ['data-testid="flow-attach-submit"', "footer=", 'type="submit"', "flowsQ.refetch()"],
+    ],
+  ];
+  for (const [file, markers] of files) {
+    it(`${file} uses Mantine action components instead of legacy hand-written buttons`, () => {
+      const source = read(file);
+      expect(source).toContain('from "@mantine/core"');
+      expect(source).not.toContain(LEGACY_BTN);
+      expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      for (const marker of markers) expect(source, `${file} marker ${marker}`).toContain(marker);
+    });
+  }
+
+  it("keeps modal footer / close guards intact for the flow dialogs", () => {
+    const attach = read("web/src/components/FlowAttachDialog.tsx");
+    expect(attach).toContain("closeDisabled={attach.isPending}");
+    expect(attach).toContain("closeIntent(");
+    const favourite = read("web/src/components/FlowFavouriteInsert.tsx");
+    expect(favourite).toContain("closeDisabled={insert.isPending}");
+    expect(favourite).toContain("submitting.current");
+  });
+});
