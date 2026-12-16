@@ -237,3 +237,45 @@ test("clearing the grouping returns to the global time series and drops the dim 
     page.getByTestId("trends-table").getByRole("columnheader", { name: "Campaign", exact: true }),
   ).toHaveCount(0);
 });
+
+// F-DASH-20：分组图表的序列身份按 dimValue 而不是显示名；两个同名 Campaign 不得合并为一条序列。
+test("same-name entities stay separate chart series keyed by dimension value", async ({ page }) => {
+  await mockReport(page);
+  await page.route("**/api/report/over**", (route) => {
+    const url = new URL(route.request().url());
+    const dim = url.searchParams.get("dim");
+    const bucket = url.searchParams.get("bucket");
+    if (dim === "campaignId" && bucket) {
+      return route.fulfill({
+        json: {
+          ok: true,
+          dim,
+          bucket,
+          since: url.searchParams.get("since_iso") ?? "",
+          metrics: true,
+          limit: 10,
+          conversion_metrics_available: true,
+          rows: DIM_CAMPAIGN,
+          // 两个不同 id 使用同一显示名：旧实现按 name 合并成一条序列，丢失一组数据点。
+          labels: { campaignId: { "1": "Same", "2": "Same" } },
+        },
+      });
+    }
+    if (bucket) {
+      return route.fulfill({
+        json: { ok: true, bucket, since: url.searchParams.get("since_iso") ?? "", rows: TIME_SERIES },
+      });
+    }
+    return route.fulfill({ json: { ok: true, dim: dim ?? "campaignId", since: "", rows: [] } });
+  });
+
+  await page.goto("/reports/trends");
+  await page.getByTestId("trends-group-dim").selectOption("campaignId");
+  const chart = page.getByTestId("dashboard-chart");
+  await expect(chart.locator(".tc-chart-legend-item")).toHaveCount(2);
+  await expect(chart.locator('.tc-chart-legend-item[data-series="1"]')).toContainText("Same (1)");
+  await expect(chart.locator('.tc-chart-legend-item[data-series="2"]')).toContainText("Same (2)");
+  await expect(chart.locator(".tc-chart-line")).toHaveCount(2);
+  // 表格仍按 dimValue × bucket 展示 4 行，与图表两条序列对应。
+  await expect(page.getByTestId("trends-table").getByRole("row")).toHaveCount(5);
+});

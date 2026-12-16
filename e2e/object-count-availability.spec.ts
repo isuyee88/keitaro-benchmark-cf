@@ -50,6 +50,12 @@ async function mantineSetup(
   await mockDashboardApi(page);
   await mockSettingsApi(page);
   await mockBrandingApi(page);
+  // 列表页首屏还会读取分组（分组列/筛选）与进度指标；缺桩 401 会清 token 跳登录。
+  await page.route("**/api/admin/groups?**", (route) =>
+    route.fulfill({ json: { ok: true, rows: [], total: 0, limit: 250, offset: 0 } }),
+  );
+  await page.route("**/api/report/progression/**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
+  await page.route("**/api/rum", (route) => route.fulfill({ json: { ok: true } }));
   await page.addInitScript(
     ({ entity, visible }) => {
       localStorage.setItem(`${entity}.ui`, "mantine");
@@ -101,8 +107,9 @@ test("#620 landings: positive, true 0, unavailable hint, recovery via Refresh to
 
   // 未知：辅助文案点（不冒充 0）；真实 0/正值无该文案。
   const unknown = page.getByTestId("landings-count-unavailable-3");
-  await expect(unknown).toHaveText("Count unavailable");
-  await expect(unknown).toHaveAttribute("title", "Count unavailable");
+  // MantineEntityList 现行可见文案为 "Count temporarily unavailable"（title 同文案）。
+  await expect(unknown).toHaveText("Count temporarily unavailable");
+  await expect(unknown).toHaveAttribute("title", "Count temporarily unavailable");
   await expect(page.getByTestId("landings-count-unavailable-2")).toHaveCount(0);
   await expect(page.getByTestId("landings-count-unavailable-1")).toHaveCount(0);
   await expect(countCell(page, "Known Landing", count)).toHaveText("3");
@@ -119,7 +126,7 @@ test("#620 landings: positive, true 0, unavailable hint, recovery via Refresh to
   await expect(countCell(page, "Unknown Landing", count)).toHaveText("7");
   await expect(countCell(page, "Known Landing", count)).toHaveText("3");
   await expect(countCell(page, "Zero Landing", count)).toHaveText("0");
-  expect(await table.textContent()).not.toContain("Count unavailable");
+  expect(await table.textContent()).not.toContain("Count temporarily unavailable");
 });
 
 test("#620 domains: unavailable hint then recovery; campaigns_count 0/positive stay distinguishable", async ({
@@ -131,8 +138,8 @@ test("#620 domains: unavailable hint then recovery; campaigns_count 0/positive s
   await expect(table).toContainText("count-b.example");
   const count = await countColumn(page, "domains-col-header-campaigns_count");
   const unknown = page.getByTestId("domains-count-unavailable-2");
-  await expect(unknown).toHaveText("Count unavailable");
-  await expect(unknown).toHaveAttribute("title", "Count unavailable");
+  await expect(unknown).toHaveText("Count temporarily unavailable");
+  await expect(unknown).toHaveAttribute("title", "Count temporarily unavailable");
   await expect(page.getByTestId("domains-count-unavailable-1")).toHaveCount(0);
   await expect(page.getByTestId("domains-count-unavailable-3")).toHaveCount(0);
   await expect(countCell(page, "count-a.example", count)).toHaveText("5");
@@ -146,5 +153,5 @@ test("#620 domains: unavailable hint then recovery; campaigns_count 0/positive s
   await expect(countCell(page, "count-b.example", count)).toHaveText("7");
   await expect(countCell(page, "count-a.example", count)).toHaveText("5");
   await expect(countCell(page, "count-c.example", count)).toHaveText("0");
-  expect(await table.textContent()).not.toContain("Count unavailable");
+  expect(await table.textContent()).not.toContain("Count temporarily unavailable");
 });

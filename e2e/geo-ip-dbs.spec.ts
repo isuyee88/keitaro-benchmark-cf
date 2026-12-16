@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { mockSettingsApi, type SettingsMockState } from "./helpers";
+import { mockSettingsApi, seedLocale, type SettingsMockState } from "./helpers";
 
 // #1549 follow-up：Geo DBs 页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
 test.beforeEach(async ({ page }) => {
@@ -64,6 +64,7 @@ function daysAgoIso(days: number): string {
 }
 
 async function openGeoIp(page: Page, options: OpenOptions = {}): Promise<Harness> {
+  await seedLocale(page);
   let failIpDbsOnce = options.failIpDbsOnce === true;
   let holdIpDbs = options.holdIpDbs === true;
   let ipDbsGate!: () => void;

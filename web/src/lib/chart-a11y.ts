@@ -1,6 +1,6 @@
 // chart-a11y.ts —— DashboardChart 键盘导航、可访问摘要与文本数据替代（#1542 / F-DASH-14）。
 // 纯函数集中在这里，便于在 node 单测里覆盖符号键、边界与摘要格式。
-import { formatChartSeriesValue, type ChartDataRow, type SeriesKey } from "./chart-model";
+import { formatChartSeriesValue, type ChartDataRow, type ChartSeriesKey } from "./chart-model";
 
 export type ChartNavKey = "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Escape";
 
@@ -50,7 +50,7 @@ export function chartDataSummary(
   rows: ReadonlyArray<Pick<ChartDataRow, "bucket" | "tooltipValues">>,
   series: ReadonlyArray<ChartSummarySeries>,
   groupMode: boolean,
-  groupMetricKey?: SeriesKey,
+  groupMetricKey?: ChartSeriesKey,
 ): ChartSummaryRow[] {
   return rows.map((row) => ({
     bucket: row.bucket,

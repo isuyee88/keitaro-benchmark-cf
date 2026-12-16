@@ -77,6 +77,12 @@ for (const p of PAGES) {
         body: JSON.stringify({ ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
       }),
     );
+    // Dashboard 首屏会请求 `/api/dashboard/bootstrap`，/users 会请求 `/api/admin/users`；
+    // 缺桩 401 会清 token 并跳登录，导致标题断言与 axe 扫描都落在登录页。
+    await mockDashboardApi(page);
+    await page.route("**/api/admin/users**", (route) =>
+      route.fulfill({ json: { ok: true, users: [], environmentAdmin: null } }),
+    );
     await mockEntityApi(page);
     await mockSettingsApi(page);
 

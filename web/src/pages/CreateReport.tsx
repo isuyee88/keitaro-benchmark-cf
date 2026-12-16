@@ -43,11 +43,19 @@ import {
   type CompiledMetric,
   type MetricAst,
 } from "../lib/custom-metrics";
-import { displayReportMetric, hasConversionMetrics } from "../../../shared/report-capabilities";
 import {
-  DIMS,
+  displayReportMetric,
+  hasConversionMetrics,
+  isRumOnlyQuery,
+  RUM_ONLY_DIMENSIONS,
+  RUM_SHARED_DIMENSIONS,
+} from "../../../shared/report-capabilities";
+import { gradeCwvMetric, isCwvMetricKey, rumGradeClass } from "../lib/rum-grade";
+import {
+  FILTERABLE_DIMS,
   GROUPING_DIMS,
   RANGES,
+  TIME_DIMS,
   ENTITY_DIMENSION_KEYS,
   fetchGroupedReportPages,
   groupingDimLabel,
@@ -60,6 +68,7 @@ import {
   presetRange,
   type ConversionTimeBasis,
   type Dim,
+  type FilterableDim,
   type GroupedRow,
   type GroupingDim,
   type ReportFilters,
@@ -93,13 +102,32 @@ interface MetricColumn {
 function catalogColumn(metric: ReportMetric, t: TFunction): MetricColumn {
   const label = t(`report.metric.${metric.key}`, { defaultValue: metric.label });
   const format = (value: number) =>
-    metric.kind === "money" ? fmtMoney(value) : metric.kind === "pct" ? fmtPct(value) : fmtInt(value);
-  const text = (r: GroupedRow) => format(metric.compute(r));
+    metric.kind === "money"
+      ? fmtMoney(value)
+      : metric.kind === "pct"
+        ? fmtPct(value)
+        : metric.kind === "decimal3"
+          ? value.toFixed(3)
+          : fmtInt(value);
+  const rawOf = (r: GroupedRow): number | null => {
+    const raw = (r as unknown as Record<string, unknown>)[metric.key];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  };
+  const isMissing = (r: GroupedRow) => Boolean(metric.optional) && rawOf(r) === null;
+  const text = (r: GroupedRow) => (isMissing(r) ? "—" : format(metric.compute(r)));
   const tonal = metric.key === "revenue" || metric.key === "profit" || metric.key === "roi";
   const prof = metric.key === "profit" || metric.key === "roi";
-  const render = (r: GroupedRow) =>
-    tonal ? <ToneValue value={metric.compute(r)} text={text(r)} prof={prof} /> : text(r);
+  const render = (r: GroupedRow) => {
+    if (isMissing(r)) return "—";
+    if (isCwvMetricKey(metric.key)) {
+      const raw = rawOf(r);
+      const tone = raw === null ? "" : rumGradeClass(gradeCwvMetric(metric.key, raw));
+      return tone ? <span className={tone}>{text(r)}</span> : text(r);
+    }
+    return tonal ? <ToneValue value={metric.compute(r)} text={text(r)} prof={prof} /> : text(r);
+  };
   const sortValue = (r: GroupedRow) => {
+    if (isMissing(r)) return null;
     const v = metric.compute(r);
     return Number.isFinite(v) ? v : null;
   };
@@ -112,7 +140,13 @@ function totalCell(key: string, rows: GroupedRow[]): string {
   if (!metric) return "—";
   const value = metricTotalValue(metric, rows);
   if (value === null) return "—";
-  return metric.kind === "money" ? fmtMoney(value) : metric.kind === "pct" ? fmtPct(value) : fmtInt(value);
+  return metric.kind === "money"
+    ? fmtMoney(value)
+    : metric.kind === "pct"
+      ? fmtPct(value)
+      : metric.kind === "decimal3"
+        ? value.toFixed(3)
+        : fmtInt(value);
 }
 
 /**
@@ -171,7 +205,7 @@ function encodeReportFilter(op: ReportFilterOperator, value: string): string {
   return op === "eq" ? value : `${op}:${value}`;
 }
 
-const CHIPS: Array<{ i18nKey: string; dim?: Dim; disabled?: boolean }> = [
+const CHIPS: Array<{ i18nKey: string; dim?: FilterableDim; disabled?: boolean }> = [
   { i18nKey: "report.chip.sourceId", dim: "sourceId" },
   { i18nKey: "report.chip.flowId", dim: "flowId" },
   { i18nKey: "report.chip.country", dim: "country" },
@@ -184,8 +218,20 @@ const CHIPS: Array<{ i18nKey: string; dim?: Dim; disabled?: boolean }> = [
   { i18nKey: "report.chip.subId3", dim: "subId3" },
   { i18nKey: "report.chip.subId4", dim: "subId4" },
   { i18nKey: "report.chip.subId5", dim: "subId5" },
+  { i18nKey: "report.chip.rumHost", dim: "rumHost" },
+  { i18nKey: "report.chip.rumPath", dim: "rumPath" },
   { i18nKey: "report.chip.params", disabled: true },
 ];
+
+function isRumCompatibleDim(dim: GroupingDim): boolean {
+  return (
+    RUM_ONLY_DIMENSIONS.has(dim) || RUM_SHARED_DIMENSIONS.has(dim) || (TIME_DIMS as readonly string[]).includes(dim)
+  );
+}
+
+function isRumCompatibleFilterDim(dim: FilterableDim): boolean {
+  return RUM_ONLY_DIMENSIONS.has(dim) || RUM_SHARED_DIMENSIONS.has(dim);
+}
 
 /** 参考 Create report 默认可见度量：Clicks / UC / Conv. / ROI（其余由列设置打开）。 */
 const DEFAULT_VISIBLE = [...DEFAULT_REPORT_METRIC_KEYS] as string[];
@@ -352,8 +398,11 @@ export default function CreateReport() {
   const [dateRange, setDateRange] = useState<DateRangeValue>({ kind: "preset", key: "24h" as RangeKey });
   const [timeBasis, setTimeBasis] = useState<ConversionTimeBasis>("conversion");
   const [dateOpen, setDateOpen] = useState(false);
-  const [openChip, setOpenChip] = useState<Dim | null>(null);
+  const [openChip, setOpenChip] = useState<FilterableDim | null>(null);
   const chipContainerRef = useRef<HTMLDivElement>(null);
+  // #1537 follow-up / F-DASH-21：Popover.Dropdown 走 Portal，不在 chipContainerRef 内；
+  // 外点关闭必须把下拉本体视为内部点击，否则点击输入框/Apply 的 mousedown 会先关掉浮层。
+  const chipPopoverRef = useRef<HTMLDivElement>(null);
   const [chipDraft, setChipDraft] = useState("");
   // #170：过滤操作符（服务端认 eq/neq/in/not_in；编码为 `<op>:<value>`，无前缀=eq）。
   const [chipOperator, setChipOperator] = useState<ReportFilterOperator>("eq");
@@ -425,22 +474,26 @@ export default function CreateReport() {
   // 「调整 state 于渲染期」模式（同 Trends 的签名收敛）：autoRunHandled 保证只检查一次。
   const [autoApplied, setAutoApplied] = useState<Applied | null>(null);
   const [autoRunHandled, setAutoRunHandled] = useState(false);
-  if (!applied && !prefill && !autoRunHandled) {
-    const last = readLastConfig();
+  if (!autoRunHandled) {
     setAutoRunHandled(true);
-    if (last) {
-      const snapshot: Applied = {
-        dims: last.dims,
-        dateRange: last.dateRange,
-        filters: last.filters,
-        timeBasis: last.timeBasis,
-      };
-      setAutoApplied(snapshot);
-      setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
-      setFilters(last.filters);
-      setDateRange(last.dateRange);
-      setTimeBasis(last.timeBasis ?? "conversion");
-      setAutoRan(true);
+    // #1537 F-DASH-10：首屏若已由 URL/预填进入 applied，则后续后退回空白 URL 不再延迟触发
+    // 本地快照自动运行；只有首屏本身是空白报表时才恢复上次配置。
+    if (!applied && !prefill) {
+      const last = readLastConfig();
+      if (last) {
+        const snapshot: Applied = {
+          dims: last.dims,
+          dateRange: last.dateRange,
+          filters: last.filters,
+          timeBasis: last.timeBasis,
+        };
+        setAutoApplied(snapshot);
+        setGroups([...last.dims, "", "", "", ""].slice(0, 5) as Array<GroupingDim | "">);
+        setFilters(last.filters);
+        setDateRange(last.dateRange);
+        setTimeBasis(last.timeBasis ?? "conversion");
+        setAutoRan(true);
+      }
     }
   }
   /** 有效 applied：URL/预填优先，否则首屏自动运行的本地快照。 */
@@ -476,6 +529,14 @@ export default function CreateReport() {
   };
 
   const dims = useMemo(() => groups.filter((g): g is GroupingDim => Boolean(g)), [groups]);
+  const draftRumOnly = isRumOnlyQuery(dims, filters);
+  const hasAeOnlyDraft =
+    !draftRumOnly &&
+    (dims.some((d) => !isRumCompatibleDim(d)) ||
+      Object.entries(filters).some(
+        ([k, v]) => Boolean(v) && !isRumCompatibleFilterDim(k as Parameters<typeof isRumCompatibleFilterDim>[0]),
+      ));
+  const activeRumOnly = isRumOnlyQuery(activeApplied?.dims, activeApplied?.filters);
 
   // #36：分组数可超服务端单页上限——循环取页直到取完（安全上限 20k 组）。
   // 取完才把 rows.length 当真实总数；触顶仍未取完时界面明示截断，不再静默丢行。
@@ -504,14 +565,19 @@ export default function CreateReport() {
   const safePage = Math.min(page, maxPageIndex);
   const pageRows = rows.slice(safePage * pageSize, (safePage + 1) * pageSize);
   const conversionsAvailable =
+    !activeRumOnly &&
     hasConversionMetrics(activeApplied?.dims, activeApplied?.filters) &&
     query.data?.conversionMetricsAvailable !== false;
   const shown = orderedColumns(metrics, visibleKeys).map((metric) => ({
     ...metric,
     text: (row: GroupedRow) =>
-      displayReportMetric(metric.key, conversionsAvailable, () => metric.text(row), metric.ast),
+      displayReportMetric(metric.key, conversionsAvailable, () => metric.text(row), metric.ast, {
+        rumOnly: activeRumOnly,
+      }),
     render: (row: GroupedRow) =>
-      displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row), metric.ast),
+      displayReportMetric(metric.key, conversionsAvailable, () => metric.render(row), metric.ast, {
+        rumOnly: activeRumOnly,
+      }),
   }));
 
   const create = () => {
@@ -552,7 +618,7 @@ export default function CreateReport() {
     }
   };
 
-  const toggleChip = (dim: Dim) => {
+  const toggleChip = (dim: FilterableDim) => {
     if (openChip === dim) {
       setOpenChip(null);
       return;
@@ -567,9 +633,10 @@ export default function CreateReport() {
   useEffect(() => {
     if (!openChip) return;
     const onDown = (event: MouseEvent) => {
-      if (chipContainerRef.current && !chipContainerRef.current.contains(event.target as Node)) {
-        setOpenChip(null);
-      }
+      const target = event.target as Node;
+      if (chipContainerRef.current?.contains(target)) return;
+      if (chipPopoverRef.current?.contains(target)) return;
+      setOpenChip(null);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -585,16 +652,38 @@ export default function CreateReport() {
     };
   }, [openChip]);
 
+  /**
+   * #1537 follow-up / F-DASH-21：筛选只有一个提交口径——
+   * 已有生效报表（URL / 预填 / 首屏自动快照）时立即更新 URL/查询；空白报表时先作为草稿，
+   * 与分组/日期一样由 Create 一并提交。Chip Apply/Clear 与 FilterDialog Apply 共用本函数。
+   */
+  const applyFilters = (nextFilters: ReportFilters) => {
+    setFilters(nextFilters);
+    changePage(0);
+    if (applied) {
+      // #141/C04：已执行报表的筛选 Apply 只更新生效筛选，保留 URL 中 applied 分组与日期键；
+      // 草稿分组/日期留待 Create 一起提交（dims 变化时上方分组同步才触发，此处不覆盖草稿）。
+      setParams(
+        createReportQueryParams(new URLSearchParams(window.location.search), {
+          dims: applied.dims,
+          filters: nextFilters,
+          timeBasis: applied.timeBasis,
+        }),
+      );
+    } else if (autoApplied) {
+      // #492：首屏自动运行的本地快照不写 URL；筛选即时作用于该快照查询，保持与已应用报表一致。
+      setAutoApplied({ ...autoApplied, filters: nextFilters });
+    }
+  };
+
   const commitChip = () => {
     if (!openChip) return;
     const dim = openChip;
-    setFilters((cur) => {
-      const next = { ...cur };
-      const trimmed = chipDraft.trim();
-      if (trimmed) next[dim] = encodeReportFilter(chipOperator, trimmed);
-      else delete next[dim];
-      return next;
-    });
+    const next = { ...filters };
+    const trimmed = chipDraft.trim();
+    if (trimmed) next[dim] = encodeReportFilter(chipOperator, trimmed);
+    else delete next[dim];
+    applyFilters(next);
     setOpenChip(null);
   };
 
@@ -647,10 +736,16 @@ export default function CreateReport() {
             className="tc-btn tc-btn-primary shrink-0"
             onClick={create}
             disabled={dims.length === 0}
+            aria-describedby={dims.length === 0 ? "create-report-create-hint" : undefined}
             title={titleForCreate}
           >
             {t("report.create.create")}
           </button>
+          {dims.length === 0 && (
+            <span id="create-report-create-hint" className="sr-only">
+              {t("report.create.createDisabledTitle")}
+            </span>
+          )}
           <SavedReportsPopover
             canSave={dims.length > 0}
             currentConfig={{
@@ -668,7 +763,7 @@ export default function CreateReport() {
               const nextDims = preset.dims.filter((d): d is GroupingDim => GROUPING_DIMS.includes(d as GroupingDim));
               if (nextDims.length === 0) return;
               const nextFilters = Object.fromEntries(
-                Object.entries(preset.filters).filter(([k]) => DIMS.includes(k as Dim)),
+                Object.entries(preset.filters).filter(([k]) => FILTERABLE_DIMS.includes(k as FilterableDim)),
               ) as ReportFilters;
               const nextBasis = preset.timeBasis === "click" ? "click" : "conversion";
               const custom = customRangeFromQueryValues(preset.since, preset.until);
@@ -729,12 +824,18 @@ export default function CreateReport() {
 
       <div ref={chipContainerRef} className="flex flex-wrap items-center gap-2">
         {CHIPS.map((chip) =>
-          chip.disabled || !chip.dim ? (
+          chip.disabled ||
+          !chip.dim ||
+          (draftRumOnly && !isRumCompatibleFilterDim(chip.dim)) ||
+          (hasAeOnlyDraft && (chip.dim === "rumHost" || chip.dim === "rumPath")) ? (
             <button
               key={chip.i18nKey}
               type="button"
               className="tc-btn"
-              disabled
+              aria-disabled="true"
+              aria-label={`${t(chip.i18nKey)} — ${t("report.chip.notCaptured", { label: t(chip.i18nKey) })}`}
+              style={{ color: "var(--tc-border-strong)", background: "var(--tc-active)", cursor: "not-allowed" }}
+              onClick={(event) => event.preventDefault()}
               title={t("report.chip.notCaptured", { label: t(chip.i18nKey) })}
             >
               {t(chip.i18nKey)}
@@ -772,6 +873,7 @@ export default function CreateReport() {
                 </button>
               </Popover.Target>
               <Popover.Dropdown
+                ref={chipPopoverRef}
                 p="sm"
                 className="border border-[var(--tc-border)] bg-[var(--tc-surface)]"
                 style={{ maxWidth: "calc(100vw - 24px)" }}
@@ -808,11 +910,9 @@ export default function CreateReport() {
                     className="tc-btn"
                     onClick={() => {
                       setChipDraft("");
-                      setFilters((cur) => {
-                        const next = { ...cur };
-                        delete next[chip.dim!];
-                        return next;
-                      });
+                      const next = { ...filters };
+                      delete next[chip.dim!];
+                      applyFilters(next);
                       setOpenChip(null);
                     }}
                   >
@@ -873,7 +973,11 @@ export default function CreateReport() {
           <Icon name="external" width={14} height={14} /> {t("report.create.conversionsLog")}
         </Link>
         {Object.keys(filters).length > 0 && (
-          <span className="min-w-0 break-all text-xs text-[var(--tc-muted)]">
+          <span
+            className="min-w-0 break-all text-xs text-[var(--tc-muted)]"
+            data-testid="create-report-filters-summary"
+            data-filter-state={activeApplied ? "applied" : "draft"}
+          >
             {t("report.create.filtersPrefix")}{" "}
             {Object.entries(filters)
               .map(([k, v]) => `${dimLabel(k as GroupingDim, t)}=${v}`)
@@ -900,7 +1004,14 @@ export default function CreateReport() {
               >
                 <option value="">{t("report.create.grouping")}</option>
                 {GROUPING_DIMS.filter((d) => d === g || !used.has(d)).map((d) => (
-                  <option key={d} value={d}>
+                  <option
+                    key={d}
+                    value={d}
+                    disabled={
+                      (draftRumOnly && d !== g && !isRumCompatibleDim(d)) ||
+                      (hasAeOnlyDraft && d !== g && (d === "rumHost" || d === "rumPath"))
+                    }
+                  >
                     {dimLabel(d, t)}
                   </option>
                 ))}
@@ -929,29 +1040,28 @@ export default function CreateReport() {
       {filtersOpen && (
         <FilterDialog
           scope="report"
+          allowedKeys={
+            draftRumOnly ? ["campaignId", "landingId", "country", "device", "browser", "rumHost", "rumPath"] : undefined
+          }
+          excludeKeys={hasAeOnlyDraft ? ["rumHost", "rumPath"] : undefined}
           value={reportFiltersToRules(filters)}
           onClose={() => setFiltersOpen(false)}
           onApply={(rules) => {
-            const nextFilters = reportRulesToFilters(rules);
-            setFilters(nextFilters);
-            changePage(0);
-            if (applied) {
-              // #141/C04：已执行报表的 Apply 只更新生效筛选，保留 URL 中 applied 分组与日期键；
-              // 草稿分组/日期留待 Create 一起提交（dims 变化时上方分组同步才触发，此处不覆盖草稿）。
-              setParams(
-                createReportQueryParams(new URLSearchParams(window.location.search), {
-                  dims: applied.dims,
-                  filters: nextFilters,
-                  timeBasis: applied.timeBasis,
-                }),
-              );
-            }
+            applyFilters(reportRulesToFilters(rules));
             setFiltersOpen(false);
           }}
         />
       )}
 
-      {activeApplied && !conversionsAvailable && (
+      {(activeRumOnly || draftRumOnly) && (
+        <p role="status" data-testid="create-report-rum-only-notice" className="mt-4 text-sm text-[var(--tc-muted)]">
+          {t("report.notice.rumOnlyUnavailable", {
+            defaultValue:
+              "RUM-only mode (rumHost / rumPath): only shared/time/RUM dimensions and Web Performance metrics are available; click, conversion, cost, and Worker avg metrics are shown as —.",
+          })}
+        </p>
+      )}
+      {activeApplied && !activeRumOnly && !conversionsAvailable && (
         <p role="status" className="mt-4 text-sm text-[var(--tc-muted)]">
           {t("report.notice.conversionUnavailable")}
         </p>
@@ -1046,7 +1156,9 @@ export default function CreateReport() {
                         : "",
                     ),
                     ...shown.map((m) =>
-                      displayReportMetric(m.key, conversionsAvailable, () => totalCell(m.key, rows), m.ast),
+                      displayReportMetric(m.key, conversionsAvailable, () => totalCell(m.key, rows), m.ast, {
+                        rumOnly: activeRumOnly,
+                      }),
                     ),
                     ...(actionableEntityForDim(activeApplied.dims?.[0]) ||
                     (activeApplied.dims?.some((d) => blockRuleTypeForDim(d) !== null) &&
