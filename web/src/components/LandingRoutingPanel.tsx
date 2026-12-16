@@ -2,7 +2,9 @@
 // 复用既有 FlowFiltersEditor（支持国家/设备/OS/IP/IP声誉/Bot/SubID/Query等全量过滤维度）
 // 与项目既有的 --tc-* 设计令牌，不新造样式体系。
 import { useId, useState } from "react";
-import { Select, Textarea, TextInput } from "@mantine/core";
+import { Textarea, TextInput } from "@mantine/core";
+import ConfirmDialog from "./ConfirmDialog";
+import StackedSelect from "./StackedSelect";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { useTranslation } from "react-i18next";
@@ -19,14 +21,10 @@ import { schemaActionLabel } from "../../../shared/flow-display-labels";
 import { parseLandingRoutingResult } from "../lib/entity-editor-json";
 
 function emptyVariant(index: number, t: TFunction): LandingVariant {
+  const name = index === 0 ? t("landingRouting.variantA") : index === 1 ? t("landingRouting.variantB") : t("landingRouting.variantN", { n: index + 1 });
   return {
     id: `v-${Date.now()}-${index}`,
-    name:
-      index === 0
-        ? t("landingRouting.variantA")
-        : index === 1
-          ? t("landingRouting.variantB")
-          : t("landingRouting.variantN", { n: index + 1 }),
+    name,
     weight: 50,
     type: "local",
     html: "",
@@ -38,13 +36,7 @@ function emptyVariant(index: number, t: TFunction): LandingVariant {
 }
 
 function emptyRule(index: number, t: TFunction): LandingRoutingRule {
-  return {
-    id: `rule-${Date.now()}-${index}`,
-    name: t("landingRouting.ruleName", { n: index + 1 }),
-    enabled: true,
-    filters: "",
-    variants: [emptyVariant(0, t), emptyVariant(1, t)],
-  };
+  return { id: `rule-${Date.now()}-${index}`, name: t("landingRouting.ruleName", { n: index + 1 }), enabled: true, filters: "", variants: [emptyVariant(0, t), emptyVariant(1, t)] };
 }
 
 function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange: (next: LandingVariant) => void }) {
@@ -119,22 +111,13 @@ function VariantBody({ variant, onChange }: { variant: LandingVariant; onChange:
   );
 }
 
-function VariantOfferOverrideBar({
-  variant,
-  offerOptions,
-  onChange,
-}: {
-  variant: LandingVariant;
-  offerOptions: Array<{ value: string; label: string }>;
-  onChange: (next: LandingVariant) => void;
-}) {
+function VariantOfferOverrideBar({ variant, offerOptions, onChange }: { variant: LandingVariant; offerOptions: Array<{ value: string; label: string }>; onChange: (next: LandingVariant) => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Select
+      <StackedSelect
         size="xs"
         style={{ width: 220 }}
         placeholder="跟随 Campaign 默认 Offer"
-        comboboxProps={{ zIndex: 350 }}
         data={[
           { value: "", label: "跟随 Campaign 默认" },
           { value: "__none__", label: "无 Offer (禁用)" },
@@ -320,28 +303,35 @@ function LandingRoutingRepair({ value, onChange }: { value: string; onChange: (n
   );
 }
 
-export default function LandingRoutingPanel({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (nextJson: string | null) => void;
-}) {
+function DeleteRuleConfirm({ ruleName, open, onConfirm, onCancel }: { ruleName: string; open: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialog
+      open={open}
+      title={t("landingRouting.deleteConfirmTitle", { defaultValue: "Delete routing rule" })}
+      message={t("landingRouting.deleteConfirmMessage", {
+        name: ruleName,
+        defaultValue: `Delete routing rule "${ruleName}"?`,
+      })}
+      confirmLabel={t("common.delete", { defaultValue: "Delete" })}
+      tone="danger"
+      onConfirm={onConfirm}
+      onCancel={onCancel}
+    />
+  );
+}
+
+export default function LandingRoutingPanel({ value, onChange }: { value: string; onChange: (nextJson: string | null) => void }) {
   const { t } = useTranslation();
   const offersQ = useQuery({
     queryKey: ["admin-offers-routing-options"],
-    queryFn: () =>
-      apiFetch<{ items?: Array<{ id: number | string; name?: string | null }> }>("/api/admin/offers?limit=500"),
+    queryFn: () => apiFetch<{ items?: Array<{ id: number | string; name?: string | null }> }>("/api/admin/offers?limit=500"),
   });
-  const offerOptions = (offersQ.data?.items ?? []).map((o) => ({
-    value: String(o.id),
-    label: `#${o.id} ${o.name ?? "Unnamed"}`,
-  }));
+  const offerOptions = (offersQ.data?.items ?? []).map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }));
   const parsed = parseLandingRoutingResult(value);
   const [rules, setRules] = useState<LandingRoutingRule[]>(() => (parsed.ok ? parsed.rules : []));
-  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() =>
-    parsed.ok ? (parsed.rules[0]?.id ?? null) : null,
-  );
+  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(() => (parsed.ok ? (parsed.rules[0]?.id ?? null) : null));
+  const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null);
   // 渲染期重置（React 官方推荐，替代 effect 内 setState）：修复/回滚外部 value 时同步本地规则。
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
@@ -349,17 +339,12 @@ export default function LandingRoutingPanel({
     const next = parseLandingRoutingResult(value);
     setRules(next.ok ? next.rules : []);
   }
-
   const commit = (next: LandingRoutingRule[]) => {
     setRules(next);
     onChange(next.length ? JSON.stringify(next) : null);
   };
-
   return (
-    <section
-      data-testid="landing-routing-panel"
-      className="space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
-    >
+    <section data-testid="landing-routing-panel" className="space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tc-border)] pb-3">
         <div>
           <h3 className="text-sm font-medium text-[var(--tc-text)]">{t("landingRouting.title")}</h3>
@@ -379,13 +364,10 @@ export default function LandingRoutingPanel({
           {t("landingRouting.addRule")}
         </button>
       </div>
-
       {!parsed.ok ? (
         <LandingRoutingRepair value={value} onChange={onChange} />
       ) : rules.length === 0 ? (
-        <p className="rounded border border-dashed border-[var(--tc-border)] px-4 py-6 text-center text-xs text-[var(--tc-muted)]">
-          {t("landingRouting.empty")}
-        </p>
+        <p className="rounded border border-dashed border-[var(--tc-border)] px-4 py-6 text-center text-xs text-[var(--tc-muted)]">{t("landingRouting.empty")}</p>
       ) : (
         <div className="space-y-3">
           {rules.map((rule, rIdx) => (
@@ -396,11 +378,21 @@ export default function LandingRoutingPanel({
               offerOptions={offerOptions}
               onToggle={() => setExpandedRuleId(expandedRuleId === rule.id ? null : rule.id)}
               onUpdate={(patch) => commit(rules.map((r, i) => (i === rIdx ? { ...r, ...patch } : r)))}
-              onDelete={() => commit(rules.filter((_, i) => i !== rIdx))}
+              onDelete={() => setPendingDeleteIndex(rIdx)}
             />
           ))}
         </div>
       )}
+      <DeleteRuleConfirm
+        open={pendingDeleteIndex !== null}
+        ruleName={pendingDeleteIndex !== null ? (rules[pendingDeleteIndex]?.name ?? "") : ""}
+        onConfirm={() => {
+          if (pendingDeleteIndex === null) return;
+          commit(rules.filter((_, i) => i !== pendingDeleteIndex));
+          setPendingDeleteIndex(null);
+        }}
+        onCancel={() => setPendingDeleteIndex(null)}
+      />
     </section>
   );
 }

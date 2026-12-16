@@ -7,7 +7,7 @@ import type { TFunction } from "i18next";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 
 import ColumnPicker from "../components/ColumnPicker";
-import { Z_INDEX } from "../lib/dialog-layer";
+import { Z_INDEX, useEscapeLayer } from "../lib/dialog-layer";
 import { orderedColumns, resolveGridOrder } from "../lib/column-order";
 import { estimateAutoColumnWidth } from "../lib/column-auto-width";
 import { useTableColumnOrder } from "../lib/use-table-column-order";
@@ -630,6 +630,8 @@ export default function CreateReport() {
     setChipDraft(parsed.value);
   };
 
+  useEscapeLayer(() => setOpenChip(null), Boolean(openChip));
+
   useEffect(() => {
     if (!openChip) return;
     const onDown = (event: MouseEvent) => {
@@ -638,17 +640,9 @@ export default function CreateReport() {
       if (chipPopoverRef.current?.contains(target)) return;
       setOpenChip(null);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setOpenChip(null);
-      }
-    };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
     };
   }, [openChip]);
 
@@ -847,6 +841,7 @@ export default function CreateReport() {
               onChange={(opened) => {
                 if (!opened && openChip === chip.dim) setOpenChip(null);
               }}
+              closeOnEscape={false}
               position="bottom-start"
               width={272}
               withinPortal={typeof document !== "undefined"}

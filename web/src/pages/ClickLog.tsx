@@ -231,7 +231,7 @@ function ClickLogView({
   const qc = useQueryClient();
   const prefetchNext = () => {
     const d = query.data;
-    if (!d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
+    if (query.isFetching || !d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort
       ? undefined
       : d.nextBefore
@@ -269,7 +269,7 @@ function ClickLogView({
 
   const next = () => {
     const d = query.data;
-    if (!d?.hasMore) return;
+    if (query.isFetching || !d?.hasMore) return;
     if (sort) {
       // #35：排序模式 = OFFSET 分页，页码即偏移，无需游标。
       log.next();
@@ -445,7 +445,7 @@ function ClickLogView({
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
+        hasNext={!query.isFetching && log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}
