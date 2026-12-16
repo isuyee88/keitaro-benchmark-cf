@@ -332,9 +332,7 @@ export function runArchAudit(rootDir, opts = {}) {
     }
   }
   if (ui.exceedsBaseline) {
-    errors.push(
-      `Raw HTML controls in web/src (${ui.totalRaw}) exceed ratchet baseline (${ui.totalBaseline})`,
-    );
+    errors.push(`Raw HTML controls in web/src (${ui.totalRaw}) exceed ratchet baseline (${ui.totalBaseline})`);
   }
   if (unreadable.length > 0) {
     warnings.push(`${unreadable.length} unreadable file(s) skipped`);
@@ -384,7 +382,9 @@ function main() {
   );
 
   if (result.sizes.resolvedMonoliths.length > 0) {
-    console.log(`[arch-standards] resolved monoliths (can prune baseline): ${result.sizes.resolvedMonoliths.join(", ")}`);
+    console.log(
+      `[arch-standards] resolved monoliths (can prune baseline): ${result.sizes.resolvedMonoliths.join(", ")}`,
+    );
   }
   for (const w of result.warnings) {
     console.warn(`[arch-standards] WARN: ${w}`);

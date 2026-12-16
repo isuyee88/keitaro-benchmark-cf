@@ -31,18 +31,9 @@ test("auditFileSizes flags new >1000L monoliths and allows baselined ones", () =
 
 test("auditCommentsAndTsdoc enforces shared/ TSDoc, @module header, and suppression justification", () => {
   const files = new Map([
-    [
-      "shared/good.ts",
-      "/**\n * @module shared/good\n * Good.\n */\n/** A constant. */\nexport const OK = 1;\n",
-    ],
-    [
-      "shared/bad.ts",
-      "export const MISSING_DOC = 2;\n// @ts-ignore\nconst x = 1;\n",
-    ],
-    [
-      "src/justified.ts",
-      "// Intentionally bypassing worker-only types for Node test.\n// @ts-ignore\nconst y = 1;\n",
-    ],
+    ["shared/good.ts", "/**\n * @module shared/good\n * Good.\n */\n/** A constant. */\nexport const OK = 1;\n"],
+    ["shared/bad.ts", "export const MISSING_DOC = 2;\n// @ts-ignore\nconst x = 1;\n"],
+    ["src/justified.ts", "// Intentionally bypassing worker-only types for Node test.\n// @ts-ignore\nconst y = 1;\n"],
   ]);
 
   const res = auditCommentsAndTsdoc(files, { suppressionBaseline: new Set() });
