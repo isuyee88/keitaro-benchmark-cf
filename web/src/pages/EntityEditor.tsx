@@ -118,6 +118,7 @@ import CampaignTrackingLink from "../components/CampaignTrackingLink";
 import LandingDomainUrlPreview from "../components/LandingDomainUrlPreview";
 import LandingEditorWorkspace, { type LandingWorkspaceTab } from "../components/LandingEditorWorkspace";
 import CampaignOfferPoolCard from "../components/CampaignOfferPoolCard";
+import NetworkSyncPanel from "../components/NetworkSyncPanel";
 import LandingSimulatorDrawer from "../components/LandingSimulatorDrawer";
 import CampaignMabDialog from "../components/CampaignMabDialog";
 import i18n from "../lib/i18n";
@@ -2767,6 +2768,7 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                   identity={offersIdentity!}
                 />
               )}
+              {name === "networks" && !isNew && id && <NetworkSyncPanel networkId={id} />}
               <fieldset
                 disabled={offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked))}
                 className="min-w-0 border-0 p-0"
