@@ -34,4 +34,5 @@ export interface NetworkSyncResult {
   circuitOpened: boolean;
   status: "ok" | "circuit_open" | "error" | "skipped";
   message: string;
+  affectedOfferIds: string[];
 }

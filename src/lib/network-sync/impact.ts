@@ -57,12 +57,23 @@ function buildImpactAuthHeader(apiKey: string): string {
   return `Bearer ${trimmed}`;
 }
 
+function resolveImpactNextPageUrl(body: ImpactPageResponse, base: string, baseOrigin: string): string | null {
+  const nextUri = body["@nextpageuri"] ?? body.NextPageUri ?? null;
+  if (!nextUri) return null;
+  const resolved = new URL(nextUri, base);
+  if (resolved.origin !== baseOrigin) {
+    throw new Error(`Impact pagination cross-origin rejected: ${resolved.origin}`);
+  }
+  return resolved.toString();
+}
+
 export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promise<ExternalOfferRecord[]> {
   const fetchFn = opts.fetchImpl ?? fetch;
   const maxPages = Math.max(1, Math.min(20, opts.maxPages ?? 10));
   const out: ExternalOfferRecord[] = [];
   const base = opts.apiUrl.trim();
   if (!base || !opts.apiKey.trim()) throw new Error("Impact apiUrl and apiKey required");
+  const baseOrigin = new URL(base).origin;
 
   let nextUrl: string | null = base;
   for (let page = 1; page <= maxPages && nextUrl; page++) {
@@ -77,9 +88,7 @@ export async function fetchImpactOffers(opts: NetworkAdapterFetchOptions): Promi
       const mapped = mapImpactItem(item);
       if (mapped) out.push(mapped);
     }
-    const nextUri = body["@nextpageuri"] ?? body.NextPageUri ?? null;
-    if (!nextUri) break;
-    nextUrl = new URL(nextUri, base).toString();
+    nextUrl = resolveImpactNextPageUrl(body, base, baseOrigin);
   }
   return out;
 }
