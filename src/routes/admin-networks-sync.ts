@@ -1,11 +1,17 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
 import { encryptCredential } from "../lib/credential-vault";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
 import { syncNetworkOffers } from "../lib/offer-config";
 
-const VALID_ADAPTERS = new Set(["none", "partnerboost", "impact"]);
+const networkSyncPutSchema = z.object({
+  syncAdapter: z.enum(["none", "partnerboost", "impact"]).default("none"),
+  apiUrl: z.string().trim().max(2048).optional().default(""),
+  apiKey: z.string().trim().max(2048).optional().default(""),
+  syncEnabled: z.boolean().optional().default(false),
+});
 
 export const adminNetworksSync = new Hono<{ Bindings: Env }>();
 
@@ -55,19 +61,20 @@ adminNetworksSync.put("/:id/sync", async (c) => {
     [id],
   );
   if (!exists) return c.json({ ok: false, status: 404, error: "Network not found" }, 404);
-  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body) return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
+  const rawBody = await c.req.json().catch(() => null);
+  if (!rawBody) return c.json({ ok: false, status: 400, error: "JSON body required" }, 400);
 
-  const syncAdapter = String(body.syncAdapter ?? "none").trim();
-  if (!VALID_ADAPTERS.has(syncAdapter)) return c.json({ ok: false, status: 400, error: "Invalid syncAdapter" }, 400);
-  const apiUrl = typeof body.apiUrl === "string" ? body.apiUrl.trim() : null;
-  const syncEnabled = body.syncEnabled ? 1 : 0;
+  const parsed = networkSyncPutSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "Invalid sync payload" }, 400);
+  }
+  const { syncAdapter, apiUrl, apiKey, syncEnabled: syncEnabledBool } = parsed.data;
+  const syncEnabled = syncEnabledBool ? 1 : 0;
 
   let encrypted = exists.api_key_encrypted ?? null;
   let hint = exists.api_key_hint ?? null;
-  const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-  if (rawKey.length > 0) {
-    const enc = await encryptCredential(c.env, { apiToken: rawKey });
+  if (apiKey.length > 0) {
+    const enc = await encryptCredential(c.env, { apiToken: apiKey });
     encrypted = enc.ciphertext;
     hint = enc.hint;
   }
@@ -82,7 +89,7 @@ adminNetworksSync.put("/:id/sync", async (c) => {
   return c.json({
     ok: true,
     syncAdapter,
-    apiUrl: apiUrl ?? "",
+    apiUrl,
     hasApiKey: Boolean(encrypted),
     apiKeyHint: hint ?? "",
     syncEnabled: Boolean(syncEnabled),
