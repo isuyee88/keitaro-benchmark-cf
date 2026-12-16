@@ -12,7 +12,15 @@ import { prepareIndependentContinuation, type IndependentTargetBinding } from ".
 import type { DeferTask } from "../lib/outbound-subid";
 import { prepareDeliveryContinuation, prepareLandingBridge } from "../lib/landing-delivery-runtime";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
-import { parseAllowedHosts, renderHostedMiddlewareResponse } from "../lib/redirection-middleware";
+import {
+  evaluateMiddlewareRouting,
+  parseAllowedHosts,
+  renderHostedMiddlewareResponse,
+  renderMiddlewareVariantResponse,
+} from "../lib/redirection-middleware";
+import { normalizeClickInput } from "../lib/click-input";
+import { computeVisitorCode } from "../lib/click-flow-select";
+import type { MiddlewareRoutingRule } from "../../shared/middleware-routing";
 import { queryAll } from "../infra/db";
 import { readThroughKvJson } from "../infra/cache";
 
@@ -165,19 +173,59 @@ async function loadRegisteredTargetHosts(env: Env): Promise<string[]> {
  * - 若未配置：默认自动以 D1 中已登记 active Offer / Landing 域名作为隐式白名单（防开放重定向跳板），
  *   仅在无 DB 的单元测试环境下回落纯粹的 https 协议守卫。
  */
+
 export function createHostedMiddlewareRouter() {
   const route = protectedRouter();
   route.get("/", async (c) => {
     const target = c.req.query("url");
     let allowedHosts: string[] = [];
+    let rules: MiddlewareRoutingRule[] = [];
     try {
       const rt = await loadRuntimeSettings(c.env);
       allowedHosts = parseAllowedHosts(rt.main.middlewareAllowedHosts ?? "");
+      rules = rt.main.middlewareRoutingRules ?? [];
     } catch {
       /* 设置不可读时回落默认保护 */
     }
     if (!allowedHosts.length && c.env.DB) {
       allowedHosts = await loadRegisteredTargetHosts(c.env).catch(() => []);
+    }
+    if (rules.length > 0) {
+      const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
+      const countryFallback = c.req.header("cf-ipcountry") ?? undefined;
+      const normalized = normalizeClickInput({
+        url: new URL(c.req.url),
+        headers: c.req.raw.headers,
+        cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
+      });
+      const clickId = c.req.query("click_id") || c.req.query("subid") || "";
+      const seed =
+        clickId ||
+        (await computeVisitorCode(
+          c.req.header("cf-connecting-ip") ?? "",
+          c.req.header("user-agent") ?? "",
+        ));
+      const matched = evaluateMiddlewareRouting(rules, normalized, seed);
+      if (matched) {
+        if (c.env.CLICK_AE && c.executionCtx?.waitUntil) {
+          c.executionCtx.waitUntil(
+            Promise.resolve().then(() => {
+              c.env.CLICK_AE!.writeDataPoint({
+                blobs: [
+                  "middleware_ab",
+                  matched.rule.id,
+                  matched.variant.id,
+                  matched.variant.mode,
+                  (normalized.values.country?.state === "available" ? normalized.values.country.value : ""),
+                ],
+                doubles: [Date.now(), 1],
+                indexes: [matched.rule.id],
+              });
+            }),
+          );
+        }
+        return renderMiddlewareVariantResponse(matched.variant, target, allowedHosts);
+      }
     }
     return renderHostedMiddlewareResponse(target, allowedHosts);
   });
