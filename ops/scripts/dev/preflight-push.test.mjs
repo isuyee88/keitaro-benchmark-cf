@@ -127,7 +127,10 @@ test("deploy.yml runs the scheme C bypass behind the workflow gates and reports 
   assert.match(workflow, /workflows: \[ci\]\s+types: \[completed\]\s+branches: \[main\]/);
   assert.match(workflow, /group: deploy-prod\s+cancel-in-progress: false/);
   assert.match(gate, /conclusion == 'failure' \|\| github\.event\.workflow_run\.conclusion == 'cancelled'/);
-  assert.match(gate, /if \[ -n "\$blocking" \]; then[\s\S]*?exit 1/);
+  // #1196 F3：门禁判定复用 canonical delivery-gates.mjs（deploy-gate.mjs），不再按任务名子串放行。
+  assert.match(gate, /printf '%s' "\$bad" \| node ops\/scripts\/dev\/deploy-gate\.mjs/);
+  assert.match(gate, /if ! printf[\s\S]*?exit 1/);
+  assert.doesNotMatch(gate, /case "\$k" in \*e2e\*|\*perf\*|\*non-blocking\*/);
   assert.ok(latest.includes('if [ "$remote_main" != '));
   assert.ok(creds.includes('[ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]'));
   assert.match(deploy, /if: steps\.latest\.outputs\.is_latest == 'true' && steps\.creds\.outputs\.ready == 'true'/);
