@@ -1,3 +1,4 @@
+// F-03: POST /cta/beacon 非阻塞写入 PROGRESSION_AE
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { PROGRESSION_SCHEMA } from "../../shared/progression-contract";
