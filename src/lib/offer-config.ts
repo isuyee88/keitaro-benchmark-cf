@@ -45,6 +45,17 @@ export async function syncOfferConfig(
   if (value) await kv.put(key, JSON.stringify(value));
 }
 
+function buildProbeExtras(rawProbe: unknown): Partial<OfferConfig> {
+  const probe = parseOfferProbeStatus(rawProbe);
+  if (!probe) return {};
+  const intermediateDomains = probe.domains.length > 2 ? probe.domains.slice(1, probe.domains.length - 1) : [];
+  return {
+    probeFirstHopDomain: probe.firstHopDomain,
+    probeLastHopDomain: probe.lastHopDomain,
+    probeIntermediateDomains: intermediateDomains,
+  };
+}
+
 /** Shared projection for CRUD publication and bounded D1 reconciliation. */
 export function buildOfferConfig(
   row: Record<string, unknown>,
@@ -52,8 +63,7 @@ export function buildOfferConfig(
 ): OfferConfig | null {
   if (typeof row.id !== "string" || typeof row.url !== "string") return null;
   const networkOfferParameters = parseNetworkOfferParameters(row.network_offer_parameters);
-  const probe = parseOfferProbeStatus(row.probe_status_json);
-  const intermediateDomains = probe && probe.domains.length > 2 ? probe.domains.slice(1, probe.domains.length - 1) : [];
+  const hasParams = networkOfferParameters.length > 0 || existing?.networkOfferParameters !== undefined;
   return {
     ...existing,
     ...offerLandingMetadata(row),
@@ -61,24 +71,10 @@ export function buildOfferConfig(
     url: row.url,
     redirectType: normalizeRedirectType(row.redirect_type),
     ...(typeof row.status === "string" ? { status: row.status } : {}),
-    ...(networkOfferParameters.length || existing?.networkOfferParameters !== undefined
-      ? { networkOfferParameters }
-      : {}),
-    ...(row.outbound_mode === "direct" || row.outbound_mode === "redirect_302"
-      ? { outboundMode: row.outbound_mode }
-      : {}),
-    ...(row.hide_referer === 1 || row.hide_referer === true
-      ? { hideReferer: true }
-      : row.hide_referer === 0 || row.hide_referer === false
-        ? { hideReferer: false }
-        : {}),
-    ...(probe
-      ? {
-          probeFirstHopDomain: probe.firstHopDomain,
-          probeLastHopDomain: probe.lastHopDomain,
-          probeIntermediateDomains: intermediateDomains,
-        }
-      : {}),
+    ...(hasParams ? { networkOfferParameters } : {}),
+    ...(row.outbound_mode === "redirect_302" ? { outboundMode: "redirect_302" as const } : {}),
+    ...(row.hide_referer === 1 || row.hide_referer === true ? { hideReferer: true } : {}),
+    ...buildProbeExtras(row.probe_status_json),
   };
 }
 

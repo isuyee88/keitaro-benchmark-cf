@@ -55,32 +55,32 @@ export function parseOfferMetadata(raw: unknown): OfferMetadata {
   return parsed.success ? parsed.data : emptyOfferMetadata();
 }
 
+const STRING_META_KEYS = ["productTitle", "price", "oldPrice", "couponCode", "imageUrl"] as const;
+
 export function serializeOfferMetadata(meta: OfferMetadata | null | undefined): string | null {
   if (!meta) return null;
   const parsed = offerMetadataSchema.safeParse(meta);
   if (!parsed.success) return null;
-  const cleaned: OfferMetadata = {
-    ...(parsed.data.productTitle ? { productTitle: parsed.data.productTitle } : {}),
-    ...(parsed.data.price ? { price: parsed.data.price } : {}),
-    ...(parsed.data.oldPrice ? { oldPrice: parsed.data.oldPrice } : {}),
-    ...(parsed.data.couponCode ? { couponCode: parsed.data.couponCode } : {}),
-    ...(parsed.data.rating !== undefined ? { rating: parsed.data.rating } : {}),
-    ...(parsed.data.imageUrl ? { imageUrl: parsed.data.imageUrl } : {}),
-    specs: parsed.data.specs,
-    ...(parsed.data.manualLockedFields && parsed.data.manualLockedFields.length > 0
-      ? { manualLockedFields: parsed.data.manualLockedFields }
-      : {}),
-  };
-  const hasAny =
-    Boolean(cleaned.productTitle) ||
-    Boolean(cleaned.price) ||
-    Boolean(cleaned.oldPrice) ||
-    Boolean(cleaned.couponCode) ||
-    cleaned.rating !== undefined ||
-    Boolean(cleaned.imageUrl) ||
-    cleaned.specs.length > 0 ||
-    Boolean(cleaned.manualLockedFields?.length);
-  return hasAny ? JSON.stringify(cleaned) : null;
+  const data = parsed.data;
+  const cleaned: OfferMetadata = { specs: data.specs };
+  let hasField = data.specs.length > 0;
+
+  for (const key of STRING_META_KEYS) {
+    const val = data[key];
+    if (val) {
+      cleaned[key] = val;
+      hasField = true;
+    }
+  }
+  if (data.rating !== undefined) {
+    cleaned.rating = data.rating;
+    hasField = true;
+  }
+  if (data.manualLockedFields?.length) {
+    cleaned.manualLockedFields = data.manualLockedFields;
+    hasField = true;
+  }
+  return hasField ? JSON.stringify(cleaned) : null;
 }
 
 export function parseOfferProbeStatus(raw: unknown): OfferProbeStatus | null {

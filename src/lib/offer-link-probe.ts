@@ -37,6 +37,68 @@ function appendUniqueDomain(domains: string[], urlStr: string) {
   }
 }
 
+function makeProbeResult(
+  ok: boolean,
+  statusCode: number | null,
+  hopCount: number,
+  domains: string[],
+  finalUrl: string | null,
+  checkedAt: string,
+  error?: string | null,
+): OfferProbeStatus {
+  return {
+    ok,
+    statusCode,
+    hopCount,
+    domains,
+    firstHopDomain: domains[0] ?? null,
+    lastHopDomain: domains[domains.length - 1] ?? null,
+    finalUrl,
+    ...(error ? { error } : {}),
+    checkedAt,
+  };
+}
+
+async function fetchHopResponse(fetchImpl: typeof fetch, url: string, timeoutMs: number): Promise<Response> {
+  const res = await fetchImpl(url, {
+    method: "HEAD",
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (res.status !== 405 && res.status !== 501 && res.status !== 403) return res;
+  return fetchImpl(url, {
+    method: "GET",
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
+
+type HopStepOutcome =
+  { kind: "redirect"; nextUrl: string } | { kind: "done"; ok: boolean; statusCode: number; error?: string };
+
+function evaluateHopResponse(res: Response, currentUrl: string, hopIndex: number, maxHops: number): HopStepOutcome {
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get("location");
+    if (!location)
+      return {
+        kind: "done",
+        ok: false,
+        statusCode: res.status,
+        error: `Redirect ${res.status} missing Location header`,
+      };
+    const nextUrl = new URL(location, currentUrl).toString();
+    if (!isProbeAllowedUrl(nextUrl))
+      return { kind: "done", ok: false, statusCode: res.status, error: `Redirect target blocked: ${nextUrl}` };
+    if (hopIndex === maxHops)
+      return { kind: "done", ok: false, statusCode: res.status, error: `Exceeded max redirect hops (${maxHops})` };
+    return { kind: "redirect", nextUrl };
+  }
+  if (res.status >= 200 && res.status < 300) {
+    return { kind: "done", ok: true, statusCode: res.status };
+  }
+  return { kind: "done", ok: false, statusCode: res.status, error: `HTTP ${res.status}` };
+}
+
 export async function probeOfferLink(
   rawUrl: string,
   options: {
@@ -54,95 +116,32 @@ export async function probeOfferLink(
   // 替换常见追踪宏占位符，避免未替换的 `{click_id}` 干扰 URL 解析
   const cleanUrl = rawUrl.trim().replace(/\{[a-zA-Z0-9_]+\}/g, "probe_test");
   if (!isProbeAllowedUrl(cleanUrl)) {
-    return {
-      ok: false,
-      statusCode: null,
-      hopCount: 0,
-      domains: [],
-      firstHopDomain: null,
-      lastHopDomain: null,
-      finalUrl: null,
-      error: "Blocked or invalid offer URL",
-      checkedAt,
-    };
+    return makeProbeResult(false, null, 0, [], null, checkedAt, "Blocked or invalid offer URL");
   }
 
   const domains: string[] = [];
   let currentUrl = cleanUrl;
   appendUniqueDomain(domains, currentUrl);
   let hopCount = 0;
-  let lastStatus: number | null = null;
-  let errorMsg: string | null = null;
 
   for (let i = 0; i <= maxHops; i++) {
     try {
-      let res = await fetchImpl(currentUrl, {
-        method: "HEAD",
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (res.status === 405 || res.status === 501 || res.status === 403) {
-        res = await fetchImpl(currentUrl, {
-          method: "GET",
-          redirect: "manual",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      }
-      lastStatus = res.status;
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        if (!location) {
-          errorMsg = `Redirect ${res.status} missing Location header`;
-          break;
-        }
-        const nextUrl = new URL(location, currentUrl).toString();
-        if (!isProbeAllowedUrl(nextUrl)) {
-          errorMsg = `Redirect target blocked: ${nextUrl}`;
-          break;
-        }
-        if (i === maxHops) {
-          errorMsg = `Exceeded max redirect hops (${maxHops})`;
-          break;
-        }
+      const res = await fetchHopResponse(fetchImpl, currentUrl, timeoutMs);
+      const outcome = evaluateHopResponse(res, currentUrl, i, maxHops);
+      if (outcome.kind === "redirect") {
         hopCount++;
-        currentUrl = nextUrl;
+        currentUrl = outcome.nextUrl;
         appendUniqueDomain(domains, currentUrl);
         continue;
       }
-
-      if (res.status >= 200 && res.status < 300) {
-        return {
-          ok: true,
-          statusCode: res.status,
-          hopCount,
-          domains,
-          firstHopDomain: domains[0] ?? null,
-          lastHopDomain: domains[domains.length - 1] ?? null,
-          finalUrl: currentUrl,
-          checkedAt,
-        };
-      }
-
-      errorMsg = `HTTP ${res.status}`;
-      break;
+      return makeProbeResult(outcome.ok, outcome.statusCode, hopCount, domains, currentUrl, checkedAt, outcome.error);
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : "Network error during probe";
-      break;
+      const msg = err instanceof Error ? err.message : "Network error during probe";
+      return makeProbeResult(false, null, hopCount, domains, currentUrl, checkedAt, msg);
     }
   }
 
-  return {
-    ok: false,
-    statusCode: lastStatus,
-    hopCount,
-    domains,
-    firstHopDomain: domains[0] ?? null,
-    lastHopDomain: domains[domains.length - 1] ?? null,
-    finalUrl: currentUrl,
-    error: errorMsg,
-    checkedAt,
-  };
+  return makeProbeResult(false, null, hopCount, domains, currentUrl, checkedAt, "Probe terminated unexpectedly");
 }
 
 export function buildOfferDeadLinkCard(
