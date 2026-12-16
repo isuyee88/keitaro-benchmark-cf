@@ -11,7 +11,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import ColumnPicker from "../components/ColumnPicker";
 import HelpTip from "../components/HelpTip";
+import StackedMultiSelect from "../components/StackedMultiSelect";
 import TemplateCombobox from "../components/TemplateCombobox";
+import { UI_1641_BASELINE_CONTRACT } from "../components/ui-blocks/index";
 
 vi.mock("../components/icons", () => ({ Icon: () => null }));
 vi.mock("react-i18next", () => ({
@@ -436,5 +438,113 @@ describe("#1618 Track 3 interaction & overlay contracts", () => {
     expect(source).toContain('type="button"');
     expect(source).toContain('data-testid="settings-help"');
     expect(source).not.toContain('href="#"');
+  });
+});
+
+describe("#1641 Step 4：日志详情右侧 Drawer + 嵌套 Esc + 图标一致性", () => {
+  const drawer = read("../components/TcDetailDrawer.tsx");
+  const details = read("../components/LogRecordDetails.tsx");
+  const filter = read("../components/FilterDialog.tsx");
+  const multi = read("../components/StackedMultiSelect.tsx");
+  const dialogLayer = read("./dialog-layer.ts");
+  const picker = read("../components/ColumnPicker.tsx");
+  const postback = read("../components/PostbackModal.tsx");
+
+  it("TcDetailDrawer：右侧 Mantine Drawer 复用 dialog-layer（Esc/层级/滚动锁/DialogDepth）", () => {
+    expect(drawer).toContain('from "@mantine/core"');
+    expect(drawer).toContain("Drawer");
+    expect(drawer).toContain('position="right"');
+    expect(drawer).toContain("DETAIL_DRAWER_SIZE");
+    expect(drawer).toContain("min(480px, calc(100vw - 1rem))");
+    expect(drawer).toContain("useDialogLayer(dialogRef, onClose)");
+    expect(drawer).toContain("layerZIndex(depth)");
+    expect(drawer).toContain("DialogDepth");
+    expect(drawer).toContain("closeOnEscape={false}");
+    expect(drawer).toContain("lockScroll={depth === 1}");
+    expect(drawer).toContain("trapFocus");
+    expect(drawer).toContain("returnFocus");
+    expect(drawer).toContain('overflowWrap: "anywhere"');
+    expect(drawer).toContain('overflowY: "auto"');
+    // 不手动解锁 body overflow（滚动锁归 Mantine/RemoveScroll，避免泄漏）。
+    expect(drawer).not.toMatch(/body\.style\.overflow/);
+  });
+
+  it("LogRecordDetails：改用 TcDetailDrawer，保留 props/testids/复制/分组/children 契约", () => {
+    expect(details).toContain('from "./TcDetailDrawer"');
+    expect(details).not.toContain('from "./Modal"');
+    expect(details).toContain("<TcDetailDrawer title={title} onClose={onClose}>");
+    for (const token of [
+      'data-testid={"detail-" + field.key}',
+      'data-testid="log-missing-fields-toggle"',
+      "COPY_KEYS",
+      "groupLogDetails",
+      "useFieldText",
+      "children",
+      'role="status"',
+    ]) {
+      expect(details).toContain(token);
+    }
+    for (const key of ["clickId", "ip", "userAgent", "inboundUrl", "secFetchDest", "secFetchSite"]) {
+      expect(details).toContain(key);
+    }
+  });
+
+  it("FilterDialog：两处 MultiSelect 都走 StackedMultiSelect（受控入栈，Esc 不丢草稿）", () => {
+    expect(filter).toContain('from "./StackedMultiSelect"');
+    expect((filter.match(/<StackedMultiSelect/g) ?? []).length).toBe(2);
+    expect(filter).not.toMatch(/<MultiSelect[\s>]/);
+    expect(filter).not.toMatch(/import\s*\{[^}]*\bMultiSelect\b/);
+    expect(filter).not.toContain("popupZIndex");
+    // 嵌套日期浮层仍保留（overlay-contract.spec.ts 的 Esc 焦点栈用例依赖它）。
+    expect(filter).toContain("<DateRange");
+  });
+
+  it("StackedMultiSelect：受控 dropdownOpened + useEscapeLayer + popupZIndex token", () => {
+    expect(multi).toContain("useEscapeLayer");
+    expect(multi).toContain("dropdownOpened={open}");
+    expect(multi).toContain("onDropdownOpen");
+    expect(multi).toContain("onDropdownClose");
+    expect(multi).toContain("popupZIndex(depth)");
+    expect(multi).toContain("DialogDepth");
+    expect(multi).not.toMatch(/zIndex:\s*\d+/);
+  });
+
+  it("StackedMultiSelect SSR：保留 aria-label 与 combobox 触发契约", () => {
+    const html = render(
+      createElement(
+        StackedMultiSelect as never,
+        {
+          "aria-label": "Filter value 1",
+          data: [{ value: "US", label: "US" }],
+          value: ["US"],
+          onChange: () => {},
+        } as never,
+      ),
+    );
+    expect(html).toContain('aria-label="Filter value 1"');
+    expect(html).toContain('role="combobox"');
+  });
+
+  it("dialog-layer：dialog 层的 capture Escape 先让出给嵌套 Mantine 浮层，popup 层语义不变", () => {
+    expect(dialogLayer).toContain("isNestedPopupTarget(event.target)");
+    expect(dialogLayer).toContain("NESTED_POPUP_STOP_PROPAGATION");
+    // 让出规则只用于 dialog 层；useEscapeLayer 仍须为栈顶 popup 自身消费 Escape
+    // （DateRange/HelpTip 的浮层自身也带该标记，不能因此被跳过）。
+    const escapeLayer = dialogLayer.slice(dialogLayer.indexOf("export function useEscapeLayer"));
+    expect(escapeLayer).not.toContain("isNestedPopupTarget");
+  });
+
+  it("ColumnPicker 触发按钮使用基线 columns 图标（不再是 gear）", () => {
+    expect(UI_1641_BASELINE_CONTRACT.columnPickerIcon).toBe("columns");
+    expect(picker).toContain(`name="${UI_1641_BASELINE_CONTRACT.columnPickerIcon}"`);
+    expect(picker).not.toContain('name="gear"');
+    expect(picker).toContain("width={18}");
+    expect(picker).toContain("height={18}");
+  });
+
+  it("PostbackModal Copy URL 使用 copy 图标（不再误用 columns）", () => {
+    expect(postback).toContain("postback.copyUrlAria");
+    expect(postback).toContain('name="copy"');
+    expect(postback).not.toContain('name="columns"');
   });
 });

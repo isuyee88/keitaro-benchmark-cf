@@ -22,7 +22,8 @@ export interface PickerColumn<K extends string> {
 }
 
 /**
- * 列显隐设置（齿轮）。#1545：从手写 details/summary + absolute 面板收敛到 Mantine Popover：
+ * 列显隐设置（columns 图标，对齐 #1641 样式基线）。
+ * #1545：从手写 details/summary + absolute 面板收敛到 Mantine Popover：
  * - withinPortal + Floating UI flip/shift，面板不再被表格 overflow 容器裁剪，375/390 下贴边不溢出；
  * - 外点/Esc 关闭、关闭后焦点回触发按钮（returnFocus）；触发按钮暴露 aria-haspopup/expanded/controls；
  * - 点选即时生效并持久化；列搜索、全选、拖拽排序（useColumnReorder）能力全部保留。
@@ -119,7 +120,7 @@ export default function ColumnPicker<K extends string>({
             else setOpen(true);
           }}
         >
-          <Icon name="gear" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+          <Icon name="columns" width={18} height={18} className="text-[var(--tc-text-muted)]" />
         </ActionIcon>
       </Popover.Target>
       <Popover.Dropdown

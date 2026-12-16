@@ -198,7 +198,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
           <div className="mb-4 flex items-center gap-2">
             <TextInput id="postback-url" className="flex-1" readOnly value={url} />
             <ActionIcon variant="default" size="lg" aria-label={t("postback.copyUrlAria")} onClick={() => copy(url)}>
-              <Icon name="columns" width={16} height={16} />
+              <Icon name="copy" width={16} height={16} />
             </ActionIcon>
           </div>
 

@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import MantinePager from "../../components/MantinePager";
 import QueryErrorNotice from "../../components/QueryErrorNotice";
 import ReportGrid from "../../components/ReportGrid";
+import { EmptyOrErrorState } from "../../components/ui-blocks/barrel";
 import {
   ReportBulkBlockBar,
   actionableEntityForDim,
@@ -15,6 +16,7 @@ import {
   type BulkBlockItem,
 } from "../../components/ReportRowActions";
 import type { GroupedRow } from "../../lib/report";
+import { canResetReportFilters, resolveReportViewState, type ReportViewStateKind } from "../../lib/report-view-state";
 import { displayReportMetric } from "../../../../shared/report-capabilities";
 import { buildReportGridColumns, totalCell } from "./reportColumns";
 import { REPORT_MAX_ROWS, type AppliedReportConfig, type GroupedReportData, type MetricColumn } from "./types";
@@ -45,6 +47,7 @@ export interface ReportResultsSectionProps {
     campIdx: number;
   } | null;
   onRetry: () => Promise<unknown>;
+  onResetFilters: () => void;
   onChangePage: (next: number) => void;
   onChangePageSize: (size: number) => void;
   onReorderColumns: (order: string[]) => void;
@@ -70,10 +73,7 @@ function ReportHeaderNotices({
     <>
       {(activeRumOnly || draftRumOnly) && (
         <p role="status" data-testid="create-report-rum-only-notice" className="mt-4 text-sm text-[var(--tc-muted)]">
-          {t("report.notice.rumOnlyUnavailable", {
-            defaultValue:
-              "RUM-only mode (rumHost / rumPath): only shared/time/RUM dimensions and Web Performance metrics are available; click, conversion, cost, and Worker avg metrics are shown as —.",
-          })}
+          {t("report.notice.rumOnlyUnavailable")}
         </p>
       )}
       {activeApplied && !activeRumOnly && !conversionsAvailable && (
@@ -83,7 +83,7 @@ function ReportHeaderNotices({
       )}
       {(currencies?.length ?? 0) > 1 && (
         <p role="status" data-testid="report-currency-mixed" className="mt-4 text-sm text-[var(--tc-muted)]">
-          多币种混算：{currencies!.join(" / ")}（未换汇，金额按原币相加）
+          {t("report.notice.currencyMixed", { currencies: currencies!.join(" / ") })}
         </p>
       )}
     </>
@@ -142,17 +142,19 @@ function ReportDataNotices({
           data-testid="report-range-source"
           className="mb-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2.5 text-xs text-[var(--tc-text-muted)]"
         >
-          {queryData.rangeSource === "d1"
-            ? "Historical source: D1 hourly rollup (click_stats_hourly)"
-            : queryData.rangeSource === "d1+ae"
-              ? "Layered source: D1 hourly rollup (click_stats_hourly) + Analytics Engine (today)"
-              : "Source: Analytics Engine (live/recent)"}
-          {queryData.rangeCoverageComplete === false ? " · Rollup coverage incomplete" : ""}
+          {t(RANGE_SOURCE_KEYS[queryData.rangeSource])}
+          {queryData.rangeCoverageComplete === false ? ` · ${t("report.rangeSource.coverageIncomplete")}` : ""}
         </p>
       )}
     </>
   );
 }
+
+const RANGE_SOURCE_KEYS: Record<NonNullable<GroupedReportData["rangeSource"]>, string> = {
+  d1: "report.rangeSource.d1",
+  ae: "report.rangeSource.ae",
+  "d1+ae": "report.rangeSource.d1Ae",
+};
 
 /**
  * Renders CreateReport notices, data table, pagination, and AE sampling disclosure.
@@ -186,16 +188,65 @@ function buildTotalsRow(
 
 function resolveEmptyText(
   activeApplied: AppliedReportConfig | null,
-  isLoading: boolean,
+  viewState: ReportViewStateKind,
   t: ReturnType<typeof useTranslation>["t"],
 ): string {
-  if (!activeApplied) return t("report.create.selectGroupingHint");
-  return isLoading ? t("report.create.loading") : t("report.create.noData");
+  if (!activeApplied || viewState === "noQuery") return t("report.create.selectGroupingHint");
+  return viewState === "loading" ? t("report.create.loading") : t("report.create.noData");
+}
+
+function ReportEmptyState({ canReset, onResetFilters }: { canReset: boolean; onResetFilters: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div data-testid="report-table">
+      <EmptyOrErrorState
+        kind="empty"
+        testId="report-empty-state"
+        title={t("report.create.noData")}
+        description={t("report.empty.noMatch")}
+        actionLabel={canReset ? t("filter.reset", { defaultValue: "Reset filters" }) : undefined}
+        onAction={canReset ? onResetFilters : undefined}
+      />
+    </div>
+  );
+}
+
+function ReportResultsPager(props: ReportResultsSectionProps) {
+  const { rows, safePage, pageSize, queryData } = props;
+  return (
+    <MantinePager
+      pageSize={pageSize}
+      onPageSize={(n) => {
+        props.onChangePageSize(n);
+        props.onChangePage(0);
+      }}
+      from={rows.length === 0 ? 0 : safePage * pageSize + 1}
+      to={Math.min(rows.length, (safePage + 1) * pageSize)}
+      total={queryData?.truncated ? undefined : rows.length}
+      hasPrev={safePage > 0}
+      hasNext={(safePage + 1) * pageSize < rows.length}
+      onPrev={() => props.onChangePage(props.page - 1)}
+      onNext={() => props.onChangePage(props.page + 1)}
+      page={safePage + 1}
+      onPage={(next) => props.onChangePage(next - 1)}
+      onExport={props.onExport}
+      exportDisabled={rows.length === 0 || queryData?.truncated || props.isFetching || Boolean(props.queryError)}
+    />
+  );
 }
 
 export function ReportResultsSection(props: ReportResultsSectionProps) {
   const { t } = useTranslation();
   const { activeApplied, activeRumOnly, conversionsAvailable, queryData, rows, safePage, pageSize } = props;
+  const viewState = resolveReportViewState({
+    hasAppliedQuery: Boolean(activeApplied),
+    isLoading: props.isLoading,
+    error: props.queryError,
+    rowCount: rows.length,
+  });
+  const showResults = viewState !== "error";
+  const isEmpty = viewState === "empty";
+  const canReset = isEmpty && canResetReportFilters(activeApplied?.filters);
   const columns = buildReportGridColumns({ ...props, t });
   const totalsRow = buildTotalsRow(props, t);
 
@@ -208,7 +259,7 @@ export function ReportResultsSection(props: ReportResultsSectionProps) {
         conversionsAvailable={conversionsAvailable}
         currencies={queryData?.currencies}
       />
-      <div className="mt-[12px]">
+      <div className="mt-[12px]" data-report-view-state={viewState}>
         <ReportDataNotices
           exportNote={props.exportNote}
           queryError={props.queryError}
@@ -222,39 +273,26 @@ export function ReportResultsSection(props: ReportResultsSectionProps) {
           onClear={() => props.onSelectRows({})}
           onBlocked={() => props.onSelectRows({})}
         />
-        <ReportGrid
-          rows={rows}
-          page={safePage}
-          pageSize={pageSize}
-          onSortChange={() => props.onChangePage(0)}
-          getKey={(r) => r.values.join("|")}
-          emptyText={resolveEmptyText(activeApplied, props.isLoading, t)}
-          testId="report-table"
-          handle
-          columnOrder={props.gridOrder}
-          onColumnOrderChange={props.onReorderColumns}
-          totalsRow={totalsRow}
-          columns={columns}
-        />
+        {!showResults ? null : isEmpty ? (
+          <ReportEmptyState canReset={canReset} onResetFilters={props.onResetFilters} />
+        ) : (
+          <ReportGrid
+            rows={rows}
+            page={safePage}
+            pageSize={pageSize}
+            onSortChange={() => props.onChangePage(0)}
+            getKey={(r) => r.values.join("|")}
+            emptyText={resolveEmptyText(activeApplied, viewState, t)}
+            testId="report-table"
+            handle
+            columnOrder={props.gridOrder}
+            onColumnOrderChange={props.onReorderColumns}
+            totalsRow={totalsRow}
+            columns={columns}
+          />
+        )}
       </div>
-      <MantinePager
-        pageSize={pageSize}
-        onPageSize={(n) => {
-          props.onChangePageSize(n);
-          props.onChangePage(0);
-        }}
-        from={rows.length === 0 ? 0 : safePage * pageSize + 1}
-        to={Math.min(rows.length, (safePage + 1) * pageSize)}
-        total={queryData?.truncated ? undefined : rows.length}
-        hasPrev={safePage > 0}
-        hasNext={(safePage + 1) * pageSize < rows.length}
-        onPrev={() => props.onChangePage(props.page - 1)}
-        onNext={() => props.onChangePage(props.page + 1)}
-        page={safePage + 1}
-        onPage={(next) => props.onChangePage(next - 1)}
-        onExport={props.onExport}
-        exportDisabled={rows.length === 0 || queryData?.truncated || props.isFetching || Boolean(props.queryError)}
-      />
+      {showResults && <ReportResultsPager {...props} />}
       <p className="mt-3 text-xs text-[var(--tc-muted)]" data-testid="sampling-disclosure">
         {t("report.sampling.notice")}
       </p>

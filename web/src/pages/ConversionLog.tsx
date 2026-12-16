@@ -12,6 +12,7 @@ import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import EntityRefLink from "../components/EntityRefLink";
+import LogTextCell from "../components/LogTextCell";
 import { logEntityForColumn } from "../lib/entity-link";
 import LogRecordDetails from "../components/LogRecordDetails";
 import LogQuickFilterBar from "../components/LogQuickFilterBar";
@@ -301,10 +302,11 @@ function ConversionLogView({
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
         return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
       }
+      const text = String(column.value(row));
       return column.missing ? (
         <span title={t("logs.column.notStoredConversion", { defaultValue: "Not stored for this conversion" })}>—</span>
       ) : (
-        logCellText(column.key, String(column.value(row)))
+        <LogTextCell text={text} display={logCellText(column.key, text)} />
       );
     },
   }));

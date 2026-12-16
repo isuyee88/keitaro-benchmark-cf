@@ -2,10 +2,11 @@
 // S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
 import { useMemo } from "react";
-import { Anchor, Button, Table, UnstyledButton } from "@mantine/core";
+import { Anchor, Table, UnstyledButton } from "@mantine/core";
 
 import { formatDateTime } from "../../lib/display-format";
 import CursorPager from "../../components/CursorPager";
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import TcDataTable from "../../components/TcDataTable";
 import S2SLogs from "./S2SLogs";
 import { useHelp } from "../../components/HelpPanel";
@@ -188,17 +189,14 @@ export default function Logs() {
               onClean={() => void state.clean()}
             />
 
-            {error && (
-              <p role="alert" className="mb-2 text-sm text-[var(--tc-neg)]">
-                {t("maintenance.logs.loadFailed", {
-                  message: (error as Error).message,
-                  defaultValue: `Load failed: ${(error as Error).message}`,
-                })}
-                <Button variant="default" size="xs" className="ml-2" disabled={isFetching} onClick={state.retryActive}>
-                  {t("maintenance.logs.retryPage", { defaultValue: "Retry page" })}
-                </Button>
-              </p>
-            )}
+            <QueryErrorNotice
+              scope="log"
+              error={error}
+              fetching={isFetching}
+              onRetry={async () => {
+                state.retryActive();
+              }}
+            />
 
             <div data-testid="logs-table">
               <TcDataTable<LogRow>

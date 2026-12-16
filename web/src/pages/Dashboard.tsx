@@ -140,7 +140,10 @@ export default function Dashboard() {
         <>
           {/* #1541：移动端不再强制 640px 内滚——KpiCards 自身 flex-wrap，320/375/390 全部 KPI 直接可见。 */}
           <KpiCards summary={summaryState.data} hidden={hiddenKpis} deltas={q.deltas} />
-          <DashboardWebPerfStrip summary={summaryState.data} />
+          <DashboardWebPerfStrip
+            summary={summaryState.data}
+            compareSummary={q.compare !== "off" ? compareSummaryState.data : undefined}
+          />
         </>
       )}
       {q.compare !== "off" && compareSummaryState.isError && (

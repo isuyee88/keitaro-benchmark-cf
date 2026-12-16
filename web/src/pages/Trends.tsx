@@ -18,6 +18,8 @@ import type { ChartSeriesKey } from "../lib/chart-model";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { fetchTimeSeriesReportPage, reportFiltersToRules, reportRulesToFilters, type Bucket } from "../lib/report";
 import { fetchTrendDimensionReport, type TrendDimensionPoint } from "../lib/report-dimension";
+import { resolveReportViewState } from "../lib/report-view-state";
+import { summarizeTrendRows } from "../lib/trends-summary";
 import {
   GROUP_DEFAULT_METRIC,
   GROUP_LIMIT,
@@ -33,6 +35,7 @@ import { TrendsDateTrigger } from "./trends/TrendsDateTrigger";
 import { TrendsFooter } from "./trends/TrendsFooter";
 import { TrendsNotices } from "./trends/TrendsNotices";
 import { TrendsSecondaryBar } from "./trends/TrendsSecondaryBar";
+import { TrendsSummary } from "./trends/TrendsSummary";
 import { buildGroupSeries } from "./trends/trendsHelpers";
 import { useTrendsColumns } from "./trends/useTrendsColumns";
 import { useTrendsUrlState } from "./trends/useTrendsUrlState";
@@ -131,6 +134,20 @@ export default function Trends() {
   const safePage = Math.min(page, maxPageIndex);
   const conversionsAvailable =
     hasConversionMetrics(groupDim ? [groupDim] : [], filters) && report?.conversionMetricsAvailable !== false;
+  const summary = summarizeTrendRows(data, { conversionsAvailable });
+  const showSummary = !error && !isLoading && data.length > 0;
+  const viewState = resolveReportViewState({
+    hasAppliedQuery: true,
+    isLoading,
+    error,
+    rowCount: data.length,
+  });
+  const showTable = viewState === "empty" || viewState === "ready";
+  const hasFilters = Object.keys(filters).length > 0;
+  const resetFilters = () => {
+    updateQuery({ filters: {} });
+    changePage(0);
+  };
   const colState = useTrendsColumns({ groupDim, bucket: conf.bucket, labels, conversionsAvailable });
   const groupSeries = useMemo(() => buildGroupSeries(groupDim, trendRows, labels), [groupDim, trendRows, labels]);
   const groupMetricOptions = conversionsAvailable
@@ -257,6 +274,7 @@ export default function Trends() {
         coverageTruncated={report?.coverageTruncated}
         coverageRetentionDays={report?.coverageRetentionDays}
       />
+      {showSummary && <TrendsSummary summary={summary} grouped={groupDim !== null} />}
       <TrendsChartSection
         groupDim={groupDim}
         since={since}
@@ -270,22 +288,32 @@ export default function Trends() {
       />
 
       <div className="mt-[25px]">
-        {isLoading ? (
+        {viewState === "loading" ? (
           <p className="py-6 text-sm text-[var(--tc-muted)]">{t("trends.loading", { defaultValue: "Loading…" })}</p>
-        ) : (
+        ) : showTable ? (
           <ReportGrid
             rows={data}
             page={safePage}
             pageSize={pageSize}
             onSortChange={() => changePage(0)}
             getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
+            emptyText={hasFilters ? t("report.empty.noMatchInline") : t("common.noData", { defaultValue: "No data" })}
+            emptyAction={
+              hasFilters
+                ? {
+                    label: t("filter.reset", { defaultValue: "Reset filters" }),
+                    onClick: resetFilters,
+                    testId: "trends-empty-reset-filters",
+                  }
+                : undefined
+            }
             testId="trends-table"
             handle
             columnOrder={colState.tableOrder}
             onColumnOrderChange={colState.columns.reorder}
             columns={colState.tableColumns}
           />
-        )}
+        ) : null}
       </div>
 
       <TrendsFooter

@@ -7,6 +7,7 @@ import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput } from "@man
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "../lib/api";
 import {
   deleteReportPreset,
   fetchSavedReports,
@@ -16,6 +17,7 @@ import {
 } from "../lib/report";
 import { Icon } from "./icons";
 import ConfirmDialog from "./ConfirmDialog";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 function PresetList({
@@ -85,6 +87,21 @@ function useSavedReportsState(opened: boolean) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Mutations keep actionable server validation/limit feedback (400/409) while falling back to
+  // generic safe copy for network/5xx failures; load errors never echo upstream text.
+  const describeMutationError = (error: unknown, fallbackKey: string, fallbackDefault: string): string => {
+    if (error instanceof ApiError && error.status === 409) {
+      return t("report.saved.limitOrBudget", {
+        defaultValue: "Saved report limit or storage budget reached. Delete an unused report and retry.",
+      });
+    }
+    if (error instanceof ApiError && error.status === 400) {
+      return t("report.saved.invalidPayload", {
+        defaultValue: "The saved report could not be accepted. Check its name and configuration.",
+      });
+    }
+    return t(fallbackKey, { defaultValue: fallbackDefault });
+  };
   const listQ = useQuery({ queryKey: ["saved-reports"], queryFn: fetchSavedReports, enabled: opened });
   const saveM = useMutation({
     mutationFn: (payload: SaveReportPresetInput) => saveReportPreset(payload),
@@ -92,8 +109,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "Save failed" })),
+    onError: (error) => setErrorMsg(describeMutationError(error, "common.saveFailed", "Save failed")),
   });
   const deleteM = useMutation({
     mutationFn: (id: string) => deleteReportPreset(id),
@@ -101,10 +117,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) =>
-      setErrorMsg(
-        err instanceof Error ? err.message : t("report.saved.deleteFailed", { defaultValue: "Delete failed" }),
-      ),
+    onError: (error) => setErrorMsg(describeMutationError(error, "report.saved.deleteFailed", "Delete failed")),
   });
   return { listQ, saveM, deleteM, errorMsg };
 }
@@ -161,19 +174,21 @@ function SavedReportsDropdownContent({
         </Button>
       </Group>
       {errorMsg && (
-        <Text size="xs" c="red">
+        <Text size="xs" c="red" role="alert" data-testid="saved-reports-mutation-error">
           {errorMsg}
         </Text>
       )}
       {listQ.isError ? (
-        <Group justify="space-between" gap="xs">
-          <Text size="xs" c="red">
-            {(listQ.error as Error).message}
-          </Text>
-          <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </Group>
+        <EmptyOrErrorState
+          kind="error"
+          testId="saved-reports-error"
+          title={t("report.saved.listErrorTitle", { defaultValue: "Could not load saved reports" })}
+          description={t("report.saved.listErrorDescription", {
+            defaultValue: "Saved reports are temporarily unavailable. Retry without closing this panel.",
+          })}
+          actionLabel={t("common.retry", { defaultValue: "Retry" })}
+          onAction={() => void listQ.refetch()}
+        />
       ) : (
         <PresetList
           presets={listQ.data ?? []}
@@ -236,7 +251,7 @@ function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: 
         aria-expanded={opened}
         onClick={onToggle}
       >
-        <Icon name="columns" width={18} height={18} className="mx-auto" />
+        <Icon name="bookmark" width={18} height={18} className="mx-auto" />
       </ActionIcon>
     </Popover.Target>
   );

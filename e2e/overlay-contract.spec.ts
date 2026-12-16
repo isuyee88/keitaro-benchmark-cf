@@ -170,6 +170,39 @@ test("390px date portal is clickable above Filters and scrolls to custom times",
   await expect(trigger).toBeFocused();
 });
 
+test("FilterDialog MultiSelect: Esc closes only the dropdown and keeps the draft", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLog(page, "clicks", {
+    beforeGoto: async () => {
+      await page.route("**/api/admin/campaigns?*", (route) =>
+        route.fulfill({
+          json: { ok: true, rows: [{ id: "camp-1", name: "Campaign One" }], total: 1, limit: 100, offset: 0 },
+        }),
+      );
+    },
+  });
+  await page.getByTestId("filters").click();
+  const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+  await filters.getByRole("button", { name: "Add filter", exact: true }).click();
+  await filters.getByLabel("Filter field 1", { exact: true }).selectOption("campaignId");
+  await filters.getByLabel("Filter operator 1", { exact: true }).selectOption("IN_LIST");
+  await filters.getByLabel("Enter Campaign ID", { exact: true }).fill("draft-id");
+  // MultiSelect 下拉展开时 Escape 归下拉自己消费：先收起下拉，Filters 与草稿保留
+  // （修复前 dialog-layer 的 window-capture 先抢走 Esc，整层 Filters 关闭、草稿丢失）。
+  await filters.getByLabel("Filter value 1", { exact: true }).click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: /Campaign One/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(filters).toBeVisible();
+  await expect(filters.getByLabel("Filter value 1", { exact: true })).toBeVisible();
+  await expect(filters.getByLabel("Enter Campaign ID", { exact: true })).toHaveValue("draft-id");
+  // 下拉层弹出后，第二次 Esc 才轮到 Filters 整层关闭。
+  await page.keyboard.press("Escape");
+  await expect(filters).toHaveCount(0);
+});
+
 test("desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter selects", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openLog(page, "clicks");

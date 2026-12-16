@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 const NOW = "2026-11-13T00:00:00.000Z";
 const LATER = "2026-11-13T01:00:00.000Z";
 const TS = "2026-11-12T00:00:00.000Z";
-async function fixture(page: Page) {
+async function fixture(page: Page, options: { systemLogs?: unknown[] } = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const requests: URL[] = [];
   const unexpected: string[] = [];
@@ -35,7 +35,8 @@ async function fixture(page: Page) {
     const path = url.pathname;
     if (path === "/api/admin/auth/me")
       return route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } });
-    if (path === "/api/admin/logs/system") return route.fulfill({ json: { ok: true, logs: [], next_before: null } });
+    if (path === "/api/admin/logs/system")
+      return route.fulfill({ json: { ok: true, logs: options.systemLogs ?? [], next_before: null } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
     const system = path === "/api/admin/rollup/status";
     const kind = path.endsWith("/clicks") ? "clicks" : "conversions";
@@ -114,6 +115,8 @@ async function fixture(page: Page) {
         },
       });
     }
+    // #1641 Step 2：Web Vitals 以 best-effort POST /api/rum 上报；它不属于业务接口，不计入 unexpected。
+    if (path === "/api/rum") return route.fulfill({ json: { ok: true } });
     unexpected.push(`${route.request().method()} ${path}`);
     return route.fulfill({ status: 501, json: { error: "Unmocked request" } });
   });
@@ -170,10 +173,13 @@ test("#193 Received postbacks retry the failed page with both cursor fields and 
   await expect(page.getByTestId("logs-summary-total")).toHaveText(/100/);
   state.failOnePage();
   await page.getByRole("button", { name: "Next log page", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("Temporary page failure");
+  const errorNotice = page.getByTestId("query-error-log");
+  await expect(errorNotice).toContainText("Unable to load the log");
+  // 错误态只展示安全原因，不回显上游原始 error.message（#1641 Step 5）。
+  await expect(errorNotice).not.toContainText("Temporary page failure");
   await expect(page.getByTestId("logs-summary")).toHaveCount(0);
   await expect(page.getByRole("cell", { name: "No data", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Retry page", exact: true }).click();
+  await errorNotice.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByTestId("logs-page-range")).toHaveText("101–103");
   await expect(page.getByTestId("logs-summary-total")).toHaveText(/3/);
   const last = state.requests.at(-1)!;
@@ -301,13 +307,49 @@ test("empty history and a failed first load remain distinct and recoverable", as
     ),
   );
   await page.getByRole("tab", { name: "Traffic log", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("History unavailable");
+  const errorNotice = page.getByTestId("query-error-log");
+  await expect(errorNotice).toContainText("Unable to load the log");
+  // 错误态只展示安全原因，不回显上游原始 error.message（#1641 Step 5）。
+  await expect(errorNotice).not.toContainText("History unavailable");
   await expect(page.getByRole("cell", { name: "No data", exact: true })).toHaveCount(0);
   fail = false;
-  await page.getByRole("button", { name: "Retry page", exact: true }).click();
+  await errorNotice.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByRole("cell", { name: "No data", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Next log page", exact: true })).toBeDisabled();
   await expect(page.getByTestId("logs-page-range")).toHaveText("");
+  expect(state.unexpected).toEqual([]);
+});
+
+test("System log details open in the shared right-side drawer, close on Escape and restore focus", async ({ page }) => {
+  const state = await fixture(page, {
+    systemLogs: [
+      {
+        id: 77,
+        category: "postback",
+        entityType: "conversion",
+        entityId: "conv-77",
+        action: "inbound_ok",
+        method: "POST",
+        url: "https://track.example/api/postback?conversion_id=conv-77&click_id=click-77",
+        status: 200,
+        error: null,
+        metadata: JSON.stringify({ note: "long context" }),
+        createdAt: "2026-11-12T00:00:00.000Z",
+      },
+    ],
+  });
+  const trigger = page.getByTestId("logs-table").getByRole("button", { name: "Details", exact: true });
+  await expect(trigger).toBeVisible();
+  await trigger.focus();
+  await trigger.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Log #77 · postback", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("detail-drawer-body")).toBeVisible();
+  await expect(dialog).toContainText("https://track.example/api/postback?conversion_id=conv-77&click_id=click-77");
+  await expect(dialog).toContainText('"note": "long context"');
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
   expect(state.unexpected).toEqual([]);
 });
 

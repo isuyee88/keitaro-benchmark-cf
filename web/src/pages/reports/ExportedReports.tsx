@@ -235,6 +235,18 @@ export default function ExportedReports() {
           <p className="text-sm text-[var(--tc-text-muted)]">
             {search ? t("report.exported.emptySearch") : t("report.exported.empty")}
           </p>
+          {search ? (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="mt-3"
+              data-testid="exports-clear-search"
+              onClick={() => change({ q: null, page: "1" })}
+            >
+              {t("common.clearSearch", { defaultValue: "Clear search" })}
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div data-testid="exports-table" data-mantine-table="exports">

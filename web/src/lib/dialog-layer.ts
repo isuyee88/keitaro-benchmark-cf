@@ -37,6 +37,24 @@ export function dropdownZIndex(dialogDepth: number): number {
   return dialogDepth > 0 ? Z_INDEX.modalPopover + dialogDepth * Z_INDEX_STEP : Z_INDEX.dropdown;
 }
 
+/**
+ * 嵌套 Mantine 浮层的「自行消费 Escape」标记选择器。
+ * Mantine 的 Combobox/MultiSelect/Menu 等在展开时会在目标或浮层上打 `data-mantine-stop-propagation="true"`，
+ * 语义是：本次 Escape 由该浮层自己关闭（先收下拉），不应关闭外层 Modal/Drawer 并丢弃草稿。
+ */
+export const NESTED_POPUP_STOP_PROPAGATION = '[data-mantine-stop-propagation="true"]';
+
+/**
+ * 判断 Escape 事件目标是否落在声明自行消费 Escape 的嵌套浮层内（目标自身或祖先带标记）。
+ * 纯判定逻辑，供 useDialogLayer 在 capture 阶段让出 Escape；不依赖 DOM，单测直接覆盖决策。
+ */
+export function isNestedPopupTarget(target: unknown): boolean {
+  if (target === null || target === undefined || typeof target !== "object") return false;
+  const candidate = target as { closest?: (selector: string) => unknown };
+  if (typeof candidate.closest !== "function") return false;
+  return candidate.closest(NESTED_POPUP_STOP_PROPAGATION) != null;
+}
+
 /** 浮层关闭意图：进行中（mutation/save pending）→ 忽略；有未保存草稿 → 需确认；否则直接关闭。 */
 export type CloseIntent = "ignore" | "confirm" | "close";
 export function closeIntent(blocked: boolean, dirty = false): CloseIntent {
@@ -117,6 +135,9 @@ export function useDialogLayer(
     const onKey = (event: KeyboardEvent) => {
       if (!isTop()) return;
       if (event.key === "Escape") {
+        // 嵌套 Mantine 浮层（MultiSelect/Combobox 下拉等）已声明自行消费 Escape：
+        // 让出给该浮层先收起下拉，不关闭整个 dialog（#1641 Step 4：避免 FilterDialog 草稿丢失）。
+        if (isNestedPopupTarget(event.target)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         close.current();

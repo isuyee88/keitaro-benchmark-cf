@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { Button, NativeSelect, UnstyledButton } from "@mantine/core";
 
 import FilterDialog from "../components/FilterDialog";
+import PageHeader from "../components/PageHeader";
 import { Icon } from "../components/icons";
 import { GROUPING_DIMS, reportFiltersToRules, reportRulesToFilters, type GroupingDim } from "../lib/report";
 import { ReportChipsBar } from "./create-report/ReportChipsBar";
@@ -23,31 +24,35 @@ export default function CreateReport() {
 
   return (
     <section>
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="page-title !m-0 min-w-0">{t("report.create.heading")}</h1>
-        <ReportSavedPanel
-          dims={s.dims}
-          filters={s.filters}
-          dateRange={s.dateRange}
-          timeBasis={s.timeBasis}
-          visible={s.visible}
-          visibleKeys={s.visibleKeys}
-          defaultVisible={s.DEFAULT_VISIBLE}
-          dimensionKeys={s.dimensionKeys}
-          metricOptions={s.metrics.map((m) => ({ key: m.key, label: m.label }))}
-          canRefresh={Boolean(s.activeApplied)}
-          isFetching={s.query.isFetching}
-          onCreate={s.create}
-          onApplyPreset={s.applySavedPreset}
-          onRefresh={() => {
-            s.changePage(0);
-            void s.query.refetch();
-          }}
-          onChangeColumns={s.changeColumns}
-          onReorderColumns={s.columns.reorder}
-          onResetColumns={s.columns.reset}
-        />
-      </header>
+      <PageHeader
+        title={t("report.create.heading")}
+        className="mb-4 flex flex-wrap items-center justify-between gap-2"
+        titleClassName="!m-0 min-w-0"
+        actions={
+          <ReportSavedPanel
+            dims={s.dims}
+            filters={s.filters}
+            dateRange={s.dateRange}
+            timeBasis={s.timeBasis}
+            visible={s.visible}
+            visibleKeys={s.visibleKeys}
+            defaultVisible={s.DEFAULT_VISIBLE}
+            dimensionKeys={s.dimensionKeys}
+            metricOptions={s.metrics.map((m) => ({ key: m.key, label: m.label }))}
+            canRefresh={Boolean(s.activeApplied)}
+            isFetching={s.query.isFetching}
+            onCreate={s.create}
+            onApplyPreset={s.applySavedPreset}
+            onRefresh={() => {
+              s.changePage(0);
+              void s.query.refetch();
+            }}
+            onChangeColumns={s.changeColumns}
+            onReorderColumns={s.columns.reorder}
+            onResetColumns={s.columns.reset}
+          />
+        }
+      />
 
       <ReportChipsBar
         filters={s.filters}
@@ -173,6 +178,7 @@ export default function CreateReport() {
         selectedRows={s.selectedRows}
         activeBlockTarget={s.activeBlockTarget}
         onRetry={() => s.query.refetch()}
+        onResetFilters={s.resetFilters}
         onChangePage={s.changePage}
         onChangePageSize={s.setPageSize}
         onReorderColumns={s.columns.reorder}
