@@ -73,7 +73,7 @@ function EntityHeaderLeftActions({
             component={Link}
             to={`${config.path}/new`}
             size="xs"
-            className="tc-btn tc-btn-primary"
+            variant="filled"
             style={{
               background: "var(--tc-primary)",
               color: "var(--tc-on-success)",

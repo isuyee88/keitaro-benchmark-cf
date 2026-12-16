@@ -277,7 +277,7 @@ function InlineFlowTabBar({
   monitoringCount: number;
 }) {
   return (
-    <div className="flex shrink-0 flex-nowrap gap-x-4 overflow-x-auto border-b border-[var(--tc-border)] px-4 sm:flex-wrap sm:px-6">
+    <div className="flex shrink-0 flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-4 sm:px-6">
       {["Main", "Schema", "Filters", "Monitoring", "Notes"]
         .filter((tabItem) => tabItem !== "Filters" || showFilters)
         .map((tabItem) => (

@@ -15,10 +15,7 @@ export const WATCH_LINE_LIMIT = 500;
  * Any NEW file exceeding 1,000 lines fails the gate immediately.
  * As monoliths are split (e.g. Wave 1: Logs.tsx), remove them from this list.
  */
-export const MONOLITH_BASELINE = new Set([
-  "web/src/pages/EntityEditor.tsx",
-  "web/src/components/MantineEntityList.tsx",
-]);
+export const MONOLITH_BASELINE = new Set([]);
 
 /**
  * Pre-existing bare suppression directives without inline/preceding justification comments.
@@ -46,7 +43,7 @@ export const ALLOWED_UI_WRAPPERS = new Set([
  * Ratchet ceiling for raw HTML `<button>`, `<select>`, `<input>`, `<table>` occurrences
  * in `web/src/` outside `ALLOWED_UI_WRAPPERS` (after Wave 1 Logs.tsx migration).
  */
-export const RAW_HTML_TOTAL_BASELINE = 282;
+export const RAW_HTML_TOTAL_BASELINE = 264;
 export const RAW_HTML_FILES_BASELINE = 75;
 
 const SKIP_DIRS = new Set([
