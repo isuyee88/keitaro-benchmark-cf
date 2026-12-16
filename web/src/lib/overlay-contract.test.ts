@@ -183,7 +183,7 @@ describe("#1545 z-index 语义 token 替换散落硬编码", () => {
   });
 
   it("CreateReport 浮层使用 --z-popover token 而非 350 字面量", () => {
-    const page = read("../pages/CreateReport.tsx");
+    const page = read("../pages/create-report/ReportChipsBar.tsx");
     expect(page).toContain("Z_INDEX.popover");
     expect(page).not.toContain("zIndex={350}");
   });
@@ -406,7 +406,7 @@ describe("#1618 Track 3 interaction & overlay contracts", () => {
   });
 
   it("CreateReport：chip Popover uses useEscapeLayer + closeOnEscape={false} instead of raw document keydown", () => {
-    const source = read("../pages/CreateReport.tsx");
+    const source = read("../pages/create-report/ReportChipsBar.tsx");
     expect(source).toContain("useEscapeLayer");
     expect(source).toContain("closeOnEscape={false}");
     expect(source).not.toContain('document.addEventListener("keydown"');
