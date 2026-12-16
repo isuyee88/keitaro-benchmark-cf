@@ -7,6 +7,8 @@ import { Icon } from "../../components/icons";
 import { ALIAS_KEYS, type MainSettings as MainValue } from "../../lib/settings";
 import { utcOffsetLabel } from "../../lib/display-timezone";
 import TimezoneSelect from "../../components/TimezoneSelect";
+import MiddlewareRoutingPanel from "../../components/MiddlewareRoutingPanel";
+import type { MiddlewareRoutingRule } from "../../../../shared/middleware-routing";
 import { CURRENCY_CODES as CURRENCIES } from "../../../../shared/option-registry";
 import { CheckCard, CheckLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
 
@@ -259,6 +261,13 @@ export default function MainSettings({
           />
         </div>
       </SettingsRow>
+
+      <div className="pt-2">
+        <MiddlewareRoutingPanel
+          value={draft.middlewareRoutingRules ?? []}
+          onChange={(next: MiddlewareRoutingRule[]) => set("middlewareRoutingRules", next)}
+        />
+      </div>
 
       <CheckCard>
         <CheckLine checked={draft.autosave} onChange={(v) => set("autosave", v)}>
