@@ -195,11 +195,13 @@ test("accepts the new deployment a rollback creates for the same version", () =>
 test("rejects archives that never authorised a rollback", () => {
   for (const mutate of [
     (i) => (i.release.status = "success"),
+    (i) => (i.release.evidenceMode = "bypass"),
     (i) => (i.release.uploadAttempted = false),
     (i) => (i.plan.rollbackAllowed = false),
     (i) => (i.plan.candidateSha = sha("c")),
     (i) => (i.plan.candidateMigrationTag = "v4"),
     (i) => (i.protocol.floorEvidenceSha256 = "short"),
+    (i) => (i.protocol.floorEvidenceSha256 = null),
     (i) => (i.protocol.previousVersionId = "77777777-7777-4777-8777-777777777777"),
     (i) => (i.recovery.candidateMigrationTag = "v4"),
     (i) => (i.recovery.current.versionMessage = `commit=${sha("a")} source=local pr=x release=${CANDIDATE}`),

@@ -142,6 +142,38 @@ test("smoke rejects conflicting summaries, forged named counts and strict failur
     assert.throws(() => api.parseVerificationOutput(text));
 });
 
+test("bypass smoke records an explicitly skipped stage and never satisfies strict source binding", () => {
+  const input = smokeInput(),
+    bypassSource = { ...input.source, stageScriptSha256: null, stageSkipped: true, evidenceMode: "bypass" };
+  const record = api.deploymentSmokeVerification({ ...input, source: bypassSource });
+  assert.equal(record.evidenceMode, "bypass");
+  assert.equal(record.profile, "deployment-smoke");
+  assert.equal(record.source.stageSkipped, true);
+  assert.equal(record.source.stageScriptSha256, null);
+  assert.equal(api.assertReleaseVerification(record), true);
+  assert.throws(
+    () =>
+      api.assertReleaseVerification(record, {
+        expected: input.expected,
+        source: input.source,
+        protocol: input.protocol,
+      }),
+    /release_smoke_source_binding|smoke_stage/,
+  );
+  for (const bad of [
+    { ...input.source, stageScriptSha256: null },
+    { ...input.source, stageSkipped: true },
+    { ...input.source, stageSkipped: true, evidenceMode: "strict" },
+    { ...bypassSource, stageScriptSha256: "d".repeat(64) },
+    { ...bypassSource, evidenceMode: "strict" },
+    { ...bypassSource, stageSkipped: undefined },
+  ])
+    assert.throws(() => api.deploymentSmokeVerification({ ...input, source: bad }));
+  const tampered = structuredClone(record);
+  tampered.source.stageScriptSha256 = "d".repeat(64);
+  assert.throws(() => api.assertReleaseVerification(tampered));
+});
+
 test("offline API-shaped bindings cover current D1 KV AE analytics metadata and rate-limit kinds", () => {
   const input = smokeInput(),
     config = JSON.parse(input.configText);

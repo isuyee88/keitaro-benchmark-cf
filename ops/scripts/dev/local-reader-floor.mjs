@@ -262,6 +262,7 @@ export function createAcceptedReaderFloor({ common, sourceProtocol, readJson: su
         canonical(restoration.protocol) === canonical(source.protocol) &&
         failed.status === "failure" &&
         failed.mode === "local" &&
+        failed.evidenceMode !== "bypass" &&
         failed.uploadAttempted === true &&
         failed.releaseId === index.releaseId &&
         rollback === "confirmed" &&

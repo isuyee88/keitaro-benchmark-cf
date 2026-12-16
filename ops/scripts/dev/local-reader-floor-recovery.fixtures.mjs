@@ -148,6 +148,8 @@ export function recoveryFixture(t) {
     ...transition,
     source,
     previousSource: source,
+    // Historical pre-#1196 bypass archive (release e517e6f1) retained verbatim for the frozen
+    // approved floor; new bypass records write floorEvidenceSha256:null and never strict-lookalike data.
     floorEvidenceSha256: digest("user-approved-gate-bypass"),
   };
   const artifactBytes = Buffer.from(configText),
@@ -165,6 +167,8 @@ export function recoveryFixture(t) {
       pr: { state: "MERGED", baseRefName: "main", mergeCommit: { oid: a.sha }, headRefOid: oldHead },
       trees: { head: a.tree, merge: a.tree },
     };
+  // Historical pre-#1196 bypass archive shape: only its source provenance was archived. It stays
+  // read-only test data; new bypass proof records stage:{skipped:true} with no stage/check/business shape.
   const historical = { ...originalProof, stage: { check: { sha256: "a".repeat(64) } }, evidenceMode: "bypass" };
   const identity = {
     version_id: a.versionId,

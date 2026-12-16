@@ -119,7 +119,7 @@ Bot UA 模块可使用固定脚本 `ops/scripts/dev/bot-ua-stage.mjs` 和 `--mod
 
 该 profile 对照安装版本的 Git 来源和当前候选范围；DO、迁移、协议、依赖锁文件及其他模块变化拒绝认证。`remote-preview.json` 与业务原始字节分别由 stage 摘要绑定，发布重新校验资源身份、安装版本来源及业务脚本。业务报告保留 `environment=remote/remoteBindings=true`，表示真实远端绑定；stage 的 `mode=remote-preview` 及独立预览档案说明实际执行位置。健康检查和空版本 metadata 不能单独证明候选身份；还需运行器拥有的生命周期、产物、配置和实际业务结果。
 
-新成功发布的 `release.json` 固定保存 `stageMode`。若为 `remote-preview`，Reader floor 在任何验收 profile 下都要求来源证据和预览附件，二者缺失不能降级为历史 strict-eight。没有该字段的旧归档维持原兼容规则。源码范围检查包含 Vite 根入口 `index.html`，其变更不属于 Bot UA 范围。
+新成功 strict 发布的 `release.json` 固定保存 `stageMode`（bypass 记录 `stage: null` 且不写 `stageMode`）。若为 `remote-preview`，Reader floor 在任何验收 profile 下都要求来源证据和预览附件，二者缺失不能降级为历史 strict-eight。没有该字段的旧归档维持原兼容规则。源码范围检查包含 Vite 根入口 `index.html`，其变更不属于 Bot UA 范围。
 
 原 v1 local-remote 与 v2 fixture 收据保持原验证语义。这个 profile 不放宽 strict 发布的 reader-floor 条件；已部署 bypass 版本仍须具备其精确部署对应的独立 authority。
 
@@ -185,7 +185,9 @@ node ops/run.mjs deploy prod --yes
   - PR 和源树校验通过后执行 `npm run build` 和 `npm run check:bundle`，构建后再次校验工作树和远端 main；
   - 标准 Cloudflare version metadata：`--tag gh-<40 sha>`、可被 `parseReleaseProvenance` 解析的 `--message`；
   - D1 drift/expand-only、DO lifecycle、上传前 capture 撤销、单次上传、健康核验、capture 注册全部保留。
-  - 成功 `release.json` 写入 `evidenceMode=bypass` 与 `bypassReasons`，不伪装 strict 证据；当前失败收据尚缺模式字段，不能把失败摘要的计划模式当作实际收据字段。
+  - 成功 `release.json` 写入 `evidenceMode=bypass`、`bypassReasons`、`stage: null` 与 `floorEvidenceSha256: null`，不伪装 strict 证据；bypass 失败收据同样记录 `evidenceMode=bypass` 与 `bypassReasons`。
+  - `delivery-protocol-plan.json` 的 `floorEvidenceSha256` 写 `null`；`local-source-evidence.json` 只记录真实已核验的 merged PR、exact main/PR tree、构建产物 sha256 及 `stage: { skipped: true, reason }`，不再包含 `stage.mode=local-remote`、`business.mocked=false`、`remoteBindings=true`、`checks[].status=0` 或 `digest("user-approved-gate-bypass")` 等 pass 形状。
+  - 默认 `deployment-smoke` 的 `verification.json` 以 `evidenceMode=bypass`、`source.stageSkipped=true`、`source.stageScriptSha256=null` 显式标明 stage 被跳过，四项只读检查结果仍如实记录。strict 的 preflight/stage/business 与 reader-floor 判据不变。
 - 两种模式共用同一 `deployLocalRelease`；bypass 不会跳过 D1/DO/上传/回滚安全步骤，也不允许无 PR 的“裸提交”。
 
 入口按顺序执行：
@@ -205,7 +207,7 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 
 2026-12-04 重新启用 GitHub Actions 生产部署。当前按用户授权的方案 C，workflow 只调用一次 `node ops/run.mjs deploy prod --yes --bypass`，自身不执行 `wrangler deploy`，也不改 tag/message。
 
-- 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 均显式走 **bypass**。成功收据记录 `evidenceMode=bypass`，不能作为后续 strict 的 reader floor，也不能替代模块业务验收。
+- 自动触发（`ci` 在 `main` completed）与手动 `workflow_dispatch` 均显式走 **bypass**。成功收据记录 `evidenceMode=bypass`（`stage: null`、`floorEvidenceSha256: null`，见 §5.1），不能作为后续 strict 的 reader floor，也不能替代模块业务验收。
 - 精确 main、正常 merged PR、本地 build/bundle、标准版本身份、D1 drift/expand-only、DO 生命周期、capture、单次上传与上线核验仍由发布器执行。方案 C 当前未比较 PR head tree 与 merge tree，不得声称两者同树。
 - 发布步骤不重试整个命令，直接保留完整输出和退出码。白名单只读查询沿用有界重试；失败先检查 `failedStep`、`uploadAttempted`、`recovery` 与 Cloudflare 权威版本。目标已激活时禁止重传，上传结果未知时按原收据恢复。
 - strict 仍是本地命令的默认模式，要求 `<git-common-dir>/local-release-evidence/<head>/` 的 preflight、stage/business 与 reader-floor 证据。workflow 不生成这些 strict 证据。

@@ -15,6 +15,54 @@ const blocked = (reason) => {
   throw new Error("Release blocked: " + reason);
 };
 const validRepository = (repo) => typeof repo === "string" && REPO.test(repo);
+const exactKeys = (value, expected) =>
+  Object.keys(value ?? {})
+    .sort()
+    .join(",") === expected;
+
+/** Bypass evidence is explicit about what was skipped; it never carries a pass-shaped stage. */
+export const BYPASS_STAGE_REASON = "explicit --bypass; preflight/stage/reader-floor evidence gates skipped";
+
+/**
+ * Honest bypass proof: only facts the bypass path actually verified (merged PR, exact merge tree,
+ * real built artifact) plus explicit skip markers. Legacy pass-shaped bypass records are rejected.
+ */
+export function validBypassProof(proof) {
+  const stage = proof?.stage;
+  return Boolean(
+    exactKeys(
+      proof,
+      "build,business,bypassReasons,check,evidenceMode,floorEvidenceSha256,local,mainSha,number,pr,stage,trees",
+    ) &&
+    Number.isSafeInteger(proof.number) &&
+    proof.number > 0 &&
+    proof.evidenceMode === "bypass" &&
+    Array.isArray(proof.bypassReasons) &&
+    proof.bypassReasons.every((reason) => typeof reason === "string") &&
+    SHA.test(proof.mainSha ?? "") &&
+    exactKeys(proof.pr, "baseRefName,headRefOid,mergeCommit,state") &&
+    proof.pr.state === "MERGED" &&
+    proof.pr.mergeCommit?.oid === proof.mainSha &&
+    exactKeys(proof.pr.mergeCommit, "oid") &&
+    proof.pr.baseRefName === "main" &&
+    SHA.test(proof.pr.headRefOid ?? "") &&
+    exactKeys(proof.trees, "head,merge") &&
+    SHA.test(proof.trees.head ?? "") &&
+    SHA.test(proof.trees.merge ?? "") &&
+    exactKeys(proof.local, "sha,statuses") &&
+    proof.local.sha === proof.pr.headRefOid &&
+    Array.isArray(proof.local.statuses) &&
+    proof.local.statuses.length === 0 &&
+    exactKeys(stage, "reason,skipped") &&
+    stage.skipped === true &&
+    stage.reason === BYPASS_STAGE_REASON &&
+    proof.business === null &&
+    proof.check === null &&
+    proof.floorEvidenceSha256 === null &&
+    exactKeys(proof.build, "artifactSha256") &&
+    HASH.test(proof.build.artifactSha256 ?? ""),
+  );
+}
 
 /**
  * Git exports GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE into hook processes. Honouring them here
