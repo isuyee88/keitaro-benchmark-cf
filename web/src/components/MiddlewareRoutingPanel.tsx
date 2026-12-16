@@ -1,5 +1,17 @@
 import { useId } from "react";
-import { Badge, Button, Group, NativeSelect, NumberInput, Paper, Stack, Switch, Text, Textarea, TextInput } from "@mantine/core";
+import {
+  Badge,
+  Button,
+  Group,
+  NativeSelect,
+  NumberInput,
+  Paper,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+} from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import FlowFiltersEditor from "./FlowFiltersEditor";
 import {
@@ -46,7 +58,9 @@ function VariantExtraFields({
       <Stack gap="xs">
         <TextInput
           size="sm"
-          label={t("middlewareRouting.landingId", { defaultValue: "Landing ID (optional, uses modular Pages template or D1 HTML)" })}
+          label={t("middlewareRouting.landingId", {
+            defaultValue: "Landing ID (optional, uses modular Pages template or D1 HTML)",
+          })}
           placeholder="e.g. 12"
           value={variant.landingId ?? ""}
           onChange={(e) => onChange({ ...variant, landingId: e.currentTarget.value.trim() || null })}
@@ -56,7 +70,9 @@ function VariantExtraFields({
           minRows={3}
           autosize
           classNames={{ input: "font-mono text-xs" }}
-          label={t("middlewareRouting.inlineHtml", { defaultValue: "Inline intermediate HTML (optional, overrides Landing ID; supports {target})" })}
+          label={t("middlewareRouting.inlineHtml", {
+            defaultValue: "Inline intermediate HTML (optional, overrides Landing ID; supports {target})",
+          })}
           placeholder="<!doctype html><html><body><a href='{target}'>Continue</a></body></html>"
           value={variant.html ?? ""}
           onChange={(e) => onChange({ ...variant, html: e.currentTarget.value || null })}
@@ -72,7 +88,9 @@ function VariantExtraFields({
           aria-label={t("middlewareRouting.actionType", { defaultValue: "Action type" })}
           value={variant.actionType ?? "show_html"}
           data={FLOW_ACTION_TYPES.map((a) => ({ value: a, label: a }))}
-          onChange={(e) => onChange({ ...variant, actionType: e.currentTarget.value as MiddlewareVariant["actionType"] })}
+          onChange={(e) =>
+            onChange({ ...variant, actionType: e.currentTarget.value as MiddlewareVariant["actionType"] })
+          }
         />
         <TextInput
           size="sm"
@@ -169,13 +187,26 @@ function RoutingRuleCard({
       <Stack gap="sm">
         <Group justify="space-between" wrap="wrap" gap="xs">
           <Group gap="xs" className="flex-1">
-            <Switch size="sm" checked={rule.enabled} aria-label={t("middlewareRouting.enableRule", { defaultValue: "Enable rule" })} onChange={(e) => onUpdate({ ...rule, enabled: e.currentTarget.checked })} />
-            <TextInput size="sm" className="min-w-[180px] flex-1" value={rule.name} aria-label={t("middlewareRouting.ruleName", { defaultValue: "Rule name" })} onChange={(e) => onUpdate({ ...rule, name: e.currentTarget.value })} />
+            <Switch
+              size="sm"
+              checked={rule.enabled}
+              aria-label={t("middlewareRouting.enableRule", { defaultValue: "Enable rule" })}
+              onChange={(e) => onUpdate({ ...rule, enabled: e.currentTarget.checked })}
+            />
+            <TextInput
+              size="sm"
+              className="min-w-[180px] flex-1"
+              value={rule.name}
+              aria-label={t("middlewareRouting.ruleName", { defaultValue: "Rule name" })}
+              onChange={(e) => onUpdate({ ...rule, name: e.currentTarget.value })}
+            />
             <Badge size="sm" variant="light" color={totalWeight === 100 ? "teal" : "blue"}>
               {t("middlewareRouting.totalWeight", { defaultValue: "Total weight: {{w}}", w: totalWeight })}
             </Badge>
           </Group>
-          <Button type="button" size="sm" variant="subtle" color="red" onClick={onRemove}>{t("common.delete", { defaultValue: "Delete" })}</Button>
+          <Button type="button" size="sm" variant="subtle" color="red" onClick={onRemove}>
+            {t("common.delete", { defaultValue: "Delete" })}
+          </Button>
         </Group>
 
         <div>
@@ -243,7 +274,8 @@ export default function MiddlewareRoutingPanel({
             </Text>
             <Text size="xs" c="dimmed">
               {t("middlewareRouting.subtitle", {
-                defaultValue: "Evaluate Flow conditions on /lp-go and deterministically split traffic between Landing Pages, 302 redirects, or Actions.",
+                defaultValue:
+                  "Evaluate Flow conditions on /lp-go and deterministically split traffic between Landing Pages, 302 redirects, or Actions.",
               })}
             </Text>
           </div>
@@ -261,7 +293,8 @@ export default function MiddlewareRoutingPanel({
         {rules.length === 0 && (
           <Text size="xs" c="dimmed">
             {t("middlewareRouting.empty", {
-              defaultValue: "No conditional rules configured. All /lp-go requests will use the default hosted jump page.",
+              defaultValue:
+                "No conditional rules configured. All /lp-go requests will use the default hosted jump page.",
             })}
           </Text>
         )}

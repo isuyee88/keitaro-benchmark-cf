@@ -2834,7 +2834,9 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
                       templateUrl={String(form.template_url ?? "")}
                       modularContentJson={String(form.modular_content_json ?? "")}
                       onChangeTemplateUrl={(next: string) => setForm((s) => ({ ...s, template_url: next }))}
-                      onChangeModularContentJson={(next: string) => setForm((s) => ({ ...s, modular_content_json: next }))}
+                      onChangeModularContentJson={(next: string) =>
+                        setForm((s) => ({ ...s, modular_content_json: next }))
+                      }
                     />
                   </Suspense>
                 )}

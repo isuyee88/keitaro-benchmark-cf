@@ -98,7 +98,10 @@ export async function fetchTemplateSkeleton(
   }
 }
 
-function buildSlotValueMap(content: ModularContent, checkedTargetUrl: string): Record<string, { html: string; textOnly?: boolean; attrUrl?: string }> {
+function buildSlotValueMap(
+  content: ModularContent,
+  checkedTargetUrl: string,
+): Record<string, { html: string; textOnly?: boolean; attrUrl?: string }> {
   const safeHeroCta =
     content.ctaUrl && isSafeDisplayUrl(content.ctaUrl)
       ? content.ctaUrl.replaceAll("{target}", checkedTargetUrl)
@@ -162,7 +165,9 @@ export async function assembleModularLandingHtml(
         }
       },
     });
-    const out = await rewriter.transform(new Response(skeletonHtml, { headers: { "Content-Type": "text/html" } })).text();
+    const out = await rewriter
+      .transform(new Response(skeletonHtml, { headers: { "Content-Type": "text/html" } }))
+      .text();
     return injectTargetIntoMiddlewareHtml(out, checkedTargetUrl);
   }
 
