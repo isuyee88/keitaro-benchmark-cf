@@ -169,7 +169,7 @@ export function HeaderMenu({
           aria-labelledby={menu ? triggerId : undefined}
           onKeyDown={onMenuKeyDown}
           className={[
-            "absolute right-0 top-11 z-50 max-h-[calc(100dvh-56px)] min-w-56 overflow-y-auto overscroll-contain rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg",
+            "fixed inset-x-3 top-12 sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 z-50 max-h-[calc(100dvh-56px)] min-w-56 overflow-y-auto overscroll-contain rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] py-1 text-sm text-[var(--tc-text)] shadow-lg",
             menuClassName ?? "",
           ].join(" ")}
         >

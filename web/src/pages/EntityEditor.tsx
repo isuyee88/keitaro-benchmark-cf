@@ -2985,10 +2985,10 @@ function EntityEditorBody({ name, recordId, returnTo, embedded }: EntityEditorPr
           </div>
 
           <div className="flex min-h-[560px] flex-col lg:flex-row">
-            <div className="w-full border-r border-[var(--tc-border)] px-4 py-4 lg:w-[400px]">
+            <div className="w-full border-b border-[var(--tc-border)] px-4 py-4 lg:w-100 lg:border-b-0 lg:border-r">
               {!isNew && !q.isError && seenQData === null ? (
                 // Stacked (mobile) layout: reserve the form's height so the Flows panel below does not jump (CLS).
-                <p className="min-h-[1400px] text-sm text-[var(--tc-muted)] lg:min-h-0">Loading…</p>
+                <p className="min-h-[480px] text-sm text-[var(--tc-muted)] lg:min-h-0">Loading…</p>
               ) : q.isError ? (
                 detailError
               ) : (

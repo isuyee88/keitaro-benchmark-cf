@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Badge, Button, Drawer, MultiSelect, Radio } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
+import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 
 export interface CampaignOfferPoolItem {
   offerId: string;
@@ -184,6 +185,7 @@ function OfferPoolDrawer({
   error: unknown;
   onSave: () => void;
 }) {
+  const depth = useContext(DialogDepth);
   return (
     <Drawer
       opened={opened}
@@ -199,7 +201,7 @@ function OfferPoolDrawer({
           placeholder="搜索或选择 Offer"
           searchable
           clearable
-          comboboxProps={{ zIndex: 350 }}
+          comboboxProps={{ zIndex: popupZIndex(depth) }}
           data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
           value={draft.map((d) => d.offerId)}
           onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}

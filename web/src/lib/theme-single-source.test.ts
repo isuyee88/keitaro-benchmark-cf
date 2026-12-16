@@ -48,8 +48,8 @@ describe("#1148 等值证明：--tc-text-invert 四档恒 #ffffff", () => {
 });
 
 describe("#1148 datatable 分页激活文字走 token", () => {
-  it("声明为 var(--tc-text-invert) 而非字面 #ffffff", () => {
-    expect(css).toContain("--mantine-datatable-pagination-active-text-color: var(--tc-text-invert);");
+  it("声明为 var(--tc-on-success) 而非字面 #ffffff", () => {
+    expect(css).toContain("--mantine-datatable-pagination-active-text-color: var(--tc-on-success);");
     expect(css).not.toContain("--mantine-datatable-pagination-active-text-color: #ffffff;");
   });
 });
