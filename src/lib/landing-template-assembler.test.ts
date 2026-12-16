@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeRichHtml } from "../../shared/landing-modular";
-import {
-  assembleModularLandingHtml,
-  fetchTemplateSkeleton,
-  isAllowedTemplateUrl,
-} from "./landing-template-assembler";
+import { assembleModularLandingHtml, fetchTemplateSkeleton, isAllowedTemplateUrl } from "./landing-template-assembler";
 
 describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () => {
   it("sanitizeRichHtml 剥离 script/iframe/on* 事件与 javascript: 协议，保留安全排版标签", () => {
@@ -35,7 +31,7 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
         headers: { "content-type": "text/html; charset=utf-8" },
       })) as unknown as typeof fetch;
     const html = await fetchTemplateSkeleton("https://templates.pages.dev/top5.html", okFetcher);
-    expect(html).toContain('data-slot=\'hero.title\'');
+    expect(html).toContain("data-slot='hero.title'");
 
     const jsonFetcher = (async () =>
       new Response('{"a":1}', {
@@ -83,12 +79,12 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
       "https://offer.example.com/go?sub=1&k=2",
     );
 
-    expect(assembled).toContain("<h1 data-slot=\"hero.title\">Top 5 VPNs 2026</h1>");
+    expect(assembled).toContain('<h1 data-slot="hero.title">Top 5 VPNs 2026</h1>');
     expect(assembled).toContain('src="/lp/media/landings/hero.webp"');
     expect(assembled).toContain('href="https://offer.example.com/go?sub=1&amp;k=2"');
     expect(assembled).toContain("<p>Editorial <strong>summary</strong></p>");
     expect(assembled).not.toContain("<script>xss()");
-    expect(assembled).toContain("#1</span><h2 class=\"tc-slot-title\">AlphaVPN</h2>");
+    expect(assembled).toContain('#1</span><h2 class="tc-slot-title">AlphaVPN</h2>');
     expect(assembled).toContain("Affiliate disclosure");
     expect(assembled).toContain('var keep="{target}";');
   });
