@@ -287,6 +287,12 @@ jobs:
           > E2E 已迁移到独立异步 workflow `e2e-report.yml`（Playwright core 4×shard）；结果仅参考，不参与本门禁、合并或部署。
           EOF
 
+          DOCS_ONLY="${{ needs.changes.outputs.docs_only }}"
+          CHANGES_RES="${{ needs.changes.result }}"
+          if [ "$CHANGES_RES" != "success" ]; then
+            echo "::error::Routing gate 'changes' finished with result '$CHANGES_RES'"
+            exit 1
+          fi
           for gate in quality unit ops-gate qa cloudflare; do
             case "$gate" in
               quality) res="${{ needs.quality.result }}" ;;
@@ -294,9 +300,13 @@ jobs:
               ops-gate) res="${{ needs.ops-gate.result }}" ;;
               qa) res="${{ needs.qa.result }}" ;;
               cloudflare) res="${{ needs.cloudflare.result }}" ;;
-              perf-gate) res="${{ needs.perf-gate.result }}" ;;
             esac
-            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+            if [ "$gate" = "quality" ] || [ "$DOCS_ONLY" != "true" ]; then
+              if [ "$res" != "success" ]; then
+                echo "::error::Blocking gate '$gate' finished with result '$res' (docs_only=$DOCS_ONLY; skipped not allowed)"
+                exit 1
+              fi
+            elif [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
               echo "::error::Blocking gate '$gate' finished with result '$res'"
               exit 1
             fi
@@ -319,11 +329,19 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           CONCLUSION="success"
-          for res in "$Q_RES" "$U_RES" "$O_RES" "$QA_RES" "$CF_RES"; do
-            if [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
-              CONCLUSION="failure"
-              break
-            fi
-          done
+          DOCS_ONLY="${{ needs.changes.outputs.docs_only }}"
+          if [ "${{ needs.changes.result }}" != "success" ] || [ "$Q_RES" != "success" ]; then
+            CONCLUSION="failure"
+          else
+            for res in "$U_RES" "$O_RES" "$QA_RES" "$CF_RES"; do
+              if [ "$DOCS_ONLY" != "true" ] && [ "$res" != "success" ]; then
+                CONCLUSION="failure"
+                break
+              elif [ "$res" != "success" ] && [ "$res" != "skipped" ]; then
+                CONCLUSION="failure"
+                break
+              fi
+            done
+          fi
           export CONCLUSION
           node .github/scripts/ci-agent-dispatch.mjs
