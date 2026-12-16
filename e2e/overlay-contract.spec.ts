@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
+  mockBrandingApi,
   mockCampaignClickApiMetadata,
+  mockEntityApi,
   mockEntityFallbackLists,
   mockNotificationsApi,
   mockSettingsApi,
@@ -585,4 +587,167 @@ test("FlowAttachDialog: footer pinned on short viewport; dirty confirm; pending 
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
+});
+
+// #1545 残余收口：SavedReportsPopover 入栈/焦点归还、PostbackModal footer/草稿守卫、StatusModal Retry。
+
+test("Saved reports popover: portal + --z-popover token; Esc closes only the panel and returns focus", async ({
+  page,
+}) => {
+  await seedLocale(page);
+  await mockEntityApi(page);
+  await mockBrandingApi(page);
+  await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
+  await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
+  await page.route("**/api/report/group**", (route) =>
+    route.fulfill({ json: { ok: true, dims: ["campaignId"], rows: [], has_more: false } }),
+  );
+  await page.route("**/api/report/saved**", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        reports: [
+          {
+            id: "r1",
+            name: "Weekly",
+            dims: ["campaignId"],
+            filters: {},
+            range: "7d",
+            since: null,
+            until: null,
+            timeBasis: "click",
+            columns: [],
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto("/reports/create?dims=campaignId");
+  const trigger = page.getByTestId("saved-reports-trigger");
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const nameInput = page.getByTestId("saved-report-name-input");
+  await expect(nameInput).toBeVisible();
+  await expect(page.getByTestId("saved-report-apply-Weekly")).toBeVisible();
+  // Portal：面板挂在 #root 之外，避免被页头/工具栏裁剪。
+  await expect.poll(() => nameInput.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  // 语义 token：页面级 popover 使用 --z-popover（250），不再走 Mantine 默认 300。
+  const zIndex = await nameInput.evaluate((el) => {
+    let node: HTMLElement | null = el as HTMLElement;
+    while (node) {
+      const value = Number(getComputedStyle(node).zIndex);
+      if (Number.isFinite(value) && value > 0) return value;
+      node = node.parentElement;
+    }
+    return 0;
+  });
+  expect(zIndex).toBe(250);
+  // Esc 只收起面板（栈顶消费），焦点回触发按钮，页面不离开。
+  await page.keyboard.press("Escape");
+  await expect(nameInput).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(page).toHaveURL(/\/reports\/create\?dims=campaignId/);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeVisible();
+});
+
+test("Postback URL dialog: footer actions outside the scroll body; unsaved alias close asks to confirm", async ({
+  page,
+}) => {
+  await seedLocale(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+  );
+  await mockSettingsApi(page);
+  await page.goto("/settings/main");
+  await expect(page.getByTestId("settings-save")).toBeDisabled();
+  // /settings/main 下 Settings 分组默认已展开；已展开时再点会折叠导致动作项不可见。
+  const settingsGroup = page.getByTestId("app-nav-settings");
+  if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
+  await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
+  await page.getByTestId("app-nav-action-postback").click();
+  const dialog = page.getByRole("dialog", { name: "Postback URL", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId("postback-panel")).toBeVisible();
+  const footer = dialog.getByTestId("modal-footer");
+  await expect(footer).toBeVisible();
+  await expect(footer.getByTestId("postback-save")).toBeVisible();
+  await expect(footer.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+
+  // 未保存别名草稿（已输入、尚未 Enter 提交）：Esc 先弹丢弃确认。
+  // 取消后焦点回到输入框；离焦触发 AliasTags onBlur=add，草稿作为别名保留、弹层不关闭。
+  const aliasInput = dialog.getByLabel("Add subid alias");
+  await aliasInput.fill("click_id");
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
+
+  // 已提交别名再按 Esc：仍先确认；取消后别名保留、弹层不关闭。
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
+
+  // 再次 Esc → 确认放弃 → 关闭。
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-accept").click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Status dialog: load failure shows Retry and recovers", async ({ page }) => {
+  await seedLocale(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+  );
+  await mockSettingsApi(page);
+  let fail = true;
+  await page.route("**/api/admin/system/status", (route) => {
+    if (fail) return route.fulfill({ status: 503, json: { ok: false, error: "status temporarily unavailable" } });
+    return route.fulfill({
+      json: {
+        ok: true,
+        runtime: { environment: "e2e", version: "1.5.0", now: "2026-12-16T00:00:00.000Z", schema: "1.5.0" },
+        counters: {
+          clicksRolled: 0,
+          uniquesRolled: 0,
+          conversions: 0,
+          approved: 0,
+          rejected: 0,
+          latestConversionAt: null,
+          rollupRuns: 0,
+          rollupOkRuns: 0,
+          lastRollupHour: null,
+          lastRollupUpdate: null,
+          lastRollupError: null,
+          aeClicks24h: null,
+        },
+        entities: {},
+        components: [{ name: "D1", detail: "e2e-db", status: "OK" }],
+      },
+    });
+  });
+  await page.route("**/api/admin/rollup/freshness", (route) =>
+    route.fulfill({ json: { ok: true, watermarkHour: null, lagHours: null, sloHours: 6, status: "fresh" } }),
+  );
+  await page.route("**/api/admin/system/status/cockpit", (route) =>
+    route.fulfill({ json: { ok: true, tierSummary: { edge: 0, tracked: 0, exact: 0 } } }),
+  );
+  await page.goto("/settings/main");
+  await expect(page.getByTestId("settings-save")).toBeDisabled();
+  await page.getByTestId("app-nav-maintenance").click();
+  await page.getByTestId("app-nav-action-status").click();
+  const dialog = page.getByRole("dialog", { name: "Status", exact: true });
+  await expect(dialog.getByRole("alert")).toContainText("Load failed:");
+  fail = false;
+  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(dialog.getByTestId("status-panel")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
 });

@@ -244,3 +244,34 @@ test("F-DASH-22：键盘调列宽先冻结全部列实际宽度，其他列不�
   await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(after[0])));
   await expect(handle).toHaveAttribute("aria-valuetext", `${Math.round(after[0])}px`);
 });
+
+// #1545 残余：Trends 快捷筛选 Select 走共享 StackedSelect（Portal + --z-dropdown token；Esc 只关下拉）。
+test("#1545 Trends 快捷筛选 Select：portal + --z-dropdown token，Esc 只关下拉", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockTrends(page);
+  await page.goto("/reports/trends?range=7d");
+  await expect(page.getByTestId("trends-table")).toBeVisible();
+  const trigger = page.getByTestId("trends-quick-country");
+  await trigger.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: "US", exact: true })).toBeVisible();
+  // Portal：选项列表在 #root 之外，避免被工具栏/overflow 容器裁剪。
+  await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  // 语义 token：页面级 dropdown 使用 --z-dropdown（200）。
+  const zIndex = await listbox.evaluate((el) => {
+    let node: HTMLElement | null = el as HTMLElement;
+    while (node) {
+      const value = Number(getComputedStyle(node).zIndex);
+      if (Number.isFinite(value) && value > 0) return value;
+      node = node.parentElement;
+    }
+    return 0;
+  });
+  expect(zIndex).toBe(200);
+  // Esc 只收起下拉：Trends 页面与表格保持原样。
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(page.getByTestId("trends-table")).toBeVisible();
+  await expect(page).toHaveURL(/\/reports\/trends\?range=7d/);
+});

@@ -204,15 +204,13 @@ describe("#1545 z-index 语义 token 替换散落硬编码", () => {
     expect(source).toContain("useEscapeLayer");
   });
 
-  it("LogQuickFilterBar 三个 Select 使用 dropdownZIndex token 并注册 Esc 栈（不再写死 350）", () => {
+  it("LogQuickFilterBar 三个 Select 走共享 StackedSelect 入栈（不再写死 350）", () => {
     const source = read("../components/LogQuickFilterBar.tsx");
-    expect(source).toContain("dropdownZIndex");
-    expect(source).toContain("useEscapeLayer");
-    expect(source).toContain("DialogDepth");
+    expect(source).toContain("StackedSelect");
     expect(source).not.toContain("zIndex: 350");
-    // 三个快捷筛选都必须受控 dropdownOpened，才能被 Esc 栈顶正确关闭。
+    // 三个快捷筛选都走受控 dropdownOpened 的共享 StackedSelect，才能被 Esc 栈顶正确关闭。
     expect((source.match(/<StackedSelect/g) ?? []).length).toBe(3);
-    expect(source).toContain("dropdownOpened={open}");
+    expect(source).not.toContain("function StackedSelect");
   });
 });
 
@@ -279,5 +277,124 @@ describe("#1545 Modal footer 常驻 + 关闭守卫（F-MODAL-05/08/09）", () =>
     expect(source).toContain('role="alert"');
     expect(source).toContain("useEscapeLayer");
     expect(source).toContain("closeOnEscape={false}");
+  });
+});
+
+describe("#1545 残余：共享 StackedSelect 统一 Mantine Select 浮层", () => {
+  const stacked = read("../components/StackedSelect.tsx");
+
+  it("StackedSelect：受控 dropdownOpened + Esc 入栈 + dropdownZIndex 语义 token", () => {
+    expect(stacked).toContain("useEscapeLayer");
+    expect(stacked).toContain("dropdownOpened={open}");
+    expect(stacked).toContain("onDropdownOpen");
+    expect(stacked).toContain("onDropdownClose");
+    expect(stacked).toContain("dropdownZIndex");
+    expect(stacked).toContain("DialogDepth");
+    expect(stacked).not.toMatch(/zIndex:\s*\d+/);
+  });
+
+  it("TrendsQuickFilters：两个快捷 Select 走 StackedSelect，不再写死 zIndex 350", () => {
+    const source = read("../components/TrendsQuickFilters.tsx");
+    expect(source).toContain("StackedSelect");
+    expect((source.match(/<StackedSelect/g) ?? []).length).toBe(2);
+    expect(source).not.toContain("zIndex: 350");
+    expect(source).not.toContain("@mantine/core");
+  });
+
+  it("MantineEntityList / MantinePager / AlarmRulesSection：Select 浮层统一走 StackedSelect", () => {
+    const entityList = read("../components/MantineEntityList.tsx");
+    expect(entityList).toContain("StackedSelect");
+    expect((entityList.match(/<StackedSelect/g) ?? []).length).toBe(3);
+    expect(entityList).not.toMatch(/zIndex:\s*(?:350|1000)/);
+
+    const pager = read("../components/MantinePager.tsx");
+    expect(pager).toContain("StackedSelect");
+    expect((pager.match(/<StackedSelect/g) ?? []).length).toBe(1);
+
+    const alarms = read("../pages/settings/AlarmRulesSection.tsx");
+    expect(alarms).toContain("StackedSelect");
+    expect((alarms.match(/<StackedSelect/g) ?? []).length).toBe(2);
+  });
+});
+
+describe("#1545 残余：SavedReportsPopover 入栈与焦点归还", () => {
+  const source = read("../components/SavedReportsPopover.tsx");
+
+  it("受控 opened + useEscapeLayer + returnFocus + Portal + popupZIndex token", () => {
+    expect(source).toContain("opened={opened}");
+    expect(source).toContain("useEscapeLayer");
+    expect(source).toContain("returnFocus");
+    expect(source).toContain("closeOnEscape={false}");
+    expect(source).toContain("withinPortal");
+    expect(source).toContain("popupZIndex");
+    expect(source).toContain("DialogDepth");
+  });
+
+  it("保留既有 data-testid/行为契约", () => {
+    expect(source).toContain('data-testid="saved-reports-trigger"');
+    expect(source).toContain('data-testid="saved-report-name-input"');
+    expect(source).toContain('data-testid="saved-report-save-btn"');
+    expect(source).toContain("saved-report-apply-${preset.name}");
+    expect(source).toContain("saved-report-delete-${preset.name}");
+    expect(source).toContain("saved-reports-empty");
+  });
+});
+
+describe("#1545 残余：PostbackModal / StatusModal footer、守卫与重试", () => {
+  it("PostbackModal：操作区移入 footer、保存中阻止关闭、别名草稿关闭确认、加载失败可重试", () => {
+    const source = read("../components/PostbackModal.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={saving}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("ConfirmDialog");
+    expect(source).toContain("q.refetch()");
+    expect(source).toContain('data-testid="postback-panel"');
+    expect(source).toContain('data-testid="postback-save"');
+    // 既有操作按钮只迁移到 footer（存量类名行迁移，非净新增）；新 Retry 走 Mantine Button。
+    expect(source).toContain("@mantine/core");
+  });
+
+  it("StatusModal：主查询失败提供 Retry（保留既有 status-panel/文案）", () => {
+    const source = read("../components/StatusModal.tsx");
+    expect(source).toContain("q.refetch()");
+    expect(source).toContain("Retry");
+    expect(source).toContain('data-testid="status-panel"');
+    expect(source).toContain("Load failed:");
+  });
+});
+
+describe("#1545 残余：CampaignMabDialog 改走共享 Modal footer/守卫/重试", () => {
+  const source = read("../components/CampaignMabDialog.tsx");
+
+  it("使用共享 Modal（dialog 栈 + footer 插槽），不再用裸 Mantine Modal", () => {
+    expect(source).toContain('from "./Modal"');
+    expect(source).not.toMatch(/import\s*\{\s*Modal\s*\}\s*from\s*"@mantine\/core"/);
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={apply.isPending}");
+    expect(source).toContain("preview.refetch()");
+    expect(source).toContain("onOpenChange");
+    expect(source).toContain('data-testid="campaign-mab-apply"');
+  });
+});
+
+describe("#1545 残余：Users / ApiKeysModal footer、守卫与重试", () => {
+  it("Users EditorModal：操作区移入 footer、提交中阻止关闭、既有未保存确认保留", () => {
+    const source = read("../pages/Users.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={submitting}");
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("ConfirmDialog");
+    expect(source).toContain('data-testid="user-editor"');
+    expect(source).toContain('data-testid="user-save"');
+  });
+
+  it("ApiKeysModal：关闭按钮移入 footer、创建进行中阻止关闭、列表失败可重试", () => {
+    const source = read("../pages/users/ApiKeysModal.tsx");
+    expect(source).toContain("footer=");
+    expect(source).toContain("closeDisabled={creating}");
+    expect(source).toContain("keys.refetch()");
+    expect(source).toContain('data-testid="api-keys-close"');
+    // #1546 一次性明文未复制保护拆到 use-created-key.ts 后仍保留。
+    expect(read("../pages/users/use-created-key.ts")).toContain("keyAtRisk");
   });
 });
