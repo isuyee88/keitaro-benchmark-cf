@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NativeSelect } from "@mantine/core";
+import { Button, NativeSelect } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 import { useBlocker } from "react-router";
 
@@ -154,14 +154,9 @@ export default function Users() {
         title={t("pageTitle.users", "Users")}
         actions={
           isAdmin ? (
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              data-testid="user-create"
-              onClick={() => setEditor({ user: null })}
-            >
+            <Button type="button" data-testid="user-create" onClick={() => setEditor({ user: null })}>
               {t("common.create", { defaultValue: "Create" })}
-            </button>
+            </Button>
           ) : undefined
         }
       />
@@ -283,9 +278,10 @@ export default function Users() {
                         {t("common.edit", { defaultValue: "Edit" })}
                       </button>
                       {row.user.role !== "administrator" && (
-                        <button
+                        <Button
                           type="button"
-                          className="tc-btn tc-btn-danger"
+                          variant="light"
+                          color="red"
                           disabled={archivingId === row.user.id}
                           onClick={() => {
                             if (archive.isPending) return;
@@ -294,7 +290,7 @@ export default function Users() {
                           }}
                         >
                           {archivingId === row.user.id ? "…" : t("users.archive", { defaultValue: "Archive" })}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   ) : null,
@@ -612,18 +608,12 @@ function EditorModal({
         </fieldset>
 
         <div className="flex justify-end gap-2">
-          <button type="button" className="tc-btn" onClick={requestClose} disabled={submitting}>
+          <Button type="button" variant="default" onClick={requestClose} disabled={submitting}>
             {t("common.cancel", { defaultValue: "Cancel" })}
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            disabled={submitting}
-            onClick={() => void submit()}
-            data-testid="user-save"
-          >
+          </Button>
+          <Button type="button" disabled={submitting} onClick={() => void submit()} data-testid="user-save">
             {submitting ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
-          </button>
+          </Button>
         </div>
         <ConfirmDialog
           open={confirmDiscard}

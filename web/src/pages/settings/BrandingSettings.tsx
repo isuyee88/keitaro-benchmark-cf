@@ -103,9 +103,9 @@ export default function BrandingSettings() {
             }}
           />
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               data-testid={`branding-${kind}`}
               disabled={pending || q.isLoading}
               onClick={() => input.current?.click()}
@@ -113,7 +113,7 @@ export default function BrandingSettings() {
               {busy
                 ? t("settings.branding.uploading", { defaultValue: "Uploading…" })
                 : t("settings.branding.chooseFile", { defaultValue: "Choose file" })}
-            </button>
+            </Button>
             {asset && (
               <button
                 type="button"

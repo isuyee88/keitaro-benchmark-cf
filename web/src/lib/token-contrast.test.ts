@@ -219,11 +219,13 @@ describe("#1543 Mantine filled 按钮映射到 AA 语义色（token 来自 style
   }
 
   it("非 filled 与显式色系按钮不被覆盖（不改变无关设计）", () => {
+    // FE-P1b：`variant="default"`（secondary）与 `light+red`（danger soft）已收口到 tc 令牌，
+    // 映射断言见 action-intents.test.ts；这里只守卫其余 variant/color 不被覆盖。
     for (const props of [
-      { variant: "default" },
       { variant: "outline" },
       { variant: "light" },
       { variant: "subtle" },
+      { variant: "default", color: "blue" },
       { color: "blue" },
       { variant: "filled", color: "blue" },
     ]) {

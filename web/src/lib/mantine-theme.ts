@@ -7,6 +7,7 @@
 // 组件级色值一律经 Semantic（--tc-*）→ Base（--base-*）引用，不新增 hex 字面量。
 // 基准缩放：`scale: 1` + styles.css `--mantine-scale: 1` + `--tc-font-*` 一道钉死 1rem=16px（1:1 口径）。
 import {
+  ActionIcon,
   Anchor,
   Badge,
   Button,
@@ -21,12 +22,15 @@ import {
 } from "@mantine/core";
 
 /**
- * #1543：Mantine Button 的语义色覆盖（Button.extend 的 vars 优先于内置 variantColorResolver）。
- * - 默认 filled（无 color prop）：项目主色绿 + 深前景（--tc-primary + --tc-on-success，8.95:1），
- *   替代 accent 底白字（light 蓝 #1d94c4 仅 3.45:1）；hover/移动端 active 同步前景，避免退回白字。
- * - `color="red"` 的 filled（危险确认）：--tc-danger-filled + --tc-on-danger（6.47:1）。
- * - 非 filled / 显式色系（如 color="blue"）保持 Mantine 语义，不改变无关设计。
- * token 值来自 styles.css（单一真源），对应用例见 token-contrast.test.ts。
+ * #1543 + FE-P1b：Mantine Button 的动作意图（Button.extend 的 vars 优先于内置 variantColorResolver）。
+ * 意图映射（业务页只传语义属性，不再叠写手写控件类）：
+ * - primary：默认 filled（无 color）或 `variant="filled" color="green"` → --tc-primary + --tc-on-success
+ *   （8.95:1），替代 accent 底白字（light 蓝 #1d94c4 仅 3.45:1）；hover/移动端 active 同步前景。
+ * - secondary：`variant="default"` → --tc-surface/--tc-text/--tc-border（hover --tc-active）。
+ * - danger 实底：`variant="filled" color="red"` → --tc-danger-filled + --tc-on-danger（6.47:1）。
+ * - danger 柔和：`variant="light" color="red"` → --tc-danger-bg/--tc-danger-accent/--tc-danger。
+ * - 其余 variant/color（如 subtle gray、light blue）保持 Mantine 语义，不改变无关设计。
+ * token 值来自 styles.css（单一真源），对应用例见 action-intents.test.ts / token-contrast.test.ts。
  */
 export function tcButtonVars(props: { color?: string; variant?: string }): { root: Record<string, string> } {
   const filled = !props.variant || props.variant === "filled";
@@ -41,7 +45,7 @@ export function tcButtonVars(props: { color?: string; variant?: string }): { roo
       },
     };
   }
-  if (!props.color && (props.variant === "action-primary" || filled)) {
+  if ((filled || props.variant === "action-primary") && (!props.color || props.color === "green")) {
     return {
       root: {
         "--button-bg": "var(--tc-primary)",
@@ -49,6 +53,60 @@ export function tcButtonVars(props: { color?: string; variant?: string }): { roo
         "--button-color": "var(--tc-on-success)",
         "--button-hover-color": "var(--tc-on-success)",
         "--button-bd": "1px solid var(--tc-primary)",
+      },
+    };
+  }
+  if (props.variant === "default" && !props.color) {
+    return {
+      root: {
+        "--button-bg": "var(--tc-surface)",
+        "--button-color": "var(--tc-text)",
+        "--button-bd": "1px solid var(--tc-border)",
+        "--button-hover": "var(--tc-active)",
+        "--button-hover-color": "var(--tc-text)",
+      },
+    };
+  }
+  if (props.variant === "light" && props.color === "red") {
+    return {
+      root: {
+        "--button-bg": "var(--tc-danger-bg)",
+        "--button-color": "var(--tc-danger-accent)",
+        "--button-bd": "1px solid var(--tc-danger)",
+        "--button-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+        "--button-hover-color": "var(--tc-danger-accent)",
+      },
+    };
+  }
+  return { root: {} };
+}
+
+/**
+ * FE-P1b：ActionIcon 的语义色覆盖（与 Button 共用同一套 --tc-* 动作语义）。
+ * - `variant="default"`：--tc-surface/--tc-text/--tc-border。
+ * - `variant="light"|"default"` + `color="red"`：柔和危险（--tc-danger-bg/--tc-danger-accent/--tc-danger）。
+ * - `subtle` 等保持 Mantine 默认（既有行内图标按钮不改观感）。
+ */
+export function tcActionIconVars(props: { color?: string; variant?: string }): { root: Record<string, string> } {
+  if ((props.variant === "light" || props.variant === "default") && props.color === "red") {
+    return {
+      root: {
+        "--ai-bg": "var(--tc-danger-bg)",
+        "--ai-color": "var(--tc-danger-accent)",
+        "--ai-bd": "1px solid var(--tc-danger)",
+        "--ai-hover": "color-mix(in srgb, var(--tc-danger-bg) 85%, var(--tc-danger))",
+        "--ai-hover-color": "var(--tc-danger-accent)",
+      },
+    };
+  }
+  if (props.variant === "default" && !props.color) {
+    return {
+      root: {
+        "--ai-bg": "var(--tc-surface)",
+        "--ai-color": "var(--tc-text)",
+        "--ai-bd": "1px solid var(--tc-border)",
+        "--ai-hover": "var(--tc-active)",
+        "--ai-hover-color": "var(--tc-text)",
       },
     };
   }
@@ -65,9 +123,11 @@ export const MANTINE_THEME = createTheme({
     Anchor: Anchor.extend({ defaultProps: { underline: "hover" } }),
     // 状态徽标统一圆角（StatusBadge 渲染器）。
     Badge: Badge.extend({ defaultProps: { radius: "sm" } }),
+    // FE-P1b：图标按钮语义（default / danger soft），其余 variant 保持 Mantine 默认。
+    ActionIcon: ActionIcon.extend({ vars: (_theme, props) => tcActionIconVars(props) }),
     Button: Button.extend({
       defaultProps: { size: "sm", radius: "sm" },
-      // #1543：默认 filled / danger filled 走项目 AA 语义色；其余 variant 保持 Mantine 行为。
+      // #1543 + FE-P1b：primary/secondary/danger 走项目 AA 语义色；其余 variant 保持 Mantine 行为。
       vars: (_theme, props) => tcButtonVars(props),
     }),
     Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
