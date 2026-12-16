@@ -146,7 +146,15 @@ export default function DateRange({
 
   const [now] = useState(() => Date.now());
   const todayYmd = new Date(startOfLocalDay(now) + TZ_OFFSET_MS).toISOString().slice(0, 10);
-  const [pick, setPick] = useState<[string | null, string | null]>([null, null]);
+  const [pick, setPick] = useState<[string | null, string | null]>(() => {
+    if (value.kind !== "custom") return [null, null];
+    const sinceMs = Date.parse(value.range.sinceIso);
+    const untilMs = Date.parse(value.range.untilIso);
+    if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs)) return [null, null];
+    const startYmd = new Date(sinceMs + TZ_OFFSET_MS).toISOString().slice(0, 10);
+    const endYmd = new Date(Math.max(sinceMs, untilMs - 1) + TZ_OFFSET_MS).toISOString().slice(0, 10);
+    return [startYmd, endYmd];
+  });
   // 日历显示月份：默认当月；已是 custom 时落在区间起点所在月（重开可继续调整）。
   const [cursorYmd, setCursorYmd] = useState(() => {
     const base = value.kind === "custom" ? Date.parse(value.range.sinceIso) : startOfLocalDay(now);
@@ -157,7 +165,11 @@ export default function DateRange({
   const initialUntilIso =
     value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value, now) ?? new Date(now).toISOString());
   const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSinceIso));
-  const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntilIso));
+  const [customUntil, setCustomUntil] = useState(() => {
+    const parsed = Date.parse(initialUntilIso);
+    const clampedIso = Number.isFinite(parsed) ? new Date(Math.min(parsed, now)).toISOString() : initialUntilIso;
+    return isoToDateTimeLocal(clampedIso);
+  });
   const [customError, setCustomError] = useState("");
   const maxDateTimeLocal = isoToDateTimeLocal(new Date().toISOString());
 

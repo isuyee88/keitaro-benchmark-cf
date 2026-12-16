@@ -230,6 +230,7 @@ function ClickLogView({
 
   const qc = useQueryClient();
   const prefetchNext = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort
@@ -268,6 +269,7 @@ function ClickLogView({
   };
 
   const next = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.hasMore) return;
     if (sort) {
@@ -445,7 +447,7 @@ function ClickLogView({
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
+        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore) && !query.isFetching}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}
