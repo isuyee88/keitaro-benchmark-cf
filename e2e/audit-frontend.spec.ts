@@ -124,6 +124,7 @@ test("dashboard current and previous windows keep the same campaign across every
 
 for (const mode of ["later page failure", "limit exceeded"] as const) {
   test(`entity export rejects ${mode} without a partial CSV`, async ({ page }) => {
+    await seedLocale(page, "en-US");
     // #1549 follow-up：MantineEntityList 导出错误已双语化；本用例沿用英文锚点，固定 en-US。
     await seedLocale(page, "en-US");
     await mockEntityApi(page);
