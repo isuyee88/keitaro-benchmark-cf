@@ -7,9 +7,27 @@ import { useTranslation } from "react-i18next";
 
 import { Icon } from "../../components/icons";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import PageHeader from "../../components/PageHeader";
 import { useHelp } from "../../components/HelpPanel";
 import { useUnsavedChangesGuard } from "../../lib/entity-leave-guard";
 import type { HelpTopic } from "../../lib/help";
+
+function HelpLink({ help, onOpen }: { help: string; onOpen: () => void }) {
+  return (
+    <a
+      className="tc-link inline-flex items-center gap-1"
+      href="#"
+      onClick={(e) => {
+        e.preventDefault();
+        onOpen();
+      }}
+      data-testid="settings-help"
+    >
+      <Icon name="external" width={14} height={14} />
+      {help}
+    </a>
+  );
+}
 
 export function SettingsShell({
   title,
@@ -49,37 +67,27 @@ export function SettingsShell({
   const leaveGuard = useUnsavedChangesGuard({ dirty, message: unsavedMessage });
   return (
     <section className="settings-page" data-testid={`settings-${pageId ?? title.toLowerCase().replace(/\s+/g, "-")}`}>
-      <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2 lg:flex-nowrap">
-        <h1 className="page-title mb-0">{title}</h1>
-        {help && (
-          <a
-            className="tc-link inline-flex items-center gap-1"
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              helpApi.open(helpTopic ?? "settings");
-            }}
-            data-testid="settings-help"
-          >
-            <Icon name="external" width={14} height={14} />
-            {help}
-          </a>
-        )}
-        <div className="ml-auto flex items-center gap-3">
-          {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{t("settings.shell.saved")}</span>}
-          {onSave && (
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary min-w-[61px]"
-              onClick={onSave}
-              disabled={saving || !dirty}
-              data-testid="settings-save"
-            >
-              {saving ? t("settings.shell.saving") : t("common.save")}
-            </button>
-          )}
-        </div>
-      </header>
+      <PageHeader
+        title={title}
+        actionsClassName="ml-auto flex items-center gap-3"
+        help={help && <HelpLink help={help} onOpen={() => helpApi.open(helpTopic ?? "settings")} />}
+        actions={
+          <>
+            {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{t("settings.shell.saved")}</span>}
+            {onSave && (
+              <button
+                type="button"
+                className="tc-btn tc-btn-primary min-w-[61px]"
+                onClick={onSave}
+                disabled={saving || !dirty}
+                data-testid="settings-save"
+              >
+                {saving ? t("settings.shell.saving") : t("common.save")}
+              </button>
+            )}
+          </>
+        }
+      />
 
       {error && (
         <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">

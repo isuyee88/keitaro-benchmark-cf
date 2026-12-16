@@ -11,6 +11,7 @@ import { useBlocker } from "react-router";
 import TcDataTable from "../components/TcDataTable";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
+import PageHeader from "../components/PageHeader";
 import { DialogDepth } from "../lib/dialog-layer";
 import { useMe } from "../lib/use-me";
 import { normalizePermissions, permissionMapEqual, togglePermission } from "../lib/user-permissions";
@@ -93,7 +94,7 @@ export default function Users() {
   if (!meLoaded && meError) {
     return (
       <section data-testid="users-page">
-        <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
+        <PageHeader title={t("pageTitle.users", "Users")} />
         <div role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           <p>
             {t("users.sessionFailed", {
@@ -116,14 +117,14 @@ export default function Users() {
   if (!meLoaded || (users.isLoading && !users.data))
     return (
       <section data-testid="users-page">
-        <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
+        <PageHeader title={t("pageTitle.users", "Users")} />
         <p className="mt-3 text-sm text-[var(--tc-muted)]">{t("users.loading", { defaultValue: "Loading…" })}</p>
       </section>
     );
   if (users.error) {
     return (
       <section data-testid="users-page">
-        <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
+        <PageHeader title={t("pageTitle.users", "Users")} />
         <div role="alert" className="mt-3 text-sm text-[var(--tc-neg)]">
           <p>
             {t("users.loadFailed", {
@@ -149,18 +150,21 @@ export default function Users() {
 
   return (
     <section data-testid="users-page">
-      <h1 className="page-title">{t("pageTitle.users", "Users")}</h1>
-
-      {isAdmin && (
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary mt-2"
-          data-testid="user-create"
-          onClick={() => setEditor({ user: null })}
-        >
-          {t("common.create", { defaultValue: "Create" })}
-        </button>
-      )}
+      <PageHeader
+        title={t("pageTitle.users", "Users")}
+        actions={
+          isAdmin ? (
+            <button
+              type="button"
+              className="tc-btn tc-btn-primary"
+              data-testid="user-create"
+              onClick={() => setEditor({ user: null })}
+            >
+              {t("common.create", { defaultValue: "Create" })}
+            </button>
+          ) : undefined
+        }
+      />
       {error && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
           {error}

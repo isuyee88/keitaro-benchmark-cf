@@ -116,10 +116,20 @@ export interface AccentTokenSet {
   focusRing: string;
 }
 
-export const ACCENT_VALUES: Record<AccentKey, Record<ResolvedTheme, AccentTokenSet>> = {
+/**
+ * N5b：dark-hc 档对个别 accent 有独立提亮值（blue 的 accent/link），其余继承 dark 组；
+ * 未列出的字段回落到 dark 组。等值由 theme-single-source.test.ts 解析 styles.css 断言。
+ */
+export type AccentDarkHcOverrides = Partial<AccentTokenSet>;
+
+export const ACCENT_VALUES: Record<
+  AccentKey,
+  Record<ResolvedTheme, AccentTokenSet> & { darkHc?: AccentDarkHcOverrides }
+> = {
   blue: {
     light: { accent: "#1d94c4", link: "#1565c0", focusRing: "#1e88e5" },
     dark: { accent: "#3eabdb", link: "#6cb6ff", focusRing: "#64b5f6" },
+    darkHc: { accent: "#4cc3ea", link: "#8ac2ff" },
   },
   green: {
     light: { accent: "#2f9e63", link: "#15803d", focusRing: "#15803d" },
