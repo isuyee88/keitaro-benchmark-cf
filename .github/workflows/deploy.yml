@@ -74,14 +74,15 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      # 部署门禁只认阻塞门禁：ci failure/cancelled 但失败/被取消的仅是明确「非阻塞」job
-      # （历史 e2e 分片、perf、或显示名带 `(non-blocking)`；e2e 现已迁出主 ci）时仍允许部署；若有任何一个阻塞任务失败/被取消
+      # 部署门禁只认阻塞门禁：ci failure/cancelled 但失败/被取消的仅是 canonical 非阻塞 job
+      # （e2e/perf/codex；e2e 现已迁出主 ci）时仍允许部署；若有任何一个阻塞任务失败/被取消
       # → 退出 1 跳过部署（不发布）。
       # 性能门禁统一定为非阻塞（与 ops/scripts/dev/delivery-gates.mjs 的 `perf` ∈ NON_BLOCKING 收敛）：
       # `perf gate (302 P95 <200ms ...)` 与 `perf telemetry (... non-blocking)` 都属于性能质量项，
       # 生产 302 P95 基线(~400ms)未达 200ms 目标（#1187 专项优化中），若将其作为部署阻塞会让每一轮自动部署
       # 都因未达标的绩效目标被跳过；性能改为报告项，由 #1187 跟踪推进，不阻塞部署正确性。
-      # 故非阻塞判定含 `*perf*`：任何 perf 失败/被取消都不再跳过自动部署。
+      # 判定复用 ops/scripts/dev/delivery-gates.mjs 的 canonical 映射（deploy-gate.mjs）：
+      # 未映射的新 job 名一律按阻塞处理（fail-closed），不再按任务名子串放行。
       - name: Deploy gate — block if any blocking ci job failed or was cancelled (flaky non-blocking allowed)
         id: gate
         if: >-
@@ -94,14 +95,11 @@ jobs:
           bad="$(gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs" \
             --jq '[.jobs[] | select(.conclusion=="failure" or .conclusion=="cancelled") | .name]')"
           echo "ci failed/cancelled jobs: $bad"
-          blocking="$(printf '%s' "$bad" | jq -r '.[]' | while IFS= read -r n; do \
-            k=$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]'); \
-            case "$k" in *e2e*|*perf*|*non-blocking*) ;; *) printf 'BLOCKING:%s\n' "$n" ;; esac; done)"
-          if [ -n "$blocking" ]; then
-            echo "::error::ci 有阻塞任务失败或被取消（$blocking）——跳过自动部署（仅 flaky 非阻塞失败/取消才会自动上线）。"
+          if ! printf '%s' "$bad" | node ops/scripts/dev/deploy-gate.mjs; then
+            echo "::error::ci 有阻塞任务失败或被取消——跳过自动部署（仅 canonical 非阻塞 perf/e2e/codex 失败才会自动上线）。"
             exit 1
           fi
-          echo "所有失败/取消均为明确非阻塞（历史 e2e 分片 / perf / 名字带 non-blocking），继续部署。"
+          echo "所有失败/取消均为 canonical 非阻塞（perf/e2e/codex），继续部署。"
 
       # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
       # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
