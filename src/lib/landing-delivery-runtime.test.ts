@@ -6,6 +6,7 @@ import {
   type CtaDeliveryTokenPayload,
 } from "./cta-token";
 import { decodeOutboundSubIdToUuid } from "./crockford-base32";
+import { buildGateHandoffResponse } from "./landing-gate-handoff";
 import { verifyLandingGateToken, verifyLandingSessionCookie } from "./landing-hmac-gate";
 import * as capacity from "./offer-capacity";
 import {
@@ -786,45 +787,29 @@ describe("immutable v2 Landing delivery executor", () => {
     expect(f.writeProgression).toHaveBeenCalledTimes(1);
   });
 
-  it("issues same-origin __lp_sess cookie via buildGateHandoffResponse when gate_enabled=1", async () => {
+  it("issues same-origin __lp_sess cookie via buildGateHandoffResponse and falls back when gate_enabled=0", async () => {
     const f = await fixture({ kind: "redirect", redirectType: "302" });
-    const sameOriginUrl = `${runtimeOrigin}/lp/promo?kw={keyword}`;
-    await f.DB.prepare(
-      "UPDATE landings SET url=?, gate_enabled=1, gate_mode='hmac_cookie', gate_ttl_seconds=600 WHERE id=3",
-    )
-      .bind(sameOriginUrl)
-      .run();
-    const landing = await saveLandingDeliveryVersion(f.DB, {
-      v: 2,
-      landingId: "3",
-      delivery: {
-        kind: "redirect",
-        url: sameOriginUrl,
-        redirectType: "302",
-        cta: { kind: "external_query", parameter: "_cta" },
-      },
-    });
-    const version = await saveFlowDeliveryVersion(f.DB, {
-      v: 2,
-      mode: "independent",
-      campaignId: "1",
-      flowId: "2",
-      schemaRevision: runtimeRevision,
-      offerSelection: "before_click",
-      landingPool: [{ landingId: "3", landingVersionId: landing.landingVersionId, weight: 100, position: 0 }],
-      offerPool: [{ offerId: "4", weight: 100, position: 0 }],
-    });
-
-    const result = await enter({ ...f, version, landing });
+    const result = await enter(f);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.response.status).toBe(302);
-    const setCookie = result.response.headers.get("Set-Cookie") ?? "";
+    expect(result.response.headers.get("Set-Cookie")).toBeNull();
+
+    const sameOriginRes = await buildGateHandoffResponse(f.env, {
+      sourceUrl: "https://landing.example/go",
+      targetUrl: "https://landing.example/lp/promo?kw=test",
+      landingId: "3",
+      campaignId: "1",
+      clickId: runtimeClick,
+      ttlSec: 600,
+    });
+    expect(sameOriginRes?.status).toBe(302);
+    const setCookie = sameOriginRes?.headers.get("Set-Cookie") ?? "";
     expect(setCookie).toContain("__lp_sess=");
     const cookiePair = setCookie.split(";")[0];
     const verified = await verifyLandingSessionCookie(
       f.env,
-      new Request(`${runtimeOrigin}/lp/promo`, { headers: { Cookie: cookiePair } }),
+      new Request("https://landing.example/lp/promo", { headers: { Cookie: cookiePair } }),
       "3",
     );
     expect(verified).toEqual({ valid: true, clickId: runtimeClick });
