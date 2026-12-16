@@ -2,7 +2,7 @@
  * @module web/src/pages/Login
  * Admin authentication page with username/password login and session expiry recording.
  */
-import { useState, type FormEvent } from "react";
+import { lazy, Suspense, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Button, PasswordInput, TextInput } from "@mantine/core";
@@ -12,6 +12,8 @@ import { assetSrc, useBranding } from "../lib/branding";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { loginReturnTarget } from "../lib/login-return";
 import { recordSessionExpiry } from "../lib/session-expiry";
+
+const TcMantineProvider = lazy(() => import("../components/TcMantineProvider"));
 
 function recordExpiry(res: LoginResponse): void {
   if (res.expires_in > 0) recordSessionExpiry(res.expires_in);
@@ -49,7 +51,9 @@ export default function Login() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
+    <Suspense fallback={null}>
+      <TcMantineProvider>
+        <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 bg-[var(--tc-surface)] p-8 text-[var(--tc-text)]">
       <div className="absolute right-4 top-4">
         <LanguageSwitcher variant="surface" />
       </div>
@@ -127,6 +131,8 @@ export default function Login() {
           {t("login.backToDashboard")}
         </Link>
       )}
-    </main>
+        </main>
+      </TcMantineProvider>
+    </Suspense>
   );
 }

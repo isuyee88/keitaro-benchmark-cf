@@ -50,9 +50,14 @@ export function HeaderMenu({
   const menuId = `${baseId}-menu`;
   // #611 C03：ArrowUp 打开时聚焦菜单末项（W3C APG menu-button）。
   const focusLastRef = useRef(false);
+  const returnFocusRafRef = useRef<number | null>(null);
 
   const close = useCallback(() => setOpen(false), []);
   const openNow = useCallback(() => {
+    if (returnFocusRafRef.current !== null) {
+      cancelAnimationFrame(returnFocusRafRef.current);
+      returnFocusRafRef.current = null;
+    }
     onOpen?.();
     setOpen(true);
   }, [onOpen]);
@@ -62,7 +67,17 @@ export function HeaderMenu({
   }, [open, openNow]);
   const closeReturnFocus = useCallback(() => {
     setOpen(false);
-    requestAnimationFrame(() => triggerRef.current?.focus());
+    if (returnFocusRafRef.current !== null) cancelAnimationFrame(returnFocusRafRef.current);
+    returnFocusRafRef.current = requestAnimationFrame(() => {
+      returnFocusRafRef.current = null;
+      triggerRef.current?.focus();
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (returnFocusRafRef.current !== null) cancelAnimationFrame(returnFocusRafRef.current);
+    };
   }, []);
 
   useEffect(() => {
