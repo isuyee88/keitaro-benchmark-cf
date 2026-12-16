@@ -340,4 +340,21 @@ describe("Postback monetary fields across supported transports", () => {
       currency: "EUR",
     });
   });
+
+  it("whitespace-only monetary values are absent and do not clear existing amounts", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await send("json", { revenue: 12.5, payout: 9, cost: 0.25, currency: "EUR" });
+    const response = await send("json", { revenue: " ", payout: " ", cost: " " });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 12.5,
+      payout: 9,
+      cost: 0.25,
+      currency: "EUR",
+      account_currency: "USD",
+      revenue_account: 15,
+      payout_account: 10.8,
+    });
+  });
 });

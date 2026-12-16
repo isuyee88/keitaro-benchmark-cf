@@ -1967,6 +1967,126 @@ describe("#1188 F9 partial update preserves unresent fields and outbox payloads"
       db.close();
     }
   });
+
+  it("cross-scope status-only update reads the conflict row by conversion_id and preserves amounts/accounts/outbox macros", async () => {
+    const { createTestD1 } = await import("../lib/testing/sqlite-d1");
+    const db = await createTestD1();
+    try {
+      const NET_KEY = "F9CrossScopeKey12345"; // 20 位纯字母数字 Network 回传密钥
+      const netHash = await sha256Hex(NET_KEY);
+      db.raw
+        .prepare("INSERT INTO networks (id, name, status, postback_key_hash) VALUES (?, ?, 'active', ?)")
+        .run(5, "F9 Network", netHash);
+      db.raw.prepare("INSERT INTO campaigns (id, name, s2s_postbacks) VALUES (?, ?, ?)").run(
+        7,
+        "F9 cross-scope campaign",
+        JSON.stringify([
+          {
+            name: "f9",
+            value: "https://partner.example/cb?rev={revenue}&pay={payout}&cost={cost}&status={status}",
+          },
+        ]),
+      );
+      db.raw
+        .prepare(
+          "INSERT INTO fx_rates (base_currency, quote_currency, rate, source) VALUES ('EUR', 'USD', 1.2, 'manual')",
+        )
+        .run();
+      const token = await ct3.sign({ ...makePayload(), campaignId: "7" }, SECRET);
+      const env = envOver({ DB: db });
+      const read = () =>
+        db.raw
+          .prepare(
+            "SELECT conversion_id,network_scope,status,conversion_type,revenue,payout,cost,currency,account_currency,revenue_account,payout_account FROM conversions WHERE conversion_id = ?",
+          )
+          .get("net:5:foo");
+      const outbox = () =>
+        db.raw
+          .prepare("SELECT target_index, url FROM postback_outbox WHERE conversion_id = ? ORDER BY id")
+          .all("net:5:foo") as Array<{ target_index: number; url: string }>;
+
+      // Network 5 回传 tid=foo → conversion_id 作用域化为 net:5:foo、network_scope=network:5。
+      const seeded = await app.request(
+        "/api/postback",
+        {
+          method: "POST",
+          headers: { "x-postback-key": NET_KEY, "content-type": "application/json" },
+          body: JSON.stringify({
+            clickId: token,
+            conversionId: "foo",
+            status: "sale",
+            revenue: 12.5,
+            payout: 9,
+            cost: 0.25,
+            currency: "EUR",
+          }),
+        },
+        env,
+      );
+      expect(seeded.status).toBe(200);
+      expect(await seeded.json()).toMatchObject({ ok: true, meta: { inserted: true, changes: 1 } });
+      expect(read()).toMatchObject({
+        conversion_id: "net:5:foo",
+        network_scope: "network:5",
+        status: "approved",
+        conversion_type: "sale",
+        revenue: 12.5,
+        payout: 9,
+        cost: 0.25,
+        currency: "EUR",
+        account_currency: "USD",
+        revenue_account: 15,
+        payout_account: 10.8,
+      });
+
+      // 全局 key 用同一 conversion_id 发 status-only：ON CONFLICT(conversion_id) 会更新该行，
+      // 预读必须按同一冲突键命中，否则 account 列/出站宏会按默认 0/USD 重算。
+      const statusOnly = await postBody({ clickId: token, conversionId: "net:5:foo", status: "rejected" }, env);
+      expect(statusOnly.status).toBe(200);
+      expect(await statusOnly.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+      expect(read()).toEqual({
+        conversion_id: "net:5:foo",
+        network_scope: "network:5", // upsert 保留既有 scope（COALESCE(conversions.network_scope, ...)）
+        status: "rejected",
+        conversion_type: "rejected",
+        revenue: 12.5,
+        payout: 9,
+        cost: 0.25,
+        currency: "EUR",
+        account_currency: "USD",
+        revenue_account: 15,
+        payout_account: 10.8,
+      });
+      expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get()).toEqual({ n: 1 });
+      const rows = outbox();
+      expect(rows).toHaveLength(2);
+      expect(rows[1].target_index).toBe(16);
+      expect(Object.fromEntries(new URL(rows[1].url).searchParams)).toMatchObject({
+        rev: "12.5",
+        pay: "9",
+        cost: "0.25",
+        status: "rejected",
+      });
+
+      // 精确重放：changes=0，不再新增 outbox 版本。
+      const replay = await postBody({ clickId: token, conversionId: "net:5:foo", status: "rejected" }, env);
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+      expect(outbox()).toHaveLength(2);
+
+      // 非法流转（rejected → trash）：读回同一冲突行的 currentStatus，仍能正确拒绝（400 逻辑错误）。
+      const stale = await postBody({ clickId: token, conversionId: "net:5:foo", status: "trash" }, env);
+      expect(stale.status).toBe(200);
+      expect(await stale.json()).toMatchObject({
+        ok: false,
+        status: 200,
+        error: "illegal conversion status transition: rejected -> trash",
+      });
+      expect(outbox()).toHaveLength(2);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe("URL verification compatibility and lenient postback params", () => {

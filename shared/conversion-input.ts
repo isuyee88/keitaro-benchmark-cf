@@ -20,12 +20,15 @@ export function parseMoney(v: unknown): number | null {
 }
 
 /** #1188 F9：区分「字段未出现」与「显式值」的可选金额解析结果。
- *  - absent（undefined/null）→ `{ present: false, value: undefined }`：更新时保留旧值，首插走默认 0。
- *  - 显式值（含 0 / 空串）→ `{ present: true, value }`：`parseMoney` 语义不变（空串 → 0；非法 → null）。 */
+ *  - absent（undefined / null / 空串或纯空白串）→ `{ present: false, value: undefined }`：
+ *    更新时保留旧值，首插走默认 0。纯空白 JSON 值（如 `" "`）不得被 `Number(" ") === 0` 误清零。
+ *  - 显式值（含 0）→ `{ present: true, value }`：`parseMoney` 语义不变（非法 → null）。 */
 export type ParsedOptionalMoney = { present: false; value: undefined } | { present: true; value: number | null };
 
 export function parseMoneyOptional(v: unknown): ParsedOptionalMoney {
-  if (v === undefined || v === null) return { present: false, value: undefined };
+  if (v === undefined || v === null || (typeof v === "string" && v.trim() === "")) {
+    return { present: false, value: undefined };
+  }
   return { present: true, value: parseMoney(v) };
 }
 

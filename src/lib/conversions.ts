@@ -119,13 +119,11 @@ function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (s
 }
 function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const conflict = attributionConflict(rec);
-  const scope = rec.networkScope ?? null;
-  // #1188 F2：若传入 networkScope，仅当同作用域存在同 conversion_id 且同 click_id 时视为命中既有一行；
-  // 跨作用域同 conversion_id 在写入阶段已通过 scope 隔离，不共享 outbound_version。
-  const rowWhere = scope
-    ? "WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)"
-    : "WHERE conversion_id = ?";
-  const rowBindings = scope ? [rec.conversionId, scope] : [rec.conversionId];
+  // #1188 F9 review：upsert 的冲突键是全局唯一 `conversion_id`（idx_conversions_cid），读回实际被更新的行
+  // 也必须只用该键；带 network_scope 过滤时，跨 scope 复用同一 conversion_id 会漏读已更新行，
+  // 使 currentStatus/outbound_version/transitionRejected 基于错误的空快照。
+  const rowWhere = "WHERE conversion_id = ?";
+  const rowBindings = [rec.conversionId];
   return prepareStmt(
     db,
     `SELECT (SELECT outbound_version FROM conversions ${rowWhere} LIMIT 1) AS outbound_version,

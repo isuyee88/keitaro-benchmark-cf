@@ -657,8 +657,12 @@ async function handlePostback(c: Context<{ Bindings: Env }>) {
         ? queryOne<ExistingConversionMoneyRow>(
             env.DB,
             `SELECT revenue, payout, cost, currency, account_currency, revenue_account, payout_account
-               FROM conversions WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)`,
-            [persistedConversionId, networkScope],
+               FROM conversions WHERE conversion_id = ?`,
+            // #1188 F9 review：读取键必须与 upsert 的 ON CONFLICT(conversion_id) 完全一致
+            // （conversions 的 idx_conversions_cid 是全局唯一索引）。带 network_scope 过滤会在
+            // 「跨 scope 复用同一 conversion_id」时漏读实际将被更新的行，导致金额被 SQL 保住、
+            // 但 account 列与出站宏按默认 0/USD 重算。
+            [persistedConversionId],
           )
         : Promise.resolve(null),
     ]);
