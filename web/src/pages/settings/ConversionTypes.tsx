@@ -1,6 +1,7 @@
 // ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { NativeSelect } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
@@ -299,18 +300,19 @@ export default function ConversionTypes({
             </label>
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
-              <select
-                className="tc-input w-full"
+              <NativeSelect
+                w="100%"
                 aria-label={t("settings.conversionTypes.fieldOfferCapacity")}
                 value={draft.offerCapacity ?? "ignore"}
                 onChange={(event) =>
-                  setDraft({ ...draft, offerCapacity: event.target.value as ConversionType["offerCapacity"] })
+                  setDraft({ ...draft, offerCapacity: event.currentTarget.value as ConversionType["offerCapacity"] })
                 }
-              >
-                <option value="increase">{t("settings.conversionTypes.capacityIncrease")}</option>
-                <option value="decrease">{t("settings.conversionTypes.capacityDecrease")}</option>
-                <option value="ignore">{t("settings.conversionTypes.capacityIgnore")}</option>
-              </select>
+                data={[
+                  { value: "increase", label: t("settings.conversionTypes.capacityIncrease") },
+                  { value: "decrease", label: t("settings.conversionTypes.capacityDecrease") },
+                  { value: "ignore", label: t("settings.conversionTypes.capacityIgnore") },
+                ]}
+              />
             </label>
             {/* #49/#480 Next statuses：有向合法流转（复选组，选项 = 其他类型，自身被排除防自环）。 */}
             <fieldset className="space-y-2">

@@ -1454,11 +1454,12 @@ test("#1547 Archive：Tab 入 URL/ARIA/方向键，失败可重试", async ({ pa
   await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("archive-row-o-1")).toContainText("Archived Offer");
 
-  // 方向键在 Tab 间移动并更新 URL。
+  // 方向键在 Tab 间移动并更新 URL（TABS 顺序：offers 之后是 landings）。
   await page.getByTestId("archive-tab-offers").focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByTestId("archive-tab-flows")).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/[?&]tab=flows/);
+  await expect(page.getByTestId("archive-tab-landings")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("archive-tab-landings")).toBeFocused();
+  await expect(page).toHaveURL(/[?&]tab=landings/);
 });
 
 test("#1547 S2S：view 与筛选入 URL，刷新/后退恢复", async ({ page }) => {

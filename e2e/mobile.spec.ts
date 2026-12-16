@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import {
+  mockArchiveApi,
   mockBrandingApi,
   mockDashboardApi,
   mockEntityApi,
@@ -490,6 +491,67 @@ test.describe("#1541 mobile touch targets & reflow", () => {
       await expectTouchTarget(page.getByTestId("campaigns-date-range"), `${theme} date`);
       await expectTouchTarget(page.getByTestId("row-export-1"), `${theme} row export`);
       await expectNoPageOverflow(page, `theme ${theme} campaigns`);
+    });
+  }
+});
+
+// ── #1582：Archive tablist 移动端单行横滑（Mantine ScrollArea，替代 flex-wrap 多行）──
+test.describe("#1582 Archive tablist mobile horizontal scroll", () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test.beforeEach(async ({ page }) => {
+    await seedLocale(page, "en-US");
+    await mockDashboardApi(page);
+    await mockSettingsApi(page);
+    await mockBrandingApi(page);
+    await mockEntityApi(page);
+    await mockArchiveApi(page);
+  });
+
+  for (const vp of RESPONSIVE_VIEWPORTS.filter(({ width }) => width === 375 || width === 390)) {
+    test(`${vp.name}: tablist stays a single scrollable row without page overflow`, async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto("/maintenance/archive?tab=offers");
+      const tablist = page.getByRole("tablist", { name: "Archive object types" });
+      await expect(tablist).toBeVisible();
+      // ARIA tablist / tabpanel 契约不变。
+      await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("archive-tab-offers")).toHaveAttribute("aria-controls", "archive-panel");
+      await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "archive-tab-offers");
+      await expectNoPageOverflow(page, `archive ${vp.name}`);
+
+      // 9 个 tab 单行：顶边一致（不再换行成多行）。
+      const tabs = tablist.getByRole("tab");
+      await expect(tabs).toHaveCount(9);
+      const tops = await tabs.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+      expect(new Set(tops).size, `archive tab rows ${JSON.stringify(tops)}`).toBe(1);
+
+      // 横向滚动由 Mantine ScrollArea 的 viewport 承担：内容宽 > 视口宽，页面本身不溢出。
+      const scroll = await page
+        .getByTestId("archive-tabs-scroll")
+        .locator("[data-scrollarea-viewport]")
+        .evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
+      expect(scroll.scrollWidth, "archive tablist overflows inside ScrollArea viewport").toBeGreaterThan(
+        scroll.clientWidth,
+      );
+      await expectNoPageOverflow(page, `archive scroll ${vp.name}`);
+
+      // 键盘可达：ArrowRight 切到下一个 tab（TABS 顺序：offers 之后是 landings）并保持焦点，URL 同步。
+      await page.getByTestId("archive-tab-offers").focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByTestId("archive-tab-landings")).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("archive-tab-landings")).toBeFocused();
+      await expect(page).toHaveURL(/[?&]tab=landings/);
+
+      // End 跳到最右侧 tab（初始在视口外）：自动滚入可视区，tabpanel 标签同步。
+      await page.keyboard.press("End");
+      const users = page.getByTestId("archive-tab-users");
+      await expect(users).toHaveAttribute("aria-selected", "true");
+      await expect(users).toBeFocused();
+      await expect(users).toBeInViewport();
+      await expect(page).toHaveURL(/[?&]tab=users/);
+      await expect(page.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", "archive-tab-users");
+      await expectNoPageOverflow(page, `archive users ${vp.name}`);
     });
   }
 });
