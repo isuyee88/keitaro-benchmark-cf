@@ -9,6 +9,7 @@ import MantinePager from "../components/MantinePager";
 import Modal from "../components/Modal";
 import ColumnPicker from "../components/ColumnPicker";
 import DateRange from "../components/DateRange";
+import CountrySelect from "../components/CountrySelect";
 import i18n from "./i18n";
 import zhCN from "../locales/zh-CN.json";
 import { customRangeFromDayKeys } from "./calendar";
@@ -140,5 +141,21 @@ describe("#1549 shared component i18n", () => {
     expect(zh).toContain("取消");
     expect(zh).not.toContain("Apply custom range");
     expect(zh).not.toContain("Pick dates for a custom range");
+  });
+
+  it("CountrySelect localizes its legend, search and listbox names (English + zh-CN)", async () => {
+    const props = { value: [], onChange: () => {} };
+    const en = render(createElement(CountrySelect, props));
+    expect(en).toContain("Countries");
+    expect(en).toContain('aria-label="Search Countries"');
+    expect(en).toContain("Search country name or code");
+    expect(en).not.toContain("国家/地区");
+
+    await useZh();
+    const zh = render(createElement(CountrySelect, props));
+    expect(zh).toContain("国家/地区");
+    expect(zh).toContain('aria-label="搜索国家/地区"');
+    expect(zh).toContain("搜索国家名称或代码");
+    expect(zh).not.toContain("Search country name or code");
   });
 });

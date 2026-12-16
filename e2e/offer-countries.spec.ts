@@ -65,15 +65,15 @@ test("#293 Offer country notes show names, preserve unknown codes, save and clea
   await expect(dialog).toContainText("United States (US)");
   await expect(dialog).toContainText("ZZ (Unknown country)");
   await expect(dialog).toContainText("Notes only");
-  await page.getByRole("searchbox", { name: "Search Countries", exact: true }).fill("Germany");
-  await page.getByRole("listbox", { name: "Countries", exact: true }).selectOption("DE");
+  await page.getByRole("searchbox", { name: "搜索国家/地区", exact: true }).fill("Germany");
+  await page.getByRole("listbox", { name: "国家/地区", exact: true }).selectOption("DE");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes[0].country).toBe('["US","ZZ","DE"]');
   await page.getByRole("link", { name: "Country note Offer", exact: true }).click();
   await dialog.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(dialog).toContainText("Germany (DE)");
-  await dialog.getByRole("button", { name: "Clear Countries", exact: true }).click();
+  await dialog.getByRole("button", { name: "清空国家/地区", exact: true }).click();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes[1].country).toBe("[]");
@@ -103,7 +103,7 @@ test("#293 malformed historical country notes retain the raw value until explici
 test("#293 absent country notes stay absent when another Offer field changes", async ({ page }) => {
   const state = await fixture(page, null);
   const dialog = page.getByTestId("entity-modal");
-  await expect(page.getByRole("searchbox", { name: "Search Countries", exact: true })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "搜索国家/地区", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Notes", exact: true }).click();
   await dialog.getByLabel("Notes", { exact: true }).fill("No country restrictions implied");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

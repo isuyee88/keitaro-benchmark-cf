@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockBrandingApi } from "./helpers";
 
+// #1549 follow-up：维护日志页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 const NOW = "2026-11-13T00:00:00.000Z";
 const LATER = "2026-11-13T01:00:00.000Z";
 const TS = "2026-11-12T00:00:00.000Z";

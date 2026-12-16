@@ -2,6 +2,7 @@
 // 本仓端点只接受 POST JSON + x-postback-key，因此展示真实地址与 body 模板，而不是参考的 GET query。
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 
 import { Icon } from "./icons";
 import Modal from "./Modal";
@@ -9,6 +10,7 @@ import { fetchSettings, saveSettings, type PostbackAliases, type PostbackSetting
 import { settingsRetryOptions } from "../lib/settings-retry";
 
 function AliasTags({ label, values, onChange }: { label: string; values: string[]; onChange: (v: string[]) => void }) {
+  const { t } = useTranslation();
   const [text, setText] = useState("");
   const add = () => {
     const v = text.trim();
@@ -26,7 +28,7 @@ function AliasTags({ label, values, onChange }: { label: string; values: string[
               {v}
               <button
                 type="button"
-                aria-label={`移除 ${label} ${v}`}
+                aria-label={t("postback.aliasRemoveAria", { label, value: v })}
                 className="text-[var(--tc-text-muted)] hover:text-[var(--tc-text)]"
                 onClick={() => onChange(values.filter((x) => x !== v))}
               >
@@ -35,10 +37,10 @@ function AliasTags({ label, values, onChange }: { label: string; values: string[
             </span>
           ))}
           <input
-            aria-label={`添加 ${label} 别名`}
+            aria-label={t("postback.aliasAddAria", { label })}
             className="h-7 min-w-[140px] flex-1 border-0 px-1 text-sm"
             value={text}
-            placeholder="Add alias…"
+            placeholder={t("postback.aliasPlaceholder")}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === ",") {
@@ -55,6 +57,7 @@ function AliasTags({ label, values, onChange }: { label: string; values: string[
 }
 
 export default function PostbackModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
   const [aliases, setAliases] = useState<PostbackAliases | null>(null);
@@ -102,7 +105,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      setError("Clipboard unavailable; select and copy manually.");
+      setError(t("postback.clipboardUnavailable"));
     }
   };
 
@@ -113,56 +116,58 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
       setCopiedKey(true);
       window.setTimeout(() => setCopiedKey(false), 1500);
     } catch {
-      setError("Clipboard unavailable; select and copy manually.");
+      setError(t("postback.clipboardUnavailable"));
     }
   };
 
   return (
-    <Modal title="Postback URL" onClose={onClose}>
-      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
+    <Modal title={t("postback.title")} onClose={onClose}>
+      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">{t("common.loading")}</p>}
       {q.error != null && (
         <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
+          {t("postback.loadFailed", { message: (q.error as Error).message })}
         </p>
       )}
       {q.data && aliases && (
         <div data-testid="postback-panel">
           <label className="mb-2 block text-sm" htmlFor="postback-url">
-            URL
+            {t("postback.url")}
           </label>
           <div className="mb-4 flex items-center gap-2">
             <input id="postback-url" className="tc-input w-full bg-[var(--tc-surface-muted)]" readOnly value={url} />
-            <button type="button" aria-label="复制 URL" className="tc-btn tc-icon-btn" onClick={() => copy(url)}>
+            <button
+              type="button"
+              aria-label={t("postback.copyUrlAria")}
+              className="tc-btn tc-icon-btn"
+              onClick={() => copy(url)}
+            >
               <Icon name="columns" width={16} height={16} />
             </button>
           </div>
 
           <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-            <span>Postback key</span>
+            <span>{t("postback.key")}</span>
             <code
               className="break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 font-mono text-xs"
               data-testid="postback-key-plain"
             >
-              {key || "not configured"}
+              {key || t("postback.notConfigured")}
             </code>
             <button
               type="button"
               className="tc-btn tc-btn-primary px-2 py-1 text-xs"
-              aria-label="复制 postback key"
-              title="复制 key 到剪贴板"
+              aria-label={t("postback.copyKeyAria")}
+              title={t("postback.copyKeyTitle")}
               onClick={copyKey}
               disabled={!key}
               data-testid="postback-key-copy"
             >
-              {copiedKey ? "已复制" : "复制"}
+              {copiedKey ? t("postback.copied") : t("postback.copy")}
             </button>
           </div>
 
-          <h3 className="mb-3 text-lg font-medium">Parameters</h3>
-          <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
-            GET query and form postbacks use the configured aliases. ISO-8601 date values are stored as the conversion
-            time.
-          </p>
+          <h3 className="mb-3 text-lg font-medium">{t("postback.parameters")}</h3>
+          <p className="mb-3 text-xs text-[var(--tc-text-muted)]">{t("postback.parametersHint")}</p>
           <div className="mb-4">
             <AliasTags label="subid" values={aliases.subid} onChange={(v) => setAliases({ ...aliases, subid: v })} />
             <AliasTags label="status" values={aliases.status} onChange={(v) => setAliases({ ...aliases, status: v })} />
@@ -172,11 +177,11 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
           </div>
 
           <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
-            <summary className="cursor-pointer text-sm">GET request template</summary>
+            <summary className="cursor-pointer text-sm">{t("postback.getTemplate")}</summary>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
           </details>
           <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
-            <summary className="cursor-pointer text-sm">JSON POST request template</summary>
+            <summary className="cursor-pointer text-sm">{t("postback.postTemplate")}</summary>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
           </details>
 
@@ -187,7 +192,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
           )}
           <div className="flex justify-end gap-2">
             <button type="button" className="tc-btn" onClick={onClose}>
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -196,7 +201,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
               disabled={saving}
               data-testid="postback-save"
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("common.saving") : t("common.save")}
             </button>
           </div>
         </div>

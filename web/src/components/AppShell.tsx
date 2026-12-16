@@ -205,7 +205,7 @@ function DeployIdentity() {
       ) : (
         <div data-testid="deploy-identity-fallback">
           <p className="text-xs text-[var(--tc-text)]" data-testid="deploy-product-version">
-            {data.version} · {data.environment ?? "unknown"}
+            {data.version} · {data.environment ?? t("common.unknown", { defaultValue: "unknown" })}
           </p>
           <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-no-metadata">
             {t("shell.identity.noMetadata", { defaultValue: "（无部署元数据）" })}
@@ -501,7 +501,7 @@ export default function AppShell() {
             {(close) => (
               <div className="py-1">
                 <div className="px-3 py-2">
-                  <p className="font-medium">admin</p>
+                  <p className="font-medium">{t("shell.account.user", { defaultValue: "admin" })}</p>
                   <div className="mt-1">
                     <HealthBadge />
                   </div>
