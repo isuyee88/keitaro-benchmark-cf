@@ -7,8 +7,13 @@ import {
   isValidMiddlewareTemplate,
   parseAllowedHosts,
   renderHostedMiddlewareResponse,
+  evaluateMiddlewareRouting,
+  injectTargetIntoMiddlewareHtml,
+  renderMiddlewareVariantResponse,
   validateMiddlewareTarget,
 } from "./redirection-middleware";
+import { normalizeClickInput } from "./click-input";
+import { pickDeterministicMiddlewareVariant, type MiddlewareRoutingRule } from "../../shared/middleware-routing";
 import { createLandingRedirectResponse, type LandingRedirectType } from "./click-response";
 import { mainSettingsSchema } from "./settings";
 import { defaultRuntimeSettings, runtimeSettingsKey } from "./runtime-settings";
@@ -144,5 +149,138 @@ describe("mainSettingsSchema & /lp-go 路由", () => {
     const blocked = await app.request("/lp-go?url=" + encodeURIComponent("https://other.example.com/p"), {}, env);
     expect(blocked.status).toBe(400);
     expect(await blocked.text()).toContain("host_not_allowed");
+  });
+});
+
+describe("PR-1: 中间件 Flow 条件过滤与 A/B 多形态分发", () => {
+  const baseRule: MiddlewareRoutingRule = {
+    id: "rule-us-ab",
+    name: "US Mobile A/B",
+    enabled: true,
+    filters: JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "country", mode: "IS", values: ["US"] }],
+    }),
+    variants: [
+      {
+        id: "v-landing",
+        name: "Landing A",
+        weight: 50,
+        mode: "landing_page",
+        landingId: null,
+        html: '<!doctype html><html><body><a href="{target}">Go</a><script>var x="{target}";</script></body></html>',
+        actionType: null,
+        actionPayload: null,
+      },
+      {
+        id: "v-302",
+        name: "Direct 302 B",
+        weight: 50,
+        mode: "redirect_302",
+        landingId: null,
+        html: null,
+        actionType: null,
+        actionPayload: null,
+      },
+    ],
+  };
+
+  it("pickDeterministicMiddlewareVariant 对同一 seed 返回稳定一致变体", () => {
+    const first = pickDeterministicMiddlewareVariant(baseRule.variants, "click-abc-123");
+    const second = pickDeterministicMiddlewareVariant(baseRule.variants, "click-abc-123");
+    expect(first).not.toBeNull();
+    expect(first?.id).toBe(second?.id);
+  });
+
+  it("evaluateMiddlewareRouting 仅在条件匹配时命中，不匹配返回 null", () => {
+    const usInput = normalizeClickInput({
+      url: new URL("https://tracker.example/lp-go?url=https%3A%2F%2Foffer.example.com%2F"),
+      headers: new Headers({ "cf-ipcountry": "US" }),
+      cf: { country: "US" },
+    });
+    const jpInput = normalizeClickInput({
+      url: new URL("https://tracker.example/lp-go?url=https%3A%2F%2Foffer.example.com%2F"),
+      headers: new Headers({ "cf-ipcountry": "JP" }),
+      cf: { country: "JP" },
+    });
+    expect(evaluateMiddlewareRouting([baseRule], usInput, "seed-1")?.rule.id).toBe("rule-us-ab");
+    expect(evaluateMiddlewareRouting([baseRule], jpInput, "seed-1")).toBeNull();
+  });
+
+  it("landing_page 形态安全转义 {target} 且不改写 <script> 块；redirect_302 返回 302", async () => {
+    const landingRes = renderMiddlewareVariantResponse(
+      baseRule.variants[0]!,
+      'https://offer.example.com/go?a=1&b="2"',
+      ["offer.example.com"],
+    );
+    expect(landingRes.status).toBe(200);
+    const body = await landingRes.text();
+    expect(body).toContain('href="https://offer.example.com/go?a=1&amp;b=%222%22"');
+    expect(body).toContain('var x="{target}";');
+
+    const redirectRes = renderMiddlewareVariantResponse(
+      baseRule.variants[1]!,
+      "https://offer.example.com/go?a=1",
+      ["offer.example.com"],
+    );
+    expect(redirectRes.status).toBe(302);
+    expect(redirectRes.headers.get("location")).toBe("https://offer.example.com/go?a=1");
+  });
+
+  it("先验安全：即使命中 redirect_302 或 landing_page，非法目标与非白名单域名仍被 400 拦截", () => {
+    const blockedHost = renderMiddlewareVariantResponse(
+      baseRule.variants[1]!,
+      "https://evil.example.com/",
+      ["offer.example.com"],
+    );
+    expect(blockedHost.status).toBe(400);
+    const blockedProto = renderMiddlewareVariantResponse(baseRule.variants[0]!, "javascript:alert(1)");
+    expect(blockedProto.status).toBe(400);
+    expect(injectTargetIntoMiddlewareHtml('<a href="{target}">x</a>', "https://a.com/?q=1&k=2")).toContain(
+      "https://a.com/?q=1&amp;k=2",
+    );
+  });
+
+  it("/lp-go 路由按规则与 click_id 分发 A/B 形态，未命中规则时回退默认 hosted_jump", async () => {
+    const app = new Hono<{ Bindings: Env }>().route("/lp-go", createHostedMiddlewareRouter());
+    const defaults = defaultRuntimeSettings();
+    const snapshot = {
+      ...defaults,
+      main: {
+        ...defaults.main,
+        redirectionMiddlewareUrl: "https://p.isuyee.com/lp-go?url={target}",
+        middlewareAllowedHosts: "offer.example.com",
+        middlewareRoutingRules: [
+          {
+            ...baseRule,
+            variants: [{ ...baseRule.variants[1]!, weight: 100 }],
+          },
+        ],
+      },
+    };
+    const env = {
+      ENVIRONMENT: "production",
+      DOMAIN_CONFIG_CACHE: {
+        get: async (key: string) =>
+          key === runtimeSettingsKey({ ENVIRONMENT: "production" } as Env) ? JSON.stringify(snapshot) : null,
+      },
+    } as unknown as Env;
+
+    const usHit = await app.request(
+      "/lp-go?click_id=cid-1&url=" + encodeURIComponent("https://offer.example.com/p"),
+      { headers: { "cf-ipcountry": "US" } },
+      env,
+    );
+    expect(usHit.status).toBe(302);
+    expect(usHit.headers.get("location")).toBe("https://offer.example.com/p");
+
+    const jpFallback = await app.request(
+      "/lp-go?click_id=cid-1&url=" + encodeURIComponent("https://offer.example.com/p"),
+      { headers: { "cf-ipcountry": "JP" } },
+      env,
+    );
+    expect(jpFallback.status).toBe(200);
+    expect(await jpFallback.text()).toContain("window.location.replace");
   });
 });
