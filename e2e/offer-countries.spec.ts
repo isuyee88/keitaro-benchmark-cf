@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockBrandingApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockOfferCapacityApi, mockSettingsApi } from "./helpers";
 
 async function fixture(page: Page, country: string | null) {
   let row: Record<string, unknown> = {
@@ -48,6 +48,8 @@ async function fixture(page: Page, country: string | null) {
     unexpected.push(`${route.request().method()} ${path}`);
     return route.fulfill({ status: 501, json: { ok: false, error: "Unmocked request" } });
   });
+  // Offer 编辑器 Main tab 读取实时容量；放在 catch-all 之后注册，避免被记为 unexpected。
+  await mockOfferCapacityApi(page);
   await mockBrandingApi(page);
   await mockSettingsApi(page);
   await page.goto("/offers/1");

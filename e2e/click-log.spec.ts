@@ -679,14 +679,26 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
   await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
+  // 排序写入 URL 是异步导航；必须等排序生效（URL + 排序首页请求落地）再翻页，
+  // 否则慢速 CI 上紧接着的「下一页」可能用旧的无排序状态发游标请求（曾导致刷新后 offset 缺失）。
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("clickId");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
   const previous = requests.at(-1)!.searchParams.get("until_iso")!;
   await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
   await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
-  expect(requests.at(-1)!.searchParams.get("offset")).toBe("0");
+  // 刷新请求带排序且 offset=0；轮询等待请求落地，避免拿到刷新前的历史请求。
+  await expect
+    .poll(() => {
+      const last = requests.at(-1)!;
+      return { sort: last.searchParams.get("sort"), offset: last.searchParams.get("offset") };
+    })
+    .toEqual({ sort: "clickId", offset: "0" });
   expect(Date.parse(requests.at(-1)!.searchParams.get("until_iso")!)).toBeGreaterThan(Date.parse(previous));
 });
 
