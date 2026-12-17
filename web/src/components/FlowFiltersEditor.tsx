@@ -4,7 +4,7 @@
  */
 import { useCallback, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, MultiSelect, NativeSelect, SegmentedControl, TextInput } from "@mantine/core";
+import { ActionIcon, Button, MultiSelect, NativeSelect, Popover, SegmentedControl, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   FLOW_FILTER_CATALOG,
@@ -480,26 +480,63 @@ export default function FlowFiltersEditor({
           {tr("flowFilters.noProfiles", "No Geo profiles available. Enter countries manually.")}
         </p>
       ) : null}
-      <div data-testid="flow-filter-capabilities" className="space-y-1 text-xs text-[var(--tc-muted)]">
-        <p>
-          {tr(
-            "flowFilters.capability.missingData",
-            "A condition with missing counter, Geo or provider data will not match. Unavailable decisions skip the Flow and record a warning.",
-          )}
-        </p>
-        <p>
-          {tr(
-            "flowFilters.capability.matching",
-            "Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠, >, ≥, < and ≤; a missing request value skips the Flow instead of matching zero.",
-          )}
-        </p>
-        {FLOW_FILTER_CATALOG.filter((definition) => definition.availability === "provider_required").map(
-          (definition) => (
-            <p key={definition.type}>
-              {flowFilterCatalogLabel(definition, tr)}: {flowFilterUnavailableReason(definition, tr)}
-            </p>
-          ),
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {draft.rows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="flow-filter-summary">
+            {draft.rows.map((row, index) => {
+              const definition = flowFilterDefinition(row.type);
+              return (
+                <span
+                  key={`pill-${index}`}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 text-xs text-[var(--tc-text)]"
+                >
+                  <span className="font-medium">
+                    {definition
+                      ? flowFilterCatalogLabel(definition, tr)
+                      : tr("flowFilters.unsupportedType", "{{type}} (unsupported)", { type: row.type })}
+                  </span>
+                  <span className="text-[var(--tc-muted)]">{row.mode}</span>
+                  <span className="max-w-[160px] truncate font-mono">{row.values.join(", ") || "—"}</span>
+                </span>
+              );
+            })}
+          </div>
         )}
+        <Popover width={440} position="bottom-end">
+          <Popover.Target>
+            <ActionIcon
+              variant="default"
+              size="sm"
+              aria-label={tr("flowFilters.helpAria", "Filter syntax and capability notes")}
+              data-testid="flow-filter-help-trigger"
+            >
+              ?
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <div data-testid="flow-filter-capabilities" className="space-y-1.5 text-xs text-[var(--tc-muted)]">
+              <p>
+                {tr(
+                  "flowFilters.capability.missingData",
+                  "A condition with missing counter, Geo or provider data will not match. Unavailable decisions skip the Flow and record a warning.",
+                )}
+              </p>
+              <p>
+                {tr(
+                  "flowFilters.capability.matching",
+                  "Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠, >, ≥, < and ≤; a missing request value skips the Flow instead of matching zero.",
+                )}
+              </p>
+              {FLOW_FILTER_CATALOG.filter((definition) => definition.availability === "provider_required").map(
+                (definition) => (
+                  <p key={definition.type}>
+                    {flowFilterCatalogLabel(definition, tr)}: {flowFilterUnavailableReason(definition, tr)}
+                  </p>
+                ),
+              )}
+            </div>
+          </Popover.Dropdown>
+        </Popover>
       </div>
       {draft.error ? (
         <div className="space-y-2" data-testid="flow-filters-invalid">
