@@ -331,8 +331,11 @@ export async function runSharedFlowJourney({
 
     settingUp = false;
     await page.goto(`${base}/login${LOGIN_QUERY}`);
-    await page.locator('input[autocomplete="username"]').fill(username);
-    await page.locator('input[autocomplete="current-password"]').fill(password);
+    // 冷启动的新 Vite 服务首屏需按需编译 Login/Mantine chunk（导航超时已放宽到 45s）；
+    // 首屏控件等待同样覆盖冷编译窗口，否则异步 E2E 会误报 username fill timeout。
+    const loginFieldTimeout = localFixture ? 60_000 : 12_000;
+    await page.locator('input[autocomplete="username"]').fill(username, { timeout: loginFieldTimeout });
+    await page.locator('input[autocomplete="current-password"]').fill(password, { timeout: loginFieldTimeout });
     token = (
       await ui(
         "POST",

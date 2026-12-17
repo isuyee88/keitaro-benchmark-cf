@@ -74,7 +74,9 @@ export default function ConversionLog() {
   const onSortChange = (next: ConversionLogSort) => {
     const nextParams = appendLogSortParams(resetLogObservation(readLogLocation(search, hash)), next);
     nextParams.set("snapshot", new Date().toISOString());
-    void navigate(writeLogLocation(nextParams));
+    // 排序切换会换 queryKey 并重置分页：flushSync 让 URL 与 React 状态同帧提交，
+    // 否则过渡窗口内旧 handler（旧 sort/旧数据）会在「切排序后立刻翻页」时覆盖新 URL。
+    void navigate(writeLogLocation(nextParams), { flushSync: true });
   };
   const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {

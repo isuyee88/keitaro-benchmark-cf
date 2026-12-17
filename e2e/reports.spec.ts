@@ -229,11 +229,25 @@ test("Dashboard renders 7 KPI blocks, chart, 4 dimension panels and Recent Click
   await expect(page.getByTestId("kpi-profit")).toContainText("$12.08");
   await expect(page.getByTestId("kpi-roi")).toContainText("28.55%");
 
-  const colors = await page
+  // #718 V-02：卡片本体改用语义令牌 --tc-surface（不再逐 tile 填充主题色）；
+  // 顶部 3px 色条仍按 chart-palette 的 light 7 序列标识各 KPI（顺序与 Keitaro 基线一致）。
+  const { surface, backgrounds, accents } = await page
     .getByTestId("dashboard-kpis")
     .locator("article")
-    .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor));
-  expect(colors).toEqual([
+    .evaluateAll((els) => {
+      const probe = document.createElement("div");
+      probe.style.backgroundColor = "var(--tc-surface)";
+      document.body.appendChild(probe);
+      const surface = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return {
+        surface,
+        backgrounds: els.map((el) => getComputedStyle(el).backgroundColor),
+        accents: els.map((el) => getComputedStyle(el.firstElementChild as Element).backgroundColor),
+      };
+    });
+  expect(backgrounds).toEqual(Array(7).fill(surface));
+  expect(accents).toEqual([
     "rgb(65, 125, 220)",
     "rgb(139, 83, 229)",
     "rgb(226, 75, 113)",

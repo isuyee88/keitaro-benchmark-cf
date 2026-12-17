@@ -72,13 +72,14 @@ export default function Login() {
             aria-busy={busy}
             className="space-y-4 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-6"
           >
+            {/* Mantine v9 的 Input 会用 error/description 自动生成 aria-describedby，显式传入会被覆盖。 */}
             <TextInput
               id="login-username"
               name="username"
               label={t("login.username", { defaultValue: "Username" })}
               aria-label={t("login.username", { defaultValue: "Username" })}
               error={fieldError}
-              aria-describedby={error ? "login-error" : undefined}
+              description={fieldError ? <span className="sr-only">{t(`login.error.${error}`)}</span> : undefined}
               autoComplete="username"
               value={username}
               onChange={(e) => {
@@ -88,13 +89,22 @@ export default function Login() {
               disabled={busy}
               required
             />
+            {/* 凭据错误作为 PasswordInput 的 error 节点渲染：error + errorProps.id 让 Mantine 生成
+                aria-describedby="login-error"；PasswordInput 的内层 input 不自动带 aria-invalid，需显式传入。 */}
             <PasswordInput
               id="login-password"
               name="password"
               label={t("login.password", { defaultValue: "Password" })}
               aria-label={t("login.password", { defaultValue: "Password" })}
-              error={fieldError}
-              aria-describedby={error ? "login-error" : undefined}
+              error={
+                fieldError ? (
+                  <p role="alert" className="rounded-md bg-[var(--tc-danger-bg)] p-2 text-sm text-[var(--tc-neg)]">
+                    {t(`login.error.${error}`)}
+                  </p>
+                ) : undefined
+              }
+              errorProps={{ id: "login-error" }}
+              aria-invalid={fieldError || undefined}
               autoComplete="current-password"
               visible={showPassword}
               onVisibilityChange={setShowPassword}
@@ -112,7 +122,8 @@ export default function Login() {
               disabled={busy}
               required
             />
-            {error && (
+            {/* 非凭据类错误（限流/网络/服务不可用）是表单级提示，不标红凭据字段。 */}
+            {error && !fieldError && (
               <p
                 id="login-error"
                 role="alert"
