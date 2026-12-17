@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 允许 pr-auto-merge 在 bot 合并（GITHUB_TOKEN push 不链式触发）后显式 dispatch main 门禁，
+  # 由 ci completed -> deploy.yml workflow_run 完成上线。非 PR 事件走 full CI matrix（见 changes job）。
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
