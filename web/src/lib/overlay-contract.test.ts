@@ -323,6 +323,10 @@ describe("#1545 残余：共享 StackedSelect 统一 Mantine Select 浮层", () 
     const alarms = read("../pages/settings/AlarmRulesSection.tsx");
     expect(alarms).toContain("StackedSelect");
     expect((alarms.match(/<StackedSelect/g) ?? []).length).toBe(2);
+    // #1185 D4 F4：作用域目标/渠道+冷却控件拆到 AlarmRuleTargetFields（仍统一走 StackedSelect，不引入原生 Select）。
+    const alarmTargetFields = read("../pages/settings/AlarmRuleTargetFields.tsx");
+    expect(alarmTargetFields).toContain("StackedSelect");
+    expect((alarmTargetFields.match(/<StackedSelect/g) ?? []).length).toBe(2);
   });
 });
 
