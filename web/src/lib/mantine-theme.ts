@@ -11,8 +11,12 @@ import {
   Anchor,
   Badge,
   Button,
+  Drawer,
+  Menu,
   Modal,
   Pagination,
+  Popover,
+  ScrollArea,
   SegmentedControl,
   Select,
   Table,
@@ -147,6 +151,16 @@ export const MANTINE_THEME = createTheme({
       },
     }),
     Pagination: Pagination.extend({ defaultProps: { size: "sm" } }),
+    ScrollArea: ScrollArea.extend({ defaultProps: { type: "auto", scrollbarSize: 10 } }),
+    Drawer: Drawer.extend({
+      defaultProps: {
+        position: "right",
+        overlayProps: { backgroundOpacity: 0.45 },
+        transitionProps: { transition: "slide-left", duration: 160, timingFunction: "ease-out" },
+      },
+    }),
+    Popover: Popover.extend({ defaultProps: { shadow: "md", radius: "sm", withinPortal: true } }),
+    Menu: Menu.extend({ defaultProps: { shadow: "md", radius: "sm", withinPortal: true } }),
     Tooltip: Tooltip.extend({
       defaultProps: {
         openDelay: 400,
