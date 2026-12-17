@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **157 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
+本索引列出 `docs/` 下**全部有效文档**：共 **159 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
 **最后核对**：2026-12-17 · **基线**：`5bd4cb8e` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
@@ -28,9 +28,9 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 69 | 顶层：设计、契约、计划、审计记录（含本文件时 70） |
+| `docs/*.md` | 70 | 顶层：设计、契约、计划、审计记录（含本文件时 71） |
 | `docs/briefs/` | 3 | 任务简报 |
-| `docs/evidence/` | 7 | 运行期证据快照 |
+| `docs/evidence/` | 8 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
 | `docs/plans/` | 2 | 实施计划 |
@@ -111,10 +111,11 @@
 - [parity/cards/m6.3-objects.md](parity/cards/m6.3-objects.md)
 - [parity/cards/m6.4-settings-users.md](parity/cards/m6.4-settings-users.md)
 
-## 证据快照（`docs/evidence/` 7 篇 + `docs/parity-evidence/` 1 篇）
+## 证据快照（`docs/evidence/` 8 篇 + `docs/parity-evidence/` 1 篇）
 
 > 运行期/采集期原始证据。数字若缺「基线 commit + 核对日期 + 观测口径 + 样本量」，不可直接引用（见 AGENTS.md §9）。
 
+- [evidence/2026-12-17-overseas-perf-400.md](evidence/2026-12-17-overseas-perf-400.md) — 海外单地域 400 样本 302 首跳 P95（US runner Warm 41.38ms；Cold/配额/多地域未达标或未验证）
 - [evidence/2026-12-12-phase3-perf-quota-baseline.md](evidence/2026-12-12-phase3-perf-quota-baseline.md)
 - [evidence/2026-12-06-cf-baseline-v2.md](evidence/2026-12-06-cf-baseline-v2.md)
 - [evidence/2026-12-07-capacity-propagation.md](evidence/2026-12-07-capacity-propagation.md)
@@ -151,7 +152,7 @@
 - [plans/landing-offer-gate-roadmap.md](plans/landing-offer-gate-roadmap.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，69 篇，按字母序，不含本文件）
+## 顶层文档（`docs/*.md`，70 篇，按字母序，不含本文件）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -183,6 +184,7 @@
 - [e2e-strategy.md](e2e-strategy.md)
 - [engineering-scripts.md](engineering-scripts.md)
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
+- [finops-cost-curves.md](finops-cost-curves.md) — FinOps 固定/变动拆分与 1M/10M/100M 三档成本曲线、免费额度击穿点、预算告警与护栏（#1197）
 - [flow-filters-network-fields.md](flow-filters-network-fields.md)
 - [frontend-plan.md](frontend-plan.md)
 - [frontend-perf-pattern.md](frontend-perf-pattern.md)

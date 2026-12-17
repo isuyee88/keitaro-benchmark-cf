@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLASSIFICATION, PRICES, costBreakdown, unitCosts } from "./cf-usage-pricing.mjs";
+import {
+  CLASSIFICATION,
+  PRICES,
+  budgetGuardrail,
+  costBreakdown,
+  projectMonthly,
+  projectTiers,
+  unitCosts,
+} from "./cf-usage-pricing.mjs";
 
 const zero = {
   days: 30,
@@ -130,4 +138,130 @@ test("CLASSIFICATION annotates every priced metric so the split is auditable", (
     const b = CLASSIFICATION[metric].bucket;
     assert.ok(["fixed", "variable", "mixed"].includes(b), `bad bucket for ${metric}`);
   }
+});
+
+test("projectTiers holds the fixed share flat while scaling the variable share per click", () => {
+  // 30-day baseline, 10M clicks: workerRequests 120M -> fixed 10% = 12M (> 10M inclusion),
+  // variable 90% = 108M -> 10.8M at the 1M tier and 108M at the 10M tier.
+  const u = { ...zero, clicks: 10e6, workerRequests: 120e6 };
+  const p = projectTiers(u);
+  assert.deepEqual(
+    p.tiers.map((t) => t.clicksPerMonth),
+    [1e6, 10e6, 100e6],
+  );
+  assert.deepEqual(
+    p.tiers.map((t) => t.fixedUsd),
+    [0.6, 0.6, 0.6],
+  );
+  assert.deepEqual(
+    p.tiers.map((t) => t.variableUsd),
+    [3.24, 32.4, 324],
+  );
+  assert.deepEqual(
+    p.tiers.map((t) => t.totalUsd),
+    [3.84, 33, 324.6],
+  );
+  assert.equal(p.fixedUsdPerMonth, 0.6);
+  assert.equal(p.variableUsdPerMillionClicks, 3.24);
+  // Fixed usage alone already exceeds the 10M request inclusion, so billing starts at 0 clicks.
+  assert.deepEqual(p.firstExhaustedInclusion, {
+    metric: "workerRequests",
+    includedPerMonth: 10e6,
+    fixedUnitsPerMonth: 12e6,
+    variableUnitsPerClick: 10.8,
+    atClicksPerMonth: 0,
+  });
+  for (const tier of p.tiers) {
+    assert.equal(tier.totalUsd, Math.round((tier.fixedUsd + tier.variableUsd) * 100) / 100);
+  }
+});
+
+test("projectTiers applies each monthly inclusion per tier and reports the first breakpoint", () => {
+  // Pure variable metric with a 50M monthly inclusion and 60 rows written per click.
+  const u = { ...zero, clicks: 1e6, doRowsWritten: 60e6 };
+  const p = projectTiers(u);
+  assert.deepEqual(
+    p.tiers.map((t) => t.fixedUsd),
+    [0, 0, 0],
+  );
+  assert.deepEqual(
+    p.tiers.map((t) => t.variableUsd),
+    [10, 550, 5950],
+  );
+  assert.deepEqual(
+    p.tiers.map((t) => t.totalUsd),
+    [10, 550, 5950],
+  );
+  assert.equal(p.variableUsdPerMillionClicks, 60);
+  // 60M/1M = 60 rows per click; 50M inclusion breaks at click 833,334 (floor(50M / 60) + 1).
+  assert.deepEqual(p.firstExhaustedInclusion, {
+    metric: "doRowsWritten",
+    includedPerMonth: 50e6,
+    fixedUnitsPerMonth: 0,
+    variableUnitsPerClick: 60,
+    atClicksPerMonth: 833334,
+  });
+  assert.deepEqual(
+    p.inclusionBreakpoints.map((b) => b.metric),
+    ["doRowsWritten"],
+  );
+  // The first tier already bills 10M rows; the 10M tier bills 550M rows.
+  assert.equal(p.tiers[0].perMetric.find((m) => m.metric === "doRowsWritten").totalUsd, 10);
+  assert.deepEqual(p.missing, []);
+});
+
+test("projectTiers reports missing metrics, never fabricates them, and labels fixedRatio as estimates", () => {
+  const u = { ...zero, clicks: 1e6, workerRequests: 20e6, logsEvents: null };
+  const p = projectTiers(u);
+  assert.deepEqual(p.missing, ["logsEvents"]);
+  assert.equal(p.tiers[0].totalUsd, 3.0); // (20M - 10M) @ $0.30/M
+  assert.ok(!p.tiers[0].perMetric.some((m) => m.metric === "logsEvents"));
+  assert.ok(p.assumptions.some((a) => a.includes("fixedRatio") && a.includes("估算")));
+  assert.ok(p.assumptions.some((a) => a.includes("logsEvents")));
+});
+
+test("projectTiers without baseline clicks holds all usage flat instead of inventing per-click rates", () => {
+  const p = projectTiers({ ...zero, clicks: 0, workerRequests: 20e6, doRowsWritten: 60e6 });
+  assert.equal(p.variableUsdPerMillionClicks, null);
+  assert.deepEqual(
+    p.tiers.map((t) => t.variableUsd),
+    [0, 0, 0],
+  );
+  // 10M worker requests @ $0.30/M + 10M DO rows written @ $1/M, flat across tiers.
+  assert.deepEqual(
+    p.tiers.map((t) => t.fixedUsd),
+    [13, 13, 13],
+  );
+  assert.ok(p.assumptions.some((a) => a.includes("clicks")));
+});
+
+test("budgetGuardrail flags the first tier above the budget without blocking by default", () => {
+  const p = projectTiers({ ...zero, clicks: 1e6, workerRequests: 20e6 }); // 3 / 51.6 / 537.6
+  const over = budgetGuardrail(p, 100);
+  assert.equal(over.configured, true);
+  assert.equal(over.exceeded, true);
+  assert.equal(over.firstExceededTier, 100e6);
+  assert.deepEqual(over.tiers, [
+    { clicksPerMonth: 1e6, totalUsd: 3, overByUsd: 0 },
+    { clicksPerMonth: 10e6, totalUsd: 51.6, overByUsd: 0 },
+    { clicksPerMonth: 100e6, totalUsd: 537.6, overByUsd: 437.6 },
+  ]);
+  assert.equal(budgetGuardrail(p, 1000).exceeded, false);
+  assert.equal(budgetGuardrail(p, 1000).firstExceededTier, null);
+  assert.deepEqual(budgetGuardrail(p, null), {
+    configured: false,
+    budgetUsd: null,
+    exceeded: false,
+    firstExceededTier: null,
+    tiers: [],
+  });
+});
+
+test("projectMonthly scales the baseline by an arbitrary multiplier (D11 F10)", () => {
+  const p = projectMonthly({ ...zero, clicks: 1e6, doRowsWritten: 60e6 }, 2);
+  assert.equal(p.tiers.length, 1);
+  assert.equal(p.tiers[0].clicksPerMonth, 2e6);
+  assert.equal(p.tiers[0].variableUsd, 70); // (120M - 50M) @ $1/M
+  assert.equal(p.tiers[0].totalUsd, 70);
+  assert.equal(p.firstExhaustedInclusion.metric, "doRowsWritten");
 });
