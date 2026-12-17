@@ -9,7 +9,7 @@ import { getEntity, listEntitiesPage, type EntityName } from "./entities";
 import { entityColumnVisible } from "./entity-columns";
 import { defaultEntityListQueryParams } from "./entity-list-query";
 import { fetchDashboardBootstrap } from "./dashboard-bootstrap";
-import { DASHBOARD_PREFS_KEY, parseDashboardPreferences } from "./dashboard-state";
+import { alignDashboardScopeNow, DASHBOARD_PREFS_KEY, parseDashboardPreferences } from "./dashboard-state";
 import { queryKeys } from "./query-keys";
 import { queryClient } from "./query";
 import { fetchTimeSeriesReportPage } from "./report";
@@ -132,7 +132,7 @@ function readDashboardDefaultPrefs() {
 
 /** Dashboard 首屏数据预取 key 集：与 Dashboard.tsx 共用同一 bootstrap queryKey（默认 24h + hour 桶）。 */
 export function dashboardDefaultQueryKeys(now = Date.now()): Array<readonly unknown[]> {
-  const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, now);
+  const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, alignDashboardScopeNow(now));
   const prefs = readDashboardDefaultPrefs();
   const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
   return [
@@ -145,6 +145,7 @@ export function dashboardDefaultQueryKeys(now = Date.now()): Array<readonly unkn
       needSummary: prefs.metrics.length > 0,
       needRecent: prefs.recentColumns.length > 0,
       compareSinceIso: null,
+      identity: sessionIdentity(),
     }),
   ];
 }
@@ -156,11 +157,12 @@ export function prefetchRouteData(to: string): void {
   const hasQuery = pathAndQuery.includes("?");
   if (pathname === "/") {
     // Phase 4：悬停预取直接复用单次 /api/dashboard/bootstrap，与 Dashboard.tsx 精确共享同一 queryKey。
-    const { since, until } = rangeBounds({ kind: "preset", key: "24h" });
+    const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, alignDashboardScopeNow());
     const prefs = readDashboardDefaultPrefs();
     const panelDims = prefs.panelColumns.length > 0 ? prefs.panels : [];
     const needSummary = prefs.metrics.length > 0;
     const needRecent = prefs.recentColumns.length > 0;
+    const identity = sessionIdentity();
     const key = queryKeys.dashboard.bootstrap({
       since,
       until,
@@ -170,6 +172,7 @@ export function prefetchRouteData(to: string): void {
       needSummary,
       needRecent,
       compareSinceIso: null,
+      identity,
     });
     enqueuePrefetch(key, () =>
       fetchDashboardBootstrap({
@@ -180,7 +183,7 @@ export function prefetchRouteData(to: string): void {
         includeSummary: needSummary,
         includeRecent: needRecent,
         recentLimit: 10,
-        includeCampaigns: !queryClient.getQueryData?.(queryKeys.dashboard.campaigns()),
+        includeCampaigns: !queryClient.getQueryData?.(queryKeys.dashboard.campaigns(identity)),
         compareSinceIso: null,
       }),
     );

@@ -334,6 +334,46 @@ describe("归档生命周期", () => {
     });
     expect(JSON.parse(rows[1].metadata)).toMatchObject({ actor: "admin", purgedTotal: 1 });
   });
+
+  it("supports limit/offset pagination, total count, skip_purge=1, and lightweight /counts", async () => {
+    const created: string[] = [];
+    for (let i = 1; i <= 5; i += 1) {
+      const row = await create("offers", { ...OFFER, name: `Offer ${i}` });
+      await call("DELETE", `/api/admin/offers/${row.id}`);
+      DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run(`2026-11-01T00:00:0${i}.000Z`, row.id);
+      created.push(String(row.id));
+    }
+
+    const page1Res = await call("GET", "/api/admin/archive?entity=offers&limit=2&offset=0&skip_purge=1");
+    expect(page1Res.status).toBe(200);
+    const page1 = (await page1Res.json()) as any;
+    expect(page1.total).toBe(5);
+    expect(page1.limit).toBe(2);
+    expect(page1.offset).toBe(0);
+    expect(page1.purged).toBe(0);
+    expect(page1.rows.map((r: any) => String(r.id))).toEqual([created[4], created[3]]);
+
+    const page2Res = await call("GET", "/api/admin/archive?entity=offers&limit=2&offset=2&skip_purge=1");
+    expect(page2Res.status).toBe(200);
+    const page2 = (await page2Res.json()) as any;
+    expect(page2.total).toBe(5);
+    expect(page2.rows.map((r: any) => String(r.id))).toEqual([created[2], created[1]]);
+
+    // skip_purge=1 does not purge expired items even when retentionDays > 0
+    DB.raw.prepare("UPDATE offers SET archived_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(created[0]);
+    const skipped = (await (await call("GET", "/api/admin/archive?entity=offers&limit=2&skip_purge=1")).json()) as any;
+    expect(skipped.purged).toBe(0);
+    expect(skipped.total).toBe(5);
+
+    const countsRes = await call("GET", "/api/admin/archive/counts");
+    expect(countsRes.status).toBe(200);
+    const countsBody = (await countsRes.json()) as any;
+    expect(countsBody.ok).toBe(true);
+    expect(countsBody.counts.offers).toBe(5);
+
+    expect((await call("GET", "/api/admin/archive?entity=offers&limit=0")).status).toBe(400);
+    expect((await call("GET", "/api/admin/archive?entity=offers&offset=-1")).status).toBe(400);
+  });
 });
 
 // #209：alternate 写路径（归档/恢复/永久删除）× landing 引用 campaign 的 flows 快照。

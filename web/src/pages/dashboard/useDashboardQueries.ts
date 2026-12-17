@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router";
 import { rangeBounds, type DateRangeValue } from "../../components/DateRange";
 import { summaryDeltas } from "../../lib/comparison";
 import {
+  alignDashboardScopeNow,
   DASHBOARD_PANEL_OPTIONS,
   dashboardQueryParams,
   parseDashboardQuery,
@@ -17,6 +18,7 @@ import {
 } from "../../lib/dashboard-state";
 import { queryKeys } from "../../lib/query-keys";
 import { rangeHours } from "../../lib/report";
+import { sessionIdentity } from "../../lib/use-me";
 import { RECENT_COLUMNS } from "./constants";
 import {
   resolveAllSections,
@@ -58,12 +60,15 @@ function useRefreshPending(dashFetching: boolean) {
 
 function useDashboardUrlScope(preferences: DashboardPreferences) {
   const [params, setParams] = useSearchParams();
-  // eslint-disable-next-line react-hooks/purity -- captures one timestamp snapshot per URL params transition
-  const querySnapshot = useMemo(() => ({ state: parseDashboardQuery(params), now: Date.now() }), [params]);
+  const querySnapshot = useMemo(
+    () => ({ state: parseDashboardQuery(params), now: alignDashboardScopeNow() }),
+    [params],
+  );
   const queryState = querySnapshot.state;
   const [manualClock, setManualClock] = useState<{ snapshot: typeof querySnapshot; now: number } | null>(null);
   const { dateValue, campaignId, compare, compareFactor } = queryState;
   const range = dateValue.kind === "preset" ? dateValue.key : "24h";
+  const identity = sessionIdentity();
 
   const updateQuery = (patch: Partial<DashboardQueryState>) => {
     const current = new URLSearchParams(window.location.search);
@@ -98,6 +103,7 @@ function useDashboardUrlScope(preferences: DashboardPreferences) {
 
   return {
     params,
+    identity,
     querySnapshot,
     setManualClock,
     dateValue,
@@ -184,6 +190,7 @@ export function useDashboardQueries(preferences: DashboardPreferences) {
     campaignId: scope.campaignId,
     bucket: scope.bucket,
     compareSinceIso: scope.compareSinceIso,
+    identity: scope.identity,
     bootstrapCampaignRows: campData?.ok && !campData.data.truncated ? campData.data.rows : undefined,
     plan: boot.plan,
   });

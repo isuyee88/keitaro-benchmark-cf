@@ -22,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { clearDashboardSessionCache } from "../lib/dashboard-cache";
 import { clearSessionExpiry } from "../lib/session-expiry";
 import { HeaderMenu } from "./HeaderMenu";
 import {
@@ -440,6 +441,7 @@ export default function AppShell() {
     [navigate, labels],
   );
   const logout = () => {
+    clearDashboardSessionCache();
     clearToken();
     clearSessionExpiry();
     navigate("/login", { replace: true });
