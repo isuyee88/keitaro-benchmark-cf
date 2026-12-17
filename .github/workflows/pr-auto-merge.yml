@@ -8,6 +8,11 @@ name: pr-auto-merge
 #      未知或阻塞任务一律 fail-closed 拦截；
 #   4. 跳过 draft、fork、非 main 目标分支、带 do-not-merge/hold 标签或 SHA 已过期的 PR。
 # 校验通过后自动 squash 合入 `main`，由 `ci` (on main) -> `deploy.yml` 自动完成生产上线。
+#
+# ⚠️ Bot 合并的 push 事件不会触发下游 workflow（GitHub 默认：GITHUB_TOKEN 产生的 push 不链式触发）。
+# 因此合并成功后必须显式 dispatch `ci.yml`（ref=main），让 `ci` 在 main 上真实跑完阻塞门禁，
+# 再由 `deploy.yml` 的 workflow_run 完成上线。否则会出现「main 已前进、生产仍是旧 tag」的静默漂移
+# （2026-12-17 实测：合并 88d78eaf 后无 main ci/deploy，prod 停在 ca6e4280）。
 
 on:
   workflow_run:
@@ -21,7 +26,8 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
-  actions: read
+  # dispatch ci.yml（bot 合并后补触发 main 门禁与 deploy）需要 actions: write。
+  actions: write
 
 jobs:
   auto-merge:
@@ -100,4 +106,11 @@ jobs:
 
           echo "Merging PR #$PR_NUMBER ($HEAD_SHA) into main: $reason"
           gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"
-          echo "✅ PR #$PR_NUMBER merged; ci on main + deploy.yml will run automatically."
+          echo "✅ PR #$PR_NUMBER merged."
+
+          # Bot（GITHUB_TOKEN）合并不会链式触发 push workflow：显式 dispatch 一次 main ci，
+          # 由 ci 完成 -> deploy.yml workflow_run 完成发布；dispatch 失败必须 fail-closed（否则生产静默落后）。
+          main_sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
+          echo "Dispatching ci on main ($main_sha) to verify blocking gates and trigger deploy."
+          gh workflow run ci.yml --repo "$REPO" --ref main
+          echo "✅ ci dispatched on main; deploy.yml will follow its workflow_run."
