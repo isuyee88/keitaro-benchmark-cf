@@ -24,7 +24,10 @@ const DECISION = {
   },
 };
 
-async function openShell(page: Page): Promise<{ bodies: unknown[]; forbidden: () => number }> {
+async function openShell(
+  page: Page,
+  simulateFailure?: { status: number; error: string },
+): Promise<{ bodies: unknown[]; forbidden: () => number }> {
   let forbidden = 0;
   const bodies: unknown[] = [];
   await page.route("**/api/admin/auth/me**", (route) =>
@@ -45,6 +48,14 @@ async function openShell(page: Page): Promise<{ bodies: unknown[]; forbidden: ()
   });
   await page.route("**/api/admin/simulate**", async (route) => {
     bodies.push(route.request().postDataJSON());
+    if (simulateFailure) {
+      await route.fulfill({
+        status: simulateFailure.status,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: false, error: simulateFailure.error }),
+      });
+      return;
+    }
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(DECISION) });
   });
   await mockSettingsApi(page);
@@ -93,6 +104,19 @@ test("#530：非法参数行本地拒绝，不发请求", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("Invalid parameter name: a b");
   expect(bodies).toHaveLength(0);
   expect(forbidden()).toBe(0);
+});
+
+test("#530：上游失败显示安全文案，不回显上游错误原文", async ({ page }) => {
+  const { bodies } = await openShell(page, { status: 503, error: "click shard upstream exploded" });
+  await openSimulateModal(page);
+  await page.getByRole("button", { name: "Simulate", exact: true }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeVisible();
+  // #1185：上游错误只展示安全可操作文案，不回显服务端 error 字段。
+  await expect(alert).toContainText(/模拟运行失败|Could not run the simulation/);
+  await expect(alert).not.toContainText("click shard upstream exploded");
+  await expect(page.getByTestId("simulate-result")).toHaveCount(0);
+  expect(bodies).toHaveLength(1);
 });
 
 test("#530：Delete statistics 为禁用入口（保留说明，无 delete-stats 请求）", async ({ page }) => {

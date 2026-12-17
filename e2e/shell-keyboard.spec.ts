@@ -366,3 +366,60 @@ test.describe("#541 D09 账户部署身份三态与单次请求", () => {
     await expect(page.getByTestId("health-status")).toHaveText("不可达");
   });
 });
+
+test.describe("#1185 侧栏导航激活与分组 aria-controls", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  async function openTrends(page: Page) {
+    await mockDashboardApi(page);
+    await mockSettingsApi(page);
+    await mockBrandingApi(page);
+    await mockEntityApi(page);
+    await page.route("**/api/report/over**", (route) =>
+      route.fulfill({ json: { ok: true, dim: "campaignId", since: "", rows: [] } }),
+    );
+    await page.route("**/api/report/group**", (route) =>
+      route.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+    );
+    await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
+    await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
+    await page.goto("/reports/trends");
+    await expect(page.getByRole("heading", { name: "趋势", exact: true })).toBeVisible();
+  }
+
+  test("/reports/trends：标题仍为 趋势 · 报表；高亮顶层 Trends，不误亮 Reports 分组", async ({ page }) => {
+    await openTrends(page);
+    await expect(page).toHaveTitle("趋势 · 报表 · Traffic Console");
+    const sidebar = page.getByTestId("app-sidebar");
+    const trendsLink = sidebar.locator('a[href="/trends"]');
+    await expect(trendsLink).toHaveAttribute("aria-current", "page");
+    await expect(trendsLink).toHaveAttribute("data-active", "true");
+    // 决策（#1185）：/reports/trends 是 Trends 的旧深链，只高亮 Trends；Reports 分组保持折叠。
+    const reports = page.getByTestId("app-nav-reports");
+    await expect(reports).toHaveAttribute("aria-expanded", "false");
+    await expect(reports).toHaveAttribute("aria-controls", "app-nav-group-reports");
+    await expect(page.locator("#app-nav-group-reports")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/reports\/trends$/);
+  });
+
+  test("分组按钮 aria-controls 指向展开后的子 ul id；非激活分组不误高亮", async ({ page }) => {
+    await openShell(page);
+    const sidebar = page.getByTestId("app-sidebar");
+    const reports = page.getByTestId("app-nav-reports");
+    await reports.click();
+    await expect(reports).toHaveAttribute("aria-expanded", "true");
+    await expect(reports).toHaveAttribute("aria-controls", "app-nav-group-reports");
+    const list = page.locator("#app-nav-group-reports");
+    await expect(list).toBeVisible();
+    // 子 ul 内包含报表子路由链接（Clicks log）。
+    await expect(list.locator('a[href="/reports/clicks"]')).toBeVisible();
+    // 首页只高亮 Dashboard；分组按钮不带 aria-current（仅链接带）。
+    const dashboard = sidebar.locator('a[href="/"]');
+    await expect(dashboard).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('#app-sidebar a[aria-current="page"]')).toHaveCount(1);
+    // Settings 分组：同样有 aria-controls，展开前无对应 ul。
+    const settings = page.getByTestId("app-nav-settings");
+    await expect(settings).toHaveAttribute("aria-controls", "app-nav-group-settings");
+    await expect(page.locator("#app-nav-group-settings")).toHaveCount(0);
+  });
+});

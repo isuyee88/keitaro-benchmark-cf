@@ -1,24 +1,24 @@
 import { useContext, useState } from "react";
-import { Badge, Button, Drawer, MultiSelect, Radio } from "@mantine/core";
+import { Badge, Button, Drawer, Radio } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
-import { DialogDepth, layerZIndex, popupZIndex } from "../lib/dialog-layer";
+import {
+  movePoolItem,
+  normalizePoolSelection,
+  poolSignature,
+  removePoolItem,
+  saveErrorKey,
+  type CampaignOfferPoolItem,
+  type OfferSummaryRow,
+} from "../lib/campaign-offer-pool";
+import { DialogDepth, closeIntent, layerZIndex } from "../lib/dialog-layer";
+import ConfirmDialog from "./ConfirmDialog";
+import StackedMultiSelect from "./StackedMultiSelect";
+import { DrawerLayer } from "./TcDetailDrawer";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
 
-export interface CampaignOfferPoolItem {
-  offerId: string;
-  isPrimary: boolean;
-  sortOrder: number;
-  offerName?: string | null;
-  offerUrl?: string | null;
-  state?: string | null;
-}
-
-interface OfferSummaryRow {
-  id: number | string;
-  name?: string | null;
-  url?: string | null;
-  state?: string | null;
-}
+export type { CampaignOfferPoolItem };
 
 interface CampaignOfferPoolCardProps {
   campaignId: string;
@@ -94,42 +94,101 @@ function OfferPoolRow({
   );
 }
 
-function normalizePoolSelection(
-  prev: CampaignOfferPoolItem[],
-  nextIds: string[],
-  offersById: Map<string, OfferSummaryRow>,
-): CampaignOfferPoolItem[] {
-  const prevById = new Map(prev.map((p) => [p.offerId, p]));
-  const items = nextIds.map((oid, idx) => {
-    const existing = prevById.get(oid);
-    const meta = offersById.get(oid);
-    return {
-      offerId: oid,
-      isPrimary: existing?.isPrimary ?? false,
-      sortOrder: idx,
-      offerName: existing?.offerName ?? meta?.name ?? null,
-      offerUrl: existing?.offerUrl ?? meta?.url ?? null,
-    };
-  });
-  if (items.length > 0 && !items.some((i) => i.isPrimary)) {
-    items[0] = { ...items[0], isPrimary: true };
-  }
-  return items;
+/** 抽屉关闭守卫：保存中忽略；语义脏草稿先确认；干净草稿直接关闭。 */
+function useOfferPoolDrawerGuard(
+  saving: boolean,
+  draft: CampaignOfferPoolItem[],
+  savedItems: CampaignOfferPoolItem[],
+  onClose: () => void,
+) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const dirty = poolSignature(draft) !== poolSignature(savedItems);
+  const requestClose = () => {
+    const intent = closeIntent(saving, dirty);
+    if (intent === "ignore") return;
+    if (intent === "confirm") {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
+  const confirmClose = () => {
+    setConfirmDiscard(false);
+    onClose();
+  };
+  return { confirmDiscard, setConfirmDiscard, requestClose, confirmClose };
 }
 
-function movePoolItem(prev: CampaignOfferPoolItem[], idx: number, delta: -1 | 1): CampaignOfferPoolItem[] {
-  const target = idx + delta;
-  if (target < 0 || target >= prev.length) return prev;
-  const copy = [...prev];
-  const [moved] = copy.splice(idx, 1);
-  copy.splice(target, 0, moved);
-  return copy.map((p, i) => ({ ...p, sortOrder: i }));
+function OfferPoolLoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <EmptyOrErrorState
+      kind="error"
+      testId="offer-pool-load-error"
+      title={t("offerPool.loadFailedTitle", { defaultValue: "Could not load the Offer pool" })}
+      description={t("offerPool.loadFailedDescription", {
+        defaultValue: "Offer pool or Offer options are temporarily unavailable. Retry without closing this drawer.",
+      })}
+      actionLabel={t("common.retry", { defaultValue: "Retry" })}
+      onAction={onRetry}
+    />
+  );
 }
 
-function removePoolItem(prev: CampaignOfferPoolItem[], offerId: string): CampaignOfferPoolItem[] {
-  const next = prev.filter((p) => p.offerId !== offerId);
-  if (next.length > 0 && !next.some((p) => p.isPrimary)) next[0] = { ...next[0], isPrimary: true };
-  return next;
+function OfferPoolSaveError({ error }: { error: unknown }) {
+  const { t } = useTranslation();
+  if (!error) return null;
+  return (
+    <p role="alert" data-testid="offer-pool-save-error" className="text-xs text-[var(--tc-neg)]">
+      {t(saveErrorKey(error), { defaultValue: "Could not save the Offer pool. Check the selected Offers and retry." })}
+    </p>
+  );
+}
+
+function OfferPoolActions({ saving, onCancel, onSave }: { saving: boolean; onCancel: () => void; onSave: () => void }) {
+  return (
+    <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
+      <Button type="button" variant="default" onClick={onCancel} disabled={saving}>
+        取消
+      </Button>
+      <Button
+        type="button"
+        variant="action-primary"
+        loading={saving}
+        data-testid="save-offer-pool-btn"
+        onClick={onSave}
+      >
+        保存 Offer 池
+      </Button>
+    </div>
+  );
+}
+
+function OfferPoolDiscardConfirm({
+  open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialog
+      open={open}
+      title={t("offerPool.discardTitle", { defaultValue: "Discard unsaved Offer pool changes?" })}
+      message={t("offerPool.discardMessage", {
+        defaultValue: "Your Offer pool selection has unsaved changes. Discard them and close?",
+      })}
+      confirmLabel={t("offerPool.discardConfirm", { defaultValue: "Discard" })}
+      cancelLabel={t("offerPool.discardCancel", { defaultValue: "Keep editing" })}
+      tone="danger"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
 }
 
 function OfferPoolDraftList({
@@ -162,6 +221,8 @@ function OfferPoolDraftList({
   );
 }
 
+// Esc 由 dialog-layer 栈顶独占（DrawerLayer 的 useDialogLayer）；嵌套 MultiSelect 展开时先由
+// StackedMultiSelect 的 popup 层消费。关闭 Mantine 自带 capture listener，避免抢关外层。
 function OfferPoolDrawer({
   opened,
   onClose,
@@ -172,6 +233,9 @@ function OfferPoolDrawer({
   offersById,
   saving,
   error,
+  savedItems,
+  loadError,
+  onRetryLoad,
   onSave,
 }: {
   opened: boolean;
@@ -183,53 +247,57 @@ function OfferPoolDrawer({
   offersById: Map<string, OfferSummaryRow>;
   saving: boolean;
   error: unknown;
+  savedItems: CampaignOfferPoolItem[];
+  loadError: unknown;
+  onRetryLoad: () => void;
   onSave: () => void;
 }) {
+  const { t } = useTranslation();
   const depth = useContext(DialogDepth) + 1;
+  const { confirmDiscard, setConfirmDiscard, requestClose, confirmClose } = useOfferPoolDrawerGuard(
+    saving,
+    draft,
+    savedItems,
+    onClose,
+  );
   return (
     <Drawer
       opened={opened}
-      onClose={onClose}
+      onClose={requestClose}
       position="right"
       size="lg"
       zIndex={layerZIndex(depth)}
       title={`Campaign #${campaignId} Offer 池管理`}
-      data-testid="campaign-offer-pool-drawer"
+      closeOnEscape={false}
+      lockScroll={depth === 1}
+      closeOnClickOutside={!saving}
+      trapFocus
+      returnFocus
+      closeButtonProps={{ "aria-label": t("common.close", { defaultValue: "Close" }) }}
     >
-      <DialogDepth.Provider value={depth}>
-        <div className="space-y-4">
-          <MultiSelect
+      <DrawerLayer onClose={requestClose}>
+        <div className="space-y-4" data-testid="campaign-offer-pool-drawer">
+          <StackedMultiSelect
             label="选择关联 Offers"
             placeholder="搜索或选择 Offer"
             searchable
             clearable
-            comboboxProps={{ zIndex: popupZIndex(depth) }}
+            data-testid="offer-pool-offers-select"
             data={allOffers.map((o) => ({ value: String(o.id), label: `#${o.id} ${o.name ?? "Unnamed"}` }))}
             value={draft.map((d) => d.offerId)}
             onChange={(nextIds) => setDraft((prev) => normalizePoolSelection(prev, nextIds, offersById))}
           />
+          <OfferPoolLoadError error={loadError} onRetry={onRetryLoad} />
           <OfferPoolDraftList draft={draft} offersById={offersById} setDraft={setDraft} />
-          {Boolean(error) && (
-            <p role="alert" className="text-xs text-[var(--tc-neg)]">
-              {(error as Error).message}
-            </p>
-          )}
-          <div className="flex justify-end gap-2 border-t border-[var(--tc-border)] pt-3">
-            <Button type="button" variant="default" onClick={onClose}>
-              取消
-            </Button>
-            <Button
-              type="button"
-              variant="action-primary"
-              loading={saving}
-              data-testid="save-offer-pool-btn"
-              onClick={onSave}
-            >
-              保存 Offer 池
-            </Button>
-          </div>
+          <OfferPoolSaveError error={error} />
+          <OfferPoolActions saving={saving} onCancel={requestClose} onSave={onSave} />
+          <OfferPoolDiscardConfirm
+            open={confirmDiscard}
+            onCancel={() => setConfirmDiscard(false)}
+            onConfirm={confirmClose}
+          />
         </div>
-      </DialogDepth.Provider>
+      </DrawerLayer>
     </Drawer>
   );
 }
@@ -325,6 +393,12 @@ export default function CampaignOfferPoolCard({
         offersById={offersById}
         saving={saveMut.isPending}
         error={saveMut.error}
+        savedItems={items}
+        loadError={poolQ.isError ? poolQ.error : offersQ.isError ? offersQ.error : null}
+        onRetryLoad={() => {
+          if (poolQ.isError) void poolQ.refetch();
+          if (offersQ.isError) void offersQ.refetch();
+        }}
         onSave={() => saveMut.mutate(draft)}
       />
     </>
