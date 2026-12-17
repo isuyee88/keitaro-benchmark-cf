@@ -1,11 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
 import { getStoredConfig, putStoredConfig, type ConfigEnv, type HarnessKind, type ProfileConfig } from "./config-store";
 
+export interface SecretsStoreBinding {
+  get(): Promise<string>;
+}
+
 export interface Env extends ConfigEnv {
   DEV_COMPUTER: DurableObjectNamespace<DevComputerDO>;
   MCP_AUTH_TOKEN: string;
-  GH_TOKEN: string;
-  CLOUDFLARE_API_TOKEN: string;
+  GITHUB_PAT_SECRET?: SecretsStoreBinding;
+  GH_TOKEN?: string;
+  CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   CI_ORIGIN_ROUTER_URL?: string;
   CI_ORIGIN_ROUTER_TOKEN?: string;
@@ -16,6 +21,7 @@ export interface Env extends ConfigEnv {
 export class DevComputerDO extends DurableObject<Env> {
   private queue: Promise<unknown> = Promise.resolve();
   private cachedConfig: ProfileConfig | null = null;
+  private cachedGhToken: string | null = null;
 
   private exclusive<T>(op: () => Promise<T>): Promise<T> {
     const next = this.queue.then(op);
@@ -28,6 +34,24 @@ export class DevComputerDO extends DurableObject<Env> {
     const { config } = await getStoredConfig(this.env);
     this.cachedConfig = config;
     return config;
+  }
+
+  private async resolveGitHubToken(): Promise<string> {
+    if (this.cachedGhToken) return this.cachedGhToken;
+    if (this.env.GITHUB_PAT_SECRET) {
+      try {
+        const fromStore = (await this.env.GITHUB_PAT_SECRET.get())?.trim();
+        if (fromStore) {
+          this.cachedGhToken = fromStore;
+          return fromStore;
+        }
+      } catch {
+        // Fall back to Worker secret GH_TOKEN if Secrets Store is unavailable locally
+      }
+    }
+    const fallback = (this.env.GH_TOKEN || "").trim();
+    if (fallback) this.cachedGhToken = fallback;
+    return fallback;
   }
 
   async getConfig() {
@@ -60,29 +84,35 @@ export class DevComputerDO extends DurableObject<Env> {
     return container;
   }
 
-  private buildEnv(): Record<string, string> {
-    return {
+  private async buildEnv(): Promise<Record<string, string>> {
+    const ghToken = await this.resolveGitHubToken();
+    const envMap: Record<string, string> = {
       PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       HOME: "/root",
-      GH_TOKEN: this.env.GH_TOKEN,
-      GITHUB_TOKEN: this.env.GH_TOKEN,
-      CLOUDFLARE_API_TOKEN: this.env.CLOUDFLARE_API_TOKEN,
-      CLOUDFLARE_ACCOUNT_ID: this.env.CLOUDFLARE_ACCOUNT_ID,
+      CLOUDFLARE_ACCOUNT_ID: this.env.CLOUDFLARE_ACCOUNT_ID || "",
       GIT_AUTHOR_NAME: this.env.GIT_AUTHOR_NAME || "isuyee88",
       GIT_AUTHOR_EMAIL: this.env.GIT_AUTHOR_EMAIL || "85203394+isuyee88@users.noreply.github.com",
       GIT_COMMITTER_NAME: this.env.GIT_AUTHOR_NAME || "isuyee88",
       GIT_COMMITTER_EMAIL: this.env.GIT_AUTHOR_EMAIL || "85203394+isuyee88@users.noreply.github.com",
     };
+    if (ghToken) {
+      envMap.GH_TOKEN = ghToken;
+      envMap.GITHUB_TOKEN = ghToken;
+    }
+    if (this.env.CLOUDFLARE_API_TOKEN) {
+      envMap.CLOUDFLARE_API_TOKEN = this.env.CLOUDFLARE_API_TOKEN;
+    }
+    return envMap;
   }
 
   async execShell(command: string, cwd = "/workspace", timeoutSec = 180) {
     return this.exclusive(async () => {
       const container = await this.ensureRunning();
       const safeTimeout = Math.min(Math.max(Number(timeoutSec) || 180, 5), 600);
-      const proc = await container.exec(
-        ["timeout", String(safeTimeout), "bash", "-lc", command],
-        { cwd, env: this.buildEnv() },
-      );
+      const proc = await container.exec(["timeout", String(safeTimeout), "bash", "-lc", command], {
+        cwd,
+        env: await this.buildEnv(),
+      });
       const out = await proc.output();
       const dec = new TextDecoder();
       return {
@@ -105,22 +135,17 @@ export class DevComputerDO extends DurableObject<Env> {
     const bytes = new TextEncoder().encode(content);
     let bin = "";
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    const b64 = btoa(bin);
+    const b64Str = btoa(bin);
     const script = [
       "set -euo pipefail",
-      "mkdir -p \"$(dirname " + JSON.stringify(filePath) + ")\"",
-      "printf '%s' " + JSON.stringify(b64) + " | base64 -d > " + JSON.stringify(filePath),
+      'mkdir -p "$(dirname ' + JSON.stringify(filePath) + ')"',
+      "printf '%s' " + JSON.stringify(b64Str) + " | base64 -d > " + JSON.stringify(filePath),
       "wc -c " + JSON.stringify(filePath),
     ].join("\n");
     return this.execShell(script, "/workspace", 30);
   }
 
-  async bootstrapWorkspace(params: {
-    repo?: string;
-    repoDir?: string;
-    installDeps?: boolean;
-    saveSnapshot?: boolean;
-  }) {
+  async bootstrapWorkspace(params: { repo?: string; repoDir?: string; installDeps?: boolean; saveSnapshot?: boolean }) {
     const cfg = await this.loadConfig();
     const targetRepo = params.repo || cfg.defaultRepo;
     const targetDir = params.repoDir || cfg.defaultRepoDir;
@@ -130,7 +155,11 @@ export class DevComputerDO extends DurableObject<Env> {
       "if [ -d " + JSON.stringify(targetDir + "/.git") + " ]; then",
       "  cd " + JSON.stringify(targetDir) + " && git fetch origin main",
       "else",
-      "  mkdir -p /workspace && gh repo clone " + JSON.stringify(targetRepo) + " " + JSON.stringify(targetDir) + " -- --depth=50",
+      "  mkdir -p /workspace && gh repo clone " +
+        JSON.stringify(targetRepo) +
+        " " +
+        JSON.stringify(targetDir) +
+        " -- --depth=50",
       "fi",
       ...(params.installDeps ? ["cd " + JSON.stringify(targetDir) + " && npm ci --no-audit --no-fund"] : []),
       "cd " + JSON.stringify(targetDir) + " && git rev-parse --short HEAD",
@@ -182,7 +211,13 @@ export class DevComputerDO extends DurableObject<Env> {
       'echo "SHA=$SHA"',
       ...(params.createPr
         ? [
-            "PR_URL=$(gh pr create --base main --head " + JSON.stringify(params.branch) + " --title " + JSON.stringify(params.prTitle || params.message) + " --body " + JSON.stringify(params.prBody || params.message) + ")",
+            "PR_URL=$(gh pr create --base main --head " +
+              JSON.stringify(params.branch) +
+              " --title " +
+              JSON.stringify(params.prTitle || params.message) +
+              " --body " +
+              JSON.stringify(params.prBody || params.message) +
+              ")",
             'echo "PR_URL=$PR_URL"',
           ]
         : []),
@@ -191,7 +226,7 @@ export class DevComputerDO extends DurableObject<Env> {
     const res = await this.execShell(script, targetDir, 180);
     const shaMatch = /SHA=([0-9a-f]{40})/.exec(res.stdout);
     const prMatch = /PR_URL=(https:\/\/github\.com\/[^\s]+)/.exec(res.stdout);
-    const prNum = prMatch ? Number((/\/pull\/(\d+)/.exec(prMatch[1])?.[1]) || 0) || undefined : undefined;
+    const prNum = prMatch ? Number(/\/pull\/(\d+)/.exec(prMatch[1])?.[1] || 0) || undefined : undefined;
     const routerUrl = (this.env.CI_ORIGIN_ROUTER_URL || cfg.ciOriginRouterUrl || "").replace(/\/$/, "");
 
     if (res.ok && shaMatch && routerUrl && this.env.CI_ORIGIN_ROUTER_TOKEN) {
@@ -220,9 +255,7 @@ export class DevComputerDO extends DurableObject<Env> {
     const cfg = await this.loadConfig();
     const targetDir = repoDir || cfg.defaultRepoDir;
     const envFlag = envName ? " --env " + JSON.stringify(envName) : "";
-    const cmd = mode === "dry-run"
-      ? "npx wrangler deploy --dry-run" + envFlag
-      : "npx wrangler deploy" + envFlag;
+    const cmd = mode === "dry-run" ? "npm run dry-run --" + envFlag : "npm run deploy --" + envFlag;
     return this.execShell(cmd, targetDir, 240);
   }
 
@@ -245,9 +278,12 @@ export class DevComputerDO extends DurableObject<Env> {
 
   async status() {
     const cfg = await this.getConfig();
+    const hasGhToken = Boolean(await this.resolveGitHubToken());
     return {
       running: this.ctx.container?.running ?? false,
       snapshotId: (await this.ctx.storage.get<string>("snapshotId")) ?? null,
+      githubTokenReady: hasGhToken,
+      cloudflareTokenReady: Boolean(this.env.CLOUDFLARE_API_TOKEN),
       configConfigured: cfg.configured,
       config: cfg.config,
     };

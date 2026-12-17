@@ -69,7 +69,12 @@ function createServer(env: Env, instanceName = "default") {
       save_snapshot: z.boolean().default(true),
     },
     async ({ repo, repo_dir, install_deps, save_snapshot }) => {
-      const data = await stub.bootstrapWorkspace({ repo, repoDir: repo_dir, installDeps: install_deps, saveSnapshot: save_snapshot });
+      const data = await stub.bootstrapWorkspace({
+        repo,
+        repoDir: repo_dir,
+        installDeps: install_deps,
+        saveSnapshot: save_snapshot,
+      });
       return { content: [{ type: "text", text: JSON.stringify(data) }] };
     },
   );
