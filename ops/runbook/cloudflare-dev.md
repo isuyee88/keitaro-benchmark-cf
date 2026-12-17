@@ -21,11 +21,25 @@ Vite 的依赖预构建缓存放在各 worktree 自己的 `.wrangler/vite-cache`
 
 ## 网络与连通性
 
+本机可能存在 **2 个常用本地代理端口**（以当前 Windows 系统代理 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyServer` 实际监听端口为准）：
+
+1. **`127.0.0.1:7897`**（默认 Clash / 运维脚本预设：`http://127.0.0.1:7897` 或 `socks5h://127.0.0.1:7897`，后者用于避免 GitHub HTTPS CONNECT 断流）。
+2. **`127.0.0.1:10808`**（v2rayN / 系统常见本地代理端口：`http://127.0.0.1:10808`）。
+
+若任一端口提示连接被拒绝（如 `.git/config` 固定写了 `7897` 而当前系统实际运行 `10808`），可通过环境变量或命令行参数临时覆盖，无需改动公共配置：
+
 ```powershell
-$env:HTTPS_PROXY = "http://127.0.0.1:7897"
+# 查看当前 Windows 系统代理端口
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer
+
+# 按实际端口设置代理（7897 或 10808）
+$env:HTTPS_PROXY = "http://127.0.0.1:10808" # 或 http://127.0.0.1:7897
 $env:HTTP_PROXY = $env:HTTPS_PROXY
 $env:NO_PROXY = "localhost,127.0.0.1,::1"
 npm run dev:remote -- --host 127.0.0.1
+
+# Git 临时覆盖代理端口推送示例
+git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 push -u origin <branch>
 ```
 
 HTTP 200 或 Vite ready 不代表 D1 已连通。访问本地 `/api/health`，必须确认 `status: ok` 且 `db` 为真实 schema 版本。管理 API 与 remote binding 数据通道分别验证：本机 workerd 原生出站不受 Node 代理变量完整覆盖，CLI/doctor 成功不能代替本地 binding 成功。
