@@ -185,6 +185,9 @@ const ADAPTERS: AdapterSpec[] = [
       expectedRows: 3,
       assertNext: (reportCalls) => {
         expect(reportCalls).toHaveLength(2);
+        // 第 1 页也带同一分页契约：否则第 2 页才出现的 page_size 可能改变偏移量导致静默跳行。
+        expect(reportCalls[0]!.url).toContain("page=1");
+        expect(reportCalls[0]!.url).toContain("page_size=500");
         expect(reportCalls[1]!.url).toContain("page=2");
         expect(reportCalls[1]!.url).toContain("page_size=500");
       },
@@ -845,6 +848,49 @@ describe("#1193 F2 成本适配器 mock 契约", () => {
     const started = Date.now();
     await expect(spec.connector.fetchCosts(spec.cfg, slowCtx, RANGE)).rejects.toThrow(/timed out after 15ms/);
     expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("mgid accepts success payloads that carry errors: null or errors: []", async () => {
+    const spec = ADAPTERS.find((s) => s.kind === "mgid")!;
+    for (const errorsValue of [null, []]) {
+      const { ctx } = makeCtx(spec.secrets, () => ({
+        ok: true,
+        status: 200,
+        body: json({ data: [{ day: "2026-12-06", campaignId: "m-1", clicks: 1, spent: 2 }], errors: errorsValue }),
+      }));
+      const rows = await spec.connector.fetchCosts(spec.cfg, ctx, RANGE);
+      expect(rows).toHaveLength(1);
+    }
+  });
+
+  it("transport errors redact URLs and OAuth query secrets before they can reach lastSyncSummary", async () => {
+    const { redactTransportError } = await import("./adapters/http");
+    const raw =
+      "Failed to parse URL from https://graph.facebook.com/v23.0/oauth/access_token?client_id=abc&client_secret=sup3r-secret&fb_exchange_token=tok-123: invalid";
+    const redacted = redactTransportError(raw);
+    expect(redacted).not.toContain("sup3r-secret");
+    expect(redacted).not.toContain("tok-123");
+    expect(redacted).not.toContain("graph.facebook.com");
+    expect(redacted).toContain("[url]");
+
+    // 真实路径：baseUrl 非法导致 fetch 抛出含完整 URL 的异常 → 适配器错误不得回显凭据。
+    const spec = ADAPTERS.find((s) => s.kind === "meta")!;
+    const leakCtx: SourceFetchContext = {
+      fetch: async (url) => {
+        throw new TypeError(`Failed to parse URL from ${url}`);
+      },
+      resolveSecret: (ref) => spec.secrets[ref],
+      maxRows: 100,
+      requestTimeoutMs: 200,
+      sleep: async () => {},
+    };
+    await expect(
+      spec.connector.fetchCosts(
+        { ...spec.cfg, baseUrl: "https://graph.facebook.com/v23.0/oauth/access_token?client_secret=leak-me&x=1" },
+        leakCtx,
+        RANGE,
+      ),
+    ).rejects.toSatisfy((error: Error) => !error.message.includes("leak-me") && error.message.includes("meta"));
   });
 });
 

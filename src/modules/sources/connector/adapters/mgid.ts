@@ -113,7 +113,11 @@ async function fetchMgidWindow(session: MgidSession, ctx: SourceFetchContext, wi
     const payload = parseJsonBody(res.body, "mgid report");
     if (payload == null) return;
     if (!isJsonRecord(payload)) throw new Error("mgid report returned malformed payload");
-    if (payload.errors !== undefined) throw new Error("mgid report returned an error response");
+    // 真实响应里 success 也可能带 `errors: null` 或 `errors: []`；只有非空错误才算失败。
+    const errors = payload.errors;
+    if (Array.isArray(errors) ? errors.length > 0 : errors != null && errors !== false) {
+      throw new Error("mgid report returned an error response");
+    }
     const rows = Array.isArray(payload.data) ? payload.data : [];
     if (rows.length === 0) return;
     const fresh = appendMgidRows(session, rows, window);

@@ -111,7 +111,10 @@ function taboolaUrl(session: TaboolaSession, range: CostSyncRange, page: number)
   const query = buildQuery({
     start_date: range.from,
     end_date: range.to,
-    ...(page > 1 ? { page, page_size: PAGE_SIZE } : {}),
+    // Send the same paging contract on page 1 too: a page-2-only `page_size` could otherwise
+    // shift the offset (rows silently skipped) if the platform honours it with a different default.
+    page,
+    page_size: PAGE_SIZE,
   });
   return `${session.base}/backstage/api/1.0/${encodeURIComponent(session.accountId)}/reports/campaign-summary/dimensions/${REPORT_DIMENSION}?${query}`;
 }

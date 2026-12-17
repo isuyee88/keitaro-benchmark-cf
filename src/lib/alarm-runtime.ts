@@ -11,6 +11,7 @@ import {
   alarmTargetFor,
   type AlarmMetricsView,
   type AlarmRule,
+  type AlarmScopeType,
   type AlarmTarget,
 } from "./alarm-rules";
 import type { AlarmRuntime } from "./alarm-cron";
@@ -45,6 +46,19 @@ function costScopeFor(target: AlarmTarget): AlarmCostScope | undefined {
   return undefined;
 }
 
+/** 通配展开触达硬上限的观测信号（仅前 N 个活跃目标会被评估；避免静默截断）。 */
+function warnWildcardTruncated(ruleId: string, scopeType: AlarmScopeType, evaluated: number): void {
+  console.warn(
+    JSON.stringify({
+      event: "alarm-wildcard-truncated",
+      ruleId,
+      scopeType,
+      evaluated,
+      limit: ALARM_WILDCARD_LIMIT,
+    }),
+  );
+}
+
 export function createAlarmRuntime(deps: AlarmRuntimeDeps): AlarmRuntime {
   const cooldown = createKvAlarmCooldown(deps.kv);
   const now = (): number => (deps.now ? deps.now() : Date.now());
@@ -72,6 +86,7 @@ export function createAlarmRuntime(deps: AlarmRuntimeDeps): AlarmRuntime {
         return exists ? [alarmTargetFor(scope.scopeType, scope.scopeId)] : [];
       }
       const ids = await listActiveAlarmScopeTargets(deps.db, scope.scopeType, ALARM_WILDCARD_LIMIT);
+      if (ids.length >= ALARM_WILDCARD_LIMIT) warnWildcardTruncated(rule.id, scope.scopeType, ids.length);
       return ids.map((id) => alarmTargetFor(scope.scopeType, id));
     },
     async loadMetrics(rule, target): Promise<AlarmMetricsView | null> {

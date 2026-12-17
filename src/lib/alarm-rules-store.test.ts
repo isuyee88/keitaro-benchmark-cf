@@ -143,4 +143,24 @@ describe("alarm_rules store (real SQLite via sqlite-d1, #953 + #1185 scope)", ()
     expect(bounded[1]).toBe("100");
     expect(bounded.at(-1)).toBe("148"); // 1 + 100..148 = 50
   });
+
+  it("skips malformed scoped rows instead of widening them to wildcard", async () => {
+    DB.raw.exec("DELETE FROM alarm_rules");
+    // 非法直写：scope_type=campaign 但没有 campaign_id → 不能退化成 '*'（全量目标）。
+    DB.raw.exec(
+      "INSERT INTO alarm_rules (id, metric, channel, roi_below, cooldown_ms, enabled, scope_type, campaign_id, offer_id) " +
+        "VALUES ('bad-campaign', 'roi', 'feishu', 0, 60000, 1, 'campaign', NULL, NULL)",
+    );
+    DB.raw.exec(
+      "INSERT INTO alarm_rules (id, metric, channel, roi_below, cooldown_ms, enabled, scope_type, campaign_id, offer_id) " +
+        "VALUES ('bad-offer', 'roi', 'feishu', 0, 60000, 1, 'offer', NULL, '  ')",
+    );
+    DB.raw.exec(
+      "INSERT INTO alarm_rules (id, metric, channel, roi_below, cooldown_ms, enabled, scope_type, campaign_id, offer_id) " +
+        "VALUES ('good-wild', 'roi', 'feishu', 0, 60000, 1, 'campaign', '*', NULL)",
+    );
+    expect((await listEnabledAlarmRules(DB)).map((rule) => rule.id)).toEqual(["good-wild"]);
+    expect((await listAllAlarmRules(DB)).map((rule) => rule.id)).toEqual(["good-wild"]);
+    expect(await getAlarmRule(DB, "bad-campaign")).toBeNull();
+  });
 });

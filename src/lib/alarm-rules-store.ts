@@ -3,7 +3,7 @@
 // 并承担作用域目标的存在性/活跃目标查询（通配 `*` 有界迭代的数据侧）。
 // 评估语义不在本文件（见 src/lib/alarm-rules.ts #1004）。
 import { executeSql, queryAll, queryOne, type DbLike } from "../infra/db";
-import { ALARM_WILDCARD, ALARM_WILDCARD_LIMIT, alarmScopeOf, type AlarmRule, type AlarmScopeType } from "./alarm-rules";
+import { ALARM_WILDCARD_LIMIT, alarmScopeOf, type AlarmRule, type AlarmScopeType } from "./alarm-rules";
 
 export type AlarmRulesRow = {
   id: string;
@@ -22,36 +22,54 @@ export type AlarmRulesRow = {
 const RULE_COLUMNS =
   "id, metric, channel, roi_below, conversion_drop_rate, cap_ratio, cooldown_ms, enabled, scope_type, campaign_id, offer_id";
 
-function rowToRule(row: AlarmRulesRow): AlarmRule {
+/** 作用域归一 + 目标非空校验（fail-closed：campaign/offer 缺目标不得退化成通配 `*`）。 */
+function scopedRowTarget(row: AlarmRulesRow): { scopeType: AlarmScopeType; target: string } | null {
   const scopeType: AlarmScopeType =
     row.scope_type === "campaign" || row.scope_type === "offer" ? row.scope_type : "account";
+  if (scopeType === "account") return { scopeType, target: "" };
+  const target = scopeType === "campaign" ? (row.campaign_id ?? "").trim() : (row.offer_id ?? "").trim();
+  return target ? { scopeType, target } : null;
+}
+
+function metricThresholdOf(row: AlarmRulesRow): Partial<AlarmRule> {
+  if (row.metric === "roi" && row.roi_below != null) return { roiBelow: row.roi_below };
+  if (row.metric === "conversionDrop" && row.conversion_drop_rate != null)
+    return { conversionDropRate: row.conversion_drop_rate };
+  if (row.metric === "capHit" && row.cap_ratio != null) return { capRatio: row.cap_ratio };
+  return {};
+}
+
+function rowToRule(row: AlarmRulesRow): AlarmRule | null {
+  const scoped = scopedRowTarget(row);
+  if (!scoped) return null;
   const base: AlarmRule = {
     id: row.id,
     metric: row.metric,
     channel: row.channel,
     cooldownMs: Number(row.cooldown_ms),
-    scopeType,
+    scopeType: scoped.scopeType,
     enabled: row.enabled === 1,
+    ...metricThresholdOf(row),
   };
-  if (row.metric === "roi" && row.roi_below != null) base.roiBelow = row.roi_below;
-  if (row.metric === "conversionDrop" && row.conversion_drop_rate != null)
-    base.conversionDropRate = row.conversion_drop_rate;
-  if (row.metric === "capHit" && row.cap_ratio != null) base.capRatio = row.cap_ratio;
-  if (scopeType === "campaign") base.campaignId = row.campaign_id ?? ALARM_WILDCARD;
-  if (scopeType === "offer") base.offerId = row.offer_id ?? ALARM_WILDCARD;
+  if (scoped.scopeType === "campaign") base.campaignId = scoped.target;
+  if (scoped.scopeType === "offer") base.offerId = scoped.target;
   return base;
+}
+
+function rowsToRules(rows: AlarmRulesRow[]): AlarmRule[] {
+  return rows.map(rowToRule).filter((rule): rule is AlarmRule => rule !== null);
 }
 
 /** 列出启用的告警规则（供 cron 评估）。 */
 export async function listEnabledAlarmRules(db: DbLike): Promise<AlarmRule[]> {
   const rows = await queryAll<AlarmRulesRow>(db, `SELECT ${RULE_COLUMNS} FROM alarm_rules WHERE enabled=1 ORDER BY id`);
-  return rows.map(rowToRule);
+  return rowsToRules(rows);
 }
 
 /** 列出全部规则（含停用；供管理端 GET / 展示 seed 停用规则）。 */
 export async function listAllAlarmRules(db: DbLike): Promise<AlarmRule[]> {
   const rows = await queryAll<AlarmRulesRow>(db, `SELECT ${RULE_COLUMNS} FROM alarm_rules ORDER BY id`);
-  return rows.map(rowToRule);
+  return rowsToRules(rows);
 }
 
 /** 读取单条规则（含停用）；不存在返回 null。供 PUT 保留 enabled / 写入 before 审计。 */

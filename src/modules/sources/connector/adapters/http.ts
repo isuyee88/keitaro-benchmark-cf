@@ -15,6 +15,21 @@ const MAX_TRANSIENT_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 250;
 const MAX_RETRY_DELAY_MS = 2_000;
 
+/**
+ * 传输层异常脱敏：fetch/URL 解析错误可能把完整 URL（含 OAuth query 里的 client_secret /
+ * fb_exchange_token）带进 message，而 lastSyncSummary 会把错误截断后持久化/返回。
+ * 只保留错误类别，抹掉 URL 与任何 query 值。
+ */
+export function redactTransportError(message: string): string {
+  return message
+    .replace(/https?:\/\/[^\s"'`)]+/gi, "[url]")
+    .replace(/([?&](?:[a-z0-9_]+)=)[^&\s"'`)]*/gi, "$1[redacted]")
+    .replace(
+      /\b(access_token|refresh_token|client_secret|fb_exchange_token|token|secret|password)=([^&\s]+)/gi,
+      "$1=[redacted]",
+    );
+}
+
 export class AdapterHttpError extends Error {
   readonly status: number;
 
@@ -102,7 +117,8 @@ async function fetchWithTimeout(
     ]);
   } catch (e) {
     if (e instanceof Error && e.message.startsWith(opts.label)) throw e;
-    throw new Error(`${opts.label} request failed: ${e instanceof Error ? e.message : "network error"}`, { cause: e });
+    const detail = e instanceof Error ? redactTransportError(e.message) : "network error";
+    throw new Error(`${opts.label} request failed: ${detail}`, { cause: e });
   } finally {
     if (timer) clearTimeout(timer);
   }
