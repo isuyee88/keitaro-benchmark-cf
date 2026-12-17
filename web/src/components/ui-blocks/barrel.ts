@@ -6,3 +6,5 @@ export * from "./index";
 export * from "./kpiStat";
 export * from "./KpiStatCard";
 export * from "./EmptyOrErrorState";
+export * from "./TcCopyButton";
+export * from "./SliderNumberInput";

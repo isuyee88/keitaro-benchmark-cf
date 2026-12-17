@@ -4,6 +4,7 @@
  */
 import { Button, TextInput } from "@mantine/core";
 import RelationSelect from "../../components/RelationSelect";
+import { SliderNumberInput } from "../../components/ui-blocks/barrel";
 import type { FlowRowEntry } from "./types";
 
 /**
@@ -58,14 +59,15 @@ function FlowRowItem({
           onChange={(offer_id) => onPatch({ offer_id })}
         />
       </div>
-      <TextInput
-        aria-label={`Row ${idx + 1} weight`}
-        type="number"
+      <SliderNumberInput
+        ariaLabel={`Row ${idx + 1} weight`}
         min={0}
         max={10000}
-        className="w-20"
+        step={1}
+        size="sm"
+        className="w-24"
         value={row.weight}
-        onChange={(e) => onPatch({ weight: Number(e.currentTarget.value) })}
+        onChange={(weight) => onPatch({ weight })}
       />
       <TextInput
         aria-label={`Row ${idx + 1} position`}

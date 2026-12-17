@@ -29,8 +29,6 @@ export default function PostbackSettings({
   const { t } = useTranslation();
   const [aliases, setAliases] = useState<PostbackAliases>(initial.aliases);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
-  const [clipboardError, setClipboardError] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState(false);
 
   const [prevInitial, setPrevInitial] = useState(initial);
   if (prevInitial !== initial) {
@@ -45,27 +43,6 @@ export default function PostbackSettings({
 
   const url = typeof window !== "undefined" ? `${window.location.origin}${postbackPath}` : postbackPath;
 
-  const copyUrl = async (text: string) => {
-    setClipboardError(null);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      setClipboardError(t("postback.clipboardUnavailable"));
-    }
-  };
-
-  const copyKey = async () => {
-    if (!postbackKey) return;
-    setClipboardError(null);
-    try {
-      await navigator.clipboard.writeText(postbackKey);
-      setCopiedKey(true);
-      window.setTimeout(() => setCopiedKey(false), 1500);
-    } catch {
-      setClipboardError(t("postback.clipboardUnavailable"));
-    }
-  };
-
   return (
     <SettingsShell
       title={t("postback.title")}
@@ -75,7 +52,7 @@ export default function PostbackSettings({
       dirty={dirty}
       saving={saving}
       saved={saved}
-      error={error ?? clipboardError}
+      error={error}
       wide
       onSave={() => onSave({ aliases })}
     >
@@ -85,9 +62,6 @@ export default function PostbackSettings({
         aliases={aliases}
         onAliasesChange={setAliases}
         onDraftChange={setAliasDraft}
-        onCopyUrl={copyUrl}
-        onCopyKey={copyKey}
-        copiedKey={copiedKey}
         error={null}
       />
     </SettingsShell>
