@@ -18,6 +18,7 @@ import ConversionTypes from "./ConversionTypes";
 import CustomMetrics from "./CustomMetrics";
 import GeoDbs from "./GeoDbs";
 import MainSettings from "./MainSettings";
+import PostbackSettings from "./PostbackSettings";
 import PrivacySettings from "./PrivacySettings";
 import SettingsAudit from "./SettingsAudit";
 import SystemSettings from "./SystemSettings";
@@ -31,6 +32,7 @@ const VALID = [
   "privacy",
   "branding",
   "appearance",
+  "postback",
   "custom-metrics",
   "conversion-types",
   "geo-dbs",
@@ -167,6 +169,17 @@ export default function SettingsPage() {
       return <BrandingSettings />;
     case "appearance":
       return <AppearanceSettings />;
+    case "postback":
+      return (
+        <PostbackSettings
+          initial={s.postback}
+          postbackPath={q.data.postback.path}
+          postbackKey={q.data.postback.key}
+          onSave={(v) => void save("postback", v)}
+          saved={feedback.savedKey === "postback"}
+          {...common}
+        />
+      );
     case "custom-metrics":
       return (
         <CustomMetrics

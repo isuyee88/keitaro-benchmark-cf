@@ -106,7 +106,7 @@ const NAV: TopLevel[] = [
       { label: "Privacy", to: "/settings/privacy" },
       { label: "Branding", to: "/settings/branding" },
       { label: "Appearance", to: "/settings/appearance" },
-      { label: "Postback URL", action: "postback" },
+      { label: "Postback URL", to: "/settings/postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
       { label: "Geo DBs", to: "/settings/geo-dbs" },
@@ -119,7 +119,7 @@ const NAV: TopLevel[] = [
     icon: "maintenance",
     children: [
       { label: "Geo profiles", to: "/maintenance/geo-profiles" },
-      { label: "Status", action: "status" },
+      { label: "Status", to: "/maintenance/status" },
       { label: "Logs", to: "/maintenance/logs" },
       { label: "Archive", to: "/maintenance/archive" },
       { label: "Import conversions", to: "/maintenance/import" },
