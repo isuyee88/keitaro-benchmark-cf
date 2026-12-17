@@ -269,7 +269,8 @@ function StatusSummary({
   );
 }
 
-export default function StatusModal({ onClose }: { onClose: () => void }) {
+/** Shared system status panel content used by both StatusPage and StatusModal. */
+export function StatusPanelContent() {
   const { t } = useTranslation();
   const tr: StatusLabelResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});
   const q = useQuery({
@@ -289,7 +290,7 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <Modal title={t("shell.nav.Status")} onClose={onClose}>
+    <>
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">{tr("statusModal.loading", "Loading…")}</p>}
       {q.error && (
         <div role="alert" className="space-y-2 text-sm text-[var(--tc-neg)]">
@@ -300,6 +301,15 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {q.data && <StatusSummary data={q.data} freshness={freshness.data} cockpit={cockpit.data} />}
+    </>
+  );
+}
+
+export default function StatusModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Modal title={t("shell.nav.Status")} onClose={onClose}>
+      <StatusPanelContent />
     </Modal>
   );
 }

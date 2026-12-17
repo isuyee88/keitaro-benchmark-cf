@@ -32,9 +32,11 @@ describe("ReportGrid column sorting helpers (#1148)", () => {
     expect(cellValueCompare("banana", "apple")).toBeGreaterThan(0);
   });
 
-  it("sorts ascending by numeric value with nulls sinking", () => {
-    const sorted = sortedRowsBy(rows, { key: "value", dir: "asc" }, columns);
-    expect(sorted.map((r) => r.name)).toEqual(["c", "b", "a"]);
+  it("sorts ascending and descending by numeric value with nulls always sinking last", () => {
+    const asc = sortedRowsBy(rows, { key: "value", dir: "asc" }, columns);
+    expect(asc.map((r) => r.name)).toEqual(["c", "b", "a"]);
+    const desc = sortedRowsBy(rows, { key: "value", dir: "desc" }, columns);
+    expect(desc.map((r) => r.name)).toEqual(["b", "c", "a"]);
   });
 
   it("sorts descending by string value", () => {
