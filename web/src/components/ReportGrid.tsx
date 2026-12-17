@@ -25,6 +25,7 @@ import {
   seedFrozenWidths,
 } from "../lib/report-grid-resize";
 import { useColumnReorder } from "../lib/use-column-reorder";
+import { compareSortValues } from "../lib/sort-compare";
 
 /** 报表网格单列定义。 */
 export interface GridColumn<T> {
@@ -51,13 +52,13 @@ export interface ReportSort {
   dir: ReportSortDir;
 }
 
-/** 排序比较器：数值数值比较、字符串 localeCompare、null/undefined 一律沉底。 */
-export function cellValueCompare(a: string | number | null | undefined, b: string | number | null | undefined): number {
-  if (a === b) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
+/** 排序比较器：数值数值比较、字符串 localeCompare、null/undefined/NaN 一律沉底。 */
+export function cellValueCompare(
+  a: string | number | null | undefined,
+  b: string | number | null | undefined,
+  dir: ReportSortDir = "asc",
+): number {
+  return compareSortValues(a, b, dir);
 }
 
 /** 按列行值排序传入行集合（无 sort 或该列无 sortValue 时原序返回）。 */
@@ -65,8 +66,7 @@ export function sortedRowsBy<T>(rows: T[], sort: ReportSort | null, columns: Gri
   if (!sort) return rows;
   const column = columns.find((c) => c.key === sort.key);
   if (!column?.sortValue) return rows;
-  const factor = sort.dir === "asc" ? 1 : -1;
-  return [...rows].sort((x, y) => cellValueCompare(column.sortValue!(x), column.sortValue!(y)) * factor);
+  return [...rows].sort((x, y) => compareSortValues(column.sortValue!(x), column.sortValue!(y), sort.dir));
 }
 
 /** 先对完整行集合排序，再截取当前页；无分页参数时返回完整排序结果。 */
