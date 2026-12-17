@@ -57,6 +57,7 @@ function LandingEditorHeader({
   isNew,
   ui,
   landingError,
+  setLandingMetaCollapsed,
   setLandingTabOverride,
   savePending,
   saveDisabled,
@@ -70,6 +71,7 @@ function LandingEditorHeader({
   | "isNew"
   | "ui"
   | "landingError"
+  | "setLandingMetaCollapsed"
   | "setLandingTabOverride"
   | "savePending"
   | "saveDisabled"
@@ -115,7 +117,9 @@ function LandingEditorHeader({
           type="button"
           disabled={saveDisabled}
           onClick={() => {
-            if (landingError && landingError.toLowerCase().includes("rule")) setLandingTabOverride("rules");
+            const ruleErr = landingError && landingError.toLowerCase().includes("rule");
+            setLandingMetaCollapsed(!ruleErr);
+            if (ruleErr) setLandingTabOverride("rules");
             onRequestSave();
           }}
         >

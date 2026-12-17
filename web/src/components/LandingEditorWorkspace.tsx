@@ -37,12 +37,14 @@ function LandingMetaSummaryBar({
   id,
   form,
   metaCollapsed,
+  routingRuleCount,
   onToggle,
 }: {
   isNew: boolean;
   id?: string;
   form: Record<string, unknown>;
   metaCollapsed: boolean;
+  routingRuleCount: number;
   onToggle: () => void;
 }) {
   const titleText = isNew ? "新建 Landing" : `Landing #${id ?? ""}`;
@@ -55,7 +57,7 @@ function LandingMetaSummaryBar({
     <div data-testid="landing-meta-header" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
         <Button type="button" size="xs" variant="subtle" data-testid="landing-meta-toggle-btn" onClick={onToggle}>
-          {metaCollapsed ? "▾ 展开基础设置" : "▴ 收起基础设置"}
+          {metaCollapsed ? "▾ 展开基础配置与规则" : "▴ 收起基础配置与规则"}
         </Button>
         <span className="font-medium text-[var(--tc-text)]">{titleText}</span>
         {metaCollapsed && (
@@ -74,6 +76,11 @@ function LandingMetaSummaryBar({
             <Badge size="xs" variant="light" color={stateText === "active" ? "teal" : "gray"}>
               {stateText === "active" ? "Active" : stateText}
             </Badge>
+            {routingRuleCount > 0 && (
+              <Badge size="xs" variant="light" color="blue">
+                Rules: {routingRuleCount}
+              </Badge>
+            )}
           </>
         )}
       </div>
@@ -195,6 +202,57 @@ function LandingWorkspaceTabs({
   );
 }
 
+function LandingTopSettingsBody({
+  isNew,
+  metaFieldsNode,
+  linkedRefs,
+  routingRuleCount,
+  routingRules,
+  onFormPatch,
+}: {
+  isNew: boolean;
+  metaFieldsNode: ReactNode;
+  linkedRefs?: LandingFlowRefItem[];
+  routingRuleCount: number;
+  routingRules: string;
+  onFormPatch: (patch: Record<string, string | number>) => void;
+}) {
+  return (
+    <div className="border-t border-[var(--tc-border)] p-4">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="min-w-0">
+          <div className="grid gap-3 md:grid-cols-2">{metaFieldsNode}</div>
+          {!isNew && linkedRefs && linkedRefs.length > 0 && (
+            <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
+              <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
+                关联的 Campaigns / Flows ({linkedRefs.length})
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {linkedRefs.map((ref) => (
+                  <Link
+                    key={`${ref.flow_id}-${ref.campaign_id ?? "none"}`}
+                    to={ref.campaign_id ? `/campaigns/${ref.campaign_id}` : `/flows/${ref.flow_id}`}
+                    className="rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] px-2 py-0.5 text-xs text-[var(--tc-link)] hover:bg-[var(--tc-active)]"
+                  >
+                    {ref.campaign_id ? `Camp #${ref.campaign_id} ${ref.campaign_name ?? ""} → ` : ""}
+                    Flow #{ref.flow_id} {ref.flow_name}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 border-t border-[var(--tc-border)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--tc-muted)]">
+            规则与分流{routingRuleCount > 0 ? ` (${routingRuleCount})` : ""}
+          </h3>
+          <LandingRoutingPanel value={routingRules} onChange={(next) => onFormPatch({ routing_rules: next ?? "" })} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function LandingEditorWorkspace({
   isNew,
   id,
@@ -226,48 +284,52 @@ export default function LandingEditorWorkspace({
           id={id}
           form={form}
           metaCollapsed={metaCollapsed}
+          routingRuleCount={routingRuleCount}
           onToggle={onToggleMetaCollapsed}
         />
         {!metaCollapsed && (
-          <div className="border-t border-[var(--tc-border)] p-4">
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{metaFieldsNode}</div>
-            {!isNew && linkedRefs && linkedRefs.length > 0 && (
-              <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
-                <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
-                  关联的 Campaigns / Flows ({linkedRefs.length})
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {linkedRefs.map((ref) => (
-                    <Link
-                      key={`${ref.flow_id}-${ref.campaign_id ?? "none"}`}
-                      to={ref.campaign_id ? `/campaigns/${ref.campaign_id}` : `/flows/${ref.flow_id}`}
-                      className="rounded border border-[var(--tc-border)] bg-[var(--tc-bg)] px-2 py-0.5 text-xs text-[var(--tc-link)] hover:bg-[var(--tc-active)]"
-                    >
-                      {ref.campaign_id ? `Camp #${ref.campaign_id} ${ref.campaign_name ?? ""} → ` : ""}
-                      Flow #{ref.flow_id} {ref.flow_name}
-                    </Link>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <LandingTopSettingsBody
+            isNew={isNew}
+            metaFieldsNode={metaFieldsNode}
+            linkedRefs={linkedRefs}
+            routingRuleCount={routingRuleCount}
+            routingRules={String(form.routing_rules ?? "")}
+            onFormPatch={onFormPatch}
+          />
         )}
       </div>
 
       {isRedirect && redirectOfferLinkNode}
 
-      <LandingWorkspaceTabs
-        isNew={isNew}
-        id={id}
-        form={form}
-        activeTab={activeTab}
-        onTabChange={onTabChange}
-        routingRuleCount={routingRuleCount}
-        htmlFieldsNode={htmlFieldsNode}
-        templateFieldsNode={templateFieldsNode}
-        zipPanelNode={zipPanelNode}
-        onFormPatch={onFormPatch}
-      />
+      {!metaCollapsed && activeTab === "rich" && isLocal ? (
+        <div className="flex items-center justify-between rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-2.5">
+          <span className="text-xs text-[var(--tc-muted)]">
+            顶部「基础配置与规则」已展开，已自动收起富媒体画布以保留完整视口空间。
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            onClick={onToggleMetaCollapsed}
+            data-testid="landing-workspace-expand-btn"
+          >
+            ▾ 收起配置并展开富媒体 (Puck)
+          </Button>
+        </div>
+      ) : (
+        <LandingWorkspaceTabs
+          isNew={isNew}
+          id={id}
+          form={form}
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          routingRuleCount={routingRuleCount}
+          htmlFieldsNode={htmlFieldsNode}
+          templateFieldsNode={templateFieldsNode}
+          zipPanelNode={zipPanelNode}
+          onFormPatch={onFormPatch}
+        />
+      )}
     </div>
   );
 }
