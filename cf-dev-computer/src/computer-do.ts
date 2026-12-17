@@ -167,7 +167,8 @@ export class DevComputerDO extends DurableObject<Env> {
       "set -euo pipefail",
       "gh auth setup-git",
       "if [ -d " + JSON.stringify(targetDir + "/.git") + " ]; then",
-      "  cd " + JSON.stringify(targetDir) + " && git fetch origin main",
+      "  cd " + JSON.stringify(targetDir) + " && git fetch origin main --quiet",
+      "  if git diff --quiet && git diff --cached --quiet; then git checkout main --quiet && git pull --ff-only origin main --quiet || true; fi",
       "else",
       "  mkdir -p /workspace && gh repo clone " +
         JSON.stringify(targetRepo) +
@@ -186,6 +187,72 @@ export class DevComputerDO extends DurableObject<Env> {
     return { ...res, repo: targetRepo, repoDir: targetDir, snapshot };
   }
 
+  async execBackground(command: string, cwd = "/workspace") {
+    const jobId = "job-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+    const jobDir = "/tmp/cf-jobs/" + jobId;
+    const script = [
+      "set -euo pipefail",
+      "mkdir -p " + JSON.stringify(jobDir),
+      "cat <<'EOF_CMD' > " + JSON.stringify(jobDir + "/run.sh"),
+      "set -o pipefail",
+      command,
+      "EOF_CMD",
+      "chmod +x " + JSON.stringify(jobDir + "/run.sh"),
+      "nohup bash -lc " +
+        JSON.stringify(
+          "cd " + JSON.stringify(cwd) + " && bash " + JSON.stringify(jobDir + "/run.sh") + "; rc=$?; echo $rc > " + JSON.stringify(jobDir + "/rc")
+        ) +
+        " > " +
+        JSON.stringify(jobDir + "/stdout.log") +
+        " 2>&1 < /dev/null &",
+      "PID=$!",
+      "echo $PID > " + JSON.stringify(jobDir + "/pid"),
+      'echo "JOB_ID=' + jobId + ' PID=$PID"',
+    ].join("\n");
+    const res = await this.execShell(script, "/workspace", 30);
+    const pidMatch = /PID=(\d+)/.exec(res.stdout);
+    return {
+      ok: res.ok,
+      jobId,
+      pid: pidMatch ? Number(pidMatch[1]) : null,
+      logPath: jobDir + "/stdout.log",
+      stderr: res.stderr,
+    };
+  }
+
+  async jobStatus(jobId: string, tailLines = 80) {
+    const safeId = jobId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const safeTail = Math.min(Math.max(Number(tailLines) || 80, 10), 400);
+    const jobDir = "/tmp/cf-jobs/" + safeId;
+    const script = [
+      "set -euo pipefail",
+      "if [ ! -d " + JSON.stringify(jobDir) + " ]; then echo 'NOT_FOUND=true'; exit 0; fi",
+      "PID=$(cat " + JSON.stringify(jobDir + "/pid") + " 2>/dev/null || true)",
+      "RC=$(cat " + JSON.stringify(jobDir + "/rc") + " 2>/dev/null || true)",
+      'RUNNING="false"',
+      'if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then RUNNING="true"; fi',
+      'echo "RUNNING=$RUNNING"',
+      'echo "RC=$RC"',
+      'echo "---LOG_START---"',
+      "tail -n " + String(safeTail) + " " + JSON.stringify(jobDir + "/stdout.log") + " 2>/dev/null || true",
+    ].join("\n");
+    const res = await this.execShell(script, "/workspace", 30);
+    if (res.stdout.includes("NOT_FOUND=true")) {
+      return { ok: false, jobId: safeId, error: "Job not found" };
+    }
+    const running = /RUNNING=true/.test(res.stdout);
+    const rcMatch = /RC=(\d+)/.exec(res.stdout);
+    const logIdx = res.stdout.indexOf("---LOG_START---\n");
+    const logTail = logIdx >= 0 ? res.stdout.slice(logIdx + "---LOG_START---\n".length) : "";
+    return {
+      ok: true,
+      jobId: safeId,
+      running,
+      exitCode: rcMatch ? Number(rcMatch[1]) : null,
+      logTail,
+    };
+  }
+
   async gitCommitAndPush(params: {
     repo?: string;
     repoDir?: string;
@@ -196,18 +263,25 @@ export class DevComputerDO extends DurableObject<Env> {
     prBody?: string;
     harness?: HarnessKind;
     sessionId?: string;
+    skipHooks?: boolean;
   }) {
     const cfg = await this.loadConfig();
     const targetRepo = params.repo || cfg.defaultRepo;
     const targetDir = params.repoDir || cfg.defaultRepoDir;
     const harness = params.harness || cfg.defaultHarness || "gemini-web";
     const sessionId = params.sessionId || cfg.defaultSessionId || "";
+    const skipHooks = params.skipHooks !== false;
+    const noVerifyFlag = skipHooks ? " --no-verify" : "";
     const script = [
       "set -euo pipefail",
       "gh auth setup-git",
       "cd " + JSON.stringify(targetDir),
-      "git fetch origin main",
-      "git checkout -B " + JSON.stringify(params.branch),
+      "git fetch origin main --quiet",
+      "if git diff --quiet && git diff --cached --quiet && [ -z \"$(git status --porcelain)\" ]; then",
+      "  git checkout -B " + JSON.stringify(params.branch) + " origin/main --quiet",
+      "else",
+      "  git checkout -B " + JSON.stringify(params.branch) + " --quiet",
+      "fi",
       "git add -A",
       "if git diff --cached --quiet; then echo 'NO_CHANGES'; exit 0; fi",
       "cat <<'EOF_MSG' > /tmp/commit_msg.txt",
@@ -218,9 +292,9 @@ export class DevComputerDO extends DurableObject<Env> {
       "Agent-Source: cf-dev-computer",
       ...(sessionId ? ["Agent-Session: " + sessionId] : []),
       "EOF_MSG",
-      "git commit -F /tmp/commit_msg.txt",
+      "git commit" + noVerifyFlag + " -F /tmp/commit_msg.txt",
       "rm -f /tmp/commit_msg.txt",
-      "git push -u origin " + JSON.stringify(params.branch) + " --force-with-lease",
+      "git push" + noVerifyFlag + " -u origin " + JSON.stringify(params.branch) + " --force-with-lease",
       "SHA=$(git rev-parse HEAD)",
       'echo "SHA=$SHA"',
       ...(params.createPr
