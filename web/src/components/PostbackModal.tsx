@@ -7,10 +7,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ActionIcon, Button, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
-import { Icon } from "./icons";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
-import { EmptyOrErrorState } from "./ui-blocks/barrel";
+import { EmptyOrErrorState, TcCopyButton } from "./ui-blocks/barrel";
 import { ApiError } from "../lib/api";
 import { fetchSettings, saveSettings, type PostbackAliases, type PostbackSettings } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
@@ -87,9 +86,6 @@ export function PostbackPanelBody({
   aliases,
   onAliasesChange,
   onDraftChange,
-  onCopyUrl,
-  onCopyKey,
-  copiedKey,
   error,
 }: {
   url: string;
@@ -97,9 +93,6 @@ export function PostbackPanelBody({
   aliases: PostbackAliases;
   onAliasesChange: (next: PostbackAliases) => void;
   onDraftChange: (label: string, value: string) => void;
-  onCopyUrl: (text: string) => void;
-  onCopyKey: () => void;
-  copiedKey: boolean;
   error: string | null;
 }) {
   const { t } = useTranslation();
@@ -113,9 +106,14 @@ export function PostbackPanelBody({
       </label>
       <div className="mb-4 flex items-center gap-2">
         <TextInput id="postback-url" className="flex-1" readOnly value={url} />
-        <ActionIcon variant="default" size="lg" aria-label={t("postback.copyUrlAria")} onClick={() => onCopyUrl(url)}>
-          <Icon name="copy" width={16} height={16} />
-        </ActionIcon>
+        <TcCopyButton
+          mode="icon"
+          value={url}
+          size="lg"
+          ariaLabel={t("postback.copyUrlAria")}
+          tooltip={t("postback.copyUrlAria")}
+          copiedLabel={t("postback.copied")}
+        />
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
@@ -126,16 +124,17 @@ export function PostbackPanelBody({
         >
           {keyValue || t("postback.notConfigured")}
         </code>
-        <Button
+        <TcCopyButton
+          value={keyValue}
           size="xs"
-          aria-label={t("postback.copyKeyAria")}
+          variant="filled"
+          label={t("postback.copy")}
+          copiedLabel={t("postback.copied")}
+          ariaLabel={t("postback.copyKeyAria")}
           title={t("postback.copyKeyTitle")}
-          onClick={onCopyKey}
           disabled={!keyValue}
-          data-testid="postback-key-copy"
-        >
-          {copiedKey ? t("postback.copied") : t("postback.copy")}
-        </Button>
+          testId="postback-key-copy"
+        />
       </div>
 
       <h3 className="mb-3 text-lg font-medium">{t("postback.parameters")}</h3>
@@ -178,8 +177,6 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const [aliases, setAliases] = useState<PostbackAliases | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [draftTexts, setDraftTexts] = useState<Record<string, string>>({});
 
@@ -242,27 +239,6 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setError(t("postback.clipboardUnavailable"));
-    }
-  };
-
-  const copyKey = async () => {
-    if (!key) return;
-    try {
-      await navigator.clipboard.writeText(key);
-      setCopiedKey(true);
-      window.setTimeout(() => setCopiedKey(false), 1500);
-    } catch {
-      setError(t("postback.clipboardUnavailable"));
-    }
-  };
-
   return (
     <Modal
       title={t("postback.title")}
@@ -301,9 +277,6 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
           aliases={aliases}
           onAliasesChange={setAliases}
           onDraftChange={setAliasDraft}
-          onCopyUrl={copy}
-          onCopyKey={copyKey}
-          copiedKey={copiedKey}
           error={error}
         />
       )}

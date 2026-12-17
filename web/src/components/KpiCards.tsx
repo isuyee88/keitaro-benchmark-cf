@@ -4,7 +4,7 @@ import { deltaText, type Delta } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { fmtInt, fmtMetricMoney, fmtPct } from "../lib/report";
 import type { Summary } from "../lib/stats";
-import { KpiStatCard } from "./ui-blocks/barrel";
+import { KpiStatCard, type KpiTone, type MetricTrendPolarity } from "./ui-blocks/barrel";
 
 export interface KpiDef {
   key: string;
@@ -27,6 +27,23 @@ export const DASHBOARD_KPIS: KpiDef[] = [
   },
   { key: "roi", label: "ROI (confirmed)", value: (s) => fmtPct(s.roi) },
 ];
+
+const KPI_POLARITY: Record<string, MetricTrendPolarity> = {
+  clicks: "neutral",
+  uniques: "neutral",
+  conversions: "higher-better",
+  cost: "neutral",
+  revenue: "higher-better",
+  profit: "higher-better",
+  roi: "higher-better",
+};
+
+function kpiDeltaTone(delta: Delta | undefined, polarity: MetricTrendPolarity): KpiTone {
+  if (!delta || delta.dir === "flat" || polarity === "neutral") return "neutral";
+  const isUp = delta.dir === "up";
+  if (polarity === "higher-better") return isUp ? "positive" : "negative";
+  return isUp ? "negative" : "positive";
+}
 
 const EMPTY_SUMMARY: Summary = {
   since: "",
@@ -86,6 +103,8 @@ export default function KpiCards({
         {visibleKpis.map(({ k, i }) => {
           const d = deltas.find((x) => x.key === k.key);
           const text = d ? deltaText(d) : "";
+          const polarity = KPI_POLARITY[k.key] ?? "neutral";
+          const deltaTone = kpiDeltaTone(d, polarity);
           return (
             <KpiStatCard
               key={k.key}
@@ -97,9 +116,9 @@ export default function KpiCards({
               accentColor={palette[i]}
               label={t(`kpi.${k.key}`, { defaultValue: k.label })}
               value={k.value(s)}
-              polarity="neutral"
+              polarity={polarity}
               deltaText={text || undefined}
-              deltaTone="neutral"
+              deltaTone={deltaTone}
             />
           );
         })}

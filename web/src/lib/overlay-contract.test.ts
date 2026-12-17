@@ -547,9 +547,12 @@ describe("#1641 Step 4：日志详情右侧 Drawer + 嵌套 Esc + 图标一致�
   });
 
   it("PostbackModal Copy URL 使用 copy 图标（不再误用 columns）", () => {
+    const tcCopyButton = read("../components/ui-blocks/TcCopyButton.tsx");
     expect(postback).toContain("postback.copyUrlAria");
-    expect(postback).toContain('name="copy"');
+    expect(postback).toContain("<TcCopyButton");
     expect(postback).not.toContain('name="columns"');
+    expect(tcCopyButton).toContain('iconName = "copy"');
+    expect(tcCopyButton).not.toContain('name="columns"');
   });
 });
 

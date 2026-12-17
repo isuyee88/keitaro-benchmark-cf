@@ -5,6 +5,7 @@
 import { Button, TextInput } from "@mantine/core";
 import type { FlowPoolEntry } from "../lib/flow-pools";
 import RelationSelect from "./RelationSelect";
+import { SliderNumberInput } from "./ui-blocks/barrel";
 
 type PoolLabel = "Landing" | "Offer";
 
@@ -45,20 +46,19 @@ function FlowPoolRow({
           emptyLabel={`Choose a ${label.toLowerCase()}`}
         />
       </label>
-      <label className="flex flex-col gap-1 text-xs">
+      <div className="flex flex-col gap-1 text-xs">
         <span>Weight</span>
-        <TextInput
-          aria-label={`${label} pool ${index + 1} weight`}
-          type="number"
+        <SliderNumberInput
+          ariaLabel={`${label} pool ${index + 1} weight`}
           min={0}
           max={10000}
           step={1}
           size="xs"
-          className="w-20"
+          className="w-24"
           value={row.weight}
-          onChange={(event) => onPatch({ weight: Number(event.currentTarget.value) })}
+          onChange={(weight) => onPatch({ weight })}
         />
-      </label>
+      </div>
       <label className="flex flex-col gap-1 text-xs">
         <span>Position</span>
         <TextInput

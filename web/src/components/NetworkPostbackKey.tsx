@@ -10,6 +10,7 @@ import { generateNetworkPostbackKey, revokeNetworkPostbackKey } from "../lib/ent
 import { fetchSettings, type PostbackAliases } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
 import ConfirmDialog from "./ConfirmDialog";
+import { TcCopyButton } from "./ui-blocks/barrel";
 
 interface Props {
   networkId: string;
@@ -55,7 +56,7 @@ function buildUrl(origin: string, key: string, aliases: PostbackAliases | undefi
   return `${origin}/api/postback?${core.join("&")}` + (extra.length ? "&" + extra.join("&") : "");
 }
 
-function UrlInfo({ url, copied, onCopy }: { url: string; copied: boolean; onCopy: () => void }) {
+function UrlInfo({ url }: { url: string }) {
   const { t } = useTranslation();
   return (
     <>
@@ -66,9 +67,14 @@ function UrlInfo({ url, copied, onCopy }: { url: string; copied: boolean; onCopy
       >
         {url}
       </code>
-      <Button size="sm" disabled={!url.includes("{click_id}")} onClick={onCopy} data-testid="network-s2s-url-copy">
-        {copied ? t("networkPostback.copied") : t("networkPostback.copyUrl")}
-      </Button>
+      <TcCopyButton
+        value={url}
+        size="sm"
+        disabled={!url.includes("{click_id}")}
+        label={t("networkPostback.copyUrl")}
+        copiedLabel={t("networkPostback.copied")}
+        testId="network-s2s-url-copy"
+      />
       <p className="text-xs text-[var(--tc-muted)]">{t("networkPostback.pasteHint")}</p>
     </>
   );
@@ -145,21 +151,17 @@ function KeyActions({
 function Extras({
   prefix,
   plain,
-  copiedKey,
   error,
   pending,
   busy,
-  onCopyKey,
   onCancel,
   onConfirm,
 }: {
   prefix: string | null;
   plain: string | null;
-  copiedKey: boolean;
   error: string | null;
   pending: "generate" | "revoke" | null;
   busy: boolean;
-  onCopyKey: () => void;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -188,9 +190,13 @@ function Extras({
           <code className="block break-all rounded border p-2 text-xs" data-testid="network-postback-key-plain">
             {plain}
           </code>
-          <Button variant="default" size="sm" onClick={onCopyKey} data-testid="network-postback-key-copy">
-            {copiedKey ? t("networkPostback.copied") : t("networkPostback.copyKey")}
-          </Button>
+          <TcCopyButton
+            value={plain}
+            size="sm"
+            label={t("networkPostback.copyKey")}
+            copiedLabel={t("networkPostback.copied")}
+            testId="network-postback-key-copy"
+          />
         </div>
       )}
       {error && (
@@ -210,8 +216,6 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [plain, setPlain] = useState<string | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedKey, setCopiedKey] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [extra, setExtra] = useState<string[]>([]);
   const [pending, setPending] = useState<"generate" | "revoke" | null>(null);
@@ -229,11 +233,6 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
         ? cur.filter((x) => !x.startsWith(`${param}=`))
         : [...cur, `${param}=${token}`],
     );
-
-  const flash = (setter: (v: boolean) => void) => {
-    setter(true);
-    window.setTimeout(() => setter(false), 1500);
-  };
 
   const execute = async (action: "generate" | "revoke") => {
     setBusy(true);
@@ -255,15 +254,6 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
   const request = (action: "generate" | "revoke") =>
     action === "generate" && !prefix ? void execute("generate") : setPending(action);
 
-  const copy = async (text: string, isKey: boolean) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      flash(isKey ? setCopiedKey : setCopiedUrl);
-    } catch {
-      setError(t("networkPostback.clipboardUnavailable"));
-    }
-  };
-
   const confirmNow = () => {
     const a = pending;
     setPending(null);
@@ -272,7 +262,7 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
 
   return (
     <div className="space-y-2" data-testid="network-postback-key">
-      <UrlInfo url={url} copied={copiedUrl} onCopy={() => void copy(url, false)} />
+      <UrlInfo url={url} />
       <MacroPicker extra={extra} onToggle={toggle} onReset={() => setExtra([])} />
       <KeyActions
         busy={busy}
@@ -283,11 +273,9 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
       <Extras
         prefix={prefix}
         plain={plain}
-        copiedKey={copiedKey}
         error={error}
         pending={pending}
         busy={busy}
-        onCopyKey={() => void copy(plain ?? "", true)}
         onCancel={() => setPending(null)}
         onConfirm={confirmNow}
       />
