@@ -113,12 +113,12 @@ describe("#1545 浮层入栈与 Mantine capture Esc 协调", () => {
     expect(source).toContain("onDropdownOpen");
   });
 
-  it("LandingSimulatorDrawer：注册更高层且关闭裸 Mantine Modal 的重复 Esc", () => {
+  it("LandingSimulatorDrawer：改走共享 Modal（dialog 栈 + footer 常驻 + closeDisabled），不再用裸 Mantine Modal", () => {
     const source = read("../components/LandingSimulatorDrawer.tsx");
-    expect(source).toContain("useEscapeLayer");
-    expect(source).toContain("closeOnEscape={false}");
-    expect(source).toContain("layerZIndex(");
-    expect(source).toContain("DialogDepth");
+    expect(source).toContain('import Modal from "./Modal"');
+    expect(source).not.toMatch(/import\s*\{[^}]*Modal[^}]*\}\s*from\s*["']@mantine\/core["']/);
+    expect(source).toContain("closeDisabled={sim.isPending}");
+    expect(source).toContain("footer=");
   });
 });
 
@@ -274,11 +274,11 @@ describe("#1545 Modal footer 常驻 + 关闭守卫（F-MODAL-05/08/09）", () =>
 
   it("LandingSimulatorDrawer：模拟进行中不关闭，失败保留输入并给 Retry", () => {
     const source = read("../components/LandingSimulatorDrawer.tsx");
+    expect(source).toContain('import Modal from "./Modal"');
+    expect(source).toContain("closeDisabled={sim.isPending}");
     expect(source).toContain("closeIntent(");
     expect(source).toContain("Retry");
     expect(source).toContain('role="alert"');
-    expect(source).toContain("useEscapeLayer");
-    expect(source).toContain("closeOnEscape={false}");
   });
 });
 

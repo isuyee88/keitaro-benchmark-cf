@@ -1,7 +1,7 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **160 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
-**最后核对**：2026-12-17 · **基线**：`5bd4cb8e` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
+本索引列出 `docs/` 下**全部有效文档**：共 **163 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
+**最后核对**：2026-12-17 · **基线**：`04fdf49f` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
 > 1. 新增文档必须在本索引对应分组登记；
@@ -33,7 +33,7 @@
 | `docs/evidence/` | 8 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
-| `docs/plans/` | 2 | 实施计划 |
+| `docs/plans/` | 5 | 实施计划（含 3 篇 #1185 待决策设计草案） |
 | `docs/superpowers/` | 12 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、演进实施计划与回写、跨仓接线契约与 Phase 1 实施计划 |
 | `docs/reviews/` | 30 | 评审报告（按日期） |
 | `docs/archive/` | 13 | 历史归档（12 篇快照 + 1 归档索引，不参与活文档维护） |
@@ -144,13 +144,16 @@
 - [superpowers/specs/2026-12-16-web-performance-rum-design.md](superpowers/specs/2026-12-16-web-performance-rum-design.md) — Web Performance RUM 采集与报表架构设计（Cloudflare GraphQL RUM + 混合 D1/AE 查询）
 - [superpowers/plans/2026-12-16-web-performance-rum-phase1.md](superpowers/plans/2026-12-16-web-performance-rum-phase1.md) — Web Performance RUM Phase 1 实施计划（后端入库、查询聚合与前端报表集成）
 
-## 简报与计划（5 篇）
+## 简报与计划（8 篇）
 
 - [briefs/2026-12-08-deeper-hardening-brief.md](briefs/2026-12-08-deeper-hardening-brief.md)
 - [briefs/2026-12-09-smart-placement-enable-kit.md](briefs/2026-12-09-smart-placement-enable-kit.md)
 - [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
 - [plans/landing-offer-gate-roadmap.md](plans/landing-offer-gate-roadmap.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
+- [plans/2026-12-17-multitenant-boundary.md](plans/2026-12-17-multitenant-boundary.md) — **T4.1 多租户/Workspace 隔离边界设计（待 owner 决策）**：现状核验、隔离单位选项、两阶段方案、影响面与风险
+- [plans/2026-12-17-report-longtail-dimensions.md](plans/2026-12-17-report-longtail-dimensions.md) — **T4.2 #931 报表长尾维度容量测算与 expand-only 方案（待 owner 决策）**：AE/D1 现状、基数爆炸测算、方案对比与推荐路径
+- [plans/2026-12-17-e2e-blocking-and-lighthouse.md](plans/2026-12-17-e2e-blocking-and-lighthouse.md) — **T3.3 E2E 金路径阻塞化与登录态 Lighthouse 方案（待 owner 决策）**：现状门禁、前置条件、两步方案与回滚
 
 ## 顶层文档（`docs/*.md`，71 篇，按字母序，不含本文件）
 
