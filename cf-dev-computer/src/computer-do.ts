@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import { getStoredConfig, putStoredConfig, type ConfigEnv, type HarnessKind, type ProfileConfig } from "./config-store";
 
-export interface Env {
+export interface Env extends ConfigEnv {
   DEV_COMPUTER: DurableObjectNamespace<DevComputerDO>;
   MCP_AUTH_TOKEN: string;
   GH_TOKEN: string;
@@ -12,10 +13,9 @@ export interface Env {
   GIT_AUTHOR_EMAIL?: string;
 }
 
-const IDLE_SNAPSHOT_MS = 15 * 60 * 1000;
-
 export class DevComputerDO extends DurableObject<Env> {
   private queue: Promise<unknown> = Promise.resolve();
+  private cachedConfig: ProfileConfig | null = null;
 
   private exclusive<T>(op: () => Promise<T>): Promise<T> {
     const next = this.queue.then(op);
@@ -23,9 +23,30 @@ export class DevComputerDO extends DurableObject<Env> {
     return next;
   }
 
+  private async loadConfig(): Promise<ProfileConfig> {
+    if (this.cachedConfig) return this.cachedConfig;
+    const { config } = await getStoredConfig(this.env);
+    this.cachedConfig = config;
+    return config;
+  }
+
+  async getConfig() {
+    const res = await getStoredConfig(this.env);
+    this.cachedConfig = res.config;
+    return res;
+  }
+
+  async setConfig(patch: Partial<Omit<ProfileConfig, "updatedAt">>) {
+    const res = await putStoredConfig(this.env, patch);
+    if (res.ok && res.config) this.cachedConfig = res.config;
+    return res;
+  }
+
   private async ensureRunning() {
     const container = this.ctx.container;
     if (!container) throw new Error("Container binding not configured");
+    const cfg = await this.loadConfig();
+    const idleMs = Math.min(Math.max(cfg.idleSnapshotMinutes || 10, 3), 120) * 60 * 1000;
     if (!container.running) {
       const snapshotId = await this.ctx.storage.get<string>("snapshotId");
       container.start({
@@ -34,8 +55,8 @@ export class DevComputerDO extends DurableObject<Env> {
         ...(snapshotId ? { containerSnapshot: { id: snapshotId } as never } : {}),
       });
     }
-    await container.setInactivityTimeout(IDLE_SNAPSHOT_MS + 60_000);
-    await this.ctx.storage.setAlarm(Date.now() + IDLE_SNAPSHOT_MS);
+    await container.setInactivityTimeout(idleMs + 60_000);
+    await this.ctx.storage.setAlarm(Date.now() + idleMs);
     return container;
   }
 
@@ -58,10 +79,10 @@ export class DevComputerDO extends DurableObject<Env> {
     return this.exclusive(async () => {
       const container = await this.ensureRunning();
       const safeTimeout = Math.min(Math.max(Number(timeoutSec) || 180, 5), 600);
-      const proc = await container.exec(["timeout", String(safeTimeout), "bash", "-lc", command], {
-        cwd,
-        env: this.buildEnv(),
-      });
+      const proc = await container.exec(
+        ["timeout", String(safeTimeout), "bash", "-lc", command],
+        { cwd, env: this.buildEnv() },
+      );
       const out = await proc.output();
       const dec = new TextDecoder();
       return {
@@ -73,23 +94,77 @@ export class DevComputerDO extends DurableObject<Env> {
     });
   }
 
+  async readFile(filePath: string, startLine = 1, maxLines = 200) {
+    const safeStart = Math.max(1, Math.floor(startLine));
+    const safeEnd = safeStart + Math.min(Math.max(1, Math.floor(maxLines)), 1000) - 1;
+    const cmd = "nl -ba " + JSON.stringify(filePath) + " | sed -n '" + safeStart + "," + safeEnd + "p'";
+    return this.execShell(cmd, "/workspace", 30);
+  }
+
+  async writeFile(filePath: string, content: string) {
+    const bytes = new TextEncoder().encode(content);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const b64 = btoa(bin);
+    const script = [
+      "set -euo pipefail",
+      "mkdir -p \"$(dirname " + JSON.stringify(filePath) + ")\"",
+      "printf '%s' " + JSON.stringify(b64) + " | base64 -d > " + JSON.stringify(filePath),
+      "wc -c " + JSON.stringify(filePath),
+    ].join("\n");
+    return this.execShell(script, "/workspace", 30);
+  }
+
+  async bootstrapWorkspace(params: {
+    repo?: string;
+    repoDir?: string;
+    installDeps?: boolean;
+    saveSnapshot?: boolean;
+  }) {
+    const cfg = await this.loadConfig();
+    const targetRepo = params.repo || cfg.defaultRepo;
+    const targetDir = params.repoDir || cfg.defaultRepoDir;
+    const script = [
+      "set -euo pipefail",
+      "gh auth setup-git",
+      "if [ -d " + JSON.stringify(targetDir + "/.git") + " ]; then",
+      "  cd " + JSON.stringify(targetDir) + " && git fetch origin main",
+      "else",
+      "  mkdir -p /workspace && gh repo clone " + JSON.stringify(targetRepo) + " " + JSON.stringify(targetDir) + " -- --depth=50",
+      "fi",
+      ...(params.installDeps ? ["cd " + JSON.stringify(targetDir) + " && npm ci --no-audit --no-fund"] : []),
+      "cd " + JSON.stringify(targetDir) + " && git rev-parse --short HEAD",
+    ].join("\n");
+    const res = await this.execShell(script, "/workspace", 300);
+    let snapshot = null;
+    if (res.ok && params.saveSnapshot !== false) {
+      snapshot = await this.saveSnapshot(false);
+    }
+    return { ...res, repo: targetRepo, repoDir: targetDir, snapshot };
+  }
+
   async gitCommitAndPush(params: {
-    repoDir: string;
+    repo?: string;
+    repoDir?: string;
     branch: string;
     message: string;
     createPr?: boolean;
     prTitle?: string;
     prBody?: string;
-    harness?: string;
+    harness?: HarnessKind;
     sessionId?: string;
   }) {
-    const harness = params.harness || "gemini-web";
-    const sessionId = params.sessionId || "";
+    const cfg = await this.loadConfig();
+    const targetRepo = params.repo || cfg.defaultRepo;
+    const targetDir = params.repoDir || cfg.defaultRepoDir;
+    const harness = params.harness || cfg.defaultHarness || "gemini-web";
+    const sessionId = params.sessionId || cfg.defaultSessionId || "";
     const script = [
       "set -euo pipefail",
-      "cd " + JSON.stringify(params.repoDir),
+      "gh auth setup-git",
+      "cd " + JSON.stringify(targetDir),
       "git fetch origin main",
-      "git checkout -B " + JSON.stringify(params.branch) + " origin/main",
+      "git checkout -B " + JSON.stringify(params.branch),
       "git add -A",
       "if git diff --cached --quiet; then echo 'NO_CHANGES'; exit 0; fi",
       "cat <<'EOF_MSG' > /tmp/commit_msg.txt",
@@ -107,32 +182,27 @@ export class DevComputerDO extends DurableObject<Env> {
       'echo "SHA=$SHA"',
       ...(params.createPr
         ? [
-            "PR_URL=$(gh pr create --base main --head " +
-              JSON.stringify(params.branch) +
-              " --title " +
-              JSON.stringify(params.prTitle || params.message) +
-              " --body " +
-              JSON.stringify(params.prBody || params.message) +
-              ")",
+            "PR_URL=$(gh pr create --base main --head " + JSON.stringify(params.branch) + " --title " + JSON.stringify(params.prTitle || params.message) + " --body " + JSON.stringify(params.prBody || params.message) + ")",
             'echo "PR_URL=$PR_URL"',
           ]
         : []),
     ].join("\n");
 
-    const res = await this.execShell(script, params.repoDir, 180);
+    const res = await this.execShell(script, targetDir, 180);
     const shaMatch = /SHA=([0-9a-f]{40})/.exec(res.stdout);
     const prMatch = /PR_URL=(https:\/\/github\.com\/[^\s]+)/.exec(res.stdout);
-    const prNum = prMatch ? Number(/\/pull\/(\d+)/.exec(prMatch[1])?.[1] || 0) || undefined : undefined;
+    const prNum = prMatch ? Number((/\/pull\/(\d+)/.exec(prMatch[1])?.[1]) || 0) || undefined : undefined;
+    const routerUrl = (this.env.CI_ORIGIN_ROUTER_URL || cfg.ciOriginRouterUrl || "").replace(/\/$/, "");
 
-    if (res.ok && shaMatch && this.env.CI_ORIGIN_ROUTER_URL && this.env.CI_ORIGIN_ROUTER_TOKEN) {
-      await fetch(this.env.CI_ORIGIN_ROUTER_URL.replace(/\/$/, "") + "/routes/register", {
+    if (res.ok && shaMatch && routerUrl && this.env.CI_ORIGIN_ROUTER_TOKEN) {
+      await fetch(routerUrl + "/routes/register", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: "Bearer " + this.env.CI_ORIGIN_ROUTER_TOKEN,
         },
         body: JSON.stringify({
-          repo: "isuyee88/keitaro-benchmark-cf",
+          repo: targetRepo,
           harness,
           source: "cf-dev-computer",
           session_id: sessionId,
@@ -146,10 +216,14 @@ export class DevComputerDO extends DurableObject<Env> {
     return { ...res, sha: shaMatch?.[1], prUrl: prMatch?.[1], prNumber: prNum };
   }
 
-  async wranglerAction(repoDir: string, mode: "dry-run" | "deploy", envName?: string) {
+  async wranglerAction(repoDir: string | undefined, mode: "dry-run" | "deploy", envName?: string) {
+    const cfg = await this.loadConfig();
+    const targetDir = repoDir || cfg.defaultRepoDir;
     const envFlag = envName ? " --env " + JSON.stringify(envName) : "";
-    const cmd = mode === "dry-run" ? "npx wrangler deploy --dry-run" + envFlag : "npx wrangler deploy" + envFlag;
-    return this.execShell(cmd, repoDir, 240);
+    const cmd = mode === "dry-run"
+      ? "npx wrangler deploy --dry-run" + envFlag
+      : "npx wrangler deploy" + envFlag;
+    return this.execShell(cmd, targetDir, 240);
   }
 
   async saveSnapshot(stopAfter = false) {
@@ -170,9 +244,12 @@ export class DevComputerDO extends DurableObject<Env> {
   }
 
   async status() {
+    const cfg = await this.getConfig();
     return {
       running: this.ctx.container?.running ?? false,
       snapshotId: (await this.ctx.storage.get<string>("snapshotId")) ?? null,
+      configConfigured: cfg.configured,
+      config: cfg.config,
     };
   }
 
