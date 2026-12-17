@@ -88,8 +88,48 @@ export function evaluateAutoMerge({ workflowRun, jobs, pr, prFiles, repoFullName
   };
 }
 
+export function parseCliArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === "--payload-file" || token === "--jobs-file" || token === "--pr-file" || token === "--files-file") {
+      const value = argv[i + 1];
+      if (!value || value.startsWith("--")) {
+        throw new Error(`Missing value for ${token}`);
+      }
+      args[token] = value;
+      i += 1;
+    }
+  }
+  return args;
+}
+
+export function loadCliInput(argv = process.argv.slice(2), env = process.env) {
+  const args = parseCliArgs(argv);
+  if (args["--payload-file"]) {
+    return JSON.parse(readFileSync(args["--payload-file"], "utf8"));
+  }
+  if (args["--jobs-file"] || args["--pr-file"] || args["--files-file"]) {
+    if (!args["--jobs-file"] || !args["--pr-file"] || !args["--files-file"]) {
+      throw new Error("File mode requires --jobs-file, --pr-file, and --files-file together");
+    }
+    return {
+      workflowRun: {
+        event: env.WORKFLOW_EVENT || "pull_request",
+        head_sha: env.HEAD_SHA,
+        conclusion: env.RUN_CONCLUSION,
+      },
+      jobs: JSON.parse(readFileSync(args["--jobs-file"], "utf8")),
+      pr: JSON.parse(readFileSync(args["--pr-file"], "utf8")),
+      prFiles: JSON.parse(readFileSync(args["--files-file"], "utf8")),
+      repoFullName: env.REPO,
+    };
+  }
+  return JSON.parse(readFileSync(0, "utf8"));
+}
+
 function runCli() {
-  const input = JSON.parse(readFileSync(0, "utf8"));
+  const input = loadCliInput();
   const result = evaluateAutoMerge(input);
   console.log(JSON.stringify(result));
   if (!result.allow && !result.skip) process.exitCode = 1;

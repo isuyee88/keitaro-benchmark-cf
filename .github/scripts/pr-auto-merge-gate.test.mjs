@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { evaluateAutoMerge } from "./pr-auto-merge-gate.mjs";
+
+const GATE_SCRIPT = fileURLToPath(new URL("./pr-auto-merge-gate.mjs", import.meta.url));
 
 const basePr = {
   number: 1598,
@@ -72,4 +79,100 @@ test("skips draft, fork, or hold-labeled PRs safely", () => {
   });
   assert.equal(draftRes.allow, false);
   assert.equal(draftRes.skip, true);
+});
+
+test("CLI file mode handles large PR payloads (>300 KiB) without argv overflow (#1645)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pr-auto-merge-gate-"));
+  try {
+    const bigPatch = "@@ -1,1 +1,100 @@\n" + "+const line = 'x'.repeat(80);\n".repeat(120);
+    const largeFiles = Array.from({ length: 120 }, (_, i) => ({
+      filename: `web/src/pages/module-${i}.tsx`,
+      patch: bigPatch,
+    }));
+    const filesJson = JSON.stringify(largeFiles);
+    assert.ok(Buffer.byteLength(filesJson, "utf8") > 300 * 1024, "fixture must exceed Linux 128 KiB MAX_ARG_STRLEN");
+
+    const prFile = join(dir, "pr.json");
+    const filesFile = join(dir, "files.json");
+    const jobsFile = join(dir, "jobs.json");
+    writeFileSync(prFile, JSON.stringify(basePr));
+    writeFileSync(filesFile, filesJson);
+    writeFileSync(jobsFile, JSON.stringify(allSuccessJobs));
+
+    const stdout = execFileSync(
+      process.execPath,
+      [GATE_SCRIPT, "--jobs-file", jobsFile, "--pr-file", prFile, "--files-file", filesFile],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HEAD_SHA: baseRun.head_sha,
+          RUN_CONCLUSION: baseRun.conclusion,
+          REPO: "isuyee88/keitaro-benchmark-cf",
+        },
+      },
+    );
+    const decision = JSON.parse(stdout);
+    assert.equal(decision.allow, true);
+    assert.equal(decision.skip, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI file mode preserves fail-closed exit code 1 when blocking job is skipped on large PR (#1645)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pr-auto-merge-gate-"));
+  try {
+    const prFile = join(dir, "pr.json");
+    const filesFile = join(dir, "files.json");
+    const jobsFile = join(dir, "jobs.json");
+    const skippedJobs = allSuccessJobs.map((j) => (j.name === "unit (vitest)" ? { ...j, conclusion: "skipped" } : j));
+    writeFileSync(prFile, JSON.stringify(basePr));
+    writeFileSync(filesFile, JSON.stringify([{ filename: "web/src/App.tsx", patch: "x".repeat(200_000) }]));
+    writeFileSync(jobsFile, JSON.stringify(skippedJobs));
+
+    let exitCode = 0;
+    let stdout = "";
+    try {
+      execFileSync(
+        process.execPath,
+        [GATE_SCRIPT, "--jobs-file", jobsFile, "--pr-file", prFile, "--files-file", filesFile],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            HEAD_SHA: baseRun.head_sha,
+            RUN_CONCLUSION: baseRun.conclusion,
+            REPO: "isuyee88/keitaro-benchmark-cf",
+          },
+        },
+      );
+    } catch (err) {
+      exitCode = err.status ?? -1;
+      stdout = String(err.stdout ?? "");
+    }
+    assert.equal(exitCode, 1);
+    const decision = JSON.parse(stdout);
+    assert.equal(decision.allow, false);
+    assert.equal(decision.skip, false);
+    assert.match(decision.reason, /false-success guard/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI stdin mode remains backwards compatible", () => {
+  const payload = JSON.stringify({
+    workflowRun: baseRun,
+    jobs: allSuccessJobs,
+    pr: basePr,
+    prFiles: [{ filename: "web/src/App.tsx" }],
+    repoFullName: "isuyee88/keitaro-benchmark-cf",
+  });
+  const stdout = execFileSync(process.execPath, [GATE_SCRIPT], {
+    input: payload,
+    encoding: "utf8",
+  });
+  const decision = JSON.parse(stdout);
+  assert.equal(decision.allow, true);
 });
