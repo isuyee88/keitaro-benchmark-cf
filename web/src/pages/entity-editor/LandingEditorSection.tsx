@@ -1,6 +1,7 @@
 /**
  * @module web/src/pages/entity-editor/LandingEditorSection
- * Full-page Landing editor section combining collapsible metadata with the 4-tab LandingEditorWorkspace.
+ * Full-page Landing editor section combining collapsible dual-panel metadata + routing rules
+ * with the 3-tab content workspace (Rich Puck / HTML / Template & ZIP).
  */
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Button } from "@mantine/core";
@@ -57,7 +58,7 @@ function LandingEditorHeader({
   isNew,
   ui,
   landingError,
-  setLandingTabOverride,
+  setLandingMetaCollapsed,
   savePending,
   saveDisabled,
   onClose,
@@ -70,7 +71,7 @@ function LandingEditorHeader({
   | "isNew"
   | "ui"
   | "landingError"
-  | "setLandingTabOverride"
+  | "setLandingMetaCollapsed"
   | "savePending"
   | "saveDisabled"
   | "onClose"
@@ -115,7 +116,7 @@ function LandingEditorHeader({
           type="button"
           disabled={saveDisabled}
           onClick={() => {
-            if (landingError && landingError.toLowerCase().includes("rule")) setLandingTabOverride("rules");
+            if (landingError && landingError.toLowerCase().includes("rule")) setLandingMetaCollapsed(false);
             onRequestSave();
           }}
         >
@@ -127,7 +128,8 @@ function LandingEditorHeader({
 }
 
 /**
- * Renders the Landing Page editor with collapsible configuration bar and 4-tab workspace.
+ * Renders the Landing Page editor with collapsible dual-panel configuration + routing rules
+ * and the 3-tab content workspace.
  */
 function LandingWorkspaceBody(props: LandingEditorSectionProps) {
   const {
@@ -152,8 +154,7 @@ function LandingWorkspaceBody(props: LandingEditorSectionProps) {
     String(form.modular_content_json ?? ""),
     String(form.html ?? ""),
   );
-  const defaultTab: LandingWorkspaceTab =
-    form.type !== "local" ? "rules" : initialMode === "zip" ? "template" : initialMode;
+  const defaultTab: LandingWorkspaceTab = initialMode === "zip" ? "template" : initialMode;
   const activeLandingTab = landingTabOverride ?? defaultTab;
   const routingRuleCount = countRoutingRules(String(form.routing_rules ?? ""));
   const metaTabKeys = tabKeys.filter((k) => k !== "html" && k !== "template_url");
@@ -164,7 +165,7 @@ function LandingWorkspaceBody(props: LandingEditorSectionProps) {
       id={id}
       form={form}
       metaCollapsed={landingMetaCollapsed}
-      onToggleMetaCollapsed={() => setLandingMetaCollapsed((v) => !v)}
+      onSetMetaCollapsed={setLandingMetaCollapsed}
       activeTab={activeLandingTab}
       onTabChange={setLandingTabOverride}
       routingRuleCount={routingRuleCount}

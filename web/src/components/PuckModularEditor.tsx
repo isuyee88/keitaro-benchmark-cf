@@ -3,6 +3,7 @@ import { Puck, type Config, type Data } from "@puckeditor/core";
 import "@puckeditor/core/no-external.css";
 import type { LandingThemeId } from "../../../shared/landing-modular";
 import { THEME_CATALOG } from "../../../shared/landing-presets";
+import { useResolvedTheme } from "../lib/theme";
 import {
   buildComparisonTableBlock,
   buildHeroBlock,
@@ -51,12 +52,15 @@ function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) 
 
 export default function PuckModularEditor({ puckKey, data, theme, onChangeData, onPickImage }: PuckEditorProps) {
   const accent = THEME_CATALOG.find((t) => t.id === theme)?.accentColor ?? "#009755";
+  const resolvedTheme = useResolvedTheme();
   const config = useMemo(() => createPuckConfig(accent, onPickImage), [accent, onPickImage]);
 
   return (
     <div
       data-testid="puck-editor-shell"
-      className="overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)]"
+      data-puck-theme={resolvedTheme}
+      style={{ colorScheme: resolvedTheme }}
+      className="overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] text-[var(--tc-text)]"
     >
       <Puck
         key={puckKey}

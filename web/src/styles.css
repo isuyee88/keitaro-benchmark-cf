@@ -1158,3 +1158,63 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+/* —— Puck 可视化着陆页编辑器主题令牌对齐（unlayered 覆盖 @layer puck-tokens，自动跟随 light/soft/dark/dark-hc/auto） —— */
+[data-testid="puck-editor-shell"] {
+  --puck-color-surface: var(--tc-surface);
+  --puck-color-surface-muted: var(--tc-surface-muted);
+  --puck-color-surface-subtle: var(--tc-bg);
+  --puck-color-surface-inverse: var(--tc-text);
+  --puck-color-border: var(--tc-border);
+  --puck-color-border-hover: var(--tc-accent);
+  --puck-color-border-muted: var(--tc-border);
+  --puck-color-text: var(--tc-text);
+  --puck-color-text-secondary: var(--tc-text-muted);
+  --puck-color-text-muted: var(--tc-muted);
+  --puck-color-text-subtle: var(--tc-muted);
+  --puck-color-text-inverse: var(--tc-surface);
+  --puck-color-interactive: var(--tc-accent);
+  --puck-color-interactive-hover: var(--tc-link);
+  --puck-color-interactive-active: var(--tc-accent);
+  --puck-color-interactive-subtle: var(--tc-active);
+  --puck-color-interactive-soft: var(--tc-surface-muted);
+  --puck-color-interactive-soft-hover: var(--tc-active);
+  --puck-color-interactive-neutral-hover: var(--tc-active);
+  --puck-color-focus-ring: var(--tc-focus-ring);
+  --puck-color-bg-disabled: var(--tc-surface-muted);
+  --puck-color-text-disabled: var(--tc-muted);
+  --puck-canvas-color-bg: var(--tc-bg);
+}
+
+[data-theme="soft"] [data-testid="puck-editor-shell"] {
+  --puck-color-white: var(--tc-surface);
+  --puck-color-grey-12: var(--tc-bg);
+  --puck-color-grey-11: var(--tc-surface-muted);
+  --puck-color-grey-10: var(--tc-surface-muted);
+  --puck-color-grey-09: var(--tc-border);
+}
+
+[data-theme="dark"] [data-testid="puck-editor-shell"],
+[data-theme="dark-hc"] [data-testid="puck-editor-shell"] {
+  color-scheme: dark;
+  --puck-color-white: var(--tc-surface);
+  --puck-color-black: var(--tc-text);
+  --puck-color-grey-12: var(--tc-bg);
+  --puck-color-grey-11: var(--tc-surface-muted);
+  --puck-color-grey-10: var(--tc-surface-muted);
+  --puck-color-grey-09: var(--tc-border);
+  --puck-color-grey-08: var(--tc-border);
+  --puck-color-grey-07: var(--tc-muted);
+  --puck-color-grey-06: var(--tc-muted);
+  --puck-color-grey-05: var(--tc-text-muted);
+  --puck-color-grey-04: var(--tc-text);
+  --puck-color-grey-03: var(--tc-text);
+  --puck-color-grey-02: var(--tc-text);
+  --puck-color-grey-01: var(--tc-text);
+  --puck-color-azure-12: var(--tc-surface-muted);
+  --puck-color-azure-11: var(--tc-active);
+  --puck-color-azure-10: var(--tc-active);
+  --puck-color-azure-09: var(--tc-border);
+  --puck-color-azure-08: var(--tc-border);
+  --puck-color-azure-04: var(--tc-accent);
+}
