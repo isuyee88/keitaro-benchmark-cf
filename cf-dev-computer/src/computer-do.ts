@@ -1,5 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { getStoredConfig, putStoredConfig, type ConfigEnv, type HarnessKind, type ProfileConfig } from "./config-store";
+import {
+  getStoredConfig,
+  putStoredConfig,
+  type ConfigEnv,
+  type HarnessKind,
+  type ProfileConfig,
+} from "./config-store";
 
 export interface SecretsStoreBinding {
   get(): Promise<string>;
@@ -70,7 +76,8 @@ export class DevComputerDO extends DurableObject<Env> {
     const container = this.ctx.container;
     if (!container) throw new Error("Container binding not configured");
     const cfg = await this.loadConfig();
-    const idleMs = Math.min(Math.max(cfg.idleSnapshotMinutes || 10, 3), 120) * 60 * 1000;
+    const idleMs =
+      Math.min(Math.max(cfg.idleSnapshotMinutes || 10, 3), 120) * 60 * 1000;
     if (!container.running) {
       const snapshotId = await this.ctx.storage.get<string>("snapshotId");
       if (snapshotId) {
@@ -83,7 +90,9 @@ export class DevComputerDO extends DurableObject<Env> {
       } else {
         const baseImage = container.images?.base;
         if (!baseImage) {
-          throw new Error("Container base image not configured in ctx.container.images.base");
+          throw new Error(
+            "Container base image not configured in ctx.container.images.base",
+          );
         }
         container.start({
           entrypoint: ["sleep", "infinity"],
@@ -105,9 +114,13 @@ export class DevComputerDO extends DurableObject<Env> {
       HOME: "/root",
       CLOUDFLARE_ACCOUNT_ID: this.env.CLOUDFLARE_ACCOUNT_ID || "",
       GIT_AUTHOR_NAME: this.env.GIT_AUTHOR_NAME || "isuyee88",
-      GIT_AUTHOR_EMAIL: this.env.GIT_AUTHOR_EMAIL || "85203394+isuyee88@users.noreply.github.com",
+      GIT_AUTHOR_EMAIL:
+        this.env.GIT_AUTHOR_EMAIL ||
+        "85203394+isuyee88@users.noreply.github.com",
       GIT_COMMITTER_NAME: this.env.GIT_AUTHOR_NAME || "isuyee88",
-      GIT_COMMITTER_EMAIL: this.env.GIT_AUTHOR_EMAIL || "85203394+isuyee88@users.noreply.github.com",
+      GIT_COMMITTER_EMAIL:
+        this.env.GIT_AUTHOR_EMAIL ||
+        "85203394+isuyee88@users.noreply.github.com",
     };
     if (ghToken) {
       envMap.GH_TOKEN = ghToken;
@@ -123,10 +136,13 @@ export class DevComputerDO extends DurableObject<Env> {
     return this.exclusive(async () => {
       const container = await this.ensureRunning();
       const safeTimeout = Math.min(Math.max(Number(timeoutSec) || 180, 5), 600);
-      const proc = await container.exec(["timeout", String(safeTimeout), "bash", "-lc", command], {
-        cwd,
-        env: await this.buildEnv(),
-      });
+      const proc = await container.exec(
+        ["timeout", String(safeTimeout), "bash", "-lc", command],
+        {
+          cwd,
+          env: await this.buildEnv(),
+        },
+      );
       const out = await proc.output();
       const dec = new TextDecoder();
       return {
@@ -140,8 +156,16 @@ export class DevComputerDO extends DurableObject<Env> {
 
   async readFile(filePath: string, startLine = 1, maxLines = 200) {
     const safeStart = Math.max(1, Math.floor(startLine));
-    const safeEnd = safeStart + Math.min(Math.max(1, Math.floor(maxLines)), 1000) - 1;
-    const cmd = "nl -ba " + JSON.stringify(filePath) + " | sed -n '" + safeStart + "," + safeEnd + "p'";
+    const safeEnd =
+      safeStart + Math.min(Math.max(1, Math.floor(maxLines)), 1000) - 1;
+    const cmd =
+      "nl -ba " +
+      JSON.stringify(filePath) +
+      " | sed -n '" +
+      safeStart +
+      "," +
+      safeEnd +
+      "p'";
     return this.execShell(cmd, "/workspace", 30);
   }
 
@@ -153,13 +177,21 @@ export class DevComputerDO extends DurableObject<Env> {
     const script = [
       "set -euo pipefail",
       'mkdir -p "$(dirname ' + JSON.stringify(filePath) + ')"',
-      "printf '%s' " + JSON.stringify(b64Str) + " | base64 -d > " + JSON.stringify(filePath),
+      "printf '%s' " +
+        JSON.stringify(b64Str) +
+        " | base64 -d > " +
+        JSON.stringify(filePath),
       "wc -c " + JSON.stringify(filePath),
     ].join("\n");
     return this.execShell(script, "/workspace", 30);
   }
 
-  async bootstrapWorkspace(params: { repo?: string; repoDir?: string; installDeps?: boolean; saveSnapshot?: boolean }) {
+  async bootstrapWorkspace(params: {
+    repo?: string;
+    repoDir?: string;
+    installDeps?: boolean;
+    saveSnapshot?: boolean;
+  }) {
     const cfg = await this.loadConfig();
     const targetRepo = params.repo || cfg.defaultRepo;
     const targetDir = params.repoDir || cfg.defaultRepoDir;
@@ -176,7 +208,13 @@ export class DevComputerDO extends DurableObject<Env> {
         JSON.stringify(targetDir) +
         " -- --depth=50",
       "fi",
-      ...(params.installDeps ? ["cd " + JSON.stringify(targetDir) + " && npm ci --no-audit --no-fund"] : []),
+      ...(params.installDeps
+        ? [
+            "cd " +
+              JSON.stringify(targetDir) +
+              " && npm ci --no-audit --no-fund",
+          ]
+        : []),
       "cd " + JSON.stringify(targetDir) + " && git rev-parse --short HEAD",
     ].join("\n");
     const res = await this.execShell(script, "/workspace", 300);
@@ -188,7 +226,11 @@ export class DevComputerDO extends DurableObject<Env> {
   }
 
   async execBackground(command: string, cwd = "/workspace") {
-    const jobId = "job-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6);
+    const jobId =
+      "job-" +
+      Date.now().toString(36) +
+      "-" +
+      Math.random().toString(36).slice(2, 6);
     const jobDir = "/tmp/cf-jobs/" + jobId;
     const script = [
       "set -euo pipefail",
@@ -200,7 +242,12 @@ export class DevComputerDO extends DurableObject<Env> {
       "chmod +x " + JSON.stringify(jobDir + "/run.sh"),
       "nohup bash -lc " +
         JSON.stringify(
-          "cd " + JSON.stringify(cwd) + " && bash " + JSON.stringify(jobDir + "/run.sh") + "; rc=$?; echo $rc > " + JSON.stringify(jobDir + "/rc")
+          "cd " +
+            JSON.stringify(cwd) +
+            " && bash " +
+            JSON.stringify(jobDir + "/run.sh") +
+            "; rc=$?; echo $rc > " +
+            JSON.stringify(jobDir + "/rc"),
         ) +
         " > " +
         JSON.stringify(jobDir + "/stdout.log") +
@@ -226,7 +273,9 @@ export class DevComputerDO extends DurableObject<Env> {
     const jobDir = "/tmp/cf-jobs/" + safeId;
     const script = [
       "set -euo pipefail",
-      "if [ ! -d " + JSON.stringify(jobDir) + " ]; then echo 'NOT_FOUND=true'; exit 0; fi",
+      "if [ ! -d " +
+        JSON.stringify(jobDir) +
+        " ]; then echo 'NOT_FOUND=true'; exit 0; fi",
       "PID=$(cat " + JSON.stringify(jobDir + "/pid") + " 2>/dev/null || true)",
       "RC=$(cat " + JSON.stringify(jobDir + "/rc") + " 2>/dev/null || true)",
       'RUNNING="false"',
@@ -234,7 +283,11 @@ export class DevComputerDO extends DurableObject<Env> {
       'echo "RUNNING=$RUNNING"',
       'echo "RC=$RC"',
       'echo "---LOG_START---"',
-      "tail -n " + String(safeTail) + " " + JSON.stringify(jobDir + "/stdout.log") + " 2>/dev/null || true",
+      "tail -n " +
+        String(safeTail) +
+        " " +
+        JSON.stringify(jobDir + "/stdout.log") +
+        " 2>/dev/null || true",
     ].join("\n");
     const res = await this.execShell(script, "/workspace", 30);
     if (res.stdout.includes("NOT_FOUND=true")) {
@@ -243,7 +296,8 @@ export class DevComputerDO extends DurableObject<Env> {
     const running = /RUNNING=true/.test(res.stdout);
     const rcMatch = /RC=(\d+)/.exec(res.stdout);
     const logIdx = res.stdout.indexOf("---LOG_START---\n");
-    const logTail = logIdx >= 0 ? res.stdout.slice(logIdx + "---LOG_START---\n".length) : "";
+    const logTail =
+      logIdx >= 0 ? res.stdout.slice(logIdx + "---LOG_START---\n".length) : "";
     return {
       ok: true,
       jobId: safeId,
@@ -277,8 +331,10 @@ export class DevComputerDO extends DurableObject<Env> {
       "gh auth setup-git",
       "cd " + JSON.stringify(targetDir),
       "git fetch origin main --quiet",
-      "if git diff --quiet && git diff --cached --quiet && [ -z \"$(git status --porcelain)\" ]; then",
-      "  git checkout -B " + JSON.stringify(params.branch) + " origin/main --quiet",
+      'if git diff --quiet && git diff --cached --quiet && [ -z "$(git status --porcelain)" ]; then',
+      "  git checkout -B " +
+        JSON.stringify(params.branch) +
+        " origin/main --quiet",
       "else",
       "  git checkout -B " + JSON.stringify(params.branch) + " --quiet",
       "fi",
@@ -294,7 +350,11 @@ export class DevComputerDO extends DurableObject<Env> {
       "EOF_MSG",
       "git commit" + noVerifyFlag + " -F /tmp/commit_msg.txt",
       "rm -f /tmp/commit_msg.txt",
-      "git push" + noVerifyFlag + " -u origin " + JSON.stringify(params.branch) + " --force-with-lease",
+      "git push" +
+        noVerifyFlag +
+        " -u origin " +
+        JSON.stringify(params.branch) +
+        " --force-with-lease",
       "SHA=$(git rev-parse HEAD)",
       'echo "SHA=$SHA"',
       ...(params.createPr
@@ -314,8 +374,14 @@ export class DevComputerDO extends DurableObject<Env> {
     const res = await this.execShell(script, targetDir, 180);
     const shaMatch = /SHA=([0-9a-f]{40})/.exec(res.stdout);
     const prMatch = /PR_URL=(https:\/\/github\.com\/[^\s]+)/.exec(res.stdout);
-    const prNum = prMatch ? Number(/\/pull\/(\d+)/.exec(prMatch[1])?.[1] || 0) || undefined : undefined;
-    const routerUrl = (this.env.CI_ORIGIN_ROUTER_URL || cfg.ciOriginRouterUrl || "").replace(/\/$/, "");
+    const prNum = prMatch
+      ? Number(/\/pull\/(\d+)/.exec(prMatch[1])?.[1] || 0) || undefined
+      : undefined;
+    const routerUrl = (
+      this.env.CI_ORIGIN_ROUTER_URL ||
+      cfg.ciOriginRouterUrl ||
+      ""
+    ).replace(/\/$/, "");
 
     if (res.ok && shaMatch && routerUrl && this.env.CI_ORIGIN_ROUTER_TOKEN) {
       await fetch(routerUrl + "/routes/register", {
@@ -339,11 +405,18 @@ export class DevComputerDO extends DurableObject<Env> {
     return { ...res, sha: shaMatch?.[1], prUrl: prMatch?.[1], prNumber: prNum };
   }
 
-  async wranglerAction(repoDir: string | undefined, mode: "dry-run" | "deploy", envName?: string) {
+  async wranglerAction(
+    repoDir: string | undefined,
+    mode: "dry-run" | "deploy",
+    envName?: string,
+  ) {
     const cfg = await this.loadConfig();
     const targetDir = repoDir || cfg.defaultRepoDir;
     const envFlag = envName ? " --env " + JSON.stringify(envName) : "";
-    const cmd = mode === "dry-run" ? "npm run dry-run --" + envFlag : "npm run deploy --" + envFlag;
+    const cmd =
+      mode === "dry-run"
+        ? "npm run dry-run --" + envFlag
+        : "npm run deploy --" + envFlag;
     return this.execShell(cmd, targetDir, 240);
   }
 
@@ -354,13 +427,19 @@ export class DevComputerDO extends DurableObject<Env> {
         return {
           ok: true,
           skipped: "not_running",
-          snapshotId: (await this.ctx.storage.get<string>("snapshotId")) ?? null,
+          snapshotId:
+            (await this.ctx.storage.get<string>("snapshotId")) ?? null,
         };
       }
       const snap = await container.snapshotContainer({ name: "workspace" });
       await this.ctx.storage.put("snapshotId", snap.id);
       if (stopAfter) await container.destroy();
-      return { ok: true, snapshotId: snap.id, size: snap.size, stopped: stopAfter };
+      return {
+        ok: true,
+        snapshotId: snap.id,
+        size: snap.size,
+        stopped: stopAfter,
+      };
     });
   }
 
