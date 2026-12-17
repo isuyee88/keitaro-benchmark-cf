@@ -516,11 +516,11 @@ describe("Postback outbound integration", () => {
     );
   });
 
-  it("keeps the complete outbound URL for diagnostics while masking secret query values", () => {
+  it("keeps the complete outbound URL including traffic-source token while masking secret query values", () => {
     const logs = adminLogs.postbackResultsToLogs(
       [
         {
-          url: "https://affiliate.example/pixel?click_id=click-secret&conversion_id=conv-secret&token=api-secret",
+          url: "https://affiliate.example/pixel?click_id=click-secret&conversion_id=conv-secret&token=click-tok-1&key=api-secret",
           method: "GET",
           status: 200,
           latency: 12,
@@ -532,10 +532,11 @@ describe("Postback outbound integration", () => {
     );
 
     expect(logs[0].url).toBe(
-      "https://affiliate.example/pixel?click_id=click-secret&conversion_id=conv-secret&token=***",
+      "https://affiliate.example/pixel?click_id=click-secret&conversion_id=conv-secret&token=click-tok-1&key=***",
     );
     expect(logs[0].url).toContain("click-secret");
     expect(logs[0].url).toContain("conv-secret");
+    expect(logs[0].url).toContain("click-tok-1");
     expect(JSON.stringify(logs)).not.toContain("api-secret");
   });
 
@@ -543,7 +544,7 @@ describe("Postback outbound integration", () => {
     const logs = adminLogs.postbackResultsToLogs(
       [
         {
-          url: "https://user:private-password@affiliate.example/cb/click-1/conversion-2?token=api-secret",
+          url: "https://user:private-password@affiliate.example/cb/click-1/conversion-2?token=click-tok-2&secret=api-secret",
           method: "GET",
           status: 200,
           latency: 12,
@@ -554,7 +555,7 @@ describe("Postback outbound integration", () => {
       "net1",
     );
 
-    expect(logs[0].url).toBe("https://affiliate.example/cb/click-1/conversion-2?token=***");
+    expect(logs[0].url).toBe("https://affiliate.example/cb/click-1/conversion-2?token=click-tok-2&secret=***");
     expect(logs[0].url).toContain("click-1");
     expect(logs[0].url).toContain("conversion-2");
     expect(JSON.stringify(logs)).not.toContain("private-password");

@@ -5,6 +5,8 @@
  */
 
 import { queryOne } from "../../infra/db";
+import { readClickContext } from "../../lib/click-context-store";
+import { extractConversionDimensions } from "../../lib/conversion-context";
 import { scopeConversionId, type ConversionRecord } from "../../lib/conversions";
 import { convertAmount, loadFxRates } from "../../lib/fx-rates";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../../lib/offer-config";
@@ -176,6 +178,29 @@ function buildInitialConversionRecord(
   };
 }
 
+async function hydrateConversionFromClickContext(
+  env: Env,
+  rec: ConversionRecord,
+  clickId: string,
+  runtime: PostbackRuntimeSettings,
+): Promise<{ externalId?: string; subIds?: string[] } | null> {
+  const canReadContext =
+    Boolean(env.CLICK_CONTEXT_DO) &&
+    runtime.privacy.allowCollectingData === true &&
+    runtime.privacySnapshotConfirmed === true;
+  if (!canReadContext) return null;
+  const result = await readClickContext(env, clickId, rec.campaignId).catch(() => null);
+  if (result?.status !== "captured") return null;
+  Object.assign(rec, extractConversionDimensions(result.context));
+  const { client, subIds } = result.context;
+  const externalId =
+    typeof client?.externalId === "string" && client.externalId.length > 0 ? client.externalId : undefined;
+  const validSubIds = Array.isArray(subIds) && subIds.some((v) => v.length > 0) ? subIds : undefined;
+  return externalId || validSubIds
+    ? { ...(externalId ? { externalId } : {}), ...(validSubIds ? { subIds: validSubIds } : {}) }
+    : null;
+}
+
 /** Loads campaign/source/offer/existing-conversion rows, settles payout and FX amounts, and builds outbound requests. */
 export async function settlePostbackConversion(
   env: Env,
@@ -193,6 +218,7 @@ export async function settlePostbackConversion(
 
   let campaign: CampaignEntity | null;
   let source: SourceEntity | null;
+  let macroContext: { externalId?: string; subIds?: string[] } | null;
   const needsExistingConversion =
     !input.revenueInput.present ||
     !input.payoutInput.present ||
@@ -200,7 +226,7 @@ export async function settlePostbackConversion(
     input.explicitCurrency === null;
 
   try {
-    const [campaignResult, sourceResult, offerResult, existingConversion] = await Promise.all([
+    const [campaignResult, sourceResult, offerResult, existingConversion, hydratedMacro] = await Promise.all([
       rec.campaignId
         ? queryOne<CampaignEntity>(env.DB, "SELECT id, s2s_postbacks FROM campaigns WHERE id = ?", [rec.campaignId])
         : Promise.resolve(null),
@@ -220,9 +246,11 @@ export async function settlePostbackConversion(
             [persistedConversionId],
           )
         : Promise.resolve(null),
+      hydrateConversionFromClickContext(env, rec, clickPayload.clickId, runtime),
     ]);
     campaign = campaignResult;
     source = sourceResult;
+    macroContext = hydratedMacro;
     await applyMoneyAndFxSettlement(env, rec, input, parseOfferPayoutPolicy(offerResult), existingConversion, runtime);
   } catch {
     return {
@@ -236,7 +264,7 @@ export async function settlePostbackConversion(
     };
   }
 
-  const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
+  const requests = buildPostbackRequests(rec, campaign, source, macroContext, runtime.conversionTypes);
   const destinationUrls = requests.map((request) => sanitizeLoggedUrl(request.url));
   return { ok: true, settled: { rec, requests, destinationUrls } };
 }

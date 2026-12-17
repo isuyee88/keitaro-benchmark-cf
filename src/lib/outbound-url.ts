@@ -11,7 +11,7 @@ export const MAX_LOGGED_URL_LENGTH = 8192;
  * the exact request shape, while these values stay masked.
  */
 const SENSITIVE_LOG_QUERY_KEY =
-  /^(?:key|postback_key|postbackkey|token|secret|password|passwd|api_key|apikey|auth|authorization|access_token|refresh_token|signature|sig)$/i;
+  /^(?:key|postback_key|postbackkey|secret|password|passwd|api_key|apikey|auth|authorization|access_token|refresh_token|signature|sig)$/i;
 
 /** 本地/保留主机名（RFC 6761/6762/1918 内网语义等）：不回溯也不可出站。 */
 function reservedLocalHostname(hostname: string): boolean {
