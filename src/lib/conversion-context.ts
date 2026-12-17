@@ -85,6 +85,27 @@ function dimensionRowValues(value: CapturedContext): Array<string | null> {
   ];
 }
 
+export interface ExtractedConversionDimensions {
+  country: string | null;
+  device: string | null;
+  os: string | null;
+  browser: string | null;
+  subId1: string | null;
+  subId2: string | null;
+  subId3: string | null;
+  subId4: string | null;
+  subId5: string | null;
+  mobileOperator: string | null;
+  site: string | null;
+}
+
+/** 把 ClickContext 的维度字段展开为 conversions 冗余列对象（供 postback 同步直写与异步 job 复用）。 */
+export function extractConversionDimensions(value: CapturedContext): ExtractedConversionDimensions {
+  const [country, device, os, browser, subId1, subId2, subId3, subId4, subId5, mobileOperator, site] =
+    dimensionRowValues(value);
+  return { country, device, os, browser, subId1, subId2, subId3, subId4, subId5, mobileOperator, site };
+}
+
 /** 已捕获上下文：同一批写 conversion_click_context + 回填 conversions 维度 + 置为 captured/清除租约。 */
 async function submitCapturedContext(
   env: Env,
