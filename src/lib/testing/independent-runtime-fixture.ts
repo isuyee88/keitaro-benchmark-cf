@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { createTestD1 } from "./sqlite-d1";
 import { saveFlowRuntimeVersion, saveLandingRuntimeVersion } from "../runtime-versions";
 import type { Env, Ct3TokenPayload } from "../../types";
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 
 export const runtimeSecret = "independent-runtime-test-secret-00000000";
