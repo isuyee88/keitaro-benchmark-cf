@@ -106,7 +106,7 @@ const NAV: TopLevel[] = [
       { label: "Privacy", to: "/settings/privacy" },
       { label: "Branding", to: "/settings/branding" },
       { label: "Appearance", to: "/settings/appearance" },
-      { label: "Postback URL", action: "postback" },
+      { label: "Postback URL", to: "/settings/postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
       { label: "Geo DBs", to: "/settings/geo-dbs" },
@@ -119,7 +119,7 @@ const NAV: TopLevel[] = [
     icon: "maintenance",
     children: [
       { label: "Geo profiles", to: "/maintenance/geo-profiles" },
-      { label: "Status", action: "status" },
+      { label: "Status", to: "/maintenance/status" },
       { label: "Logs", to: "/maintenance/logs" },
       { label: "Archive", to: "/maintenance/archive" },
       { label: "Import conversions", to: "/maintenance/import" },
@@ -274,6 +274,13 @@ function ThemeToggle() {
   );
 }
 
+function findActiveGroupLabel(pathname: string): string | null {
+  for (const node of NAV) {
+    if (node.kind === "group" && isGroupActive(node, pathname)) return node.label;
+  }
+  return null;
+}
+
 /** 应用全局外壳布局组件。 */
 export default function AppShell() {
   const { t } = useTranslation();
@@ -290,20 +297,13 @@ export default function AppShell() {
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   // 桌面侧栏是常驻导航，不吃移动端焦点陷阱/滚动锁；只有窄屏打开时才进入模态闭环。
   const mobileOpen = !isDesktop && sidebarOpen;
-  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    for (const node of NAV) {
-      if (node.kind === "group" && isGroupActive(node, pathname)) initial[node.label] = true;
-    }
-    return initial;
-  });
+  const [openGroup, setOpenGroup] = useState<string | null>(() => findActiveGroupLabel(pathname));
   const [prevPathname, setPrevPathname] = useState(pathname);
   if (prevPathname !== pathname) {
     setPrevPathname(pathname);
-    for (const node of NAV) {
-      if (node.kind === "group" && isGroupActive(node, pathname) && !expanded[node.label]) {
-        setExpanded((s) => ({ ...s, [node.label]: true }));
-      }
+    const activeGroup = findActiveGroupLabel(pathname);
+    if (activeGroup && openGroup !== activeGroup) {
+      setOpenGroup(activeGroup);
     }
   }
   const [action, setAction] = useState<ActionName | null>(null);
@@ -570,7 +570,7 @@ export default function AppShell() {
                           () => preloadRouteChunk(node.to),
                         )}
                         className={[
-                          "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10",
+                          "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                           active
                             ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                             : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -586,11 +586,11 @@ export default function AppShell() {
                 <li key={node.label}>
                   <UnstyledButton
                     data-testid={`app-nav-${node.icon}`}
-                    aria-expanded={Boolean(expanded[node.label])}
+                    aria-expanded={openGroup === node.label}
                     aria-controls={groupListId(node.icon)}
-                    onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
+                    onClick={() => setOpenGroup((cur) => (cur === node.label ? null : node.label))}
                     className={[
-                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10",
+                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                       isGroupActive(node, pathname)
                         ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                         : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -602,10 +602,10 @@ export default function AppShell() {
                       name="chevron"
                       width={16}
                       height={16}
-                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
+                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${openGroup === node.label ? "rotate-90" : ""}`}
                     />
                   </UnstyledButton>
-                  {expanded[node.label] && (
+                  {openGroup === node.label && (
                     <ul id={groupListId(node.icon)} className="py-0.5">
                       {node.children.map((child) => (
                         <li key={child.label}>
@@ -619,7 +619,7 @@ export default function AppShell() {
                               )}
                               className={({ isActive }) =>
                                 [
-                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10",
+                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                                   isActive
                                     ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                                     : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",

@@ -117,7 +117,11 @@ export function EntityNameActions({
  */
 export function GroupFilterLink({ basePath, group }: { basePath: string; group: string | null | undefined }) {
   if (!group || group === "—") return <span>—</span>;
-  return <Link to={`${basePath}?group=${encodeURIComponent(group)}`}>{group}</Link>;
+  return (
+    <Link className="tc-link" to={`${basePath}?group=${encodeURIComponent(group)}`}>
+      {group}
+    </Link>
+  );
 }
 
 /**
