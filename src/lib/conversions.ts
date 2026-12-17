@@ -48,6 +48,18 @@ export interface ConversionRecord {
   clickDatetime?: string; // Original issuedAt from a verified click credential; never callback time.
   /** #1188 F9：未在 postback 报文中出现的字段不在 update 分支被缺省值覆盖。 */
   present?: ConversionFieldPresence;
+  /** 可选点击上下文维度（同步直写 conversions，避免仅靠 waitUntil/AE 延迟回填）。 */
+  country?: string | null;
+  device?: string | null;
+  os?: string | null;
+  browser?: string | null;
+  subId1?: string | null;
+  subId2?: string | null;
+  subId3?: string | null;
+  subId4?: string | null;
+  subId5?: string | null;
+  mobileOperator?: string | null;
+  site?: string | null;
 }
 
 export interface WriteResult {
@@ -435,8 +447,9 @@ function postbackConversionUpsertStatement(
     `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token,
-         account_currency, revenue_account, payout_account, network_scope)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?, ?, ?, ?, ?
+         account_currency, revenue_account, payout_account, network_scope,
+         country, device, os, browser, sub_id_1, sub_id_2, sub_id_3, sub_id_4, sub_id_5, mobile_operator, site)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = conversions.click_id,
@@ -445,6 +458,17 @@ function postbackConversionUpsertStatement(
          flow_id = COALESCE(NULLIF(conversions.flow_id, ''), excluded.flow_id),
          landing_id = COALESCE(NULLIF(conversions.landing_id, ''), excluded.landing_id),
          source_id = COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id),
+         country = COALESCE(NULLIF(conversions.country, ''), excluded.country),
+         device = COALESCE(NULLIF(conversions.device, ''), excluded.device),
+         os = COALESCE(NULLIF(conversions.os, ''), excluded.os),
+         browser = COALESCE(NULLIF(conversions.browser, ''), excluded.browser),
+         sub_id_1 = COALESCE(NULLIF(conversions.sub_id_1, ''), excluded.sub_id_1),
+         sub_id_2 = COALESCE(NULLIF(conversions.sub_id_2, ''), excluded.sub_id_2),
+         sub_id_3 = COALESCE(NULLIF(conversions.sub_id_3, ''), excluded.sub_id_3),
+         sub_id_4 = COALESCE(NULLIF(conversions.sub_id_4, ''), excluded.sub_id_4),
+         sub_id_5 = COALESCE(NULLIF(conversions.sub_id_5, ''), excluded.sub_id_5),
+         mobile_operator = COALESCE(NULLIF(conversions.mobile_operator, ''), excluded.mobile_operator),
+         site = COALESCE(NULLIF(conversions.site, ''), excluded.site),
          status = excluded.status,
          status_raw = excluded.status_raw,
          audit_source = 'postback',
@@ -508,6 +532,17 @@ function postbackConversionUpsertStatement(
       rec.revenueAccount ?? null,
       rec.payoutAccount ?? null,
       rec.networkScope ?? null,
+      rec.country ?? null,
+      rec.device ?? null,
+      rec.os ?? null,
+      rec.browser ?? null,
+      rec.subId1 ?? null,
+      rec.subId2 ?? null,
+      rec.subId3 ?? null,
+      rec.subId4 ?? null,
+      rec.subId5 ?? null,
+      rec.mobileOperator ?? null,
+      rec.site ?? null,
       ...conflict.bindings,
       writeRevenue,
       writePayout,
