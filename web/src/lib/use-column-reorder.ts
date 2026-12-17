@@ -41,9 +41,15 @@ export function canStartColumnDrag(
 /** Pointer behavior shared by full table headers and selector rows. Each group is isolated. */
 export function useColumnReorder<K extends string>(keys: readonly K[], onChange: (keys: K[]) => void) {
   const [over, setOver] = useState<K | null>(null);
+  const overRef = useRef<K | null>(null);
   const [coarse, setCoarse] = useState(prefersCoarsePointer);
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
+  const updateOver = (next: K | null) => {
+    if (overRef.current === next) return;
+    overRef.current = next;
+    setOver(next);
+  };
   const suppressTimer = useRef<number | null>(null);
   const clearClickCleanup = useRef<(() => void) | null>(null);
   const resetSuppressClick = () => {
@@ -84,6 +90,24 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     const x = event.clientX;
     const y = event.clientY;
     let moved = false;
+    let rafId = 0;
+    let lastPointer: PointerEvent | null = null;
+    let prevUserSelect: string | null = null;
+    let prevCursor: string | null = null;
+    const lockDragBodyStyle = () => {
+      if (prevUserSelect !== null || typeof document === "undefined" || !document.body) return;
+      prevUserSelect = document.body.style.userSelect;
+      prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "grabbing";
+    };
+    const restoreDragBodyStyle = () => {
+      if (prevUserSelect === null || typeof document === "undefined" || !document.body) return;
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor ?? "";
+      prevUserSelect = null;
+      prevCursor = null;
+    };
     const targetAt = (pointer: PointerEvent): K | undefined => {
       const target = document
         .elementFromPoint(pointer.clientX, pointer.clientY)
@@ -93,18 +117,31 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       return keys.includes(targetKey) ? targetKey : undefined;
     };
     const stop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastPointer = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
       window.removeEventListener("keydown", keydown, true);
+      restoreDragBodyStyle();
       cleanup.current = null;
     };
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
       if (!moved && Math.hypot(pointer.clientX - x, pointer.clientY - y) < 5) return;
       moved = true;
+      lockDragBodyStyle();
       pointer.preventDefault();
-      setOver(targetAt(pointer) ?? null);
+      lastPointer = pointer;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (lastPointer) updateOver(targetAt(lastPointer) ?? null);
+      });
     };
     const clearOnNativeClick = (clickEvent: globalThis.MouseEvent) => {
       if (group.contains(clickEvent.target as Node)) {
@@ -133,7 +170,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     const cancel = () => {
       stop();
-      setOver(null);
+      updateOver(null);
       if (moved) {
         // Escape precedes pointerup by an arbitrary interval. Consume the release click,
         // and clear after pointerup so moving outside never leaks into the next click.
@@ -160,7 +197,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     const finish = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
       stop();
-      setOver(null);
+      updateOver(null);
       if (!moved) return;
       // A drag starting on a sortable label must not also change the row sort.
       suppressReleaseClick();
@@ -169,11 +206,12 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     cleanup.current = () => {
       stop();
-      setOver(null);
+      updateOver(null);
     };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
     window.addEventListener("keydown", keydown, true);
   };
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {

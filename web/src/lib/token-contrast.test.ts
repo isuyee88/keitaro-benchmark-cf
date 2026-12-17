@@ -326,3 +326,34 @@ describe("#1543 组件消费 AA token（源码回归守卫，e2e 另有真实渲
     expect(mappings).toHaveLength(3);
   });
 });
+
+describe("#1651 读 styles.css：表格行选中色 --tc-row-selected 4 主题 × 3 accent ≥4.5", () => {
+  it("mantine-datatable 桥接块显式声明 --mantine-datatable-selection-color 与 data-selected 规则", () => {
+    expect(css).toContain("--mantine-datatable-selection-color: var(--tc-row-selected);");
+    expect(css).toContain("tr[data-selected] td[data-pinned]");
+  });
+
+  for (const theme of THEMES) {
+    for (const accent of ACCENTS) {
+      it(`${theme}/${accent} 选中行背景与 --tc-text / --tc-link / --tc-pos / --tc-neg / --tc-text-muted 均 ≥4.5`, () => {
+        const selectedBg = effectiveToken(blocks, theme, accent, "--tc-row-selected");
+        const surface = effectiveToken(blocks, theme, accent, "--tc-surface");
+        const hover = effectiveToken(blocks, theme, accent, "--tc-hover");
+        expect(selectedBg, `${theme}/${accent} --tc-row-selected 应从 styles.css 解析`).toBeDefined();
+        expect(surface, `${theme}/${accent} --tc-surface 应从 styles.css 解析`).toBeDefined();
+        expect(hover, `${theme}/${accent} --tc-hover 应从 styles.css 解析`).toBeDefined();
+        expect(selectedBg).not.toBe(surface);
+        expect(selectedBg).not.toBe(hover);
+
+        for (const token of ["--tc-text", "--tc-link", "--tc-pos", "--tc-neg", "--tc-text-muted"] as const) {
+          const fg = effectiveToken(blocks, theme, accent, token);
+          expect(fg, `${theme}/${accent} ${token} 应从 styles.css 解析`).toBeDefined();
+          expect(
+            contrastRatio(fg!, selectedBg!),
+            `${theme}/${accent} ${token}=${fg} on selected=${selectedBg}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    }
+  }
+});

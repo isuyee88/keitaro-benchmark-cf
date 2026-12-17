@@ -121,6 +121,8 @@
   --tc-divider: var(--base-gray-100);
   --tc-divider-soft: var(--base-gray-150);
   --tc-hover: #fff1ce; /* 待收敛：琥珀悬停面，无对应 Base 原始值，保留字面量 */
+  /* #1651：表格选中行底（4 主题 × 3 accent 下 text/link/pos/neg/text-muted 均 ≥4.5:1）。 */
+  --tc-row-selected: #edf5fa;
   --tc-pos: var(--base-green-700);
   --tc-neg: var(--base-red-700);
   --tc-danger: var(--base-red-600);
@@ -173,6 +175,7 @@
   --tc-divider: #333338;
   --tc-divider-soft: #2e2e33;
   --tc-hover: #3e3527;
+  --tc-row-selected: #1e3a4c;
   --tc-pos: #4ade80;
   --tc-neg: #fb8a8a;
   --tc-danger: #ef5350;
@@ -210,6 +213,7 @@
   --tc-divider: #e3e3e8;
   --tc-divider-soft: #ececf0;
   --tc-hover: #f3e8cd;
+  --tc-row-selected: #eff4f8;
 }
 
 /* ── #58 高对比深色档（dark-hc）：纯黑底 + 提亮文本/边框/状态色；dark: 变体已纳入本档 ——
@@ -232,6 +236,7 @@
   --tc-divider: #2a2a2e;
   --tc-divider-soft: #232327;
   --tc-hover: #453a26;
+  --tc-row-selected: #163042;
   --tc-pos: #86efac;
   --tc-neg: #fca5a5;
   --tc-danger: #ff6b62;
@@ -605,10 +610,36 @@ textarea {
   --mantine-datatable-row-border-color: var(--tc-divider);
   --mantine-datatable-row-color: var(--tc-text);
   --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
+  --mantine-datatable-selection-color: var(--tc-row-selected);
   --mantine-datatable-pagination-active-background-color: var(--tc-accent);
   /* #1148：激活页文字取 --tc-text-invert（:root 恒为白，四档均无覆盖 → 渲染值与原字面量逐字相等）。 */
   --mantine-datatable-pagination-active-text-color: var(--tc-on-success);
   border-radius: 4px;
+}
+
+/* #1651：选中行与固定列/悬停态叠加强化（不透明 --tc-row-selected 防止滚动穿透，左缘强调条提升可辨识度）。 */
+.tc-datatable tbody tr[data-selected] td,
+.tc-mantine-table tbody tr[data-selected] td,
+.tc-log-table tbody tr[data-selected] td,
+.tc-datatable tbody tr[data-selected]:hover td,
+.tc-mantine-table tbody tr[data-selected]:hover td,
+.tc-log-table tbody tr[data-selected]:hover td {
+  background: var(--tc-row-selected);
+}
+
+.tc-datatable tr[data-selected] td[data-pinned],
+.tc-mantine-table tr[data-selected] td[data-pinned],
+.tc-log-table tr[data-selected] td[data-pinned],
+.tc-datatable tr[data-selected] .mantine-datatable-row-selector-cell,
+.tc-mantine-table tr[data-selected] .mantine-datatable-row-selector-cell,
+.tc-log-table tr[data-selected] .mantine-datatable-row-selector-cell {
+  background: var(--tc-row-selected);
+}
+
+.tc-datatable tr[data-selected] > td:first-child,
+.tc-mantine-table tr[data-selected] > td:first-child,
+.tc-log-table tr[data-selected] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--tc-accent);
 }
 
 .tc-datatable .mantine-datatable-scroll-area-scrollbar,
