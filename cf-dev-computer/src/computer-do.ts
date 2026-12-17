@@ -73,11 +73,25 @@ export class DevComputerDO extends DurableObject<Env> {
     const idleMs = Math.min(Math.max(cfg.idleSnapshotMinutes || 10, 3), 120) * 60 * 1000;
     if (!container.running) {
       const snapshotId = await this.ctx.storage.get<string>("snapshotId");
-      container.start({
-        entrypoint: ["sleep", "infinity"],
-        enableInternet: true,
-        ...(snapshotId ? { containerSnapshot: { id: snapshotId } as never } : {}),
-      });
+      if (snapshotId) {
+        container.start({
+          entrypoint: ["sleep", "infinity"],
+          enableInternet: true,
+          instance: "standard-2",
+          containerSnapshot: { id: snapshotId },
+        });
+      } else {
+        const baseImage = container.images?.base;
+        if (!baseImage) {
+          throw new Error("Container base image not configured in ctx.container.images.base");
+        }
+        container.start({
+          entrypoint: ["sleep", "infinity"],
+          enableInternet: true,
+          instance: "standard-2",
+          image: baseImage,
+        });
+      }
     }
     await container.setInactivityTimeout(idleMs + 60_000);
     await this.ctx.storage.setAlarm(Date.now() + idleMs);
