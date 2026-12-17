@@ -78,6 +78,86 @@ test("browser denies archive cleanup and unlisted GET and HEAD before forwarding
   assert.deepEqual(denials.slice(0, 3), ["local_document", "local_document", "local_api_read"]);
 });
 
+test("linux vite asset paths stay allowlisted and rum beacons are dropped without forwarding", async () => {
+  let intercept;
+  const reached = [];
+  const aborted = [];
+  const denials = [];
+  const stop = new Error("scope checks complete");
+  const beacon = (overrides = {}) => [{ name: "LCP", value: 1, id: "v1", delta: 1, path: "/login", ...overrides }];
+  const browser = {
+    async newContext() {
+      return {
+        async route(_pattern, handler) {
+          intercept = handler;
+        },
+        async newPage() {
+          return {
+            setDefaultTimeout() {},
+            setDefaultNavigationTimeout() {},
+            async addInitScript() {},
+            on() {},
+            async goto() {
+              // [method, path, resourceType, body, contentType]; CI has node_modules inside the
+              // project root, so Vite serves the mantine-datatable layer CSS from its dist/ export.
+              for (const [method, path, type, body, contentType] of [
+                ["GET", "/node_modules/mantine-datatable/dist/styles.layer.css", "script"],
+                ["GET", "/node_modules/@mantine/core/styles.layer.css", "script"],
+                ["GET", "/node_modules/mantine-datatable/styles.layer.css", "script"],
+                ["POST", "/api/rum", "fetch", beacon(), "application/json"],
+                ["POST", "/api/rum", "fetch", beacon(), "text/plain"],
+                ["POST", "/api/rum?extra=1", "fetch", beacon(), "application/json"],
+                ["POST", "/api/rum", "fetch", beacon({ name: "OTHER" }), "application/json"],
+                ["POST", "/api/rum", "fetch", beacon({ extra: true }), "application/json"],
+                ["GET", "/api/rum", "fetch"],
+              ]) {
+                await intercept({
+                  request: () => ({
+                    url: () => base + path,
+                    method: () => method,
+                    resourceType: () => type,
+                    headers: () => (contentType ? { "content-type": contentType } : {}),
+                    postDataJSON: () => body,
+                  }),
+                  continue: () => reached.push(`${method} ${path}`),
+                  abort: () => aborted.push(`${method} ${path}`),
+                });
+              }
+              throw stop;
+            },
+          };
+        },
+        async close() {},
+      };
+    },
+  };
+  await assert.rejects(
+    runSharedFlowJourney({ base, browser, journal: { recordBrowserDenial: (category) => denials.push(category) } }),
+    (error) => error === stop,
+  );
+  assert.deepEqual(reached, [
+    "GET /node_modules/mantine-datatable/dist/styles.layer.css",
+    "GET /node_modules/@mantine/core/styles.layer.css",
+  ]);
+  assert.deepEqual(aborted, [
+    "GET /node_modules/mantine-datatable/styles.layer.css",
+    "POST /api/rum",
+    "POST /api/rum",
+    "POST /api/rum?extra=1",
+    "POST /api/rum",
+    "POST /api/rum",
+    "GET /api/rum",
+  ]);
+  assert.deepEqual(denials, [
+    "local_resource",
+    "local_write",
+    "local_write",
+    "local_write",
+    "local_write",
+    "local_api_read",
+  ]);
+});
+
 test("remote UI uses bounded response waits and forwards a mutation once without retries", async () => {
   let intercept;
   let waitOptions;
