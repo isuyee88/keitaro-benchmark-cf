@@ -305,8 +305,12 @@ export default function S2SLogs() {
                     accessor: "destination",
                     title: t("maintenance.s2s.colDestination", { defaultValue: "Destination" }),
                     render: (row) => (
-                      <div className="whitespace-normal">
-                        <span>{row.method}</span> <span className="break-all font-mono text-xs">{row.destination}</span>
+                      <div
+                        className="flex max-w-[360px] items-center gap-1.5"
+                        title={`${row.method} ${row.destination}`}
+                      >
+                        <span className="shrink-0 font-medium">{row.method}</span>
+                        <span className="min-w-0 truncate font-mono text-xs">{row.destination}</span>
                       </div>
                     ),
                   },
