@@ -49,12 +49,35 @@ export interface RowFieldMapping {
   impressions?: readonly string[];
   spend: readonly string[];
   zoneId?: readonly string[];
+  /** 可选转换数（平台报表列名，如 conversions / conversion）。 */
+  conversions?: readonly string[];
+  /** 可选行级币种（如 Meta account_currency / MGID spent.currency）。 */
+  currency?: readonly string[];
 }
 
 function optStr(row: Record<string, unknown>, keys?: readonly string[]): string | undefined {
   if (!keys) return undefined;
   const val = toStr(pickFirst(row, keys));
   return val || undefined;
+}
+
+function optionalCount(row: Record<string, unknown>, keys?: readonly string[]): number {
+  if (!keys) return 0;
+  return Math.max(0, Math.round(toNum(pickFirst(row, keys))));
+}
+
+function resolveRowCurrency(row: Record<string, unknown>, mapping: RowFieldMapping, fallback: string): string {
+  const raw = mapping.currency ? optStr(row, mapping.currency)?.toUpperCase() : "";
+  return raw && /^[A-Z]{3}$/.test(raw) ? raw : fallback;
+}
+
+/** 仅接受真实存在的 YYYY-MM-DD；其余（时间戳 / 数字 / 非法日期）交给调用方回落。 */
+export function isoDateOrEmpty(raw: unknown): string {
+  const value = toStr(raw);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return "";
+  const day = value.slice(0, 10);
+  const ms = Date.parse(`${day}T00:00:00.000Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day ? day : "";
 }
 
 export function normalizeCostRow(
@@ -69,19 +92,21 @@ export function normalizeCostRow(
   const spend = Math.max(0, toNum(pickFirst(row, mapping.spend)));
   if (!externalCampaignId && !externalCampaignName && spend === 0 && clicks === 0) return null;
 
-  const date = toStr(pickFirst(row, mapping.date)).slice(0, 10) || fallbackDate;
-  const impressions = mapping.impressions ? Math.round(toNum(pickFirst(row, mapping.impressions))) : 0;
+  const date = isoDateOrEmpty(pickFirst(row, mapping.date)) || fallbackDate;
+  const impressions = optionalCount(row, mapping.impressions);
+  const conversions = optionalCount(row, mapping.conversions);
   const zoneId = optStr(row, mapping.zoneId);
   const rec: SourceCostRecord = {
     date,
     externalCampaignId: externalCampaignId || externalCampaignName || "default",
     clicks,
     spend,
-    currency,
+    currency: resolveRowCurrency(row, mapping, currency),
     cpc: clicks > 0 ? Number((spend / clicks).toFixed(6)) : 0,
   };
   if (externalCampaignName) rec.externalCampaignName = externalCampaignName;
   if (zoneId) rec.zoneId = zoneId;
   if (impressions > 0) rec.impressions = impressions;
+  if (conversions > 0) rec.conversions = conversions;
   return rec;
 }
