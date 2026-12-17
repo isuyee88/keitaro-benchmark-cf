@@ -1,4 +1,8 @@
 /**
+ * @module shared/landing-routing
+ * Zod schemas and parser for campaign/landing routing rules.
+ */
+/**
  * shared/landing-routing.ts —— 着陆页内置「条件分流规则 + A/B Test 变体池」共享契约。
  *
  * 复用现有 Flow 过滤规则（parseFlowFilters / evaluateFlowFilters）：
@@ -10,9 +14,12 @@ import { z } from "zod";
 import { parseFlowFilters } from "./flow-filters";
 import { FLOW_ACTION_TYPES } from "./flow-schema";
 
+/** Supported landing variant delivery types. */
 export const LANDING_VARIANT_TYPES = ["local", "redirect", "action", "preload"] as const;
+/** Supported redirect mechanisms for landing routing variants. */
 export const LANDING_REDIRECT_TYPES = ["302", "meta", "js", "double_meta", "without_referrer", "middleware"] as const;
 
+/** Zod schema for an individual landing routing variant. */
 export const landingVariantSchema = z.object({
   id: z.string().min(1).max(64).default("v1"),
   name: z.string().trim().max(100).default("Variant"),
@@ -27,6 +34,7 @@ export const landingVariantSchema = z.object({
   hide_referer: z.boolean().optional(),
 });
 
+/** Zod schema for a single conditional landing routing rule. */
 export const landingRoutingRuleSchema = z.object({
   id: z.string().min(1).max(64).default("r1"),
   name: z.string().trim().max(120).default("Rule"),
@@ -39,11 +47,19 @@ export const landingRoutingRuleSchema = z.object({
   variants: z.array(landingVariantSchema).min(1).max(20),
 });
 
+/** Zod schema for an array of up to 30 landing routing rules. */
 export const landingRoutingRulesSchema = z.array(landingRoutingRuleSchema).max(30);
 
+/** Inferred landing routing variant configuration. */
 export type LandingVariant = z.infer<typeof landingVariantSchema>;
+/** Inferred conditional landing routing rule. */
 export type LandingRoutingRule = z.infer<typeof landingRoutingRuleSchema>;
 
+/**
+ * Parses raw input into validated `LandingRoutingRule[]`, returning `[]` if invalid.
+ * @param raw - Unknown JSON/array input.
+ * @returns Validated routing rules array.
+ */
 export function parseLandingRoutingRules(raw: unknown): LandingRoutingRule[] {
   if (raw == null || raw === "") return [];
   let value: unknown = raw;

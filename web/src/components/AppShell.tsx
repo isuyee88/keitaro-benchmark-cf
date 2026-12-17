@@ -1,3 +1,7 @@
+/**
+ * @module web/src/components/AppShell
+ * 应用主框架：顶部导航栏、侧边栏导航树、主题切换、全局搜索与 Maintenance 弹层入口。
+ */
 import {
   lazy,
   Suspense,
@@ -8,6 +12,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { UnstyledButton } from "@mantine/core";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
 import { useQuery } from "@tanstack/react-query";
@@ -212,8 +217,7 @@ function DeployIdentity() {
           </p>
         </div>
       )}
-      <button
-        type="button"
+      <UnstyledButton
         role="menuitem"
         aria-label={copyLabel}
         aria-disabled={!cf}
@@ -224,7 +228,7 @@ function DeployIdentity() {
         }`}
       >
         {copyLabel}
-      </button>
+      </UnstyledButton>
     </div>
   );
 }
@@ -261,8 +265,7 @@ function ThemeToggle() {
 
   const nextMode = mode === "auto" ? "light" : resolved === "light" ? "dark" : "auto";
   return (
-    <button
-      type="button"
+    <UnstyledButton
       data-testid="theme-toggle"
       aria-label={t("shell.theme.change", { resolved: modeLabel(resolved), mode: modeLabel(mode) })}
       title={t("shell.theme.next", { mode: modeLabel(mode), next: modeLabel(nextMode) })}
@@ -270,10 +273,11 @@ function ThemeToggle() {
       className="grid h-11 w-11 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
     >
       <Icon name={mode === "auto" ? "monitor" : resolved === "light" ? "sun" : "moon"} width={20} height={20} />
-    </button>
+    </UnstyledButton>
   );
 }
 
+/** 应用全局外壳布局组件。 */
 export default function AppShell() {
   const { t } = useTranslation();
   const labels = useCallback((label: string) => t(`shell.nav.${label}`, { defaultValue: label }), [t]);
@@ -413,7 +417,7 @@ export default function AppShell() {
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 768px)");
+    const mq = window.matchMedia("(min-width: 48em)");
     const onChange = (e: MediaQueryListEvent) => {
       setIsDesktop(e.matches);
       setSidebarOpen(e.matches);
@@ -445,7 +449,10 @@ export default function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]" onClickCapture={handleShellClickCapture}>
+    <div
+      className="min-h-screen overflow-x-clip bg-[var(--tc-surface)] text-[var(--tc-text)]"
+      onClickCapture={handleShellClickCapture}
+    >
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
@@ -453,9 +460,8 @@ export default function AppShell() {
         {t("shell.skip.title", { defaultValue: "Skip to main content" })}
       </a>
       <header className="tc-topbar fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
-        <button
+        <UnstyledButton
           ref={sidebarToggleRef}
-          type="button"
           aria-label={t("shell.sidebar.toggle")}
           aria-expanded={sidebarOpen}
           aria-controls="app-sidebar"
@@ -463,7 +469,7 @@ export default function AppShell() {
           className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
         >
           <Icon name="menu" />
-        </button>
+        </UnstyledButton>
         <NavLink
           to="/"
           className="ml-2 flex min-w-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0"
@@ -507,8 +513,7 @@ export default function AppShell() {
                   </div>
                   <DeployIdentity />
                 </div>
-                <button
-                  type="button"
+                <UnstyledButton
                   role="menuitem"
                   onClick={() => {
                     close();
@@ -518,7 +523,7 @@ export default function AppShell() {
                 >
                   <Icon name="logout" width={18} height={18} />
                   {t("shell.logout")}
-                </button>
+                </UnstyledButton>
               </div>
             )}
           </HeaderMenu>
@@ -576,8 +581,7 @@ export default function AppShell() {
                 </li>
               ) : (
                 <li key={node.label}>
-                  <button
-                    type="button"
+                  <UnstyledButton
                     data-testid={`app-nav-${node.icon}`}
                     aria-expanded={Boolean(expanded[node.label])}
                     onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
@@ -596,7 +600,7 @@ export default function AppShell() {
                       height={16}
                       className={`shrink-0 text-[var(--tc-muted)] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
                     />
-                  </button>
+                  </UnstyledButton>
                   {expanded[node.label] && (
                     <ul className="py-0.5">
                       {node.children.map((child) => (
@@ -640,8 +644,7 @@ export default function AppShell() {
                               </span>
                             </span>
                           ) : (
-                            <button
-                              type="button"
+                            <UnstyledButton
                               data-testid={`app-nav-action-${child.action}`}
                               onClick={() => {
                                 setAction(child.action);
@@ -652,7 +655,7 @@ export default function AppShell() {
                               className="flex min-h-[44px] w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)] md:min-h-[40px]"
                             >
                               {labels(child.label)}
-                            </button>
+                            </UnstyledButton>
                           )}
                         </li>
                       ))}
@@ -670,7 +673,7 @@ export default function AppShell() {
         tabIndex={-1}
         inert={mobileOpen}
         className={[
-          "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
+          "min-h-screen min-w-0 bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >

@@ -1,6 +1,7 @@
 import type { OfferMetadata } from "../../shared/offer-metadata";
 import { parseLandingRoutingRules } from "../../shared/landing-routing";
 import { listLandingsReferencingOffer } from "./campaign-offer-pool";
+import { invalidateKvKey } from "../infra/cache";
 import { offerConfigKey, readOfferPublicationRow, buildOfferConfig, type OfferConfig } from "./offer-config";
 
 const OFFER_PLACEHOLDER_RE = /\{\{offer:([a-zA-Z0-9_-]+):([a-zA-Z0-9_:-]+)\}\}/g;
@@ -128,5 +129,5 @@ export async function invalidateCompiledLandingsForOffer(
 ): Promise<void> {
   if (!kv || !db) return;
   const landingIds = await listLandingsReferencingOffer(db, offerId).catch(() => []);
-  await Promise.all(landingIds.map((lid) => kv.delete(compiledLandingKey(lid)).catch(() => undefined)));
+  await Promise.all(landingIds.map((lid) => invalidateKvKey(kv, compiledLandingKey(lid)).catch(() => undefined)));
 }

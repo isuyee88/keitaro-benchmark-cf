@@ -1,5 +1,8 @@
-// MainSettings.tsx —— Settings → Main（对齐参考 2026-11-04 实测）。
-// #1549：全部可见文案走 i18n（en-US 值与既有英文契约一致，e2e settings.spec 仍为英文锚点）。
+/**
+ * @module web/src/pages/settings/MainSettings
+ * Settings → Main 页面：着陆页路径、币种/精度、报表时区、超时/归因窗口、跳转中间件与参数别名。
+ */
+import { Button, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -35,6 +38,7 @@ const IANA_LIST = (() => {
   }
 })();
 
+/** Settings → Main 表单组件。 */
 export default function MainSettings({
   initial,
   onSave,
@@ -77,17 +81,12 @@ export default function MainSettings({
         label={t("settings.main.urlPath", { defaultValue: "URL path for landings" })}
         htmlFor="settings-landing-path"
       >
-        <div className="flex h-[36.8px] rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] focus-within:ring-2 focus-within:ring-[var(--tc-focus-ring)]">
-          <span className="grid w-[43px] place-items-center rounded-l-md border-r border-[var(--tc-border)] bg-[var(--tc-surface)] text-sm text-[var(--tc-muted)]">
-            /
-          </span>
-          <input
-            id="settings-landing-path"
-            className="w-full border-0 px-3 text-sm"
-            value={draft.landingPath}
-            onChange={(e) => set("landingPath", e.target.value)}
-          />
-        </div>
+        <TextInput
+          id="settings-landing-path"
+          leftSection="/"
+          value={draft.landingPath}
+          onChange={(e) => set("landingPath", e.currentTarget.value)}
+        />
       </SettingsRow>
 
       <SettingsRow label={t("settings.main.currency", { defaultValue: "Currency" })} htmlFor="settings-currency">
@@ -95,33 +94,30 @@ export default function MainSettings({
           <div className="flex w-[156px] flex-col gap-2">
             {/* #43：白名单外合法币种（服务端 ^[A-Z]{3}$ 无白名单）不能回落到 USD——
                 下拉显示与存储必须一致，白名单外走手动输入。 */}
-            <select
+            <NativeSelect
               id="settings-currency"
-              className="tc-select w-[156px]"
+              w={156}
               value={CURRENCIES.includes(draft.currency) ? draft.currency : "OTHER"}
               onChange={(e) => {
-                const v = e.target.value;
+                const v = e.currentTarget.value;
                 if (v !== "OTHER") set("currency", v);
                 else if (!CURRENCIES.includes(draft.currency)) set("currency", draft.currency);
                 else set("currency", "");
               }}
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-              <option value="OTHER">{t("settings.main.other", { defaultValue: "Other…" })}</option>
-            </select>
+              data={[
+                ...CURRENCIES.map((c) => ({ value: c, label: c })),
+                { value: "OTHER", label: t("settings.main.other", { defaultValue: "Other…" }) },
+              ]}
+            />
             {!CURRENCIES.includes(draft.currency) && (
-              <input
+              <TextInput
                 id="settings-currency-custom"
+                w={156}
                 aria-label={t("settings.main.customCurrencyAria", { defaultValue: "Custom currency (ISO-4217)" })}
-                className="tc-input w-[156px]"
                 placeholder={t("settings.main.customCurrencyPlaceholder", { defaultValue: "ISO-4217, e.g. CHF" })}
                 maxLength={3}
                 value={draft.currency}
-                onChange={(e) => set("currency", e.target.value.toUpperCase())}
+                onChange={(e) => set("currency", e.currentTarget.value.toUpperCase())}
               />
             )}
           </div>
@@ -129,19 +125,17 @@ export default function MainSettings({
             <span className="text-xs text-[var(--tc-muted)]">
               {t("settings.main.decimals", { defaultValue: "Decimals" })}
             </span>
-            <select
+            <NativeSelect
               id="settings-money-decimals"
               data-testid="settings-money-decimals"
-              className="tc-select w-[112px]"
-              value={draft.moneyDecimals ?? 2}
-              onChange={(e) => set("moneyDecimals", Number(e.target.value))}
-            >
-              {[0, 1, 2, 3, 4, 5, 6].map((n) => (
-                <option key={n} value={n}>
-                  {n} ({(0.0004).toFixed(n)})
-                </option>
-              ))}
-            </select>
+              w={112}
+              value={String(draft.moneyDecimals ?? 2)}
+              onChange={(e) => set("moneyDecimals", Number(e.currentTarget.value))}
+              data={[0, 1, 2, 3, 4, 5, 6].map((n) => ({
+                value: String(n),
+                label: `${n} (${(0.0004).toFixed(n)})`,
+              }))}
+            />
           </label>
         </div>
       </SettingsRow>
@@ -215,15 +209,14 @@ export default function MainSettings({
         htmlFor="settings-redirection-middleware"
       >
         <div className="flex flex-col gap-2">
-          <input
+          <TextInput
             id="settings-redirection-middleware"
             data-testid="settings-redirection-middleware"
-            className="tc-input w-full"
             placeholder={t("settings.main.middlewarePlaceholder", {
               defaultValue: "https://domain.com/go.html?url={target} or leave empty to disable",
             })}
             value={draft.redirectionMiddlewareUrl ?? ""}
-            onChange={(e) => set("redirectionMiddlewareUrl", e.target.value)}
+            onChange={(e) => set("redirectionMiddlewareUrl", e.currentTarget.value)}
           />
           <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--tc-muted)]">
             <span>
@@ -231,14 +224,14 @@ export default function MainSettings({
                 defaultValue: "Contains the {target} placeholder; when empty it falls back to Without referrer.",
               })}
             </span>
-            <button
-              type="button"
-              className="tc-link text-xs"
+            <Button
+              variant="subtle"
+              size="compact-xs"
               data-testid="settings-redirection-middleware-hosted"
               onClick={() => set("redirectionMiddlewareUrl", `${window.location.origin}/lp-go?url={target}`)}
             >
               {t("settings.main.middlewareHosted", { defaultValue: "Fill hosted intermediate page (/lp-go)" })}
-            </button>
+            </Button>
           </div>
         </div>
       </SettingsRow>
@@ -248,16 +241,15 @@ export default function MainSettings({
         htmlFor="settings-middleware-allowed-hosts"
       >
         <div className="flex flex-col gap-1.5">
-          <input
+          <TextInput
             id="settings-middleware-allowed-hosts"
             data-testid="settings-middleware-allowed-hosts"
-            className="tc-input w-full"
             placeholder={t("settings.main.allowedHostsPlaceholder", {
               defaultValue:
                 "Optional, comma-separated, e.g. offer.example.com, *.partner.com (leave empty to validate HTTPS only)",
             })}
             value={draft.middlewareAllowedHosts ?? ""}
-            onChange={(e) => set("middlewareAllowedHosts", e.target.value)}
+            onChange={(e) => set("middlewareAllowedHosts", e.currentTarget.value)}
           />
         </div>
       </SettingsRow>
@@ -294,8 +286,7 @@ export default function MainSettings({
       </CheckCard>
 
       <div className="rounded-md bg-[var(--tc-active)]">
-        <button
-          type="button"
+        <UnstyledButton
           aria-expanded={aliasesOpen}
           onClick={() => setAliasesOpen((v) => !v)}
           className="flex h-[49px] w-full items-center px-4 text-left text-sm text-[var(--tc-text)]"
@@ -309,7 +300,7 @@ export default function MainSettings({
             height={16}
             className={`text-[var(--tc-muted)] transition-transform ${aliasesOpen ? "rotate-90" : ""}`}
           />
-        </button>
+        </UnstyledButton>
         {aliasesOpen && (
           <div className="px-4 pb-4 pt-1">
             <p className="mb-3 text-xs text-[var(--tc-text-muted)]">
@@ -324,11 +315,10 @@ export default function MainSettings({
                   <label htmlFor={`alias-${key}`} className="text-sm text-[var(--tc-text)]">
                     {key}
                   </label>
-                  <input
+                  <TextInput
                     id={`alias-${key}`}
-                    className="tc-input w-full bg-[var(--tc-surface)]"
                     value={draft.aliases[key] ?? ""}
-                    onChange={(e) => set("aliases", { ...draft.aliases, [key]: e.target.value })}
+                    onChange={(e) => set("aliases", { ...draft.aliases, [key]: e.currentTarget.value })}
                   />
                 </div>
               ))}

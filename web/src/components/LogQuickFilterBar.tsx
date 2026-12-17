@@ -1,7 +1,9 @@
-// 日志页工具栏快捷过滤区（DateRange Presets/日历直出 + 桌面端 Mantine 9 Select 3 维快捷筛选），与 FilterDialog 共享 filters / dateRange 状态。
-// #1148：Campaign/Offer 改为远程搜索（服务端 q=），替换 listAllEntities 全量目录拉取。
-// #1549：工具栏文案/aria 全部走 i18n；自定义区间标签按 UTC+8 日界显示（与 DateRange 输入口径一致）。
+/**
+ * @module web/src/components/LogQuickFilterBar
+ * Toolbar quick-filter controls (date range trigger + desktop Mantine Select filters) for click and conversion logs.
+ */
 import { useState } from "react";
+import { UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { FilterRule } from "../../../shared/table-filters";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
@@ -117,6 +119,9 @@ function DesktopQuickSelects({
   );
 }
 
+/**
+ * Renders the quick date-range selector and 3-dimension quick filter bar for ClickLog / ConversionLog.
+ */
 export default function LogQuickFilterBar({
   scope,
   filters,
@@ -137,7 +142,7 @@ export default function LogQuickFilterBar({
   return (
     <div className="tc-log-quick-root flex min-w-0 flex-wrap items-center gap-2">
       <div className="relative">
-        <button
+        <UnstyledButton
           type="button"
           data-testid="log-quick-date"
           aria-label={t("logs.quick.dateAria", { text: triggerText, defaultValue: `Date range: ${triggerText}` })}
@@ -148,7 +153,7 @@ export default function LogQuickFilterBar({
         >
           <span className="truncate">{triggerText}</span>
           <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-text-muted)]" />
-        </button>
+        </UnstyledButton>
         {dateOpen && (
           <DateRange
             ariaLabel={dateRangeLabel}

@@ -1,9 +1,13 @@
+/**
+ * @module web/src/pages/maintenance/GeoProfiles
+ * Maintenance page for managing named Geo profile country groups.
+ */
 // GeoProfiles.tsx —— Maintenance → Geo profiles（命名国家组，列表 + Create 弹层）。
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
-import { Button } from "@mantine/core";
+import { Button, TextInput, UnstyledButton } from "@mantine/core";
 
 import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -15,6 +19,7 @@ import CountrySelect from "../../components/CountrySelect";
 import { countryLabel, normalizeCountryValues } from "../../../../shared/countries";
 import { useHelp } from "../../components/HelpPanel";
 
+/** Maintenance page for creating, editing, and deleting named Geo profiles. */
 export default function GeoProfiles() {
   const { t } = useTranslation();
   const help = useHelp();
@@ -127,9 +132,9 @@ export default function GeoProfiles() {
                 title: t("maintenance.geoProfiles.colName", { defaultValue: "Name" }),
                 width: 190,
                 render: (item) => (
-                  <button type="button" className="tc-link" onClick={() => openEdit(item)}>
+                  <UnstyledButton type="button" className="tc-link" onClick={() => openEdit(item)}>
                     {item.name}
-                  </button>
+                  </UnstyledButton>
                 ),
               },
               {
@@ -146,7 +151,7 @@ export default function GeoProfiles() {
                 title: "",
                 width: 60,
                 render: (item) => (
-                  <button
+                  <UnstyledButton
                     type="button"
                     className="tc-link"
                     onClick={() => remove(item)}
@@ -156,7 +161,7 @@ export default function GeoProfiles() {
                     })}
                   >
                     {t("common.delete", { defaultValue: "Delete" })}
-                  </button>
+                  </UnstyledButton>
                 ),
               },
             ] satisfies DataTableColumn<GeoProfile>[]
@@ -182,15 +187,13 @@ export default function GeoProfiles() {
                 {error}
               </p>
             )}
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("maintenance.geoProfiles.name", { defaultValue: "Name" })}</span>
-              <input
-                className="tc-input w-full"
-                aria-label={t("maintenance.geoProfiles.name", { defaultValue: "Name" })}
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </label>
+            <TextInput
+              label={t("maintenance.geoProfiles.name", { defaultValue: "Name" })}
+              aria-label={t("maintenance.geoProfiles.name", { defaultValue: "Name" })}
+              size="xs"
+              value={draft.name}
+              onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })}
+            />
             <CountrySelect
               value={draft.countries}
               onChange={(countries) => setDraft({ ...draft, countries })}

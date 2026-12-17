@@ -1,14 +1,24 @@
+/**
+ * @module shared/visitor-history-cookie
+ * First-party visitor history cookie (`__trk_vh`) encoding, decoding, and size-bounded compaction.
+ */
 // visitor-history-cookie.ts —— 全站共享加密访客历史 Cookie（__trk_vh）协议实现。
 //
 // 纯 WebCrypto、零外部依赖；模块顶层不实例化 TextEncoder / TextDecoder 或访问 crypto，
 // 保持与 shared/click-id.ts 相同的受限沙箱兼容性。
 
+/** Cookie name storing compact visitor campaign/offer history. */
 export const VISITOR_HISTORY_COOKIE_NAME = "__trk_vh";
+/** Binary/JSON format version of the visitor history cookie. */
 export const VISITOR_HISTORY_VERSION = 1 as const;
+/** Maximum number of recent visit entries retained in the cookie. */
 export const VISITOR_HISTORY_MAX_ENTRIES = 5;
+/** Maximum UTF-8 byte length for the encoded cookie value. */
 export const VISITOR_HISTORY_MAX_COOKIE_VALUE_BYTES = 1024;
+/** Default 30-day cookie TTL in seconds. */
 export const VISITOR_HISTORY_DEFAULT_TTL_SEC = 2592000;
 
+/** Default apex domains eligible for shared visitor history cookies. */
 export const DEFAULT_SHARED_COOKIE_ROOTS = ["isuyee.com", "suyee.org", "isenmy.com", "liveandletsfly.info"] as const;
 
 const HKDF_SALT = "trk-vh-salt-v1";
@@ -23,6 +33,7 @@ const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]*$/;
 
+/** Single recorded campaign/offer visit entry in the visitor history cookie. */
 export interface VisitorHistoryEntry {
   campaignId: string;
   offerId: string;
@@ -30,6 +41,7 @@ export interface VisitorHistoryEntry {
   ts: number;
 }
 
+/** Decoded visitor history cookie payload. */
 export interface VisitorHistoryState {
   v: 1;
   vid: string;

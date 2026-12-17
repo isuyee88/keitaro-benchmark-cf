@@ -1,12 +1,14 @@
 import { webcrypto } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 if (!("crypto" in globalThis)) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto });
 }
 import type { Env } from "../types";
 import { app } from "../app";
+import { landingSchema } from "./entities";
 import {
+  buildGateBlockResponse,
   consumeGateJti,
   evaluateLandingGate,
   isPrefetchOrHeadRequest,
@@ -201,5 +203,85 @@ describe("Phase 3: landing-hmac-gate", () => {
     // 验证 mintLandingSessionCookie 默认带有 HttpOnly
     const rawCookie = await mintLandingSessionCookie(env, { landingId: "42", ttlSec: 300 });
     expect(rawCookie).toContain("HttpOnly");
+  });
+
+  it("F-08: gate_fallback_url Zod 仅允许 http(s)://，边缘 302 前二次校验非法时降级返回 403", () => {
+    const baseLanding = { name: "Test LP", type: "local", html: "<h1>Hi</h1>" };
+
+    expect(
+      landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "https://safe.example/fallback" }).success,
+    ).toBe(true);
+    expect(landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "http://safe.example/fallback" }).success).toBe(
+      true,
+    );
+    const emptyParsed = landingSchema.safeParse({ ...baseLanding, gate_fallback_url: "   " });
+    expect(emptyParsed.success).toBe(true);
+    if (emptyParsed.success) expect(emptyParsed.data.gate_fallback_url).toBeNull();
+
+    for (const badUrl of ["javascript:alert(1)", "data:text/html,<h1>x</h1>", "/relative/path", "not-a-url"]) {
+      expect(landingSchema.safeParse({ ...baseLanding, gate_fallback_url: badUrl }).success).toBe(false);
+    }
+
+    const okRedirect = buildGateBlockResponse({
+      landingId: "42",
+      gate_enabled: 1,
+      gate_mode: "hmac_cookie",
+      gate_block_action: "redirect",
+      gate_fallback_url: "https://safe.example/fallback",
+    });
+    expect(okRedirect.status).toBe(302);
+    expect(okRedirect.headers.get("Location")).toBe("https://safe.example/fallback");
+
+    for (const badUrl of ["javascript:alert(1)", "data:text/html,x", "/relative", ""]) {
+      const degraded = buildGateBlockResponse({
+        landingId: "42",
+        gate_enabled: 1,
+        gate_mode: "hmac_cookie",
+        gate_block_action: "redirect",
+        gate_fallback_url: badUrl,
+      });
+      expect(degraded.status).toBe(403);
+      expect(degraded.headers.get("Location")).toBeNull();
+    }
+  });
+
+  it("POST /lp-gate/enter 按 cf-connecting-ip 限流：超限返回 429 且不写 KV，异常时 fail-open", async () => {
+    const kv = memoryKv();
+    const limit = vi.fn().mockResolvedValue({ success: false });
+    const env = { ...TEST_ENV, DOMAIN_CONFIG_CACHE: kv, RUM_RATE_LIMITER: { limit } } as unknown as Env;
+    const token = await mintLandingGateToken(env, { landingId: "42", clickId: "clk-rl", ttlSec: 300 });
+    const body = new URLSearchParams({ _lp_gate: token!, _lp_next: "https://brand-lp.example/promo" }).toString();
+
+    const blocked = await app.request(
+      "https://brand-lp.example/lp-gate/enter",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+        body,
+      },
+      env,
+    );
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBe("60");
+    expect(limit).toHaveBeenCalledWith({ key: "lp-gate:203.0.113.9" });
+
+    // 限流器抛异常时 fail-open，前面被 429 拦截的 token 的 jti 未被消耗，仍可正常核销 303
+    limit.mockRejectedValueOnce(new Error("limiter unavailable"));
+    const allowed = await app.request(
+      "https://brand-lp.example/lp-gate/enter",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "cf-connecting-ip": "203.0.113.9",
+        },
+        body,
+      },
+      env,
+    );
+    expect(allowed.status).toBe(303);
   });
 });

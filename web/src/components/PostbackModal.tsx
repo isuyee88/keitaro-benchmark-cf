@@ -1,8 +1,10 @@
-// PostbackModal.tsx —— Settings → Postback URL 弹层（参考 800px，URL/Key/参数别名）。
-// 本仓端点只接受 POST JSON + x-postback-key，因此展示真实地址与 body 模板，而不是参考的 GET query。
+/**
+ * @module web/src/components/PostbackModal
+ * Settings → Postback URL 弹层：展示 POST JSON 端点、x-postback-key 与参数别名标签编辑器。
+ */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { ActionIcon, Button, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "./icons";
@@ -40,24 +42,27 @@ function AliasTags({
           {values.map((v) => (
             <span key={v} className="inline-flex items-center gap-1 rounded bg-[var(--tc-active)] px-2 py-1 text-xs">
               {v}
-              <button
-                type="button"
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="xs"
                 aria-label={t("postback.aliasRemoveAria", { label, value: v })}
-                className="text-[var(--tc-text-muted)] hover:text-[var(--tc-text)]"
                 onClick={() => onChange(values.filter((x) => x !== v))}
               >
                 ×
-              </button>
+              </ActionIcon>
             </span>
           ))}
-          <input
+          <TextInput
+            variant="unstyled"
+            size="xs"
+            className="min-w-[140px] flex-1"
             aria-label={t("postback.aliasAddAria", { label })}
-            className="h-7 min-w-[140px] flex-1 border-0 px-1 text-sm"
             value={text}
             placeholder={t("postback.aliasPlaceholder")}
             onChange={(e) => {
-              setText(e.target.value);
-              onDraftChange(e.target.value);
+              setText(e.currentTarget.value);
+              onDraftChange(e.currentTarget.value);
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" || e.key === ",") {
@@ -73,6 +78,7 @@ function AliasTags({
   );
 }
 
+/** Settings → Postback URL 配置弹层。 */
 export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -165,18 +171,12 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
       footer={
         q.data && aliases ? (
           <div className="flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={requestClose} disabled={saving}>
+            <Button variant="default" onClick={requestClose} disabled={saving}>
               {t("common.cancel")}
-            </button>
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary"
-              onClick={save}
-              disabled={saving}
-              data-testid="postback-save"
-            >
+            </Button>
+            <Button onClick={save} disabled={saving} data-testid="postback-save">
               {saving ? t("common.saving") : t("common.save")}
-            </button>
+            </Button>
           </div>
         ) : undefined
       }
@@ -196,15 +196,10 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             {t("postback.url")}
           </label>
           <div className="mb-4 flex items-center gap-2">
-            <input id="postback-url" className="tc-input w-full bg-[var(--tc-surface-muted)]" readOnly value={url} />
-            <button
-              type="button"
-              aria-label={t("postback.copyUrlAria")}
-              className="tc-btn tc-icon-btn"
-              onClick={() => copy(url)}
-            >
-              <Icon name="columns" width={16} height={16} />
-            </button>
+            <TextInput id="postback-url" className="flex-1" readOnly value={url} />
+            <ActionIcon variant="default" size="lg" aria-label={t("postback.copyUrlAria")} onClick={() => copy(url)}>
+              <Icon name="copy" width={16} height={16} />
+            </ActionIcon>
           </div>
 
           <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
@@ -215,9 +210,8 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
             >
               {key || t("postback.notConfigured")}
             </code>
-            <button
-              type="button"
-              className="tc-btn tc-btn-primary px-2 py-1 text-xs"
+            <Button
+              size="xs"
               aria-label={t("postback.copyKeyAria")}
               title={t("postback.copyKeyTitle")}
               onClick={copyKey}
@@ -225,7 +219,7 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
               data-testid="postback-key-copy"
             >
               {copiedKey ? t("postback.copied") : t("postback.copy")}
-            </button>
+            </Button>
           </div>
 
           <h3 className="mb-3 text-lg font-medium">{t("postback.parameters")}</h3>

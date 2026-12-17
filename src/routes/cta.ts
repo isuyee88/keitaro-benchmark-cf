@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { handleCtaBeacon } from "../lib/cta-beacon";
 import type { Env } from "../types";
 import {
   verifyCtaToken,
@@ -62,26 +63,7 @@ async function authenticate(token: string, env: Env, audience: string): Promise<
 export function createCtaRouter(options: CtaRouterOptions = {}) {
   const route = protectedRouter();
   // Phase 1.4: 着陆页直跳模式下的轻量异步打点端点（navigator.sendBeacon 默认 text/plain 或 application/json）
-  route.post("/beacon", async (c) => {
-    try {
-      const raw = await c.req.text();
-      if (raw && raw.length <= 2048) {
-        const parsed = JSON.parse(raw) as {
-          click_id?: unknown;
-          offer_id?: unknown;
-          campaign_id?: unknown;
-          landing_id?: unknown;
-        };
-        if (typeof parsed.click_id === "string" && parsed.click_id.trim().length > 0 && parsed.click_id.length <= 128) {
-          // 仅做轻量合法性校验与非阻塞接收，避免阻塞客户端直跳出站
-          c.header("X-Beacon-Accepted", "1");
-        }
-      }
-    } catch {
-      /* sendBeacon 容错：畸形载荷不阻塞、不报错 */
-    }
-    return c.body(null, 204);
-  });
+  route.post("/beacon", handleCtaBeacon);
 
   route.get("/:token", async (c) => {
     const audience = new URL(c.req.url).origin;

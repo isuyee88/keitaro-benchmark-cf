@@ -1,14 +1,20 @@
-// CampaignMabDialog.tsx —— Campaign 多 Offer 智能调权（MAB）预览与应用抽屉：
-// 读取近 7d 每 Offer 点击/转化收入 → 贝叶斯平滑 EPC 推荐权重 → 一键应用到各 Flow offer 池。
+/**
+ * @module web/src/components/CampaignMabDialog
+ * Campaign 多 Offer 智能调权（MAB）预览与应用抽屉：
+ * 读取近 7d 每 Offer 点击/转化收入，计算贝叶斯平滑 EPC 推荐权重并支持一键应用到各 Flow offer 池。
+ */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, Table } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
 
+/**
+ * 单个 Offer 的近 7 天表现与 MAB 推荐权重行数据。
+ */
 export interface MabOfferRow {
   offerId: string;
   clicks: number;
@@ -17,6 +23,7 @@ export interface MabOfferRow {
   currentWeight: number;
   recommendedWeight: number;
 }
+
 interface MabResponse {
   ok: boolean;
   error?: string;
@@ -34,32 +41,34 @@ function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
       <div className="mb-1.5 text-xs font-medium text-[var(--tc-text-strong)]">
         {t("mab.flowHeading", { id: flow.flowId, name: flowName })}
       </div>
-      <table className="w-full border-collapse text-xs">
-        <thead>
-          <tr className="text-left text-[var(--tc-muted)]">
-            <th className="py-1 pr-2 font-normal">{t("mab.colOffer")}</th>
-            <th className="py-1 pr-2 text-right font-normal">{t("mab.colClicks")}</th>
-            <th className="py-1 pr-2 text-right font-normal">{t("mab.colConv")}</th>
-            <th className="py-1 pr-2 text-right font-normal">{t("mab.colRev")}</th>
-            <th className="py-1 pr-2 text-right font-normal">{t("mab.colCurrent")}</th>
-            <th className="py-1 text-right font-normal">{t("mab.colRecommended")}</th>
-          </tr>
-        </thead>
-        <tbody>
+      <Table fz="xs" withRowBorders>
+        <Table.Thead>
+          <Table.Tr className="text-[var(--tc-muted)]">
+            <Table.Th className="py-1 pr-2 font-normal">{t("mab.colOffer")}</Table.Th>
+            <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colClicks")}</Table.Th>
+            <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colConv")}</Table.Th>
+            <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colRev")}</Table.Th>
+            <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colCurrent")}</Table.Th>
+            <Table.Th className="py-1 text-right font-normal">{t("mab.colRecommended")}</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
           {flow.offers.map((o) => (
-            <tr key={`${flow.flowId}-${o.offerId}`} className="border-t border-[var(--tc-border)]">
-              <td className="py-1 pr-2">#{o.offerId}</td>
-              <td className="py-1 pr-2 text-right tabular-nums">{o.clicks}</td>
-              <td className="py-1 pr-2 text-right tabular-nums">{o.conversions}</td>
-              <td className="py-1 pr-2 text-right tabular-nums">${o.revenue.toFixed(2)}</td>
-              <td className="py-1 pr-2 text-right tabular-nums text-[var(--tc-muted)]">{o.currentWeight}</td>
-              <td className="py-1 text-right tabular-nums font-semibold text-[var(--tc-accent)]">
+            <Table.Tr key={`${flow.flowId}-${o.offerId}`}>
+              <Table.Td className="py-1 pr-2">#{o.offerId}</Table.Td>
+              <Table.Td className="py-1 pr-2 text-right tabular-nums">{o.clicks}</Table.Td>
+              <Table.Td className="py-1 pr-2 text-right tabular-nums">{o.conversions}</Table.Td>
+              <Table.Td className="py-1 pr-2 text-right tabular-nums">${o.revenue.toFixed(2)}</Table.Td>
+              <Table.Td className="py-1 pr-2 text-right tabular-nums text-[var(--tc-muted)]">
+                {o.currentWeight}
+              </Table.Td>
+              <Table.Td className="py-1 text-right tabular-nums font-semibold text-[var(--tc-accent)]">
                 {o.recommendedWeight}
-              </td>
-            </tr>
+              </Table.Td>
+            </Table.Tr>
           ))}
-        </tbody>
-      </table>
+        </Table.Tbody>
+      </Table>
     </div>
   );
 }
@@ -124,6 +133,9 @@ function useMabApply(campaignId: string | undefined) {
   });
 }
 
+/**
+ * Campaign 多 Offer 智能调权（MAB）预览与应用弹窗组件。
+ */
 export default function CampaignMabDialog({
   campaignId,
   onOpenChange,
@@ -147,16 +159,16 @@ export default function CampaignMabDialog({
 
   return (
     <>
-      <button
-        type="button"
-        className="tc-btn text-xs"
+      <Button
+        variant="default"
+        size="xs"
         disabled={!campaignId}
         title={t("mab.openTitle")}
         onClick={() => changeOpen(true)}
         data-testid="campaign-mab-open"
       >
         {t("mab.open")}
-      </button>
+      </Button>
       {open && (
         <Modal
           title={t("mab.dialogTitle", { id: campaignId ?? "" })}
@@ -165,18 +177,16 @@ export default function CampaignMabDialog({
           width={720}
           footer={
             <div className="flex justify-end gap-2">
-              <button type="button" className="tc-btn" onClick={() => changeOpen(false)} disabled={apply.isPending}>
+              <Button variant="default" onClick={() => changeOpen(false)} disabled={apply.isPending}>
                 {t("common.cancel")}
-              </button>
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary"
+              </Button>
+              <Button
                 disabled={apply.isPending || !preview.data?.byFlow.length}
                 onClick={() => setPendingApply(true)}
                 data-testid="campaign-mab-apply"
               >
                 {apply.isPending ? t("mab.applying") : t("mab.applyRecommended")}
-              </button>
+              </Button>
             </div>
           }
         >

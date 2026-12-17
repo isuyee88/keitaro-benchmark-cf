@@ -1,4 +1,5 @@
 // SimulateTrafficModal.tsx —— Maintenance → Simulate traffic：用指定 IP/UA 走真实点击决策（dry-run）。
+import { Button, Textarea, TextInput } from "@mantine/core";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -67,9 +68,9 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
               {(run.error as Error).message}
             </p>
           )}
-          <button type="button" className="tc-btn" onClick={() => run.mutate()} disabled={run.isPending}>
+          <Button type="button" variant="default" onClick={() => run.mutate()} disabled={run.isPending}>
             {run.isPending ? "Simulating…" : "Simulate"}
-          </button>
+          </Button>
         </div>
       }
     >
@@ -78,89 +79,59 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
         uniqueness or Flow caps.
       </p>
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Campaign ID</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate campaign ID"
-            value={campaignId}
-            onChange={(e) => setCampaignId(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Visitor IP</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate IP"
-            value={ip}
-            onChange={(e) => setIp(e.target.value)}
-          />
-        </label>
-        <label className="col-span-2 text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">User-Agent</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate user agent"
-            value={userAgent}
-            onChange={(e) => setUserAgent(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Referrer</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate referrer"
-            value={referrer}
-            onChange={(e) => setReferrer(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Language</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate language"
-            value={language}
-            onChange={(e) => setLanguage(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Source</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate source"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Keyword</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate keyword"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-          />
-        </label>
-        <label className="text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Sub ID 1</span>
-          <input
-            className="tc-input w-full"
-            aria-label="Simulate sub ID 1"
-            value={subId1}
-            onChange={(e) => setSubId1(e.target.value)}
-          />
-        </label>
-        <label className="col-span-2 text-sm">
-          <span className="mb-1 block text-[var(--tc-muted)]">Parameters</span>
-          <textarea
-            className="tc-input w-full"
-            aria-label="Simulate parameters"
-            rows={3}
-            placeholder="key=value per line, at most 100"
-            value={parametersRaw}
-            onChange={(e) => setParametersRaw(e.target.value)}
-          />
-        </label>
+        <TextInput
+          label="Campaign ID"
+          aria-label="Simulate campaign ID"
+          value={campaignId}
+          onChange={(e) => setCampaignId(e.target.value)}
+        />
+        <TextInput label="Visitor IP" aria-label="Simulate IP" value={ip} onChange={(e) => setIp(e.target.value)} />
+        <TextInput
+          className="col-span-2"
+          label="User-Agent"
+          aria-label="Simulate user agent"
+          value={userAgent}
+          onChange={(e) => setUserAgent(e.target.value)}
+        />
+        <TextInput
+          label="Referrer"
+          aria-label="Simulate referrer"
+          value={referrer}
+          onChange={(e) => setReferrer(e.target.value)}
+        />
+        <TextInput
+          label="Language"
+          aria-label="Simulate language"
+          value={language}
+          onChange={(e) => setLanguage(e.target.value)}
+        />
+        <TextInput
+          label="Source"
+          aria-label="Simulate source"
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+        />
+        <TextInput
+          label="Keyword"
+          aria-label="Simulate keyword"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
+        <TextInput
+          label="Sub ID 1"
+          aria-label="Simulate sub ID 1"
+          value={subId1}
+          onChange={(e) => setSubId1(e.target.value)}
+        />
+        <Textarea
+          className="col-span-2"
+          label="Parameters"
+          aria-label="Simulate parameters"
+          rows={3}
+          placeholder="key=value per line, at most 100"
+          value={parametersRaw}
+          onChange={(e) => setParametersRaw(e.target.value)}
+        />
       </div>
 
       {result && (

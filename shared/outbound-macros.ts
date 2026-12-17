@@ -1,3 +1,7 @@
+/**
+ * @module shared/outbound-macros
+ * Supported outbound URL macro tokens and template validation.
+ */
 // shared/outbound-macros.ts —— Outbound Tracking Link macro catalog and renderer.
 // A macro is an inbound canonical key (shared with the inbound alias table). When placed in the
 // outbound Tracking Link the traffic source substitutes the literal {macro} placeholder with a
@@ -12,6 +16,7 @@ export const OUTBOUND_SUBID_FIRST_KEY = "sub_id_1" as const;
 
 const outboundKeySet = new Set<string>(OUTBOUND_MACRO_KEYS);
 
+/** Validation result for outbound URL macro placeholders. */
 export type OutboundMacroValidation =
   { ok: true; macros: string[] } | { ok: false; reason: "invalid_outbound_macro" | "duplicate_outbound_macro" };
 

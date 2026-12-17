@@ -1,3 +1,7 @@
+/**
+ * @module shared/landing-delivery-release
+ * Release metadata and version constants for landing page delivery.
+ */
 /** This reader is compiled into the executor; deployment variables cannot claim compatibility. */
 export const LANDING_DELIVERY_READER = 2;
 

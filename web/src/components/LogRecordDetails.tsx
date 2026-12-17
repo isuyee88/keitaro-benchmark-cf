@@ -1,6 +1,11 @@
+/**
+ * @module web/src/components/LogRecordDetails
+ * Right-side detail drawer for click and conversion log records with grouped fields and one-click copy.
+ */
 import { useId, useState, type ReactNode } from "react";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import Modal from "./Modal";
+import TcDetailDrawer from "./TcDetailDrawer";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
 import { logCellText, logGroupLabel } from "../lib/log-columns";
 import { useDisplayTimezone, utcOffsetLabel } from "../lib/display-timezone";
@@ -44,16 +49,17 @@ function Fields({
           <dt className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--tc-text)]">
             <span>{field.label}</span>
             {field.state === "available" && COPY_KEYS.has(field.key) && (
-              <button
+              <Button
                 type="button"
+                variant="default"
+                size="compact-xs"
                 aria-label={t("logs.detail.copyField", { label: field.label, defaultValue: `Copy ${field.label}` })}
                 onClick={() => void onCopy(field)}
-                className="rounded border border-[var(--tc-border)] px-2 py-1 text-xs text-[var(--tc-text)] hover:bg-[var(--tc-active)]"
               >
                 {copiedKey === field.key
                   ? t("common.copied", { defaultValue: "Copied" })
                   : t("common.copy", { defaultValue: "Copy" })}
-              </button>
+              </Button>
             )}
           </dt>
           <dd className="mt-1 whitespace-pre-wrap text-[var(--tc-text)] [overflow-wrap:anywhere]">
@@ -119,6 +125,9 @@ function MissingFields({
   );
 }
 
+/**
+ * Displays a right-side drawer with grouped log record details, timezone context, and copyable identifiers.
+ */
 export default function LogRecordDetails({
   title,
   fields,
@@ -154,7 +163,7 @@ export default function LogRecordDetails({
   const missing = fields.filter((field) => field.state !== "available");
   const context = fields.find((field) => field.key === "contextState");
   return (
-    <Modal title={title} onClose={onClose}>
+    <TcDetailDrawer title={title} onClose={onClose}>
       <p className="mb-3 text-sm text-[var(--tc-text)]">
         {t("logs.detail.reflect", { defaultValue: "Details reflect the displayed record." })}{" "}
         {t("logs.detail.timesZone", { zone: zoneLabel, defaultValue: `Times are ${zoneLabel}.` })}
@@ -179,6 +188,6 @@ export default function LogRecordDetails({
         {children}
         <MissingFields missing={missing} copiedKey={copiedKey} onCopy={copy} />
       </div>
-    </Modal>
+    </TcDetailDrawer>
   );
 }

@@ -1,11 +1,9 @@
-// TemplateCombobox.tsx —— 模板字段的就地搜索下拉。
-// Source「From template」/ Network「Template」直接在这里搜模板库（id/名称/参数摘要），
-// 选中即套用参数行；不再需要单独的 Settings → Templates 页面。
-// #1545：自研 absolute listbox 收敛到 Mantine Combobox（withinPortal + Floating UI），
-// 补 aria-activedescendant / role=listbox / aria-selected；展开时注册到 dialog-layer 栈，
-// Escape 只收起下拉，不关闭所在整页编辑器/Modal。筛选行为（query 过滤、清空项、键盘上下/Enter）保持不变。
+/**
+ * @module web/src/components/TemplateCombobox
+ * Searchable Mantine Combobox for selecting Traffic Source / Affiliate Network templates in-place.
+ */
 import { useContext, useEffect, useId, useMemo, useState } from "react";
-import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { Combobox, ScrollArea, TextInput, useCombobox } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { filterTemplateOptions, type TemplateOption } from "../lib/template-options";
@@ -13,6 +11,9 @@ import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 const CLEAR: TemplateOption = { id: "", label: "—", hint: "", legacy: false };
 
+/**
+ * Searchable template selector backed by Mantine Combobox with portal dropdown and Escape-layer handling.
+ */
 export default function TemplateCombobox({
   label,
   value,
@@ -77,7 +78,7 @@ export default function TemplateCombobox({
       onOptionSubmit={(submitted) => pick(submitted === "__clear__" ? "" : submitted)}
     >
       <Combobox.Target withKeyboardNavigation={false} withAriaAttributes={false}>
-        <input
+        <TextInput
           aria-label={label}
           role="combobox"
           aria-expanded={visible}
@@ -87,7 +88,8 @@ export default function TemplateCombobox({
           aria-haspopup="listbox"
           data-mantine-stop-propagation={visible ? "true" : undefined}
           autoComplete="off"
-          className="tc-input w-full"
+          size="sm"
+          className="w-full"
           data-testid={testId}
           placeholder={
             options.length
@@ -151,7 +153,7 @@ export default function TemplateCombobox({
                 }`}
               >
                 <span className={o.legacy ? "text-[var(--tc-text-muted)]" : undefined}>{o.label}</span>
-                {o.hint && <span className="shrink-0 font-mono text-[11px] text-[var(--tc-text-muted)]">{o.hint}</span>}
+                {o.hint && <span className="shrink-0 font-mono text-xs text-[var(--tc-text-muted)]">{o.hint}</span>}
               </Combobox.Option>
             ))}
           </Combobox.Options>

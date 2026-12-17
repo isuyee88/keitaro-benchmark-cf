@@ -1,3 +1,7 @@
+/**
+ * @module web/src/components/FlowFiltersEditor
+ * Flow 流量过滤规则可视化编辑器，支持条件组逻辑关系与多行规则配置。
+ */
 import { useCallback, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, MultiSelect, NativeSelect, SegmentedControl, TextInput } from "@mantine/core";
@@ -410,6 +414,7 @@ function FlowFilterRowEditor({
   );
 }
 
+/** 渲染 Flow 过滤规则编辑器，支持 AND/OR 组合与 JSON 异常兜底编辑。 */
 export default function FlowFiltersEditor({
   value,
   active,
@@ -517,18 +522,22 @@ export default function FlowFiltersEditor({
         <>
           <div className="flex items-center gap-2 text-sm">
             <span>{tr("flowFilters.relationLabel", "Logical relation between rows")}</span>
-            <div className="tc-seg" role="group" aria-label={tr("flowFilters.relationAria", "Logical relation")}>
-              {(["AND", "OR"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={draft.mode === mode}
-                  data-testid={`flow-filters-mode-${mode.toLowerCase()}`}
-                  onClick={() => commit(draft.rows, mode)}
-                >
-                  {mode}
-                </button>
-              ))}
+            <div role="group" aria-label={tr("flowFilters.relationAria", "Logical relation")}>
+              <Button.Group>
+                {(["AND", "OR"] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    type="button"
+                    size="compact-xs"
+                    variant={draft.mode === mode ? "filled" : "default"}
+                    aria-pressed={draft.mode === mode}
+                    data-testid={`flow-filters-mode-${mode.toLowerCase()}`}
+                    onClick={() => commit(draft.rows, mode)}
+                  >
+                    {mode}
+                  </Button>
+                ))}
+              </Button.Group>
             </div>
           </div>
           {draft.rows.map((row, index) => (

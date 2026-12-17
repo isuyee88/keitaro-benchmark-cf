@@ -1,15 +1,18 @@
-// GlobalSearch.tsx —— #881 Phase 2：用 @mantine/spotlight 命令面板替换自研搜索框，
-// 保留「按动作+对象检索 → 直达路由 + 预填 q」功能，并叠加 #934 自然语言意图解析：
-// 输入带「报表/reports/clicks/多维度/时间/国家/排序」等信号时，直达 /reports/* 预设路由。
-// a11y/键盘（ArrowUp/Down 选、Enter 触发、Escape 关闭、mod+K 唤出）由 Spotlight 内置提供。
+/**
+ * @module web/src/components/GlobalSearch
+ * #881 Phase 2：基于 @mantine/spotlight 的全局命令面板搜索组件。
+ * 支持导航动作检索、对象直达路由与 #934 自然语言报表意图解析。
+ */
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
+import { ActionIcon } from "@mantine/core";
 import { Spotlight, createSpotlight } from "@mantine/spotlight";
 import { Icon } from "./icons";
 import { parseSearchIntent, type IntentSuggestion } from "../lib/search-intent";
 import { OBJECT_SEARCH_ENTITIES, useObjectSearch, type ObjectHit } from "./SearchObjectHits";
 
+/** 全局 Spotlight 搜索面板的 store 与控制器实例。 */
 export const [searchStore, searchController] = createSpotlight();
 
 type SearchAction = { key: string; label: string; run: () => void };
@@ -69,6 +72,7 @@ function ActionList({
   );
 }
 
+/** 顶栏全局搜索触发按钮与 Spotlight 命令面板。 */
 export default function GlobalSearch({ actions, onMobileOpen }: { actions: SearchAction[]; onMobileOpen: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -93,18 +97,20 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
 
   return (
     <>
-      <button
+      <ActionIcon
         type="button"
+        variant="subtle"
+        size="lg"
         aria-label={t("shell.search.open")}
         aria-haspopup="dialog"
         onClick={() => {
           onMobileOpen();
           searchController.open();
         }}
-        className="grid h-10 w-10 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10 md:h-9 md:w-9"
+        className="h-10 w-10 shrink-0 rounded text-[var(--tc-topbar-text)] hover:bg-white/10 md:h-9 md:w-9"
       >
         <Icon name="search" width={20} height={20} />
-      </button>
+      </ActionIcon>
 
       <Spotlight.Root
         store={searchStore}

@@ -1,10 +1,14 @@
+/**
+ * @module web/src/components/BlackWhiteListsModal
+ * Modal editor for campaign-level click filtering lists (blacklist/whitelist/list_mode/block_redirect).
+ */
 // Legacy component name; Reports → Click filtering lists（#136）。
 // Campaign 级点击过滤入口；与 Keitaro 资源名单收集/导出语义分开。
 // Campaigns 下拉选作用域 → 编辑 blacklist/whitelist/list_mode/block_redirect，
 // 复用 CampaignLists 组件与既有 entity PUT（/api/admin/campaigns/:id）持久化。
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Button, NativeSelect } from "@mantine/core";
 
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
@@ -21,6 +25,7 @@ const sameDraft = (left: ListDraft | null, right: ListDraft | null) =>
   left === right ||
   (left !== null && right !== null && (Object.keys(left) as ListKey[]).every((key) => left[key] === right[key]));
 
+/** Modal for selecting a campaign and editing its click filtering lists. */
 export default function BlackWhiteListsModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   // 下拉作用域：全部未归档 campaigns（listEntity 返回含 blacklist/whitelist/list_mode/block_redirect 列）。
@@ -119,18 +124,18 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
       footer={
         loaded ? (
           <div className="flex justify-end gap-2">
-            <button type="button" className="tc-btn" onClick={requestClose} disabled={saving}>
+            <Button type="button" variant="default" size="xs" onClick={requestClose} disabled={saving}>
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="tc-btn tc-btn-primary"
+              size="xs"
               onClick={save}
               disabled={saving || !selectedId || !draft || Boolean(invalid)}
               data-testid="bwl-save"
             >
               {saving ? "Saving…" : "Save"}
-            </button>
+            </Button>
           </div>
         ) : undefined
       }
@@ -152,24 +157,22 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
       )}
       {loaded && (
         <div data-testid="black-white-lists-panel" className="space-y-4">
-          <label className="block space-y-2 text-sm">
-            <span className="block text-[var(--tc-text)]">Campaign</span>
-            <select
-              aria-label="Campaign"
-              data-testid="bwl-campaign-select"
-              className="tc-select w-full"
-              value={selectedId}
-              disabled={saving}
-              onChange={(e) => requestSelect(e.target.value)}
-            >
-              <option value="">{rows.length === 0 ? "No campaigns" : "Select a campaign…"}</option>
-              {rows.map((c: EntityRow) => (
-                <option key={c.id} value={c.id}>
-                  {String(c.name ?? c.id)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <NativeSelect
+            label="Campaign"
+            aria-label="Campaign"
+            data-testid="bwl-campaign-select"
+            size="sm"
+            value={selectedId}
+            disabled={saving}
+            onChange={(e) => requestSelect(e.currentTarget.value)}
+          >
+            <option value="">{rows.length === 0 ? "No campaigns" : "Select a campaign…"}</option>
+            {rows.map((c: EntityRow) => (
+              <option key={c.id} value={c.id}>
+                {String(c.name ?? c.id)}
+              </option>
+            ))}
+          </NativeSelect>
 
           {selected && draft && (
             <>

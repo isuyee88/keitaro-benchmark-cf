@@ -1,13 +1,18 @@
+/**
+ * @module web/src/pages/ConversionLog
+ * Conversions log viewer with filtering, column ordering/sizing, sorting, pagination, and CSV export.
+ */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
-import { Button, Group } from "@mantine/core";
+import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import EntityRefLink from "../components/EntityRefLink";
+import LogTextCell from "../components/LogTextCell";
 import { logEntityForColumn } from "../lib/entity-link";
 import LogRecordDetails from "../components/LogRecordDetails";
 import LogQuickFilterBar from "../components/LogQuickFilterBar";
@@ -55,6 +60,7 @@ import {
 
 type ConversionLogSort = { key: ConversionColumnKey; dir: "asc" | "desc" } | null;
 
+/** Conversions log page with URL-synced sorting, column visibility, and cursor/offset pagination. */
 export default function ConversionLog() {
   const [params] = useSearchParams();
   const { search, hash } = useLocation();
@@ -159,7 +165,7 @@ function ConversionLogView({
   const hasError = Boolean(query.error) || Boolean(log.error);
   const details = useLogDetails(
     rows,
-    JSON.stringify([since, until, filters, pageSize, page, cursor, search, log.revision]),
+    JSON.stringify([since, until, filters, pageSize, page, cursor, sort, contextSnapshotIso, search, log.revision]),
     Boolean(log.error || query.error || query.isFetching || !log.ready),
   );
   const visibleColumns = useMemo(
@@ -217,6 +223,7 @@ function ConversionLogView({
 
   const qc = useQueryClient();
   const prefetchNext = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.nextBefore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort ? undefined : { before: d.nextBefore, beforeId: d.nextBeforeId ?? undefined };
@@ -254,6 +261,7 @@ function ConversionLogView({
   };
 
   const next = () => {
+    if (query.isFetching) return;
     const d = query.data;
     if (!d?.nextBefore) return;
     if (sort) {
@@ -294,10 +302,11 @@ function ConversionLogView({
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
         return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
       }
+      const text = String(column.value(row));
       return column.missing ? (
         <span title={t("logs.column.notStoredConversion", { defaultValue: "Not stored for this conversion" })}>—</span>
       ) : (
-        logCellText(column.key, String(column.value(row)))
+        <LogTextCell text={text} display={logCellText(column.key, text)} />
       );
     },
   }));
@@ -308,26 +317,36 @@ function ConversionLogView({
     <section>
       <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
-        <button type="button" className="tc-btn shrink-0" onClick={() => setFiltersOpen(true)} data-testid="filters">
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          className="shrink-0"
+          onClick={() => setFiltersOpen(true)}
+          data-testid="filters"
+        >
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
-        </button>
+        </Button>
         <LogQuickFilterBar scope="conversions" filters={filters} dateRange={dateRange} onApply={log.apply} />
-        <input
+        <TextInput
           type="search"
+          size="xs"
           aria-label={t("logs.searchConversionsAria", { defaultValue: "Search conversions by ID" })}
           data-testid="conversions-search"
           placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
-          className="tc-input tc-log-search"
+          className="tc-log-search"
           value={searchInput}
           maxLength={MAX_LOG_SEARCH_LENGTH}
-          onChange={(e) => setSearchInput(e.target.value)}
+          onChange={(e) => setSearchInput(e.currentTarget.value)}
         />
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button
+          <ActionIcon
             type="button"
+            variant="default"
+            size="input-xs"
             aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
-            className="tc-btn tc-icon-btn"
+            className="tc-icon-btn"
             disabled={query.isFetching}
             onClick={log.refresh}
           >
@@ -337,7 +356,7 @@ function ConversionLogView({
               height={18}
               className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
             />
-          </button>
+          </ActionIcon>
           <ColumnPicker
             columns={CONVERSION_COLUMNS.map((c) => ({
               key: c.key,
@@ -365,9 +384,9 @@ function ConversionLogView({
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
           {t("logs.conversionsFailed", { message: log.error, defaultValue: `Conversions failed: ${log.error}` })}
           {log.error && (
-            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
+            <Button type="button" variant="default" size="xs" className="ml-2" onClick={log.resetQuery}>
               {t("logs.resetQuery", { defaultValue: "Reset query" })}
-            </button>
+            </Button>
           )}
         </p>
       )}
@@ -428,7 +447,7 @@ function ConversionLogView({
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore)}
+        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.nextBefore) && !query.isFetching}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}

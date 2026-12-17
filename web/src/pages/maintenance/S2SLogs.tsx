@@ -1,3 +1,7 @@
+/**
+ * @module web/src/pages/maintenance/S2SLogs
+ * S2S 回传投递任务与尝试历史日志页面。
+ */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
@@ -15,6 +19,7 @@ import {
   type S2SView,
 } from "../../../../shared/postback-log";
 import CursorPager from "../../components/CursorPager";
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 import { formatDateTime } from "../../lib/display-format";
@@ -94,6 +99,7 @@ function attemptDeliveryLabel(
   return t("maintenance.s2s.attempt.deliveryFailed", { defaultValue: "Delivery failed" });
 }
 
+/** 展示 S2S 投递队列与历史尝试记录的筛选与分页列表。 */
 export default function S2SLogs() {
   const { t } = useTranslation();
   // #1547：view 与筛选入 URL（刷新/分享/后退恢复）；URL 是已应用筛选的唯一事实源。
@@ -195,24 +201,18 @@ export default function S2SLogs() {
           updateUrl({ view, filter: { ...draft, entity_id: draft.entity_id.trim() } });
         }}
       >
-        <label className="text-sm">
-          {t("maintenance.s2s.fromDate", { defaultValue: "From date (UTC)" })}
-          <input
-            className="tc-input block"
-            type="date"
-            value={draft.since}
-            onChange={(event) => setDraft({ ...draft, since: event.target.value })}
-          />
-        </label>
-        <label className="text-sm">
-          {t("maintenance.s2s.beforeDate", { defaultValue: "Before date (UTC)" })}
-          <input
-            className="tc-input block"
-            type="date"
-            value={draft.until}
-            onChange={(event) => setDraft({ ...draft, until: event.target.value })}
-          />
-        </label>
+        <TextInput
+          type="date"
+          label={t("maintenance.s2s.fromDate", { defaultValue: "From date (UTC)" })}
+          value={draft.since}
+          onChange={(event) => setDraft({ ...draft, since: event.currentTarget.value })}
+        />
+        <TextInput
+          type="date"
+          label={t("maintenance.s2s.beforeDate", { defaultValue: "Before date (UTC)" })}
+          value={draft.until}
+          onChange={(event) => setDraft({ ...draft, until: event.currentTarget.value })}
+        />
         <NativeSelect
           label={t("maintenance.s2s.entityType", { defaultValue: "Entity type" })}
           value={draft.entity_type}
@@ -254,17 +254,7 @@ export default function S2SLogs() {
         </Button>
       </form>
       {validation && <p role="alert">{validation}</p>}
-      {query.isError && (
-        <div role="alert" className="mb-4">
-          {t("maintenance.s2s.loadFailed", {
-            message: query.error.message,
-            defaultValue: `Load failed: ${query.error.message}`,
-          })}{" "}
-          <Button size="xs" variant="outline" type="button" onClick={() => void query.refetch()}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </div>
-      )}
+      <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />
       {query.isFetching && <p role="status">{t("common.loading", { defaultValue: "Loading…" })}</p>}
       {data && (
         <>

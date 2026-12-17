@@ -1,3 +1,8 @@
+/**
+ * @module web/src/components/FlowProgressionSummary
+ * Flow 转化漏斗推进指标（LP Views / Clicks / CTR / Offer Visits）摘要面板。
+ */
+import { Button } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ProgressionReportRequest } from "../../../shared/progression-report-contract";
@@ -15,6 +20,8 @@ const metrics = [
   { key: "lpCtr", labelKey: "ui.LP CTR" },
   { key: "offerVisits", labelKey: "flowProgression.metric.offerVisits" },
 ] as const;
+
+/** 展示指定 Flow 在时间窗口内的推进指标汇总并支持手动刷新。 */
 export default function FlowProgressionSummary({
   request,
   flowName,
@@ -48,9 +55,16 @@ export default function FlowProgressionSummary({
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-medium">{t("flowProgression.title", { name: flowName })}</h3>
-        <button type="button" className="tc-btn ml-auto text-xs" disabled={query.isFetching} onClick={onRefresh}>
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          className="ml-auto"
+          disabled={query.isFetching}
+          onClick={onRefresh}
+        >
           {t("flowProgression.refresh")}
-        </button>
+        </Button>
       </div>
       <p className="mt-1 text-xs text-[var(--tc-muted)]">
         {t("flowProgression.window", { since: request.since, until: request.until })}

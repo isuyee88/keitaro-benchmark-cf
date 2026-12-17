@@ -1,7 +1,11 @@
+/**
+ * @module web/src/components/ReportGrid
+ * 报表数据表格组件，支持列排序、列拖拽重排、列宽拖拽/键盘调整与合计尾行。
+ */
 import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Table } from "@mantine/core";
+import { Button, Table, UnstyledButton } from "@mantine/core";
 
 import DragHandle from "./DragHandle";
 import {
@@ -22,6 +26,7 @@ import {
 } from "../lib/report-grid-resize";
 import { useColumnReorder } from "../lib/use-column-reorder";
 
+/** 报表网格单列定义。 */
 export interface GridColumn<T> {
   key: string;
   label: string;
@@ -37,7 +42,10 @@ export interface GridColumn<T> {
   sortValue?: (row: T) => string | number | null | undefined;
 }
 
+/** 报表排序方向。 */
 export type ReportSortDir = "asc" | "desc";
+
+/** 报表当前排序状态。 */
 export interface ReportSort {
   key: string;
   dir: ReportSortDir;
@@ -79,6 +87,7 @@ export interface TotalsRow {
   cells: string[];
 }
 
+/** 渲染支持列排序、列序拖拽及列宽调整的报表表格。 */
 export default function ReportGrid<T>({
   columns,
   rows,
@@ -87,6 +96,7 @@ export default function ReportGrid<T>({
   testId,
   handle = true,
   totalsRow,
+  emptyAction,
   onWidthsChange,
   selectedOrder,
   onColumnOrderChange,
@@ -103,6 +113,8 @@ export default function ReportGrid<T>({
   /** Show a keyboard-accessible column-order handle as well as full-header dragging. */
   handle?: boolean;
   totalsRow?: TotalsRow;
+  /** Optional action rendered in the settled-empty row (e.g. reset filters). */
+  emptyAction?: { label: string; onClick: () => void; testId?: string };
   /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
   /** Selector-managed keys keep their relative order; structural columns can still move. */
@@ -227,7 +239,7 @@ export default function ReportGrid<T>({
                       {c.label}
                     </span>
                     {c.sortValue && (
-                      <button
+                      <UnstyledButton
                         type="button"
                         className="text-xs opacity-70 hover:opacity-100"
                         aria-label={
@@ -247,10 +259,10 @@ export default function ReportGrid<T>({
                         <span aria-hidden>
                           {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
                         </span>
-                      </button>
+                      </UnstyledButton>
                     )}
                     {handle && (
-                      <button
+                      <UnstyledButton
                         type="button"
                         className="tc-drag-handle"
                         aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
@@ -261,7 +273,7 @@ export default function ReportGrid<T>({
                         {...reorder.handleProps(c.key)}
                       >
                         <DragHandle />
-                      </button>
+                      </UnstyledButton>
                     )}
                   </span>
                   {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。
@@ -328,6 +340,18 @@ export default function ReportGrid<T>({
             <tr>
               <td colSpan={columns.length} className="h-10 text-center text-[var(--tc-text-muted)]">
                 {emptyText}
+                {emptyAction && (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="ml-2"
+                    data-testid={emptyAction.testId}
+                    onClick={emptyAction.onClick}
+                  >
+                    {emptyAction.label}
+                  </Button>
+                )}
               </td>
             </tr>
           )}
