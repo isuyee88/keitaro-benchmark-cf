@@ -99,7 +99,7 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
         Runs the real click decision for the given visitor IP and User-Agent. Dry run: nothing is written to statistics,
         uniqueness or Flow caps.
       </p>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <TextInput
           label="Campaign ID"
           aria-label="Simulate campaign ID"
