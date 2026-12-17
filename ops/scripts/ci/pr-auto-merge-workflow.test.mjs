@@ -14,6 +14,12 @@ test("pr-auto-merge keeps the bot-merge deploy chain: merge -> dispatch ci on ma
   const mergeIndex = workflow.indexOf("gh pr merge");
   const dispatchIndex = workflow.indexOf("gh workflow run ci.yml");
   assert.ok(mergeIndex > 0 && dispatchIndex > mergeIndex, "dispatch must happen after the merge");
+  // workflow_dispatch 的 ci run 不会触发 deploy.yml workflow_run（实测 2026-12-17），必须显式 dispatch deploy。
+  assert.match(workflow, /gh run watch/, "must wait for dispatched main ci before deploying");
+  const watchIndex = workflow.indexOf("gh run watch");
+  const deployIndex = workflow.indexOf("gh workflow run deploy.yml");
+  assert.ok(deployIndex > watchIndex, "deploy dispatch must happen only after main ci passes");
+  assert.match(workflow, /--exit-status/, "ci watch must fail closed on failed ci");
 });
 
 test("pr-auto-merge fails closed when the dispatch cannot be issued", () => {
