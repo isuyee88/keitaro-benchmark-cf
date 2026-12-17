@@ -27,6 +27,7 @@ import {
   type User,
 } from "../lib/users";
 import ApiKeysModal from "./users/ApiKeysModal";
+import ResetPasswordModal from "./users/ResetPasswordModal";
 
 type EditorState = { user: User | null } | null;
 type ApiKeyModalState = { user: User } | null;
@@ -52,6 +53,8 @@ export default function Users() {
   const [editor, setEditor] = useState<EditorState>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [apiKeyModal, setApiKeyModal] = useState<ApiKeyModalState>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [pendingArchive, setPendingArchive] = useState<User | null>(null);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +172,11 @@ export default function Users() {
           {error}
         </p>
       )}
+      {resetNotice && (
+        <p role="status" className="mt-2 text-sm text-[var(--tc-pos)]" data-testid="reset-password-notice">
+          {resetNotice}
+        </p>
+      )}
 
       <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="users-table">
         <TcDataTable<TableRow>
@@ -281,6 +289,17 @@ export default function Users() {
                       <Button variant="subtle" size="compact-xs" onClick={() => setEditor({ user: row.user })}>
                         {t("common.edit", { defaultValue: "Edit" })}
                       </Button>
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        onClick={() => {
+                          setResetNotice(null);
+                          setResetTarget(row.user);
+                        }}
+                        data-testid={`reset-password-${row.user.id}`}
+                      >
+                        {t("users.resetPassword.action", { defaultValue: "Reset password" })}
+                      </Button>
                       {row.user.role !== "administrator" && (
                         <Button
                           type="button"
@@ -327,6 +346,23 @@ export default function Users() {
           userId={apiKeyModal.user.id}
           username={apiKeyModal.user.username}
           onClose={() => setApiKeyModal(null)}
+        />
+      )}
+      {resetTarget && (
+        <ResetPasswordModal
+          userId={resetTarget.id}
+          username={resetTarget.username}
+          onClose={() => setResetTarget(null)}
+          onSuccess={(name) => {
+            setResetTarget(null);
+            setResetNotice(
+              t("users.resetPassword.success", {
+                username: name,
+                defaultValue: `Password reset for "${name}".`,
+              }),
+            );
+            void refresh();
+          }}
         />
       )}
       <ConfirmDialog
