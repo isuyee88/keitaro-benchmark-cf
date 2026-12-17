@@ -1,11 +1,17 @@
 import { Suspense, lazy, type ReactNode } from "react";
 import { Badge, Button, Tabs } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import LandingRoutingPanel from "./LandingRoutingPanel";
 
 const ModularTemplateForm = lazy(() => import("./ModularTemplateForm"));
 
-export type LandingWorkspaceTab = "rich" | "html" | "template" | "rules";
+export type LandingWorkspaceTab = "rich" | "html" | "template";
+
+/** Rich (Puck) needs the full viewport, so entering it collapses the top settings panel. */
+export function landingTabCollapsesSettings(tab: LandingWorkspaceTab): boolean {
+  return tab === "rich";
+}
 
 export interface LandingFlowRefItem {
   flow_id: string | number;
@@ -19,7 +25,7 @@ interface LandingEditorWorkspaceProps {
   id?: string;
   form: Record<string, unknown>;
   metaCollapsed: boolean;
-  onToggleMetaCollapsed: () => void;
+  onMetaCollapsedChange: (collapsed: boolean) => void;
   activeTab: LandingWorkspaceTab;
   onTabChange: (tab: LandingWorkspaceTab) => void;
   routingRuleCount: number;
@@ -47,8 +53,9 @@ function LandingMetaSummaryBar({
   routingRuleCount: number;
   onToggle: () => void;
 }) {
-  const titleText = isNew ? "新建 Landing" : `Landing #${id ?? ""}`;
-  const nameText = String(form.name ?? "").trim() || "未命名";
+  const { t } = useTranslation();
+  const titleText = isNew ? t("landingWorkspace.newLanding", "新建 Landing") : `Landing #${id ?? ""}`;
+  const nameText = String(form.name ?? "").trim() || t("landingWorkspace.unnamed", "未命名");
   const typeText = String(form.type ?? "local");
   const stateText = String(form.state ?? "active");
   const campaignId = String(form.campaign_id ?? "").trim();
@@ -57,7 +64,9 @@ function LandingMetaSummaryBar({
     <div data-testid="landing-meta-header" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
         <Button type="button" size="xs" variant="subtle" data-testid="landing-meta-toggle-btn" onClick={onToggle}>
-          {metaCollapsed ? "▾ 展开基础配置与规则" : "▴ 收起基础配置与规则"}
+          {metaCollapsed
+            ? t("landingWorkspace.expandSettings", "▾ 展开基础配置与规则")
+            : t("landingWorkspace.collapseSettings", "▴ 收起基础配置与规则")}
         </Button>
         <span className="font-medium text-[var(--tc-text)]">{titleText}</span>
         {metaCollapsed && (
@@ -78,7 +87,7 @@ function LandingMetaSummaryBar({
             </Badge>
             {routingRuleCount > 0 && (
               <Badge size="xs" variant="light" color="blue">
-                Rules: {routingRuleCount}
+                {t("landingWorkspace.rulesBadge", "Rules: {{count}}", { count: routingRuleCount })}
               </Badge>
             )}
           </>
@@ -97,11 +106,20 @@ function LandingRichTabPanel({
   form: Record<string, unknown>;
   onFormPatch: (patch: Record<string, string | number>) => void;
 }) {
+  const { t } = useTranslation();
   if (!isLocal) {
-    return <p className="text-xs text-[var(--tc-muted)]">仅 Local 类型着陆页支持富媒体积木编辑。</p>;
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        {t("landingWorkspace.richLocalOnly", "仅 Local 类型着陆页支持富媒体积木编辑。")}
+      </p>
+    );
   }
   return (
-    <Suspense fallback={<p className="text-xs text-[var(--tc-muted)]">Loading modular editor…</p>}>
+    <Suspense
+      fallback={
+        <p className="text-xs text-[var(--tc-muted)]">{t("landingWorkspace.richLoading", "Loading modular editor…")}</p>
+      }
+    >
       <ModularTemplateForm
         templateUrl={String(form.template_url ?? "")}
         modularContentJson={String(form.modular_content_json ?? "")}
@@ -116,9 +134,10 @@ interface LandingWorkspaceTabsProps {
   isNew: boolean;
   id?: string;
   form: Record<string, unknown>;
+  metaCollapsed: boolean;
   activeTab: LandingWorkspaceTab;
   onTabChange: (tab: LandingWorkspaceTab) => void;
-  routingRuleCount: number;
+  onActivateRich: () => void;
   htmlFieldsNode: ReactNode;
   templateFieldsNode: ReactNode;
   zipPanelNode?: ReactNode;
@@ -129,14 +148,16 @@ function LandingWorkspaceTabs({
   isNew,
   id,
   form,
+  metaCollapsed,
   activeTab,
   onTabChange,
-  routingRuleCount,
+  onActivateRich,
   htmlFieldsNode,
   templateFieldsNode,
   zipPanelNode,
   onFormPatch,
 }: LandingWorkspaceTabsProps) {
+  const { t } = useTranslation();
   const isLocal = String(form.type ?? "local") === "local";
   return (
     <Tabs
@@ -146,22 +167,44 @@ function LandingWorkspaceTabs({
       data-testid="landing-workspace-tabs"
     >
       <Tabs.List grow className="mb-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2">
-        <Tabs.Tab value="rich" disabled={!isLocal} data-testid="landing-tab-rich">
-          富媒体 (Puck)
+        <Tabs.Tab value="rich" disabled={!isLocal} data-testid="landing-tab-rich" onClick={onActivateRich}>
+          {t("landingWorkspace.tabRich", "富媒体 (Puck)")}
         </Tabs.Tab>
         <Tabs.Tab value="html" disabled={!isLocal} data-testid="landing-tab-html">
-          HTML 源码
+          {t("landingWorkspace.tabHtml", "HTML 源码")}
         </Tabs.Tab>
         <Tabs.Tab value="template" disabled={!isLocal} data-testid="landing-tab-template">
-          模板 / 压缩包
-        </Tabs.Tab>
-        <Tabs.Tab value="rules" data-testid="landing-tab-rules">
-          规则与分流{routingRuleCount > 0 ? ` (${routingRuleCount})` : ""}
+          {t("landingWorkspace.tabTemplate", "模板 / 压缩包")}
         </Tabs.Tab>
       </Tabs.List>
 
       <Tabs.Panel value="rich">
-        <LandingRichTabPanel isLocal={isLocal} form={form} onFormPatch={onFormPatch} />
+        {metaCollapsed ? (
+          <LandingRichTabPanel isLocal={isLocal} form={form} onFormPatch={onFormPatch} />
+        ) : (
+          // Top settings and the Puck canvas are mutually exclusive: keep the tab bar available,
+          // but collapse the heavy canvas until the user enters Rich (or collapses the top panel).
+          <div
+            data-testid="landing-rich-collapsed-hint"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-3 text-xs text-[var(--tc-muted)]"
+          >
+            <span>
+              {t(
+                "landingWorkspace.richCollapsedHint",
+                "顶部「基础配置与规则」已展开，富媒体画布已收起以保留完整视口空间；点击「富媒体 (Puck)」即可收起顶部并进入画布编辑。",
+              )}
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="default"
+              onClick={onActivateRich}
+              data-testid="landing-rich-enter-btn"
+            >
+              {t("landingWorkspace.richEnter", "▾ 收起配置并进入富媒体 (Puck)")}
+            </Button>
+          </div>
+        )}
       </Tabs.Panel>
 
       <Tabs.Panel value="html">
@@ -182,20 +225,10 @@ function LandingWorkspaceTabs({
           {!isNew && id ? (
             zipPanelNode
           ) : (
-            <p className="text-xs text-[var(--tc-muted)]">请先创建并保存着陆页，随后即可上传 .zip 压缩包。</p>
+            <p className="text-xs text-[var(--tc-muted)]">
+              {t("landingWorkspace.zipRequiresSave", "请先创建并保存着陆页，随后即可上传 .zip 压缩包。")}
+            </p>
           )}
-        </div>
-      </Tabs.Panel>
-
-      <Tabs.Panel value="rules">
-        <div
-          data-testid="landing-rules-panel"
-          className="w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
-        >
-          <LandingRoutingPanel
-            value={String(form.routing_rules ?? "")}
-            onChange={(next) => onFormPatch({ routing_rules: next ?? "" })}
-          />
         </div>
       </Tabs.Panel>
     </Tabs>
@@ -217,6 +250,7 @@ function LandingTopSettingsBody({
   routingRules: string;
   onFormPatch: (patch: Record<string, string | number>) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="border-t border-[var(--tc-border)] p-4">
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
@@ -225,7 +259,9 @@ function LandingTopSettingsBody({
           {!isNew && linkedRefs && linkedRefs.length > 0 && (
             <div className="mt-4 border-t border-[var(--tc-border)] pt-3" data-testid="landing-linked-flows">
               <div className="mb-1.5 text-xs font-medium text-[var(--tc-muted)]">
-                关联的 Campaigns / Flows ({linkedRefs.length})
+                {t("landingWorkspace.linkedRefs", "关联的 Campaigns / Flows ({{count}})", {
+                  count: linkedRefs.length,
+                })}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {linkedRefs.map((ref) => (
@@ -244,7 +280,8 @@ function LandingTopSettingsBody({
         </div>
         <div className="min-w-0 border-t border-[var(--tc-border)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--tc-muted)]">
-            规则与分流{routingRuleCount > 0 ? ` (${routingRuleCount})` : ""}
+            {t("landingWorkspace.rulesHeading", "规则与分流")}
+            {routingRuleCount > 0 ? ` (${routingRuleCount})` : ""}
           </h3>
           <LandingRoutingPanel value={routingRules} onChange={(next) => onFormPatch({ routing_rules: next ?? "" })} />
         </div>
@@ -258,7 +295,7 @@ export default function LandingEditorWorkspace({
   id,
   form,
   metaCollapsed,
-  onToggleMetaCollapsed,
+  onMetaCollapsedChange,
   activeTab,
   onTabChange,
   routingRuleCount,
@@ -272,6 +309,13 @@ export default function LandingEditorWorkspace({
 }: LandingEditorWorkspaceProps) {
   const isLocal = String(form.type ?? "local") === "local";
   const isRedirect = String(form.type ?? "") === "redirect";
+  // HTML/template tabs stay lightweight and keep the panel as-is; the tab bar itself is never
+  // unmounted by the collapse state so tab switching is always available.
+  const activateRich = () => onMetaCollapsedChange(true);
+  const handleTabChange = (tab: LandingWorkspaceTab) => {
+    if (landingTabCollapsesSettings(tab)) activateRich();
+    onTabChange(tab);
+  };
 
   return (
     <div className="space-y-4">
@@ -285,7 +329,7 @@ export default function LandingEditorWorkspace({
           form={form}
           metaCollapsed={metaCollapsed}
           routingRuleCount={routingRuleCount}
-          onToggle={onToggleMetaCollapsed}
+          onToggle={() => onMetaCollapsedChange(!metaCollapsed)}
         />
         {!metaCollapsed && (
           <LandingTopSettingsBody
@@ -301,29 +345,17 @@ export default function LandingEditorWorkspace({
 
       {isRedirect && redirectOfferLinkNode}
 
-      {!metaCollapsed && activeTab === "rich" && isLocal ? (
-        <div className="flex items-center justify-between rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-2.5">
-          <span className="text-xs text-[var(--tc-muted)]">
-            顶部「基础配置与规则」已展开，已自动收起富媒体画布以保留完整视口空间。
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="default"
-            onClick={onToggleMetaCollapsed}
-            data-testid="landing-workspace-expand-btn"
-          >
-            ▾ 收起配置并展开富媒体 (Puck)
-          </Button>
-        </div>
-      ) : (
+      {/* Routing rules now live in the 2-column top settings panel, so only Local landings need
+          the content-editor tab bar; non-Local types have no rich/html/template content to edit. */}
+      {isLocal && (
         <LandingWorkspaceTabs
           isNew={isNew}
           id={id}
           form={form}
+          metaCollapsed={metaCollapsed}
           activeTab={activeTab}
-          onTabChange={onTabChange}
-          routingRuleCount={routingRuleCount}
+          onTabChange={handleTabChange}
+          onActivateRich={activateRich}
           htmlFieldsNode={htmlFieldsNode}
           templateFieldsNode={templateFieldsNode}
           zipPanelNode={zipPanelNode}

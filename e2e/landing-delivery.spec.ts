@@ -84,6 +84,37 @@ test("Landing type switching preserves drafts and submits only the selected vari
   await page.screenshot({ path: testInfo.outputPath("landing-redirect-mobile.png"), fullPage: true });
 });
 
+test("Landing Rich tab collapses top settings while keeping content tabs mounted", async ({ page }) => {
+  await fixture(page);
+  await page.goto("/landings/new");
+  const tabs = page.getByTestId("landing-workspace-tabs");
+  const name = page.getByRole("textbox", { name: "Name", exact: true });
+  await expect(tabs).toBeVisible();
+  await expect(page.getByTestId("landing-tab-html")).toBeVisible();
+  await expect(page.getByTestId("landing-tab-rules")).toHaveCount(0);
+  // Routing rules live in the 2-column top panel only, not in a second tab.
+  await expect(page.getByTestId("landing-routing-panel")).toBeVisible();
+  await expect(name).toBeVisible();
+  // Top settings and the Puck canvas are mutually exclusive; the hint keeps tabs usable.
+  await expect(page.getByTestId("landing-rich-collapsed-hint")).toBeVisible();
+
+  // Clicking the already-active Rich tab collapses the top panel; the tab bar stays mounted.
+  await page.getByTestId("landing-tab-rich").click();
+  await expect(tabs).toBeVisible();
+  await expect(name).toBeHidden();
+  await expect(page.getByTestId("landing-rich-collapsed-hint")).toHaveCount(0);
+
+  // HTML/template are lightweight: switching to them keeps the tab bar available.
+  await page.getByTestId("landing-tab-html").click();
+  await expect(page.getByTestId("landing-html-mode-panel")).toBeVisible();
+  await expect(tabs).toBeVisible();
+
+  // Re-expanding the top panel never unmounts the content tabs.
+  await page.getByTestId("landing-meta-toggle-btn").click();
+  await expect(name).toBeVisible();
+  await expect(tabs).toBeVisible();
+});
+
 for (const subtype of ["302", "meta", "js", "double_meta", "without_referrer"]) {
   test(`Landing Redirect ${subtype} reopens and preserves its subtype on save`, async ({ page }) => {
     const state = await fixture(page, {
@@ -110,5 +141,7 @@ for (const subtype of ["302", "meta", "js", "double_meta", "without_referrer"]) 
       url: "https://landing.example/page",
       redirect_type: subtype,
     });
+    // Save success collapses the top settings panel; the collapse must not happen before the save resolves.
+    await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeHidden();
   });
 }

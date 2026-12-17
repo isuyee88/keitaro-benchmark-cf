@@ -483,16 +483,23 @@ export default function FlowFiltersEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {draft.rows.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" data-testid="flow-filter-summary">
-            {draft.rows.map((row, index) => (
-              <span
-                key={`pill-${index}`}
-                className="inline-flex items-center gap-1 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 text-xs text-[var(--tc-text)]"
-              >
-                <span className="font-medium">{flowFilterCatalogLabel(flowFilterDefinition(row.type)!, tr)}</span>
-                <span className="text-[var(--tc-muted)]">{row.mode}</span>
-                <span className="max-w-[160px] truncate font-mono">{row.values.join(", ") || "—"}</span>
-              </span>
-            ))}
+            {draft.rows.map((row, index) => {
+              const definition = flowFilterDefinition(row.type);
+              return (
+                <span
+                  key={`pill-${index}`}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 text-xs text-[var(--tc-text)]"
+                >
+                  <span className="font-medium">
+                    {definition
+                      ? flowFilterCatalogLabel(definition, tr)
+                      : tr("flowFilters.unsupportedType", "{{type}} (unsupported)", { type: row.type })}
+                  </span>
+                  <span className="text-[var(--tc-muted)]">{row.mode}</span>
+                  <span className="max-w-[160px] truncate font-mono">{row.values.join(", ") || "—"}</span>
+                </span>
+              );
+            })}
           </div>
         )}
         <Popover width={440} position="bottom-end">

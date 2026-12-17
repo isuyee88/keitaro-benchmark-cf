@@ -125,11 +125,20 @@ describe("#1549 priority-A shared component i18n", () => {
     expect(zhRow).toContain('aria-label="过滤值选择 1"');
     expect(zhRow).toContain('aria-label="移除过滤条件 1"');
     expect(zhRow).toContain("条件 1");
+
+    // Unknown stored filter types must still render a summary pill instead of crashing the editor.
+    const unknown = JSON.stringify({ unknown_filter: ["keep-me"] });
+    const zhUnknown = render(createElement(FlowFiltersEditor, { value: unknown, active: false, onChange: () => {} }));
+    expect(zhUnknown).toContain('data-testid="flow-filter-summary"');
+    expect(zhUnknown).toContain("unknown_filter（不支持）");
+
     await i18n.changeLanguage("en-US");
     const enRow = render(createElement(FlowFiltersEditor, { value, active: false, onChange: () => {} }));
     expect(enRow).toContain('aria-label="Filter values select 1"');
     expect(enRow).toContain('aria-label="Remove filter 1"');
     expect(enRow).toContain("Condition 1");
+    const enUnknown = render(createElement(FlowFiltersEditor, { value: unknown, active: false, onChange: () => {} }));
+    expect(enUnknown).toContain("unknown_filter (unsupported)");
   });
 
   it("TemplateCombobox localizes search placeholder and options aria", async () => {
