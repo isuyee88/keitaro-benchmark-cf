@@ -114,6 +114,8 @@ const MIGRATIONS = [
   "0090_campaign_offer_pool.sql",
   "0091_landing_gate_policy.sql",
   "0092_network_sync_config.sql",
+  // #1185：retention_runs 审计表 + conversion_click_context(captured_at) 清理索引（expand-only）。
+  "0093_retention_purge.sql",
 ];
 
 interface SqliteStatement {

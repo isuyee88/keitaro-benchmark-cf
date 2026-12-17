@@ -211,7 +211,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // A2（task-13）每日完整性对账：UTC 04:17 跑一次，只读查询（conversions/outbox/AE vs rollup），
+  // A2（task-13）每日完整性对账：UTC 04:15 跑一次（真实 */5 槽；旧 04:17 永不触发，#1185），只读查询（conversions/outbox/AE vs rollup），
   // 结果落 admin_logs（category=cron, action=reconciliation）+ 结构化日志。对账失败不阻断后续任务，
   // 也不写任何业务数据——告警消费方是运维（admin Logs 页 + Workers Logs 检索 event=reconciliation）。
   const reconciliationDue = isReconciliationDue(nowMs);
@@ -247,7 +247,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // #379 容量计数对账：每日同一 UTC 04:17 槽，重算并自愈物化容量计数器（漂移安全网）。
+  // #379 容量计数对账：每日同一 UTC 04:15 槽，重算并自愈物化容量计数器（漂移安全网）。
   // 写路径已与转化同批次原子累加，此处兜底漏写/状态翻转/回溯修改。失败只记日志，不阻断后续任务。
   if (reconciliationDue) {
     try {
@@ -264,7 +264,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       );
     }
 
-    // D11 保留期只读 dry-run 审计：每日同一 UTC 04:17 槽统计高增长表过期行数（绝不自动 DELETE）。
+    // D11/D5 保留期只读 dry-run 审计：每日同一 UTC 04:15 槽统计高增长表过期行数（绝不自动 DELETE）。
+    // 物理清理只走管理员显式触发的 POST /api/admin/maintenance/retention/purge（默认 off；见 retention.ts），
+    // 本 cron 槽只读、即使 RETENTION_PURGE_MODE=apply 也不得自动删除。
     try {
       const retention = await auditRetentionDryRun(env.DB, { nowMs });
       const summary = {

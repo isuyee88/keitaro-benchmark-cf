@@ -29,10 +29,11 @@ import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-data
 import { conversionMetricConditions, type MetricConversionType } from "./report";
 import { loadRuntimeSettings } from "./runtime-settings";
 
-/** 每日对账的固定 UTC 时刻：04:17——避开整点后第 7 分钟的重负载（rollup/ledger），且已过 01:07 的
- *  昨日末小时三次重算，昨日 rollup 快照此时已稳定。 */
+/** 每日对账的固定 UTC 时刻：04:15——必须是 wrangler.jsonc 实际 cron 表达式（每 5 分钟触发）能命中的
+ *  分钟（#1185：旧值 04:17 在每 5 分钟 cron 下永不触发，每日对账/容量对账/保留审计全部静默失效）。
+ *  避开每小时 :05 的重负载（rollup/ledger），且已过 01:00 后昨日末小时的三次重算，昨日 rollup 快照此时已稳定。 */
 export const RECONCILIATION_UTC_HOUR = 4;
-export const RECONCILIATION_UTC_MINUTE = 17;
+export const RECONCILIATION_UTC_MINUTE = 15;
 
 /** I3 默认差异率阈值：5%。依据——AE 加权采样在低流量小时的舍入噪声远小于 5%，
  *  而真实的 rollup 缺口（丢小时/LIMIT 截断）会显著超出；env RECON_AE_D1_DIFF_RATIO 可收紧。 */

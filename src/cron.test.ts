@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   runFlowClickLedger: vi.fn(),
   backfillConversionDimensions: vi.fn(),
   auditRetentionDryRun: vi.fn(),
+  purgeRetention: vi.fn(),
 }));
 
 vi.mock("./lib/postback-outbox", () => ({ drainPostbackOutbox: mocks.drainPostbackOutbox }));
@@ -47,7 +48,10 @@ vi.mock("./lib/flow-click-ledger-schedule", () => ({ runFlowClickLedger: mocks.r
 vi.mock("./lib/conversion-dimensions-backfill", () => ({
   backfillConversionDimensions: mocks.backfillConversionDimensions,
 }));
-vi.mock("./lib/retention", () => ({ auditRetentionDryRun: mocks.auditRetentionDryRun }));
+vi.mock("./lib/retention", () => ({
+  auditRetentionDryRun: mocks.auditRetentionDryRun,
+  purgeRetention: mocks.purgeRetention,
+}));
 
 import { scheduled, queueHasLiveWork } from "./cron";
 import type { Env } from "./types";
@@ -75,14 +79,14 @@ describe("scheduled worker tasks", () => {
     mocks.runFlowClickLedger.mockResolvedValue({ code: "ok" });
     mocks.backfillConversionDimensions.mockResolvedValue({ attempted: 0, updated: 0, missing: 0, retired: 0 });
     mocks.auditRetentionDryRun.mockResolvedValue({
-      checkedAt: "2026-11-15T04:17:00.000Z",
+      checkedAt: "2026-11-15T04:15:00.000Z",
       totalExpired: 0,
       tables: [
         {
           table: "admin_logs",
           dateColumn: "created_at",
           retentionDays: 30,
-          cutoffISO: "2026-10-16T04:17:00.000Z",
+          cutoffISO: "2026-10-16T04:15:00.000Z",
           expiredCount: 0,
         },
       ],
@@ -237,7 +241,7 @@ describe("scheduled worker tasks", () => {
   it("runs the daily read-only reconciliation at the fixed UTC minute and lands an admin log", async () => {
     const env = { DB: { marker: "db" } } as unknown as Env;
     const report = {
-      at: "2026-11-15T04:17:00.000Z",
+      at: "2026-11-15T04:15:00.000Z",
       window: { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" },
       days: 1,
       pass: true,
@@ -251,12 +255,12 @@ describe("scheduled worker tasks", () => {
     mocks.reconciliationToLogs.mockReturnValueOnce(log);
 
     await scheduled(
-      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:17:00.000Z") } as ScheduledController,
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:15:00.000Z") } as ScheduledController,
       env,
       {} as ExecutionContext,
     );
 
-    expect(mocks.runDailyReconciliation).toHaveBeenCalledWith(env, { nowMs: Date.parse("2026-11-15T04:17:00.000Z") });
+    expect(mocks.runDailyReconciliation).toHaveBeenCalledWith(env, { nowMs: Date.parse("2026-11-15T04:15:00.000Z") });
     expect(mocks.reconciliationToLogs).toHaveBeenCalledWith(report);
     expect(mocks.batchInsertAdminLogs).toHaveBeenCalledWith(env.DB, log);
     // 对账不写业务数据：只读纪律由 runDailyReconciliation 的 mock 契约承载
@@ -279,13 +283,13 @@ describe("scheduled worker tasks", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await scheduled(
-        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:17:00.000Z") } as ScheduledController,
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:15:00.000Z") } as ScheduledController,
         { DB: {} } as Env,
         {} as ExecutionContext,
       );
       expect(log).toHaveBeenCalledWith(expect.stringContaining("reconciliation"));
       expect(JSON.stringify(log.mock.calls)).toContain("analytics unavailable");
-      // 分钟 17 不触发 rollup（既有 UTC 分钟分工不受影响）
+      // 分钟 15 不触发 rollup（既有 UTC 分钟分工不受影响）
       expect(mocks.runRollup).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
@@ -471,10 +475,10 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(mocks.backfillConversionDimensions).toHaveBeenCalledTimes(1);
   });
 
-  it("每日 UTC 04:17 reconciliationDue 槽调用 auditRetentionDryRun 并写入 admin_logs 与结构化日志", async () => {
+  it("每日 UTC 04:15 reconciliationDue 槽调用 auditRetentionDryRun 并写入 admin_logs 与结构化日志", async () => {
     const env = { DB: { marker: "db" } } as unknown as Env;
     const report = {
-      at: "2026-11-15T04:17:00.000Z",
+      at: "2026-11-15T04:15:00.000Z",
       window: { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" },
       days: 1,
       pass: true,
@@ -486,14 +490,14 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     mocks.runDailyReconciliation.mockResolvedValueOnce(report);
     mocks.reconciliationToLogs.mockReturnValueOnce([]);
     mocks.auditRetentionDryRun.mockResolvedValueOnce({
-      checkedAt: "2026-11-15T04:17:00.000Z",
+      checkedAt: "2026-11-15T04:15:00.000Z",
       totalExpired: 12,
       tables: [
         {
           table: "admin_logs",
           dateColumn: "created_at",
           retentionDays: 30,
-          cutoffISO: "2026-10-16T04:17:00.000Z",
+          cutoffISO: "2026-10-16T04:15:00.000Z",
           expiredCount: 12,
         },
       ],
@@ -501,12 +505,12 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await scheduled(
-        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:17:00.000Z") } as ScheduledController,
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-15T04:15:00.000Z") } as ScheduledController,
         env,
         {} as ExecutionContext,
       );
       expect(mocks.auditRetentionDryRun).toHaveBeenCalledWith(env.DB, {
-        nowMs: Date.parse("2026-11-15T04:17:00.000Z"),
+        nowMs: Date.parse("2026-11-15T04:15:00.000Z"),
       });
       expect(log).toHaveBeenCalledWith(expect.stringContaining('"event":"retention-dry-run"'));
       expect(mocks.batchInsertAdminLogs).toHaveBeenCalledWith(env.DB, [
@@ -515,6 +519,34 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
           action: "retention_dry_run",
         }),
       ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("cron 槽绝不自动执行 retention purge（即使 RETENTION_PURGE_MODE=apply）", async () => {
+    const env = { DB: { marker: "db" }, RETENTION_PURGE_MODE: "apply" } as unknown as Env;
+    mocks.isReconciliationDue.mockReturnValueOnce(true);
+    mocks.runDailyReconciliation.mockResolvedValueOnce({
+      at: "2026-11-15T04:15:00.000Z",
+      window: { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" },
+      days: 1,
+      pass: true,
+      i1: { invariant: "conversions-vs-report", pass: true, diffBuckets: [] },
+      i2: { invariant: "outbox-state-machine", pass: true, violations: [] },
+      i3: { invariant: "ae-vs-rollup", pass: true, skipped: false, diffRatio: 0, threshold: 0.05 },
+    });
+    mocks.reconciliationToLogs.mockReturnValueOnce([]);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await scheduled(
+        { cron: "*/5 * * * *", scheduledTime: Date.parse("2026-11-15T04:15:00.000Z") } as ScheduledController,
+        env,
+        {} as ExecutionContext,
+      );
+      // 每日槽只做只读审计；物理删除必须由管理员带 approvalRef + confirm:"PURGE" 显式触发。
+      expect(mocks.auditRetentionDryRun).toHaveBeenCalledOnce();
+      expect(mocks.purgeRetention).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
     }
