@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { PostbackPanelBody } from "../../components/PostbackModal";
 import type { PostbackAliases, PostbackSettings as PostbackSettingsValue } from "../../lib/settings";
-import SettingsShell from "./SettingsShell";
+import { SettingsShell } from "./SettingsShell";
 
 export default function PostbackSettings({
   initial,

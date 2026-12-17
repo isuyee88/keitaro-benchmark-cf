@@ -154,11 +154,11 @@ export function PostbackPanelBody({
 
       <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
         <summary className="cursor-pointer text-sm">{t("postback.getTemplate")}</summary>
-        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
+        <pre className="mt-2 whitespace-pre-wrap break-all text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
       </details>
       <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
         <summary className="cursor-pointer text-sm">{t("postback.postTemplate")}</summary>
-        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
+        <pre className="mt-2 whitespace-pre-wrap break-all text-xs text-[var(--tc-muted)]">{template}</pre>
       </details>
 
       {error && (
