@@ -138,6 +138,16 @@ export function serializeDashboardPreferences(preferences: ReadonlyPreferences):
   return JSON.stringify(normalizePreferences(preferences));
 }
 
+export const DASHBOARD_SCOPE_BUCKET_MS = 60_000;
+
+/**
+ * Aligns a timestamp to a 60-second bucket for preset Dashboard ranges so route switches
+ * and quick reloads within the same window hit React Query / session SWR caches.
+ */
+export function alignDashboardScopeNow(now = Date.now(), bucketMs = DASHBOARD_SCOPE_BUCKET_MS): number {
+  return Math.floor(now / bucketMs) * bucketMs;
+}
+
 /** Phase 4 SSOT: Dashboard bootstrap queryKey shared by Dashboard.tsx and prefetch.ts. */
 export function dashboardBootstrapQueryKey(params: {
   since: string;
@@ -148,8 +158,9 @@ export function dashboardBootstrapQueryKey(params: {
   needSummary: boolean;
   needRecent: boolean;
   compareSinceIso: string | null;
+  identity?: string;
 }): readonly unknown[] {
-  return [
+  const key = [
     "dash",
     "bootstrap",
     params.since,
@@ -161,6 +172,7 @@ export function dashboardBootstrapQueryKey(params: {
     params.needRecent,
     params.compareSinceIso,
   ];
+  return params.identity ? [...key, params.identity] : key;
 }
 
 /** Missing conversion attribution must not become a known zero after row normalization. */
