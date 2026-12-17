@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cf-dev-computer",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-13",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+  },
+  "vars": {
+    "CLOUDFLARE_ACCOUNT_ID": "d1215a30b84b673ef0367010b0e78c10",
+  },
+  "containers": [
+    {
+      "class_name": "DevComputerDO",
+      "image": "./Dockerfile",
+      "scheduling_policy": "durable_object",
+      "instance_type": {
+        "vcpu": 1,
+        "memory_mib": 4096,
+        "disk_mb": 20000,
+      },
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "DEV_COMPUTER",
+        "class_name": "DevComputerDO",
+      },
+    ],
+  },
+  "kv_namespaces": [
+    {
+      "binding": "DEV_CONFIG_KV",
+      "id": "d6efd4673f85407dbcb9ade42994c711",
+    },
+  ],
+  "secrets_store_secrets": [
+    {
+      "binding": "GITHUB_PAT_SECRET",
+      "store_id": "d956835e012d42089b0f931f26feec5f",
+      "secret_name": "GITHUB_PERSONAL_ACCESS_TOKEN",
+    },
+  ],
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["DevComputerDO"],
+    },
+  ],
+}
