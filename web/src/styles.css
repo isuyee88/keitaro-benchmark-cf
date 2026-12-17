@@ -603,6 +603,24 @@ textarea {
   border-radius: 4px;
 }
 
+.tc-datatable .mantine-datatable-scroll-area-scrollbar,
+.tc-mantine-table .mantine-datatable-scroll-area-scrollbar,
+.tc-log-table .mantine-datatable-scroll-area-scrollbar {
+  background-color: color-mix(in srgb, var(--tc-border) 35%, transparent);
+}
+
+.tc-datatable .mantine-datatable-scroll-area-thumb,
+.tc-mantine-table .mantine-datatable-scroll-area-thumb,
+.tc-log-table .mantine-datatable-scroll-area-thumb {
+  background-color: var(--tc-text-faint);
+}
+
+.tc-datatable .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb,
+.tc-mantine-table .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb,
+.tc-log-table .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb {
+  background-color: var(--tc-text-muted);
+}
+
 /* V-01: Pagination active state contrast >= 8.95:1 (--tc-primary + --tc-on-success) across all 4 themes. */
 .mantine-Pagination-control[data-active],
 .tc-pagination .mantine-Pagination-control[data-active],
