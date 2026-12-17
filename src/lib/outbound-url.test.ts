@@ -39,12 +39,12 @@ describe("outbound postback URL policies", () => {
     expect(isAllowedOutboundPostbackUrlTemplate("https://{click_id}.example/postback")).toBe(false);
   });
 
-  it("keeps full path/query for log diagnostics while masking credentials and secret values", () => {
+  it("keeps full path/query including traffic-source token while masking credentials and secret values", () => {
     expect(
       sanitizeLoggedUrl(
-        "https://user:password@partner.example/cb/click-1?tid=conv-2&payout=12.5&token=api-secret&key=postback-secret",
+        "https://user:password@partner.example/cb/click-1?tid=conv-2&payout=12.5&token=click-token&key=postback-secret",
       ),
-    ).toBe("https://partner.example/cb/click-1?tid=conv-2&payout=12.5&token=***&key=***");
+    ).toBe("https://partner.example/cb/click-1?tid=conv-2&payout=12.5&token=click-token&key=***");
     expect(sanitizeLoggedUrl("not-a-url")).toBe("[invalid-url]");
     expect(sanitizeLoggedUrl("javascript:alert(1)")).toBe("[invalid-url]");
   });
