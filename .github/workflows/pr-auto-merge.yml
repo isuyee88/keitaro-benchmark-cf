@@ -36,7 +36,8 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' ||
        github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 合并后需等 main ci 跑完（~7-9 分钟）再触发 deploy，留足余量。
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,9 +109,32 @@ jobs:
           gh pr merge "$PR_NUMBER" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"
           echo "✅ PR #$PR_NUMBER merged."
 
-          # Bot（GITHUB_TOKEN）合并不会链式触发 push workflow：显式 dispatch 一次 main ci，
-          # 由 ci 完成 -> deploy.yml workflow_run 完成发布；dispatch 失败必须 fail-closed（否则生产静默落后）。
+          # Bot（GITHUB_TOKEN）合并不会链式触发 push workflow：显式 dispatch 一次 main ci 并等待其完成，
+          # 成功后 dispatch deploy.yml。注意：workflow_dispatch 产生的 ci run 不会触发 deploy.yml 的
+          # workflow_run（实测 2026-12-17：ci run 49997699841 success 后无 deploy run），因此必须显式
+          # dispatch deploy；任何一步失败都必须 fail-closed（否则生产静默落后 main）。
           main_sha=$(gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha')
-          echo "Dispatching ci on main ($main_sha) to verify blocking gates and trigger deploy."
+          echo "Dispatching ci on main ($main_sha) to verify blocking gates."
           gh workflow run ci.yml --repo "$REPO" --ref main
-          echo "✅ ci dispatched on main; deploy.yml will follow its workflow_run."
+
+          ci_run_id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            ci_run_id=$(gh run list --repo "$REPO" --workflow ci.yml --branch main \
+              --event workflow_dispatch --limit 10 \
+              --json databaseId,headSha \
+              --jq "[.[] | select(.headSha == \"$main_sha\")] | .[0].databaseId // \"\"")
+            [ -n "$ci_run_id" ] && break
+          done
+          if [ -z "$ci_run_id" ]; then
+            echo "::error::Dispatched main ci run for $main_sha not found; deploy not triggered."
+            exit 1
+          fi
+
+          echo "Waiting for ci run $ci_run_id (main $main_sha)..."
+          gh run watch "$ci_run_id" --repo "$REPO" --exit-status --interval 15
+          echo "✅ main ci $ci_run_id passed."
+
+          echo "Dispatching deploy on main ($main_sha)..."
+          gh workflow run deploy.yml --repo "$REPO" --ref main
+          echo "✅ deploy dispatched on main."
