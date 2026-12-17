@@ -2367,6 +2367,7 @@
   "flowFilters.profilesError": "无法加载 Geo 档案。仍可手动设置过滤条件。",
   "flowFilters.reloadProfiles": "重新加载 Geo 档案",
   "flowFilters.noProfiles": "暂无可用 Geo 档案。请手动输入国家/地区。",
+  "flowFilters.helpAria": "过滤语法与能力说明",
   "flowFilters.capability.missingData": "缺少计数器、Geo 或 provider 数据的条件不会匹配。不可用的判定会跳过该 Flow 并记录一条警告。",
   "flowFilters.capability.matching": "文本匹配支持精确、包含或安全整值掩码：* 匹配任意跨度，? 匹配一位数字（0–9）。使用 @empty 匹配空值。正则表达式不可用。数值字段支持 =、≠、>、≥、< 和 ≤；请求值缺失时会跳过该 Flow，而不是按 0 匹配。",
   "flowFilters.invalidConfig": "{{error}} 原配置已保留；保存前请修正其 JSON。",

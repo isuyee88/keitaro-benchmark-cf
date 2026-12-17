@@ -2367,6 +2367,7 @@
   "flowFilters.profilesError": "Geo profiles could not be loaded. Manual filters remain available.",
   "flowFilters.reloadProfiles": "Reload Geo profiles",
   "flowFilters.noProfiles": "No Geo profiles available. Enter countries manually.",
+  "flowFilters.helpAria": "Filter syntax and capability notes",
   "flowFilters.capability.missingData": "A condition with missing counter, Geo or provider data will not match. Unavailable decisions skip the Flow and record a warning.",
   "flowFilters.capability.matching": "Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠, >, ≥, < and ≤; a missing request value skips the Flow instead of matching zero.",
   "flowFilters.invalidConfig": "{{error}} The original configuration is kept; correct its JSON before saving.",

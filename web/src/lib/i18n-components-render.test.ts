@@ -14,6 +14,7 @@ import MonitoringTaskFields from "../components/MonitoringTaskFields";
 import OfferCapacityStatus from "../components/OfferCapacityStatus";
 import TemplateCombobox from "../components/TemplateCombobox";
 import i18n from "./i18n";
+import enUS from "../locales/en-US.json";
 import zhCN from "../locales/zh-CN.json";
 import { EMPTY_TASK_FORM } from "./monitoring-task-form";
 import { DialogDepth } from "./dialog-layer";
@@ -78,18 +79,41 @@ describe("#1549 priority-A shared component i18n", () => {
     expect(zh).not.toContain("Does not respond");
   });
 
-  it("FlowFiltersEditor localizes editor chrome and filter catalog", async () => {
+  it("FlowFiltersEditor localizes editor chrome, help popover and filter catalog", async () => {
     const props = { value: "", active: false, onChange: () => {} };
     const en = render(createElement(FlowFiltersEditor, props));
     expect(en).toContain("Add filter");
     expect(en).toContain("Loading Geo profiles");
+    expect(en).toContain('data-testid="flow-filter-help-trigger"');
+    expect(en).toContain('aria-label="Filter syntax and capability notes"');
 
     await useZh();
     const zh = render(createElement(FlowFiltersEditor, props));
     expect(zh).toContain("添加过滤条件");
     expect(zh).toContain("正在加载 Geo 档案");
-    expect(zh).toContain("缺少计数器、Geo 或 provider 数据的条件不会匹配");
+    expect(zh).toContain('data-testid="flow-filter-help-trigger"');
+    expect(zh).toContain('aria-label="过滤语法与能力说明"');
+    expect(zh).not.toContain("Filter syntax and capability notes");
     expect(zh).not.toContain("Loading Geo profiles");
+
+    // The capability notes now live behind the "?" Popover, whose content only mounts when opened
+    // (exercised by e2e/flow-filters-v2.spec.ts). Assert every key that Popover renders resolves to
+    // translated zh-CN copy, including the provider-required notes, instead of leaking English defaults.
+    const popoverKeys = [
+      "flowFilters.helpAria",
+      "flowFilters.capability.missingData",
+      "flowFilters.capability.matching",
+      "flowFilters.catalog.operator",
+      "flowFilters.catalog.connection_type",
+      "flowFilters.unavailable.operator",
+      "flowFilters.unavailable.connection_type",
+    ] as const;
+    for (const key of popoverKeys) {
+      expect(zhCN[key], `zh ${key}`).toBeTruthy();
+      expect(zhCN[key], `zh ${key} translated`).not.toBe(enUS[key]);
+    }
+    expect(zhCN["flowFilters.capability.missingData"]).toContain("缺少计数器、Geo 或 provider 数据");
+    expect(zhCN["flowFilters.capability.matching"]).toContain("* 匹配任意跨度");
 
     // Existing country rows keep the original English aria labels under en-US and localize under zh-CN.
     const value = JSON.stringify({
