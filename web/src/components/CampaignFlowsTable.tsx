@@ -103,7 +103,7 @@ function FlowActionsCell({
   const id = String(f.id);
   const name = String(f.name ?? f.id);
   return (
-    <Group gap={4} justify="flex-end" wrap="nowrap">
+    <Group gap={4} justify="flex-end" wrap="wrap">
       <Button
         variant="subtle"
         size="compact-xs"
