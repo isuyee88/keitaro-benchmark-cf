@@ -13,8 +13,9 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { UnstyledButton } from "@mantine/core";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
+import { groupListId, isGroupActive, isLinkActive } from "../lib/app-nav-active";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
@@ -142,10 +143,6 @@ function titleRoutes(labelFor: (label: string) => string) {
   // E 当前入口：/reports/trends 与顶层 Trends 同页；补精确映射（pageTitleFor 最长前缀），
   // 避免落到 Reports 容器或错父级标题；/trends 的既有映射保留。
   return [...fromNav, { label: `${labelFor("Trends")} · ${labelFor("Reports")}`, to: "/reports/trends" }];
-}
-
-function isGroupActive(group: Group, pathname: string): boolean {
-  return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
 }
 
 function HealthBadge() {
@@ -558,32 +555,39 @@ export default function AppShell() {
             {NAV.map((node) =>
               node.kind === "link" ? (
                 <li key={node.label}>
-                  <NavLink
-                    to={node.to}
-                    end={node.to === "/"}
-                    onClick={closeMobileSidebar}
-                    {...createPrefetchHandlers(
-                      () => prefetchRouteData(node.to),
-                      () => preloadRouteChunk(node.to),
-                    )}
-                    className={({ isActive }) =>
-                      [
-                        "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10",
-                        isActive
-                          ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
-                          : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
-                      ].join(" ")
-                    }
-                  >
-                    <Icon name={node.icon} width={24} height={24} className="shrink-0" />
-                    <span className="truncate">{labels(node.label)}</span>
-                  </NavLink>
+                  {(() => {
+                    // 顶层链接用段边界 + Trends 旧深链（/reports/trends）归一到 Trends 入口；
+                    // NavLink 的前缀匹配无法表达该别名，因此这里手算 active 与 aria-current。
+                    const active = isLinkActive(node, pathname);
+                    return (
+                      <Link
+                        to={node.to}
+                        onClick={closeMobileSidebar}
+                        aria-current={active ? "page" : undefined}
+                        data-active={active ? "true" : undefined}
+                        {...createPrefetchHandlers(
+                          () => prefetchRouteData(node.to),
+                          () => preloadRouteChunk(node.to),
+                        )}
+                        className={[
+                          "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10",
+                          active
+                            ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                            : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
+                        ].join(" ")}
+                      >
+                        <Icon name={node.icon} width={24} height={24} className="shrink-0" />
+                        <span className="truncate">{labels(node.label)}</span>
+                      </Link>
+                    );
+                  })()}
                 </li>
               ) : (
                 <li key={node.label}>
                   <UnstyledButton
                     data-testid={`app-nav-${node.icon}`}
                     aria-expanded={Boolean(expanded[node.label])}
+                    aria-controls={groupListId(node.icon)}
                     onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
                     className={[
                       "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10",
@@ -602,7 +606,7 @@ export default function AppShell() {
                     />
                   </UnstyledButton>
                   {expanded[node.label] && (
-                    <ul className="py-0.5">
+                    <ul id={groupListId(node.icon)} className="py-0.5">
                       {node.children.map((child) => (
                         <li key={child.label}>
                           {"to" in child ? (

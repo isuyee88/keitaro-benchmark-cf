@@ -198,7 +198,11 @@ test("MAB 弹窗：footer 常驻操作区；预览失败可重试", async ({ pag
   await expect(footer.getByTestId("campaign-mab-apply")).toBeDisabled();
   await expect(footer.getByRole("button", { name: /Cancel|取消/ })).toBeVisible();
 
-  await expect(mab.getByRole("alert")).toContainText("mab weights temporarily unavailable", { timeout: 20_000 });
+  // #1185：预览失败不再回显上游原文；使用安全文案 + Retry，并显式断言原始错误文本不出现。
+  const alert = mab.getByRole("alert");
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await expect(alert).toContainText(/MAB 推荐权重加载失败|Could not load MAB recommendations/);
+  await expect(alert).not.toContainText("mab weights temporarily unavailable");
   fail = false;
   await mab.getByRole("button", { name: /Retry|重试/ }).click();
   await expect(mab.getByRole("alert")).toHaveCount(0);

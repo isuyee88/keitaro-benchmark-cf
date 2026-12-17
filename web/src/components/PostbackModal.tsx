@@ -10,6 +10,8 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "./icons";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
+import { ApiError } from "../lib/api";
 import { fetchSettings, saveSettings, type PostbackAliases, type PostbackSettings } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
 import { closeIntent } from "../lib/dialog-layer";
@@ -126,7 +128,20 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
       await qc.invalidateQueries({ queryKey: ["settings"] });
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      // 不回显上游错误原文：400/409 给可操作文案，其余走安全兜底。
+      setError(
+        e instanceof ApiError && e.status === 409
+          ? t("postback.saveConflict", {
+              defaultValue: "Postback settings changed or conflict with another update. Reload and retry.",
+            })
+          : e instanceof ApiError && e.status === 400
+            ? t("postback.saveInvalid", {
+                defaultValue: "The postback aliases were rejected. Check the alias values and retry.",
+              })
+            : t("postback.saveFailed", {
+                defaultValue: "Could not save postback settings. Retry without closing this dialog.",
+              }),
+      );
     } finally {
       setSaving(false);
     }
@@ -183,12 +198,16 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
     >
       {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">{t("common.loading")}</p>}
       {q.error != null && (
-        <div role="alert" className="space-y-2 text-sm text-[var(--tc-neg)]">
-          <p>{t("postback.loadFailed", { message: (q.error as Error).message })}</p>
-          <Button size="xs" variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </div>
+        <EmptyOrErrorState
+          kind="error"
+          testId="postback-load-error"
+          title={t("postback.loadFailedTitle", { defaultValue: "Could not load postback settings" })}
+          description={t("postback.loadFailedDescription", {
+            defaultValue: "Postback settings are temporarily unavailable. Retry without closing this dialog.",
+          })}
+          actionLabel={t("common.retry", { defaultValue: "Retry" })}
+          onAction={() => void q.refetch()}
+        />
       )}
       {q.data && aliases && (
         <div data-testid="postback-panel">

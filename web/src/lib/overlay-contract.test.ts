@@ -548,3 +548,179 @@ describe("#1641 Step 4：日志详情右侧 Drawer + 嵌套 Esc + 图标一致�
     expect(postback).not.toContain('name="columns"');
   });
 });
+
+describe("#1185 OfferPoolDrawer：dialog-layer + StackedMultiSelect + 草稿关闭确认", () => {
+  const source = read("../components/CampaignOfferPoolCard.tsx");
+  const drawer = read("../components/TcDetailDrawer.tsx");
+
+  it("TcDetailDrawer 导出可复用的 DrawerLayer（useDialogLayer + DialogDepth）", () => {
+    expect(drawer).toContain("export function DrawerLayer");
+    expect(drawer).toContain("useDialogLayer(dialogRef, onClose)");
+    expect(drawer).toContain('data-testid="detail-drawer-body"');
+  });
+
+  it("Offer 池抽屉复用 DrawerLayer、关闭 Mantine Esc、使用 layerZIndex 与锁滚动", () => {
+    expect(source).toContain('from "./TcDetailDrawer"');
+    expect(source).toContain("DrawerLayer");
+    expect(source).toContain("closeOnEscape={false}");
+    expect(source).toContain("layerZIndex(depth)");
+    expect(source).toContain("lockScroll={depth === 1}");
+    expect(source).toContain("trapFocus");
+    expect(source).toContain("returnFocus");
+    expect(source).toContain("DialogDepth");
+    // 保留既有 testid/几何（right / size="lg" / 保存按钮）。
+    expect(source).toContain('data-testid="campaign-offer-pool-drawer"');
+    expect(source).toContain('data-testid="save-offer-pool-btn"');
+    expect(source).toContain('position="right"');
+    expect(source).toContain('size="lg"');
+  });
+
+  it("MultiSelect 统一走 StackedMultiSelect（受控 dropdown 入栈，不再手写 popupZIndex）", () => {
+    expect(source).toContain('from "./StackedMultiSelect"');
+    expect(source).toContain("<StackedMultiSelect");
+    expect(source).not.toMatch(/import\s*\{[^}]*\bMultiSelect\b[^}]*\}\s*from\s*"@mantine\/core"/);
+    expect(source).not.toMatch(/<MultiSelect[\s>]/);
+    expect(source).not.toContain("popupZIndex");
+  });
+
+  it("草稿（Offer 集合/主 Offer/顺序）变化时 Esc/关闭走 closeIntent + ConfirmDialog", () => {
+    expect(source).toContain("closeIntent(");
+    expect(source).toContain("ConfirmDialog");
+    expect(source).toContain("poolSignature");
+    expect(source).toContain("offerPool.discardTitle");
+    expect(source).toContain("offerPool.discardMessage");
+    expect(source).toContain("onClose={requestClose}");
+  });
+
+  it("安全错误：加载失败 EmptyOrErrorState + Retry；保存失败不回显上游原文，保留 400/409 可操作文案", () => {
+    const pool = read("./campaign-offer-pool.ts");
+    expect(source).toContain("EmptyOrErrorState");
+    expect(source).toContain('testId="offer-pool-load-error"');
+    expect(source).toContain("offerPool.loadFailedTitle");
+    expect(source).toContain("offerPool.loadFailedDescription");
+    expect(pool).toContain("ApiError");
+    expect(pool).toContain("error.status === 409");
+    expect(pool).toContain("error.status === 400");
+    expect(pool).toContain("offerPool.saveConflict");
+    expect(pool).toContain("offerPool.saveInvalid");
+    expect(source).not.toContain("(error as Error).message");
+    expect(source).not.toContain("error as Error");
+  });
+});
+
+describe("#1185 ModularSettingsPanels / ModularTemplateForm：共享 Modal/DrawerLayer/StackedSelect", () => {
+  const settings = read("../components/ModularSettingsPanels.tsx");
+  const form = read("../components/ModularTemplateForm.tsx");
+  const drawer = read("../components/ModularSettingsDrawer.tsx");
+
+  it("SaveTemplateModal 使用共享 Modal（footer 常驻 + Esc 栈 + closeDisabled），不再裸 Mantine Modal", () => {
+    expect(settings).toContain('from "./Modal"');
+    expect(settings).toContain("<Modal");
+    expect(settings).not.toMatch(/import\s*\{[^}]*\bModal\b[^}]*\}\s*from\s*"@mantine\/core"/);
+    expect(settings).toContain("footer=");
+    expect(settings).toContain("closeDisabled={form.saving}");
+    expect(settings).toContain("useSaveTemplateForm");
+    expect(settings).toContain('data-testid="save-template-submit"');
+    expect(settings).toContain('data-testid="save-template-cancel"');
+    expect(settings).toContain('data-testid="save-template-channel"');
+  });
+
+  it("SaveTemplateFields 的渠道 Select 走 StackedSelect（受控 dropdown 入栈 + 语义层级 token）", () => {
+    expect(settings).toContain('from "./StackedSelect"');
+    expect(settings).toContain("<StackedSelect");
+    expect(settings).not.toMatch(/import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*"@mantine\/core"/);
+    expect(settings).not.toContain("useContext(DialogDepth)");
+    expect(settings).not.toContain("popupZIndex");
+  });
+
+  it("SaveTemplateModal 保存失败使用安全文案，不回显上游错误原文", () => {
+    expect(settings).toContain("landingModular.saveTemplateFailed");
+    expect(settings).not.toContain("e.message");
+    expect(settings).not.toContain("e instanceof Error ? e.message");
+    expect(settings).not.toContain("Failed to save template");
+  });
+
+  it("模板设置抽屉复用 DrawerLayer + closeOnEscape={false} + layerZIndex，保留既有 testid", () => {
+    expect(drawer).toContain('from "./TcDetailDrawer"');
+    expect(drawer).toContain("DrawerLayer");
+    expect(drawer).toContain("closeOnEscape={false}");
+    expect(drawer).toContain("layerZIndex(depth)");
+    expect(drawer).toContain("lockScroll={depth === 1}");
+    for (const token of ['data-testid="modular-settings-drawer"', 'data-testid="modular-settings-drawer-body"']) {
+      expect(drawer).toContain(token);
+    }
+    for (const token of [
+      'data-testid="modular-template-form"',
+      'data-testid="modular-settings-drawer-btn"',
+      'data-testid="modular-advanced-drawer-btn"',
+    ]) {
+      expect(form).toContain(token);
+    }
+  });
+
+  it("模板表单两个 Select 走 StackedSelect（不再手写 popupZIndex/裸 Select）", () => {
+    expect(drawer).toContain('from "./StackedSelect"');
+    expect((drawer.match(/<StackedSelect/g) ?? []).length).toBe(2);
+    expect(form).not.toContain("popupZIndex");
+    expect(drawer).not.toContain("popupZIndex");
+    expect(form).not.toMatch(/import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*"@mantine\/core"/);
+    expect(drawer).not.toMatch(/import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*"@mantine\/core"/);
+  });
+
+  it("从抽屉内打开保存模板时嵌入抽屉 DialogDepth（避免同 z-index 兄弟碰撞）", () => {
+    expect(form).toContain("useSaveModalState");
+    expect(form).toContain("fromDrawer");
+    expect(form).toContain("saveSlot");
+    expect(form).toContain("saveModal=");
+    expect(drawer).toContain("saveModal?: ReactNode");
+    // 抽屉内嵌的 SaveTemplateModal 位于 DrawerLayer 的 DialogDepth 之下，故 Modal 深度 = 抽屉深度 + 1。
+    const drawerLayer = drawer.slice(drawer.indexOf("<DrawerLayer"), drawer.indexOf("</DrawerLayer>"));
+    expect(drawerLayer).toContain("saveModal");
+  });
+});
+
+describe("#1185 首批安全错误：PostbackModal / CampaignMabDialog / SimulateTrafficModal", () => {
+  it("PostbackModal：加载失败 EmptyOrErrorState + Retry；保存失败安全文案保留 400/409，不回显原文", () => {
+    const source = read("../components/PostbackModal.tsx");
+    expect(source).toContain("EmptyOrErrorState");
+    expect(source).toContain('testId="postback-load-error"');
+    expect(source).toContain("postback.loadFailedTitle");
+    expect(source).toContain("postback.loadFailedDescription");
+    expect(source).toContain("ApiError");
+    expect(source).toContain("e.status === 409");
+    expect(source).toContain("e.status === 400");
+    expect(source).toContain("postback.saveConflict");
+    expect(source).toContain("postback.saveInvalid");
+    expect(source).toContain("postback.saveFailed");
+    expect(source).not.toContain("(q.error as Error).message");
+    expect(source).not.toContain("(e as Error).message");
+    expect(source).not.toMatch(/postback\.loadFailed["']/);
+  });
+
+  it("CampaignMabDialog：预览失败 EmptyOrErrorState + Retry；应用失败通知安全文案，不回显 e.message", () => {
+    const source = read("../components/CampaignMabDialog.tsx");
+    expect(source).toContain("EmptyOrErrorState");
+    expect(source).toContain('testId="mab-load-error"');
+    expect(source).toContain("mab.loadFailedTitle");
+    expect(source).toContain("mab.loadFailedDescription");
+    expect(source).toContain("ApiError");
+    expect(source).toContain("e.status === 409");
+    expect(source).toContain("e.status === 400");
+    expect(source).toContain("mab.applyConflict");
+    expect(source).toContain("mab.applyInvalid");
+    expect(source).toContain("mab.applyFailedMessage");
+    expect(source).not.toContain("preview.error.message");
+    expect(source).not.toContain("message: e.message");
+    expect(source).toContain("preview.refetch()");
+  });
+
+  it("SimulateTrafficModal：本地校验保留可操作提示；上游错误安全文案，不回显 run.error.message", () => {
+    const source = read("../components/SimulateTrafficModal.tsx");
+    expect(source).toContain("SimulateInputError");
+    expect(source).toContain("ApiError");
+    expect(source).toContain("simulate.failed");
+    expect(source).toContain("simulate.invalid");
+    expect(source).toContain('data-testid="simulate-error"');
+    expect(source).not.toContain("(run.error as Error).message");
+  });
+});

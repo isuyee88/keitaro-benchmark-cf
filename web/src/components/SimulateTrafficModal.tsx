@@ -2,13 +2,23 @@
 import { Button, Textarea, TextInput } from "@mantine/core";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import Modal from "./Modal";
+import { ApiError } from "../lib/api";
 import { parseParameters, simulateTraffic, type SimulateResult } from "../lib/simulate";
 import { closeIntent } from "../lib/dialog-layer";
 
 const DEFAULT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+/** 本地参数校验错误：可安全展示（不来自上游响应）。 */
+class SimulateInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SimulateInputError";
+  }
+}
 
 function Row({ label, value }: { label: string; value: string | number | boolean | null }) {
   if (value === null || value === "") return null;
@@ -21,6 +31,7 @@ function Row({ label, value }: { label: string; value: string | number | boolean
 }
 
 export default function SimulateTrafficModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const [campaignId, setCampaignId] = useState("1");
   const [ip, setIp] = useState("203.0.113.10");
   const [userAgent, setUserAgent] = useState(DEFAULT_UA);
@@ -36,7 +47,7 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
   const run = useMutation({
     mutationFn: () => {
       const parsed = parseParameters(parametersRaw);
-      if (!parsed.ok) throw new Error(parsed.message);
+      if (!parsed.ok) throw new SimulateInputError(parsed.message);
       return simulateTraffic({
         campaignId: campaignId.trim(),
         ip: ip.trim(),
@@ -55,6 +66,16 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
   const requestClose = () => {
     if (closeIntent(run.isPending) === "close") onClose();
   };
+  // 本地参数校验保留可操作提示；上游错误不回显原文，400/409 给安全可操作文案。
+  const errorMessage = run.error
+    ? run.error instanceof SimulateInputError
+      ? run.error.message
+      : run.error instanceof ApiError && (run.error.status === 400 || run.error.status === 409)
+        ? t("simulate.invalid", {
+            defaultValue: "The simulation input was rejected. Check the Campaign ID, IP and parameters.",
+          })
+        : t("simulate.failed", { defaultValue: "Could not run the simulation. Check the inputs and retry." })
+    : null;
 
   return (
     <Modal
@@ -63,9 +84,9 @@ export default function SimulateTrafficModal({ onClose }: { onClose: () => void 
       closeDisabled={run.isPending}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-3">
-          {run.error && (
-            <p role="alert" className="mr-auto text-sm text-[var(--tc-neg)]">
-              {(run.error as Error).message}
+          {errorMessage && (
+            <p role="alert" data-testid="simulate-error" className="mr-auto text-sm text-[var(--tc-neg)]">
+              {errorMessage}
             </p>
           )}
           <Button type="button" variant="default" onClick={() => run.mutate()} disabled={run.isPending}>
