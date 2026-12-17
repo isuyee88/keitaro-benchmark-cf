@@ -73,16 +73,13 @@ export default function GeoProfiles() {
     <section data-testid="maintenance-geo-profiles">
       <header className="mb-5 flex flex-wrap items-center gap-4">
         <h1 className="page-title !mb-0">{t("maintenance.geoProfiles.title", { defaultValue: "Geo profiles" })}</h1>
-        <a
+        <UnstyledButton
+          type="button"
           className="tc-link inline-flex items-center gap-1"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open("geo-profiles");
-          }}
+          onClick={() => help.open("geo-profiles")}
         >
           {t("maintenance.geoProfiles.help", { defaultValue: "How to work with GEO profiles?" })}
-        </a>
+        </UnstyledButton>
       </header>
 
       {q.error != null && (
@@ -173,9 +170,25 @@ export default function GeoProfiles() {
         <Modal
           title={t("maintenance.geoProfiles.editTitle", { defaultValue: "Geo profile" })}
           width={500}
+          closeDisabled={saving}
           onClose={() => setEditing(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="default" disabled={saving} onClick={() => setEditing(null)}>
+                {t("common.cancel", { defaultValue: "Cancel" })}
+              </Button>
+              <Button
+                type="submit"
+                form="geo-profile-form"
+                disabled={saving || !draft.name.trim() || draft.countries.length === 0}
+              >
+                {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
+              </Button>
+            </div>
+          }
         >
           <form
+            id="geo-profile-form"
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
@@ -199,14 +212,6 @@ export default function GeoProfiles() {
               onChange={(countries) => setDraft({ ...draft, countries })}
               disabled={saving}
             />
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="default" onClick={() => setEditing(null)}>
-                {t("common.cancel", { defaultValue: "Cancel" })}
-              </Button>
-              <Button type="submit" disabled={saving || !draft.name.trim() || draft.countries.length === 0}>
-                {saving ? t("common.saving", { defaultValue: "Saving…" }) : t("common.save", { defaultValue: "Save" })}
-              </Button>
-            </div>
           </form>
         </Modal>
       )}

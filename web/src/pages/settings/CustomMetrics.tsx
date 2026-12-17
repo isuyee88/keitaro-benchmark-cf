@@ -223,7 +223,7 @@ export default function CustomMetrics({
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <NativeSelect
                 label={t("settings.customMetrics.format", { defaultValue: "Format" })}
                 aria-label={t("settings.customMetrics.format", { defaultValue: "Format" })}
