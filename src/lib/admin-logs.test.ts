@@ -22,7 +22,7 @@ describe("postbackResultsToLogs", () => {
   it("keeps full destination URL (secrets masked) and conversion/retry identity for diagnostics", () => {
     const logs = postbackResultsToLogs([
       {
-        url: "https://partner.example/cb/conv-1?tid=conv-1&payout=12.5&token=api-secret",
+        url: "https://partner.example/cb/conv-1?tid=conv-1&payout=12.5&token=click-tok-1&key=api-secret",
         method: "GET",
         status: 400,
         error: "HTTP 400",
@@ -44,7 +44,7 @@ describe("postbackResultsToLogs", () => {
       },
     ]);
 
-    expect(logs[0].url).toBe("https://partner.example/cb/conv-1?tid=conv-1&payout=12.5&token=***");
+    expect(logs[0].url).toBe("https://partner.example/cb/conv-1?tid=conv-1&payout=12.5&token=click-tok-1&key=***");
     const metadata = JSON.parse(logs[0].metadata ?? "{}") as Record<string, unknown>;
     expect(metadata).toMatchObject({
       attempts: 1,
