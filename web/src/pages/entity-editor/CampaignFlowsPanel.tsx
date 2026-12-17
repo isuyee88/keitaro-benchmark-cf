@@ -253,7 +253,7 @@ export function CampaignFlowsPanel(props: CampaignFlowsPanelProps) {
   const progressionFlow = campaignFlows.find((flow) => String(flow.id) === progressionFlowId);
 
   return (
-    <div className="flex-1 px-6 py-4">
+    <div className="min-w-0 flex-1 px-6 py-4">
       <CampaignFlowsToolbar
         id={props.id}
         isNew={props.isNew}
