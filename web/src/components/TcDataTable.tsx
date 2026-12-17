@@ -449,6 +449,7 @@ export default function TcDataTable<T>({
         emptyState={emptyState ?? <div className="py-16 text-center text-sm text-[var(--tc-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
         tableRef={setTableRef}
+        scrollAreaProps={{ type: "auto", scrollbarSize: 10 }}
         {...(maxHeight ? { maxHeight } : {})}
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}

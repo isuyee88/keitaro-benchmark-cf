@@ -113,6 +113,7 @@ export function EntityListTable(props: EntityListTableProps) {
           height="calc(100dvh - 300px)"
           minHeight={420}
           scrollViewportRef={scrollViewportRef}
+          scrollAreaProps={{ type: "auto", scrollbarSize: 10 }}
           tableRef={setTableRef}
           highlightOnHover
           withTableBorder

@@ -277,6 +277,7 @@ export default function MantineLogTable<T>({
         emptyState={<div className="py-24 text-center text-sm text-[var(--tc-text-muted)]">{emptyText}</div>}
         noRecordsText={emptyText}
         tableRef={setTableRef}
+        scrollAreaProps={{ type: "auto", scrollbarSize: 10 }}
         customRowAttributes={
           interactiveFirst && detail && !skeletonActive
             ? (record) => ({
