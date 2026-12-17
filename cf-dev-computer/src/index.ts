@@ -28,15 +28,10 @@ function createServer(env: Env, instanceName = "default") {
   const server = new McpServer({ name: "cf-dev-computer", version: "0.1.0" });
   const stub = getComputerStub(env, instanceName);
 
-  server.tool(
-    "vm_status",
-    "Check container runtime state and latest saved snapshot ID.",
-    {},
-    async () => {
-      const data = await stub.status();
-      return { content: [{ type: "text", text: JSON.stringify(data) }] };
-    },
-  );
+  server.tool("vm_status", "Check container runtime state and latest saved snapshot ID.", {}, async () => {
+    const data = await stub.status();
+    return { content: [{ type: "text", text: JSON.stringify(data) }] };
+  });
 
   server.tool(
     "vm_exec",

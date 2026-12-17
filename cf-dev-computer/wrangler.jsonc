@@ -10,11 +10,11 @@
       "class_name": "DevComputerDO",
       "image": "./Dockerfile",
       "scheduling_policy": "durable_object",
-      "instance_type": { "vcpu": 2, "memory_mib": 6144, "disk_mb": 20000 }
-    }
+      "instance_type": { "vcpu": 2, "memory_mib": 6144, "disk_mb": 20000 },
+    },
   ],
   "durable_objects": {
-    "bindings": [{ "name": "DEV_COMPUTER", "class_name": "DevComputerDO" }]
+    "bindings": [{ "name": "DEV_COMPUTER", "class_name": "DevComputerDO" }],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DevComputerDO"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DevComputerDO"] }],
 }

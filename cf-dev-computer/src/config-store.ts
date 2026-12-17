@@ -14,9 +14,7 @@ export interface ProfileConfig {
 
 const PROFILE_KEY = "profile:default";
 
-export async function getStoredConfig(
-  env: ConfigEnv,
-): Promise<{ configured: boolean; config: ProfileConfig | null }> {
+export async function getStoredConfig(env: ConfigEnv): Promise<{ configured: boolean; config: ProfileConfig | null }> {
   if (!env.DEV_CONFIG_KV) {
     return { configured: false, config: null };
   }

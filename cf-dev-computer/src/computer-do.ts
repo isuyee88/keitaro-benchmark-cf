@@ -58,10 +58,10 @@ export class DevComputerDO extends DurableObject<Env> {
     return this.exclusive(async () => {
       const container = await this.ensureRunning();
       const safeTimeout = Math.min(Math.max(Number(timeoutSec) || 180, 5), 600);
-      const proc = await container.exec(
-        ["timeout", String(safeTimeout), "bash", "-lc", command],
-        { cwd, env: this.buildEnv() },
-      );
+      const proc = await container.exec(["timeout", String(safeTimeout), "bash", "-lc", command], {
+        cwd,
+        env: this.buildEnv(),
+      });
       const out = await proc.output();
       const dec = new TextDecoder();
       return {
@@ -107,7 +107,13 @@ export class DevComputerDO extends DurableObject<Env> {
       'echo "SHA=$SHA"',
       ...(params.createPr
         ? [
-            "PR_URL=$(gh pr create --base main --head " + JSON.stringify(params.branch) + " --title " + JSON.stringify(params.prTitle || params.message) + " --body " + JSON.stringify(params.prBody || params.message) + ")",
+            "PR_URL=$(gh pr create --base main --head " +
+              JSON.stringify(params.branch) +
+              " --title " +
+              JSON.stringify(params.prTitle || params.message) +
+              " --body " +
+              JSON.stringify(params.prBody || params.message) +
+              ")",
             'echo "PR_URL=$PR_URL"',
           ]
         : []),
@@ -116,7 +122,7 @@ export class DevComputerDO extends DurableObject<Env> {
     const res = await this.execShell(script, params.repoDir, 180);
     const shaMatch = /SHA=([0-9a-f]{40})/.exec(res.stdout);
     const prMatch = /PR_URL=(https:\/\/github\.com\/[^\s]+)/.exec(res.stdout);
-    const prNum = prMatch ? Number((/\/pull\/(\d+)/.exec(prMatch[1])?.[1]) || 0) || undefined : undefined;
+    const prNum = prMatch ? Number(/\/pull\/(\d+)/.exec(prMatch[1])?.[1] || 0) || undefined : undefined;
 
     if (res.ok && shaMatch && this.env.CI_ORIGIN_ROUTER_URL && this.env.CI_ORIGIN_ROUTER_TOKEN) {
       await fetch(this.env.CI_ORIGIN_ROUTER_URL.replace(/\/$/, "") + "/routes/register", {
@@ -142,9 +148,7 @@ export class DevComputerDO extends DurableObject<Env> {
 
   async wranglerAction(repoDir: string, mode: "dry-run" | "deploy", envName?: string) {
     const envFlag = envName ? " --env " + JSON.stringify(envName) : "";
-    const cmd = mode === "dry-run"
-      ? "npx wrangler deploy --dry-run" + envFlag
-      : "npx wrangler deploy" + envFlag;
+    const cmd = mode === "dry-run" ? "npx wrangler deploy --dry-run" + envFlag : "npx wrangler deploy" + envFlag;
     return this.execShell(cmd, repoDir, 240);
   }
 

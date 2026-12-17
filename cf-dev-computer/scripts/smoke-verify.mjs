@@ -17,7 +17,7 @@ const rpcRes = await fetch(cleanBase + "/mcp", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "Accept": "application/json, text/event-stream",
+    Accept: "application/json, text/event-stream",
     Authorization: "Bearer " + authToken,
   },
   body: JSON.stringify({
@@ -27,7 +27,8 @@ const rpcRes = await fetch(cleanBase + "/mcp", {
     params: {
       name: "vm_exec",
       arguments: {
-        command: "node -v && git --version && gh --version && npx wrangler --version && gh auth status && npx wrangler whoami",
+        command:
+          "node -v && git --version && gh --version && npx wrangler --version && gh auth status && npx wrangler whoami",
         timeout_sec: 120,
       },
     },
