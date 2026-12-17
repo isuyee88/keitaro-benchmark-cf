@@ -10,6 +10,7 @@ import {
 import { L } from "../lib/ui-label";
 import i18n from "../lib/i18n";
 import { DialogDepth, dropdownZIndex } from "../lib/dialog-layer";
+import { compareSortValues } from "../lib/sort-compare";
 import { applyTableHeaderSemantics, type SortableColumn } from "../lib/table-header-semantics";
 
 export type TcDataTableColumn<T> = DataTableColumn<T>;
@@ -70,32 +71,15 @@ function getCellValue<T>(record: T, accessor: string | number | symbol): unknown
 }
 
 /**
- * Stable comparator for two **non-null** cells: numbers compare numerically, everything else uses
- * localeCompare. (`Array.prototype.sort` is stable — ES2019+ — so ties keep their input order.)
- */
-function compareCells(a: unknown, b: unknown): number {
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
-}
-
-/**
  * Client-side sort over `rows`. A null sortStatus (or a column without usable data) returns the
- * rows untouched. null/undefined cells always sort last regardless of direction; non-null values
- * compare numerically (numbers) or via localeCompare (strings). Exported so unit tests can assert
- * asc/desc ordering without a DOM.
+ * rows untouched. null/undefined/non-finite cells always sort last regardless of direction;
+ * numeric values and formatted numeric strings compare numerically, others via localeCompare.
  */
 export function sortRows<T>(rows: T[], sortStatus: DataTableSortStatus<T> | null): T[] {
   if (!sortStatus || sortStatus.columnAccessor == null) return rows;
   const accessor = sortStatus.columnAccessor;
-  const dir = sortStatus.direction === "desc" ? -1 : 1;
-  return [...rows].sort((x, y) => {
-    const a = getCellValue(x, accessor);
-    const b = getCellValue(y, accessor);
-    if (a == null && b == null) return 0;
-    if (a == null) return 1; // nulls last (both directions)
-    if (b == null) return -1;
-    return compareCells(a, b) * dir;
-  });
+  const direction = sortStatus.direction === "desc" ? "desc" : "asc";
+  return [...rows].sort((x, y) => compareSortValues(getCellValue(x, accessor), getCellValue(y, accessor), direction));
 }
 
 /**

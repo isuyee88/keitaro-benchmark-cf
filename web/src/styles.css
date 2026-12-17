@@ -449,9 +449,17 @@ textarea {
 .tc-link {
   color: var(--tc-link);
   font-size: var(--tc-font-sm);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  transition: color 120ms ease;
 }
 .tc-link:hover {
   text-decoration: underline;
+}
+.tc-link:focus-visible {
+  outline: 2px solid var(--tc-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 /* #54 B4：表头文本加深（var(--tc-text-muted)→var(--tc-text-strong)，对比 2.1:1→10.4:1），字重对齐参考 500。 */
