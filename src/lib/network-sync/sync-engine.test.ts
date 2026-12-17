@@ -1,3 +1,4 @@
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 import { webcrypto } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";

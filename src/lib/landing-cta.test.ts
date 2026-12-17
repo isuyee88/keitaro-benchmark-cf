@@ -4,6 +4,7 @@ const miniflarePackage: string = "miniflare";
 const esbuildPackage: string = "esbuild";
 const { Miniflare } = await import(miniflarePackage);
 const { build } = await import(esbuildPackage);
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 
 describe("Landing CTA rewriting in actual workerd HTMLRewriter", () => {

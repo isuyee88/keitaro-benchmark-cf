@@ -1,23 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "./testing/sqlite-d1";
-import { createAlarmRuntime } from "./alarm-runtime";
+import { createAlarmRuntime, type AlarmCostScope } from "./alarm-runtime";
 import { runAlarmEvaluation } from "./alarm-cron";
 import type { AlarmRule } from "./alarm-rules";
 import type { KvLike } from "../infra/cache";
 
 const NOW = Date.parse("2026-12-06T08:00:00.000Z");
 
-function mockKv(): KvLike {
+function mockKv(): KvLike & { __map: Map<string, string> } {
   const map = new Map<string, string>();
-  return {
-    get: async (k) => map.get(k) ?? null,
-    put: async (k, v) => {
+  const kv = {
+    get: async (k: string) => map.get(k) ?? null,
+    put: async (k: string, v: unknown) => {
       map.set(k, String(v));
     },
-    delete: async (k) => {
+    delete: async (k: string) => {
       map.delete(k);
     },
+    __map: map,
   };
+  return kv as unknown as KvLike & { __map: Map<string, string> };
 }
 
 function seedRevenue(
@@ -32,6 +34,67 @@ function seedRevenue(
     .run();
 }
 
+/** 作用域测试播种：campaign/offer/转化 + 成本注入。 */
+interface ScopedSeed {
+  campaignId?: string;
+  offerId?: string;
+  revenue?: number;
+  status?: string;
+  atMs?: number;
+}
+
+function seedConversion(db: any, id: string, input: ScopedSeed = {}) {
+  return db
+    .prepare(
+      `INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at, capacity_counted, revenue, status)
+       VALUES(?, 'click-s', ?, ?, ?, 1, ?, ?)`,
+    )
+    .bind(
+      id,
+      input.campaignId ?? null,
+      input.offerId ?? "1",
+      new Date(input.atMs ?? NOW - 2 * 3_600_000).toISOString(),
+      input.revenue ?? 0,
+      input.status ?? "approved",
+    )
+    .run();
+}
+
+function insertCampaign(db: any, id: number, state = "active", archivedAt: string | null = null) {
+  db.raw.exec(
+    `INSERT INTO campaigns (id, name, state, archived_at) VALUES (${id}, 'C${id}', '${state}', ${archivedAt ? `'${archivedAt}'` : "NULL"})`,
+  );
+}
+
+function insertOffer(
+  db: any,
+  id: number,
+  opts: { status?: string; archivedAt?: string | null; capEnabled?: number; dailyCap?: number | null } = {},
+) {
+  db.raw.exec(
+    `INSERT INTO offers (id, name, url, status, archived_at, conversion_cap_enabled, daily_cap)
+     VALUES (${id}, 'O${id}', 'https://o${id}.example', '${opts.status ?? "active"}', ${opts.archivedAt ? `'${opts.archivedAt}'` : "NULL"}, ${opts.capEnabled ?? 0}, ${opts.dailyCap ?? "NULL"})`,
+  );
+}
+
+function insertCapCounter(db: any, offerId: number, dayUsed: number) {
+  db.raw.exec(
+    `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
+     VALUES ('${offerId}', ${dayUsed}, '2026-12-06', ${dayUsed}, '2026-12-06T08:00:00.000Z')`,
+  );
+}
+
+function captureCost(cost: number | null) {
+  const calls: Array<AlarmCostScope | undefined> = [];
+  return {
+    calls,
+    cost: async (scope?: AlarmCostScope) => {
+      calls.push(scope);
+      return cost;
+    },
+  };
+}
+
 describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）", () => {
   it("ROI 规则命中 → 发飞书卡片 + 记冷却", async () => {
     const db = await createTestD1();
@@ -44,10 +107,12 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "https://hook.example/x",
       cost: async () => 100,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     const fired = await runAlarmEvaluation(runtime, NOW);
     expect(fired.map((f) => f.ruleId)).toEqual(["roi1"]);
+    expect(fired[0]).toMatchObject({ scopeType: "account", scopeId: "account", targetLabel: "Account" });
     expect(send).toHaveBeenCalledTimes(1);
     const arg = send.mock.calls[0] as unknown as [string, RequestInit];
     const body = JSON.parse(String(arg?.[1]?.body ?? "{}"));
@@ -64,6 +129,7 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "https://hook.example/x",
       cost: async () => null,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     expect(await runAlarmEvaluation(runtime, NOW)).toEqual([]);
@@ -81,6 +147,7 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "",
       cost: async () => 100,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     const fired = await runAlarmEvaluation(runtime, NOW);
@@ -100,10 +167,12 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "https://hook.example/x",
       cost: async () => 100,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     const fired = await runAlarmEvaluation(runtime, NOW);
     expect(fired).toEqual([]);
+    expect(await kv.get("alarm:cooldown:roi1:account:account")).toBeNull();
     expect(await kv.get("alarm:cooldown:roi1")).toBeNull();
     const logs = (
       await db.prepare("SELECT category, action, entity_id, error FROM admin_logs WHERE category = 'alarm'").all()
@@ -116,7 +185,7 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
     });
   });
 
-  it("capHit 规则读取 offer_capacity_counters.day_used / daily_cap 并触发告警", async () => {
+  it("capHit 规则读取 offer_capacity_counters.day_used / daily_cap 并触发告警（legacy account 作用域）", async () => {
     const db = await createTestD1();
     db.raw.exec(`
       INSERT INTO offers (id, name, url, status, conversion_cap_enabled, daily_cap)
@@ -134,6 +203,7 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "https://hook.example/x",
       cost: async () => null,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     const fired = await runAlarmEvaluation(runtime, NOW);
@@ -154,9 +224,292 @@ describe("createAlarmRuntime + runAlarmEvaluation（#953 composite 运行时）"
       listRules: async () => rules,
       feishuWebhook: "https://hook.example/x",
       cost: async () => null,
+      now: () => NOW,
       fetchImpl: send as unknown as typeof fetch,
     });
     expect(await runAlarmEvaluation(runtime, NOW)).toEqual([]);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("createAlarmRuntime 作用域化（#1185 D4 F4）", () => {
+  it("campaign 通配 ROI：逐活跃 campaign 过滤收入+AE 成本，只有亏损目标触发且冷却按目标隔离", async () => {
+    const db = await createTestD1();
+    insertCampaign(db, 1);
+    insertCampaign(db, 2);
+    await seedConversion(db, "c1-rev", { campaignId: "1", revenue: 40 }); // cost 100 → roi -0.6（亏）
+    await seedConversion(db, "c2-rev", { campaignId: "2", revenue: 500 }); // cost 100 → roi 4.0（赚）
+    const cost = captureCost(100);
+    const kv = mockKv();
+    const send = vi.fn(async () => ({ ok: true }) as Response);
+    const rules: AlarmRule[] = [
+      {
+        id: "wild-roi",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "*",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv,
+      listRules: async () => rules,
+      feishuWebhook: "https://hook.example/x",
+      cost: cost.cost,
+      now: () => NOW,
+      fetchImpl: send as unknown as typeof fetch,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired).toHaveLength(1);
+    expect(fired[0]).toMatchObject({
+      ruleId: "wild-roi",
+      scopeType: "campaign",
+      scopeId: "1",
+      targetLabel: "Campaign 1",
+    });
+    // AE 成本按目标过滤：目标 1、2 各查一次，带正确 campaignId 参数。
+    expect(cost.calls).toEqual([{ campaignId: "1" }, { campaignId: "2" }]);
+    // 冷却键 ruleId:scopeType:scopeId —— 只有触发目标写入，且不写 ruleId 旧键。
+    expect(await kv.get("alarm:cooldown:wild-roi:campaign:1")).not.toBeNull();
+    expect(await kv.get("alarm:cooldown:wild-roi:campaign:2")).toBeNull();
+    expect(await kv.get("alarm:cooldown:wild-roi")).toBeNull();
+    // 飞书卡片携带目标标签，便于群内定位是哪个 Campaign。
+    const arg = send.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(String(arg?.[1]?.body ?? "{}"));
+    expect(JSON.stringify(body)).toContain("[Campaign 1]");
+    expect(JSON.stringify(body)).not.toContain("[Campaign 2]");
+  });
+
+  it("campaign 通配转化骤降：A 骤降触发、B 平稳不触发（作用域隔离）", async () => {
+    const db = await createTestD1();
+    insertCampaign(db, 1);
+    insertCampaign(db, 2);
+    const current = NOW - 2 * 3_600_000;
+    const previous = NOW - 26 * 3_600_000;
+    for (let i = 0; i < 2; i++) await seedConversion(db, `a-cur-${i}`, { campaignId: "1", atMs: current });
+    for (let i = 0; i < 100; i++) await seedConversion(db, `a-prev-${i}`, { campaignId: "1", atMs: previous });
+    for (let i = 0; i < 90; i++) await seedConversion(db, `b-cur-${i}`, { campaignId: "2", atMs: current });
+    for (let i = 0; i < 100; i++) await seedConversion(db, `b-prev-${i}`, { campaignId: "2", atMs: previous });
+    const rules: AlarmRule[] = [
+      {
+        id: "wild-drop",
+        metric: "conversionDrop",
+        channel: "feishu",
+        conversionDropRate: 0.5,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "*",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost: async () => null,
+      now: () => NOW,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired.map((f) => f.scopeId)).toEqual(["1"]);
+    expect(fired[0].message).toContain("100");
+    expect(fired[0].message).toContain("2");
+  });
+
+  it("offer 作用域 ROI：AE 成本带 offerId 过滤（blob2），只有目标 offer 被评估", async () => {
+    const db = await createTestD1();
+    insertOffer(db, 1);
+    insertOffer(db, 2);
+    await seedConversion(db, "o1-rev", { campaignId: "11", offerId: "1", revenue: 40 }); // cost 100 → -0.6
+    await seedConversion(db, "o2-rev", { campaignId: "11", offerId: "2", revenue: 500 }); // cost 100 → 4.0
+    const cost = captureCost(100);
+    const rules: AlarmRule[] = [
+      {
+        id: "offer-roi",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "offer",
+        offerId: "1",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost: cost.cost,
+      now: () => NOW,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired.map((f) => f.scopeId)).toEqual(["1"]);
+    expect(fired[0]).toMatchObject({ scopeType: "offer", targetLabel: "Offer 1" });
+    expect(cost.calls).toEqual([{ offerId: "1" }]);
+  });
+
+  it("offer 通配 capHit：逐活跃 offer 读容量，只触发触顶目标；campaign 作用域 capHit 被跳过", async () => {
+    const db = await createTestD1();
+    insertOffer(db, 1, { capEnabled: 1, dailyCap: 100 });
+    insertOffer(db, 2, { capEnabled: 1, dailyCap: 100 });
+    insertOffer(db, 3, { capEnabled: 1, dailyCap: 100, archivedAt: "2026-12-01T00:00:00.000Z" });
+    insertCapCounter(db, 1, 10);
+    insertCapCounter(db, 2, 95);
+    insertCapCounter(db, 3, 99);
+    const cost = vi.fn(async () => {
+      throw new Error("capHit should not query AE cost");
+    });
+    const rules: AlarmRule[] = [
+      {
+        id: "offer-cap",
+        metric: "capHit",
+        channel: "feishu",
+        capRatio: 0.9,
+        cooldownMs: 3_600_000,
+        scopeType: "offer",
+        offerId: "*",
+      },
+      {
+        id: "campaign-cap",
+        metric: "capHit",
+        channel: "feishu",
+        capRatio: 0.9,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "1",
+      },
+    ];
+    insertCampaign(db, 1);
+    const kv = mockKv();
+    const runtime = createAlarmRuntime({
+      db,
+      kv,
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost,
+      now: () => NOW,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired.map((f) => `${f.ruleId}:${f.scopeType}:${f.scopeId}`)).toEqual(["offer-cap:offer:2"]);
+    expect(fired[0].message).toContain("95/100");
+    expect(fired[0].targetLabel).toBe("Offer 2");
+    expect(cost).not.toHaveBeenCalled();
+    expect(await kv.get("alarm:cooldown:offer-cap:offer:2")).not.toBeNull();
+    expect(await kv.get("alarm:cooldown:campaign-cap:campaign:1")).toBeNull();
+  });
+
+  it("具体目标归档/缺失 → 跳过且不查 AE 成本", async () => {
+    const db = await createTestD1();
+    insertCampaign(db, 1);
+    insertCampaign(db, 2, "active", "2026-12-01T00:00:00.000Z");
+    const cost = captureCost(100);
+    const rules: AlarmRule[] = [
+      {
+        id: "archived-c",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "2",
+      },
+      {
+        id: "missing-c",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "999",
+      },
+      {
+        id: "missing-o",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "offer",
+        offerId: "888",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost: cost.cost,
+      now: () => NOW,
+    });
+    expect(await runAlarmEvaluation(runtime, NOW)).toEqual([]);
+    expect(cost.calls).toEqual([]);
+  });
+
+  it("同一目标的多条 ROI 规则共享本轮 AE 成本缓存（每目标每轮只查一次）", async () => {
+    const db = await createTestD1();
+    insertCampaign(db, 1);
+    await seedConversion(db, "c1-rev", { campaignId: "1", revenue: 40 });
+    const cost = captureCost(100);
+    const rules: AlarmRule[] = [
+      {
+        id: "roi-a",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: -0.5,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "1",
+      },
+      {
+        id: "roi-b",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "1",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost: cost.cost,
+      now: () => NOW,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired.map((f) => f.ruleId)).toEqual(["roi-a", "roi-b"]); // -0.6 < -0.5 且 < 0
+    expect(cost.calls).toEqual([{ campaignId: "1" }]);
+  });
+
+  it("通配迭代有界：52 个活跃 campaign 只评估前 50 个（LIMIT ALARM_WILDCARD_LIMIT）", async () => {
+    const db = await createTestD1();
+    for (let i = 1; i <= 52; i++) insertCampaign(db, i);
+    const cost = captureCost(100); // 收入 0 → roi -1，全部亏损
+    const rules: AlarmRule[] = [
+      {
+        id: "wild-roi",
+        metric: "roi",
+        channel: "feishu",
+        roiBelow: 0,
+        cooldownMs: 3_600_000,
+        scopeType: "campaign",
+        campaignId: "*",
+      },
+    ];
+    const runtime = createAlarmRuntime({
+      db,
+      kv: mockKv(),
+      listRules: async () => rules,
+      feishuWebhook: "",
+      cost: cost.cost,
+      now: () => NOW,
+    });
+    const fired = await runAlarmEvaluation(runtime, NOW);
+    expect(fired).toHaveLength(50);
+    expect(fired.map((f) => f.scopeId)).toEqual(Array.from({ length: 50 }, (_, i) => String(i + 1)));
+    expect(cost.calls).toHaveLength(50);
   });
 });

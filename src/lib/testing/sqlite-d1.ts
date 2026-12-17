@@ -116,6 +116,8 @@ const MIGRATIONS = [
   "0092_network_sync_config.sql",
   // #1185：retention_runs 审计表 + conversion_click_context(captured_at) 清理索引（expand-only）。
   "0093_retention_purge.sql",
+  // #1185 D4 F4：alarm_rules 作用域列（scope_type/campaign_id/offer_id）+ 作用域索引 + 默认规则 seed。
+  "0094_alarm_rules_scope.sql",
 ];
 
 interface SqliteStatement {

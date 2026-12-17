@@ -3,6 +3,7 @@ import { fetchFlowClickCounts } from "./flow-click-counts";
 import { rollupFlowClickHour } from "./flow-click-ledger";
 import { createTestD1 } from "./testing/sqlite-d1";
 import { readFlowLifetimeCounts } from "./flow-click-ledger-lifetime";
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "./testing/edge-cache-double";
 vi.mock("./edge-cache", async (importOriginal) => ({

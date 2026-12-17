@@ -12,11 +12,14 @@ import {
 import {
   ConnectorInputs,
   fromConfig,
+  isNewSourceKind,
   type FormState,
+  type SourceAuthMode,
   type SourceConnectorKind,
   type SyncMode,
   type UpdatePolicy,
 } from "./SourceConnectorFields";
+import { SourceCampaignMapEditor, parseCampaignMapText, unmappedFromSync } from "./SourceCampaignMapEditor";
 
 interface SourceConnectorConfig {
   kind: SourceConnectorKind;
@@ -24,18 +27,27 @@ interface SourceConnectorConfig {
   secretRef?: string;
   usernameRef?: string;
   passwordRef?: string;
+  refreshTokenRef?: string;
+  accountId?: string;
+  marketerId?: string;
+  advertiserId?: string;
+  authMode?: SourceAuthMode;
+  apiVersion?: string;
   currency?: string;
   syncMode?: SyncMode;
   syncIntervalMinutes?: number;
   updatePolicy?: UpdatePolicy;
   lastSyncedAt?: string;
   lastSyncSummary?: string;
+  campaignMap?: Record<string, string>;
 }
 
 interface CostSyncResult {
   ok: true;
   dryRun: boolean;
   range: { from: string; to: string };
+  rows?: Array<{ externalCampaignId?: string; spend?: number }>;
+  ledger?: { unmappedRows?: number; unmappedSpend?: number; unmappedCampaignIds?: string[] };
   summary: {
     rows: number;
     campaigns: number;
@@ -52,25 +64,56 @@ interface BalanceResult {
   currency: string;
 }
 
+function buildRefFields(form: FormState): Record<string, unknown> {
+  return {
+    ...(form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
+    ...(form.secretRef.trim() ? { secretRef: form.secretRef.trim() } : {}),
+    ...(form.usernameRef.trim() ? { usernameRef: form.usernameRef.trim() } : {}),
+    ...(form.passwordRef.trim() ? { passwordRef: form.passwordRef.trim() } : {}),
+    ...(form.refreshTokenRef.trim() ? { refreshTokenRef: form.refreshTokenRef.trim() } : {}),
+  };
+}
+
+function buildTargetFields(form: FormState): Record<string, unknown> {
+  if (!isNewSourceKind(form.kind)) return {};
+  const target: Record<string, unknown> = { authMode: form.authMode };
+  // 只提交当前平台相关的目标 ID，避免切换平台后把上一个平台的残留 ID 写进配置。
+  if ((form.kind === "taboola" || form.kind === "mgid") && form.accountId.trim()) {
+    target.accountId = form.accountId.trim();
+  }
+  if (form.kind === "outbrain" && form.marketerId.trim()) target.marketerId = form.marketerId.trim();
+  if ((form.kind === "meta" || form.kind === "tiktok") && form.advertiserId.trim()) {
+    target.advertiserId = form.advertiserId.trim();
+  }
+  if (form.apiVersion.trim() && (form.kind === "meta" || form.kind === "tiktok")) {
+    target.apiVersion = form.apiVersion.trim();
+  }
+  return target;
+}
+
+function buildCredentialFields(form: FormState, clearCredential: boolean): Record<string, unknown> {
+  if (clearCredential) return { clearCredential: true };
+  return {
+    ...(form.apiToken.trim() ? { apiToken: form.apiToken.trim() } : {}),
+    ...(form.username.trim() ? { username: form.username.trim() } : {}),
+    ...(form.password.trim() ? { password: form.password.trim() } : {}),
+    ...(form.refreshToken.trim() ? { refreshToken: form.refreshToken.trim() } : {}),
+  };
+}
+
 function buildPayload(form: FormState, clearCredential = false): Record<string, unknown> {
-  const out: Record<string, unknown> = {
+  const campaignMap = parseCampaignMapText(form.campaignMapText);
+  return {
     kind: form.kind,
     currency: form.currency.trim().toUpperCase() || "USD",
     syncMode: form.syncMode,
     syncIntervalMinutes: form.syncIntervalMinutes,
     updatePolicy: form.updatePolicy,
+    ...(campaignMap.ok ? { campaignMap: campaignMap.value ?? null } : {}),
+    ...buildRefFields(form),
+    ...buildTargetFields(form),
+    ...buildCredentialFields(form, clearCredential),
   };
-  if (form.baseUrl.trim()) out.baseUrl = form.baseUrl.trim();
-  if (form.secretRef.trim()) out.secretRef = form.secretRef.trim();
-  if (form.usernameRef.trim()) out.usernameRef = form.usernameRef.trim();
-  if (form.passwordRef.trim()) out.passwordRef = form.passwordRef.trim();
-  if (clearCredential) out.clearCredential = true;
-  else {
-    if (form.apiToken.trim()) out.apiToken = form.apiToken.trim();
-    if (form.username.trim()) out.username = form.username.trim();
-    if (form.password.trim()) out.password = form.password.trim();
-  }
-  return out;
 }
 
 function fetchSourceConnector(sourceId: string) {
@@ -170,39 +213,73 @@ function SourceConnectorContent({
   onBalance: () => void;
 }) {
   const { t } = useTranslation();
+  const parsedMap = parseCampaignMapText(form.campaignMapText);
+  const mapInvalid = !parsedMap.ok;
+  const unmapped = unmappedFromSync(syncResult, parsedMap.ok ? parsedMap.value : undefined);
+  const supportsBalance = form.kind === "trillion" || form.kind === "propellerads";
   return (
     <>
       <ConnectorInputs form={form} cred={credential} onChange={onPatch} onClear={onClearCredential} busy={busy} />
+      <SourceCampaignMapEditor
+        value={form.campaignMapText}
+        onChange={(campaignMapText) => onPatch({ campaignMapText })}
+        unmapped={unmapped}
+      />
       <ConnectorActionToolbar
         busy={busy}
         saving={saving}
-        save={{ label: t("connectors.saveConnector"), onClick: onSave, testId: "source-connector-save" }}
-        preview={{ label: t("connectors.previewCosts"), onClick: onPreview }}
-        apply={{ label: t("connectors.syncApplyCosts"), onClick: onApply, testId: "source-connector-apply-costs" }}
-        balance={
-          form.kind !== "activerevenue" ? { label: t("connectors.checkBalance"), onClick: onBalance } : undefined
-        }
+        save={{
+          label: t("connectors.saveConnector"),
+          onClick: onSave,
+          testId: "source-connector-save",
+          disabled: mapInvalid,
+        }}
+        preview={{ label: t("connectors.previewCosts"), onClick: onPreview, disabled: mapInvalid }}
+        apply={{
+          label: t("connectors.syncApplyCosts"),
+          onClick: onApply,
+          testId: "source-connector-apply-costs",
+          disabled: mapInvalid,
+        }}
+        balance={supportsBalance ? { label: t("connectors.checkBalance"), onClick: onBalance } : undefined}
       />
       <ConnectorFeedback notice={notice} error={error} testIdPrefix="source-cost-connector">
-        {connector?.lastSyncedAt && (
-          <p className="text-xs text-[var(--tc-text-muted)]">
-            {t("connectors.lastSync", {
-              time: connector.lastSyncedAt,
-              summary: connector.lastSyncSummary ?? t("connectors.lastSyncOk"),
-            })}
-          </p>
-        )}
-        {syncResult && (
-          <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text-muted)]">
-            {t("sourceConnector.range", {
-              from: syncResult.range.from,
-              to: syncResult.range.to,
-              campaigns: syncResult.summary.campaigns,
-              zones: syncResult.summary.zones,
-            })}
-          </div>
-        )}
+        <SyncMeta connector={connector} syncResult={syncResult} />
       </ConnectorFeedback>
+    </>
+  );
+}
+
+/** 上次同步时间/摘要与本次同步窗口摘要（只读）。 */
+function SyncMeta({
+  connector,
+  syncResult,
+}: {
+  connector: SourceConnectorConfig | null | undefined;
+  syncResult: CostSyncResult | null;
+}) {
+  const { t } = useTranslation();
+  if (!connector?.lastSyncedAt && !syncResult) return null;
+  return (
+    <>
+      {connector?.lastSyncedAt && (
+        <p className="text-xs text-[var(--tc-text-muted)]">
+          {t("connectors.lastSync", {
+            time: connector.lastSyncedAt,
+            summary: connector.lastSyncSummary ?? t("connectors.lastSyncOk"),
+          })}
+        </p>
+      )}
+      {syncResult && (
+        <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text-muted)]">
+          {t("sourceConnector.range", {
+            from: syncResult.range.from,
+            to: syncResult.range.to,
+            campaigns: syncResult.summary.campaigns,
+            zones: syncResult.summary.zones,
+          })}
+        </div>
+      )}
     </>
   );
 }

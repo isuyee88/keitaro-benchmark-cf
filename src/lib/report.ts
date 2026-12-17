@@ -231,6 +231,7 @@ export function summaryClicksQuery(
   untilISO?: string,
   campaignId?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  offerId?: string,
 ): ReportQuery {
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: sinceISO };
@@ -241,9 +242,13 @@ export function summaryClicksQuery(
   if (campaignId) {
     where.push("index1 = $campaign");
     params.campaign = campaignId;
-  } else {
-    where.push(BLOCKED_INDEX_EXCLUSION);
   }
+  // #1185 D4 F4：offer 作用域成本按 blob2（AE offerId）过滤；未指定 campaign 时仍排除名单拦截点击。
+  if (offerId) {
+    where.push("blob2 = $offer");
+    params.offer = offerId;
+  }
+  if (!campaignId) where.push(BLOCKED_INDEX_EXCLUSION);
   const sql = `
 SELECT
   COUNT()               AS clicks,

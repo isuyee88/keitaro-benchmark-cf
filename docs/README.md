@@ -1,6 +1,6 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **159 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
+本索引列出 `docs/` 下**全部有效文档**：共 **160 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
 **最后核对**：2026-12-17 · **基线**：`5bd4cb8e` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
@@ -28,7 +28,7 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 70 | 顶层：设计、契约、计划、审计记录（含本文件时 71） |
+| `docs/*.md` | 71 | 顶层：设计、契约、计划、审计记录（含本文件时 72） |
 | `docs/briefs/` | 3 | 任务简报 |
 | `docs/evidence/` | 8 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
@@ -152,7 +152,7 @@
 - [plans/landing-offer-gate-roadmap.md](plans/landing-offer-gate-roadmap.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，70 篇，按字母序，不含本文件）
+## 顶层文档（`docs/*.md`，71 篇，按字母序，不含本文件）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -219,6 +219,7 @@
 - [schema-alignment-plan.md](schema-alignment-plan.md)
 - [sdd-plan-8modules-2026-12-03.md](sdd-plan-8modules-2026-12-03.md)
 - [sdd-session-ledger.md](sdd-session-ledger.md)
+- [source-cost-adapters.md](source-cost-adapters.md) — Taboola / Outbrain / MGID / Meta / TikTok 成本适配器端点、假设、mock 契约与 live-credential 阻塞（#1193 F2）
 - [theme-mode-evidence.md](theme-mode-evidence.md)
 - [traffic-intelligence-plan.md](traffic-intelligence-plan.md)
 - [traffic-replay-kernel-r0-plan.md](traffic-replay-kernel-r0-plan.md)
