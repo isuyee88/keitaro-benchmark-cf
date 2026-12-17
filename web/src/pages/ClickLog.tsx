@@ -77,7 +77,8 @@ export default function ClickLog() {
   const onSortChange = (next: ClickLogSort) => {
     const nextParams = appendLogSortParams(resetLogObservation(readLogLocation(search, hash)), next);
     nextParams.set("snapshot", new Date().toISOString());
-    void navigate(writeLogLocation(nextParams));
+    // 同 ConversionLog：排序切换换 queryKey 并重置分页，flushSync 避免过渡期内旧 handler 覆盖新 URL。
+    void navigate(writeLogLocation(nextParams), { flushSync: true });
   };
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {

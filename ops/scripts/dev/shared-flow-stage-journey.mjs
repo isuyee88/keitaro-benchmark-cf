@@ -142,6 +142,13 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
   }
   if (type !== "script" && type !== "stylesheet") return false;
   if (viteEntryPaths.has(pathname)) return search === "";
+  // Vite dev on Windows/Linux serves client env + dependency CSS layer imports through
+  // `/@fs/<abs>/node_modules/...` (env.mjs, @mantine/*/styles.layer.css, mantine-datatable CSS).
+  // They are read-only dev assets required to boot the SPA; blocking them leaves the fixture journey
+  // on a blank page (async-e2e login field timeout). Only allow node_modules JS/CSS, never arbitrary `/@fs`.
+  if (pathname.startsWith("/@fs/") && /\/node_modules\/[\w@./-]+\.(?:m?js|css)$/.test(pathname) && search === "") {
+    return true;
+  }
   return (
     /^\/(?:web\/src|shared|\.wrangler\/vite-cache\/deps)\/(?:[\w@-]+\/)*[\w@.-]+\.(?:[cm]?js|jsx|tsx?|json|css|svg)$/.test(
       pathname,
@@ -188,7 +195,9 @@ export async function runSharedFlowJourney({
   let unexpectedRequest = false;
   try {
     const page = await context.newPage();
-    page.setDefaultTimeout(12_000);
+    // Local fixture runs a cold single-process Vite server that compiles route/modal chunks on demand;
+    // the default 12s shard timeout is not enough for the first Create Flow / schema chunk (async-e2e log).
+    page.setDefaultTimeout(localFixture ? 60_000 : 12_000);
     // A newly owned Vite server must compile the SPA on its first navigation.
     page.setDefaultNavigationTimeout(45_000);
     let allowed;
@@ -331,8 +340,11 @@ export async function runSharedFlowJourney({
 
     settingUp = false;
     await page.goto(`${base}/login${LOGIN_QUERY}`);
-    await page.locator('input[autocomplete="username"]').fill(username);
-    await page.locator('input[autocomplete="current-password"]').fill(password);
+    // 冷启动的新 Vite 服务首屏需按需编译 Login/Mantine chunk（导航超时已放宽到 45s）；
+    // 首屏控件等待同样覆盖冷编译窗口，否则异步 E2E 会误报 username fill timeout。
+    const loginFieldTimeout = localFixture ? 60_000 : 12_000;
+    await page.locator('input[autocomplete="username"]').fill(username, { timeout: loginFieldTimeout });
+    await page.locator('input[autocomplete="current-password"]').fill(password, { timeout: loginFieldTimeout });
     token = (
       await ui(
         "POST",
@@ -360,7 +372,9 @@ export async function runSharedFlowJourney({
       // Playwright .click() 会等其可点；冷启动单进程 workerd 上 campaign 实体加载曾实测超过 60s，
       // 放宽到 120s（#1094 冷启动 flake；对应 spec 总预算同步抬到 240s）。
       if (campaign) await page.getByRole("button", { name: "Create Flow", exact: true }).click({ timeout: 120_000 });
-      const editor = page.getByRole("dialog", { name: "Create Flow", exact: true });
+      // Campaign-scoped creation uses the inline "Create Flow" dialog; `/flows/new` is the full-page
+      // EntityEditor (no dialog role) with the same Flow fields/tabs and an "Apply" submit button.
+      const editor = campaign ? page.getByRole("dialog", { name: "Create Flow", exact: true }) : page;
       const name = `${prefix} ${label}`;
       await editor.getByLabel("Flow name", { exact: true }).fill(name);
       await editor.getByLabel("Status", { exact: true }).selectOption("active");
@@ -368,7 +382,9 @@ export async function runSharedFlowJourney({
       const input = editor.getByRole("combobox", { name: "Offer", exact: true });
       await input.click();
       await input.fill(`${prefix} O`);
-      await editor
+      // RelationSelect renders its Combobox dropdown in a portal (`withinPortal`), so the listbox is
+      // outside the dialog DOM subtree (Mantine v9 portalled overlay); locate it at page level.
+      await page
         .getByRole("listbox", { name: "Offer options", exact: true })
         .getByRole("option", { name: new RegExp(`^${prefix} O(?:\\s+#|$)`) })
         .click();
@@ -391,7 +407,8 @@ export async function runSharedFlowJourney({
           return { id: row.id };
         },
       );
-      await expect(editor).toBeHidden();
+      // Inline modal closes on Apply; the full-page `/flows/new` editor navigates back to the list.
+      if (campaign) await expect(editor).toBeHidden();
       const saved = await flowDetail(id);
       need(saved.name === name && saved.offer_id === offer && members(saved, ...(campaign ? [campaign] : [])));
       return id;
@@ -479,6 +496,9 @@ export async function runSharedFlowJourney({
             assocPath,
             409,
             () => true,
+            // Detach asks for an in-app ConfirmDialog; the journey cannot currently complete this step
+            // (see #1645: reject-detach unresolved), so keep the historical single click and let the
+            // spec report it instead of silently passing.
             () => input("detach").click(),
           )
         ).error?.includes("retain an executable route"),

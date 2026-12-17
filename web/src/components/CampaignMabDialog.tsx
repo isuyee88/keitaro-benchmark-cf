@@ -8,9 +8,10 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { Button, Table } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../lib/api";
+import { ApiError, apiFetch } from "../lib/api";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
 
 /**
  * 单个 Offer 的近 7 天表现与 MAB 推荐权重行数据。
@@ -80,12 +81,16 @@ function MabDialogBody({ preview }: { preview: UseQueryResult<MabResponse, Error
       <p className="text-xs text-[var(--tc-text-muted)]">{t("mab.description")}</p>
       {preview.isLoading && <p className="text-xs text-[var(--tc-muted)]">{t("mab.loading")}</p>}
       {preview.isError && (
-        <div role="alert" className="space-y-2 text-xs text-[var(--tc-neg)]">
-          <p>{preview.error.message}</p>
-          <Button size="xs" variant="default" onClick={() => void preview.refetch()} loading={preview.isFetching}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </div>
+        <EmptyOrErrorState
+          kind="error"
+          testId="mab-load-error"
+          title={t("mab.loadFailedTitle", { defaultValue: "Could not load MAB recommendations" })}
+          description={t("mab.loadFailedDescription", {
+            defaultValue: "The 7-day Offer performance could not be loaded. Retry without closing this dialog.",
+          })}
+          actionLabel={t("common.retry", { defaultValue: "Retry" })}
+          onAction={() => void preview.refetch()}
+        />
       )}
       {preview.data && preview.data.byFlow.length === 0 && (
         <p className="text-xs text-[var(--tc-muted)]">{t("mab.empty")}</p>
@@ -128,7 +133,20 @@ function useMabApply(campaignId: string | undefined) {
       });
     },
     onError: (e) => {
-      notifications.show({ title: t("mab.applyFailedTitle"), message: e.message, color: "red" });
+      // 不回显上游错误原文：400/409 给可操作文案，其余走安全兜底。
+      const message =
+        e instanceof ApiError && e.status === 409
+          ? t("mab.applyConflict", {
+              defaultValue: "The Campaign or Flow offer pools changed. Refresh the Campaign and retry.",
+            })
+          : e instanceof ApiError && e.status === 400
+            ? t("mab.applyInvalid", {
+                defaultValue: "The recommended weights were rejected. Check the Flow offer pools and retry.",
+              })
+            : t("mab.applyFailedMessage", {
+                defaultValue: "Could not apply the recommended weights. Review the Flow offer pools and retry.",
+              });
+      notifications.show({ title: t("mab.applyFailedTitle"), message, color: "red" });
     },
   });
 }

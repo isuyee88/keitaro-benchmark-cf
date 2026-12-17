@@ -29,6 +29,8 @@ export const PRICES = Object.freeze({
 });
 
 const cents = (usd) => Math.round(usd * 100) / 100;
+const round2 = (value) => Math.round(value * 100) / 100;
+const byMetricName = (a, b) => a.metric.localeCompare(b.metric);
 
 /**
  * @param {{ days: number, clicks: number, [metric: string]: number | null }} usage
@@ -138,5 +140,262 @@ export function costBreakdown(usage, prices = PRICES, classification = CLASSIFIC
     },
     perMillionClicksUsd,
     missing,
+  };
+}
+
+/** 三档默认月点击量：1M / 10M / 100M（#1197 D11 F10）。 */
+export const DEFAULT_TIERS = Object.freeze([1e6, 10e6, 100e6]);
+
+/** 该 metric 的固定占比；混合桶取 CLASSIFICATION.fixedRatio，未分类按变动（0）处理。 */
+function fixedRatioFor(metric, classification) {
+  const cls = classification[metric];
+  if (!cls) return 0;
+  if (cls.bucket === "fixed") return 1;
+  if (cls.bucket === "variable") return 0;
+  const ratio = Number.isFinite(cls.fixedRatio) ? cls.fixedRatio : 0;
+  return Math.min(1, Math.max(0, ratio));
+}
+
+/**
+ * 1M / 10M / 100M 三档月度成本投影（#1197 D11 F10）。
+ *
+ * 口径（全部是估算，不是账单）：
+ *   1. 把基线窗口用量按 days→30 折算成月用量，再按 CLASSIFICATION 的 fixedRatio 拆成
+ *      「固定用量」与「变动用量」。fixedRatio 是分析师估算值，非路由级实测。
+ *   2. 固定用量保持平铺（不随档位变化）；变动用量按「档位月点击 / 基线月点击」线性缩放。
+ *   3. 每档按完整月 `includedPerMonth` 冲抵免费额度，不按天折算。约定先冲抵固定用量、
+ *      余额冲抵变动用量（只影响固定/变动归因，不改变总金额），因此固定计费 USD 在各档恒定。
+ *   4. 基线 clicks 缺失或为 0 时无法换算每点击变动量：全部用量按固定部分平铺，变动不投影。
+ *   5. 缺失 metric（含 logsEvents）不伪造为 0，写入 `missing` 并从成本中剔除。
+ *
+ * @param {{ days: number, clicks: number, [metric: string]: number | null }} usage
+ * @param {typeof PRICES} prices
+ * @param {typeof CLASSIFICATION} classification
+ * @param {{ tiers?: number[] }} [options] 自定义档位（任意月点击量；默认 1M/10M/100M）；升序去重。
+ * @returns {{
+ *   baseline: { days: number, monthlyScale: number, clicksPerMonth: number | null },
+ *   tiers: Array<{ clicksPerMonth: number, fixedUsd: number, variableUsd: number, totalUsd: number,
+ *     effectiveVariableUsdPerMillionClicks: number | null,
+ *     perMetric: Array<{ metric: string, bucket: string, fixedRatio: number, fixedUnitsPerMonth: number,
+ *       variableUnitsPerClick: number, usageAtTier: number, includedPerMonth: number, billableUnits: number,
+ *       fixedUsd: number, variableUsd: number, totalUsd: number }>,
+ *     exhaustedInclusions: Array<{ metric: string, includedPerMonth: number, usageAtTier: number, billableUnits: number, totalUsd: number }> }>,
+ *   fixedUsdPerMonth: number,
+ *   grossFixedUsdPerMonth: number,
+ *   variableUsdPerMillionClicks: number | null,
+ *   firstExhaustedInclusion: { metric: string, includedPerMonth: number, fixedUnitsPerMonth: number, variableUnitsPerClick: number, atClicksPerMonth: number } | null,
+ *   inclusionBreakpoints: Array<{ metric: string, includedPerMonth: number, fixedUnitsPerMonth: number, variableUnitsPerClick: number, atClicksPerMonth: number, usageAtBreakpoint: number, billableUsdAtBreakpoint: number }>,
+ *   missing: string[],
+ *   unclassified: string[],
+ *   assumptions: string[],
+ * }}
+ *   `firstExhaustedInclusion` = 免费额度最早被击穿的 metric（按 atClicksPerMonth 升序；固定用量本身
+ *   已超额度记 0 点击）。`variableUsdPerMillionClicks` 是不含免费额度的边际变动成本/$1M。
+ */
+export function projectTiers(usage, prices = PRICES, classification = CLASSIFICATION, options = {}) {
+  const days = Number.isFinite(usage?.days) && usage.days > 0 ? usage.days : 30;
+  const monthlyScale = 30 / days;
+  const clicksRaw = usage?.clicks;
+  const clicksPerMonth = Number.isFinite(clicksRaw) && clicksRaw > 0 ? clicksRaw * monthlyScale : null;
+  const requested = Array.isArray(options.tiers) ? options.tiers : DEFAULT_TIERS;
+  const tierClicks = [...new Set(requested.filter((n) => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
+  const tiers = tierClicks.length > 0 ? tierClicks : [...DEFAULT_TIERS];
+
+  const missing = [];
+  const unclassified = [];
+  const monthly = new Map();
+  for (const [metric, price] of Object.entries(prices)) {
+    const value = usage?.[metric];
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+      missing.push(metric);
+      continue;
+    }
+    if (!classification[metric]) unclassified.push(metric);
+    const ratio = fixedRatioFor(metric, classification);
+    const monthlyUsage = value * monthlyScale;
+    // 没有基线点击时，把观察到的用量全部按固定部分平铺，避免编造每点击变动率。
+    const fixedUnits = clicksPerMonth === null ? monthlyUsage : monthlyUsage * ratio;
+    const variableUnitsPerClick = clicksPerMonth === null ? 0 : (monthlyUsage * (1 - ratio)) / clicksPerMonth;
+    monthly.set(metric, {
+      price,
+      bucket: classification[metric]?.bucket ?? "unclassified",
+      ratio,
+      fixedUnits,
+      variableUnitsPerClick,
+    });
+  }
+
+  let grossFixedRaw = 0;
+  let fixedRaw = 0;
+  let marginalVariablePerMillion = 0;
+  for (const item of monthly.values()) {
+    grossFixedRaw += (item.fixedUnits / 1e6) * item.price.usdPerMillion;
+    fixedRaw += cents((Math.max(0, item.fixedUnits - item.price.includedPerMonth) / 1e6) * item.price.usdPerMillion);
+    marginalVariablePerMillion += item.variableUnitsPerClick * item.price.usdPerMillion;
+  }
+
+  const inclusionBreakpoints = [];
+  for (const [metric, item] of monthly) {
+    const included = item.price.includedPerMonth;
+    let atClicksPerMonth;
+    if (item.fixedUnits > included) atClicksPerMonth = 0;
+    else if (item.variableUnitsPerClick > 0)
+      atClicksPerMonth = Math.floor((included - item.fixedUnits) / item.variableUnitsPerClick) + 1;
+    else continue; // 固定与变动用量都不会超额度：该 metric 永不击穿
+    const usageAtBreakpoint = item.fixedUnits + item.variableUnitsPerClick * atClicksPerMonth;
+    inclusionBreakpoints.push({
+      metric,
+      includedPerMonth: included,
+      fixedUnitsPerMonth: round2(item.fixedUnits),
+      variableUnitsPerClick: round2(item.variableUnitsPerClick),
+      atClicksPerMonth,
+      usageAtBreakpoint: round2(usageAtBreakpoint),
+      billableUsdAtBreakpoint: cents((Math.max(0, usageAtBreakpoint - included) / 1e6) * item.price.usdPerMillion),
+    });
+  }
+  inclusionBreakpoints.sort(
+    (a, b) =>
+      a.atClicksPerMonth - b.atClicksPerMonth || b.usageAtBreakpoint - a.usageAtBreakpoint || byMetricName(a, b),
+  );
+
+  const projectedTiers = tiers.map((clicksPerMonthTier) => {
+    let tierFixedRaw = 0;
+    let tierVariableRaw = 0;
+    const perMetric = [];
+    const exhaustedInclusions = [];
+    for (const [metric, item] of monthly) {
+      const variableUnits = item.variableUnitsPerClick * clicksPerMonthTier;
+      const usageAtTier = item.fixedUnits + variableUnits;
+      const includedPerMonth = item.price.includedPerMonth;
+      const billableUnits = Math.max(0, usageAtTier - includedPerMonth);
+      const fixedBillableUnits = Math.max(0, item.fixedUnits - includedPerMonth);
+      const variableBillableUnits = Math.max(0, billableUnits - fixedBillableUnits);
+      // 先按分四舍五入再累加，保证「分项合计 = 档位合计」（与 costBreakdown 的记账方式一致）。
+      const fixedUsd = cents((fixedBillableUnits / 1e6) * item.price.usdPerMillion);
+      const variableUsd = cents((variableBillableUnits / 1e6) * item.price.usdPerMillion);
+      tierFixedRaw += fixedUsd;
+      tierVariableRaw += variableUsd;
+      const row = {
+        metric,
+        bucket: item.bucket,
+        fixedRatio: item.ratio,
+        fixedUnitsPerMonth: round2(item.fixedUnits),
+        variableUnitsPerClick: round2(item.variableUnitsPerClick),
+        usageAtTier: round2(usageAtTier),
+        includedPerMonth,
+        billableUnits: round2(billableUnits),
+        fixedUsd,
+        variableUsd,
+        totalUsd: cents(fixedUsd + variableUsd),
+      };
+      perMetric.push(row);
+      if (billableUnits > 0) {
+        exhaustedInclusions.push({
+          metric,
+          includedPerMonth,
+          usageAtTier: row.usageAtTier,
+          billableUnits: row.billableUnits,
+          totalUsd: row.totalUsd,
+        });
+      }
+    }
+    perMetric.sort((a, b) => b.totalUsd - a.totalUsd || b.usageAtTier - a.usageAtTier || byMetricName(a, b));
+    exhaustedInclusions.sort(
+      (a, b) => b.totalUsd - a.totalUsd || b.billableUnits - a.billableUnits || byMetricName(a, b),
+    );
+    const fixedUsd = cents(tierFixedRaw);
+    const variableUsd = cents(tierVariableRaw);
+    return {
+      clicksPerMonth: clicksPerMonthTier,
+      fixedUsd,
+      variableUsd,
+      totalUsd: cents(fixedUsd + variableUsd),
+      effectiveVariableUsdPerMillionClicks:
+        clicksPerMonthTier > 0 ? round2(variableUsd / (clicksPerMonthTier / 1e6)) : null,
+      perMetric,
+      exhaustedInclusions,
+    };
+  });
+
+  const firstBroken = inclusionBreakpoints[0] ?? null;
+  const firstExhaustedInclusion = firstBroken
+    ? {
+        metric: firstBroken.metric,
+        includedPerMonth: firstBroken.includedPerMonth,
+        fixedUnitsPerMonth: firstBroken.fixedUnitsPerMonth,
+        variableUnitsPerClick: firstBroken.variableUnitsPerClick,
+        atClicksPerMonth: firstBroken.atClicksPerMonth,
+      }
+    : null;
+
+  const assumptions = [
+    "固定/变动拆分沿用 CLASSIFICATION.fixedRatio 估算值（非路由级实测）：fixedRatio 表示该 metric 计费用量中计入固定的比例，必须用按 route/RPC 的遥测校准。",
+    "固定部分：基线窗口用量按 days→30 折算成月用量后乘以 fixedRatio，保持平铺不随档位变化；变动部分：按 (1 - fixedRatio) × 档位月点击 / 基线月点击 线性缩放。",
+    "免费额度：每档按完整月的 includedPerMonth 冲抵，不按天折算；约定先冲抵固定部分、余额冲抵变动部分（只影响固定/变动归因，不影响总金额）。",
+    "价格表为 Workers Paid 官方单价（developers.cloudflare.com，2026-11-30 检索）；不含税费、R2/D1 存储、其他账户服务与 Enterprise 折扣。",
+    "基线为模拟流量时固定开销被放大；若某 metric 的固定开销被 CLASSIFICATION 归为变动（如 doRequests 的 alarm），其免费额度击穿点会偏早、变动/$1M 会偏高。",
+  ];
+  if (missing.length > 0) assumptions.push(`缺失指标未计入投影（不伪造为 0）：${missing.join("、")}。`);
+  if (unclassified.length > 0) assumptions.push(`未分类指标按变动处理（fixedRatio=0）：${unclassified.join("、")}。`);
+  if (clicksPerMonth === null) {
+    assumptions.push("基线 clicks 缺失或为 0：无法按点击外推，全部用量按固定部分平铺（变动部分不投影）。");
+  }
+
+  return {
+    baseline: {
+      days,
+      monthlyScale,
+      clicksPerMonth: clicksPerMonth === null ? null : round2(clicksPerMonth),
+    },
+    tiers: projectedTiers,
+    fixedUsdPerMonth: cents(fixedRaw),
+    grossFixedUsdPerMonth: round2(grossFixedRaw),
+    variableUsdPerMillionClicks: clicksPerMonth === null ? null : round2(marginalVariablePerMillion),
+    firstExhaustedInclusion,
+    inclusionBreakpoints,
+    missing,
+    unclassified,
+    assumptions,
+  };
+}
+
+/**
+ * D11 F10 的任意倍率入口：把基线月点击 × multiplier 作为唯一档位，其余口径同 projectTiers。
+ * 基线 clicks 缺失/为 0 或 multiplier 非法时退回默认三档（1M/10M/100M）。
+ */
+export function projectMonthly(usage, multiplier = 1, prices = PRICES, classification = CLASSIFICATION) {
+  const days = Number.isFinite(usage?.days) && usage.days > 0 ? usage.days : 30;
+  const clicks = usage?.clicks;
+  const baselineMonthlyClicks = Number.isFinite(clicks) && clicks > 0 ? clicks * (30 / days) : null;
+  const tiers =
+    baselineMonthlyClicks !== null && Number.isFinite(multiplier) && multiplier > 0
+      ? [baselineMonthlyClicks * multiplier]
+      : [];
+  return projectTiers(usage, prices, classification, { tiers });
+}
+
+/**
+ * 预算护栏：把投影结果与月度预算阈值比较。默认只告警（非阻塞），由调用方决定是否升级为退出码。
+ * @param {ReturnType<typeof projectTiers>} projection
+ * @param {number | null | undefined} budgetUsd
+ * @returns {{ configured: boolean, budgetUsd: number | null, exceeded: boolean,
+ *   firstExceededTier: number | null, tiers: Array<{ clicksPerMonth: number, totalUsd: number, overByUsd: number }> }}
+ */
+export function budgetGuardrail(projection, budgetUsd) {
+  if (!Number.isFinite(budgetUsd) || budgetUsd < 0) {
+    return { configured: false, budgetUsd: null, exceeded: false, firstExceededTier: null, tiers: [] };
+  }
+  const tiers = (projection?.tiers ?? []).map((tier) => ({
+    clicksPerMonth: tier.clicksPerMonth,
+    totalUsd: tier.totalUsd,
+    overByUsd: cents(Math.max(0, tier.totalUsd - budgetUsd)),
+  }));
+  const firstExceeded = tiers.find((tier) => tier.totalUsd > budgetUsd) ?? null;
+  return {
+    configured: true,
+    budgetUsd,
+    exceeded: firstExceeded !== null,
+    firstExceededTier: firstExceeded ? firstExceeded.clicksPerMonth : null,
+    tiers,
   };
 }

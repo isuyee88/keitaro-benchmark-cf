@@ -61,7 +61,13 @@ const DRAWER_CONTENT_STYLE: CSSProperties = {
   overflow: "hidden",
 };
 
-function DrawerLayer({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+/**
+ * Registers a right-side Mantine Drawer's `role="dialog"` container on the shared dialog stack
+ * and provides its depth to nested popups/selects/confirm dialogs. Exported so other drawers
+ * (Offer pool, modular settings) share the exact same Escape/focus/z-index ownership as
+ * `TcDetailDrawer` without inheriting the detail sheet's 480px geometry.
+ */
+export function DrawerLayer({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -71,14 +77,7 @@ function DrawerLayer({ children, onClose }: { children: ReactNode; onClose: () =
   return (
     <DialogDepth value={depth}>
       <span ref={anchorRef} className="hidden" aria-hidden="true" />
-      <Box
-        data-testid="detail-drawer-body"
-        px={{ base: "md", sm: "lg" }}
-        py={{ base: "md", sm: "lg" }}
-        style={BODY_STYLE}
-      >
-        {children}
-      </Box>
+      {children}
     </DialogDepth>
   );
 }
@@ -119,7 +118,16 @@ export default function TcDetailDrawer({
         content: DRAWER_CONTENT_STYLE,
       }}
     >
-      <DrawerLayer onClose={onClose}>{children}</DrawerLayer>
+      <DrawerLayer onClose={onClose}>
+        <Box
+          data-testid="detail-drawer-body"
+          px={{ base: "md", sm: "lg" }}
+          py={{ base: "md", sm: "lg" }}
+          style={BODY_STYLE}
+        >
+          {children}
+        </Box>
+      </DrawerLayer>
     </Drawer>
   );
 }

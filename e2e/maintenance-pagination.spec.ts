@@ -380,7 +380,8 @@ test("System cleanup cancellation, failure, and retry preserve the chosen cutoff
   await expect(dialog.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
   await dialog.getByLabel("Delete entries before").fill("2026-11-01");
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.getByTestId("clean-result")).toContainText("Clean failed: Cleanup unavailable");
+  // 清理失败时弹窗保持打开，错误以 role=alert 呈现在弹窗内（clean-result 只承载成功结果）。
+  await expect(dialog.getByRole("alert")).toContainText("Clean failed: Cleanup unavailable");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel("Delete entries before")).toHaveValue("2026-11-01");
   await expect(page.getByTestId("logs-page-range")).toHaveText("101–151");
@@ -430,7 +431,8 @@ test("#1547 Logs Tab / 检索 / 级别写入 URL：刷新恢复，后退回到�
   await expect(page).toHaveURL(/[?&]tab=traffic/);
   await expect(page.getByRole("tab", { name: "Traffic log", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "System", exact: true }).click();
-  await expect(page).toHaveURL(/[?&]tab=system/);
+  // System 是默认 Tab：URL 规范化时省略 tab（logsQueryParams），刷新/后退仍恢复为 System。
+  await expect.poll(() => new URL(page.url()).searchParams.has("tab")).toBe(false);
   await page.getByLabel("Log search").fill("old-system-failure");
   await page.getByTestId("logs-level").selectOption("error");
   await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("old-system-failure");
@@ -480,5 +482,5 @@ test("#1547 Logs Tab 具备 tablist/tab/aria-selected/aria-controls 与方向键
   await expect(page).toHaveURL(/[?&]tab=ssl/);
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "System", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/[?&]tab=system/);
+  await expect.poll(() => new URL(page.url()).searchParams.has("tab")).toBe(false);
 });
