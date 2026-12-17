@@ -9,10 +9,11 @@ import { rangeBounds, type DateRangeValue } from "../../components/DateRange";
 import { makeSelectionEpoch, type SelectionEpoch } from "../../lib/bulk-group";
 import { isoToDateTimeLocal } from "../../lib/calendar";
 import type { CampaignListState } from "../../lib/campaign-list-state";
-import { entityConfig, type EntityConfig, type EntityName } from "../../lib/entities";
+import { entityConfig, type EntityConfig, type EntityName, type EntityRow } from "../../lib/entities";
 import { ENTITY_UI } from "../../lib/entity-ui";
 import { parseJumpPage, totalPages } from "../../lib/pagination";
-import { RANGES } from "../../lib/report";
+import { RANGES, type ReportRow } from "../../lib/report";
+import { compareSortValues } from "../../lib/sort-compare";
 
 import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
 import { useEntityQueries } from "./useEntityQueries";
@@ -42,11 +43,19 @@ function buildListFilters(deferredSearch: string, urlState: CampaignListState, l
   };
 }
 
-function buildSortOptions(urlState: CampaignListState, scopedTotals: boolean, since: string, until?: string) {
-  const needsBounds = scopedTotals && (METRIC_SORT_COLUMNS.has(urlState.sort) || urlState.clicks === "1");
+function buildSortOptions(
+  urlState: CampaignListState,
+  scopedTotals: boolean,
+  serverMetricSort: boolean,
+  since: string,
+  until?: string,
+) {
+  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort);
+  const needsBounds =
+    scopedTotals && ((serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort)) || urlState.clicks === "1");
   return {
-    sort: urlState.sort,
-    order: urlState.order,
+    sort: clientMetricSort ? "created_at" : urlState.sort,
+    order: clientMetricSort ? ("desc" as const) : urlState.order,
     sinceIso: needsBounds ? since : undefined,
     untilIso: needsBounds ? until : undefined,
   };
@@ -88,8 +97,8 @@ function useEntityScopeAndFilters(
 ) {
   const scopedTotals =
     name === "sources" || name === "networks" || name === "campaigns" || name === "offers" || name === "landings";
-  const metricSortable = name === "sources" || name === "networks";
-  const sortableKeys = useMemo(() => buildSortableKeys(config, ui, metricSortable), [config, metricSortable, ui]);
+  const serverMetricSort = name === "sources" || name === "networks";
+  const sortableKeys = useMemo(() => buildSortableKeys(config, ui, scopedTotals), [config, scopedTotals, ui]);
   const url = useEntityUrlControls(name, sortableKeys);
   const { since, until } = useMemo(() => rangeBounds(url.dateValue), [url.dateValue]);
   const landing = name === "offers" ? url.urlState.landing || null : null;
@@ -98,8 +107,8 @@ function useEntityScopeAndFilters(
     [url.deferredSearch, url.urlState, landing],
   );
   const sortOptions = useMemo(
-    () => buildSortOptions(url.urlState, scopedTotals, since, until),
-    [url.urlState, scopedTotals, since, until],
+    () => buildSortOptions(url.urlState, scopedTotals, serverMetricSort, since, until),
+    [url.urlState, scopedTotals, serverMetricSort, since, until],
   );
   const scopeSignature = useMemo(
     () => JSON.stringify([name, listFilters, sortOptions, url.urlState.size]),
@@ -125,6 +134,30 @@ type UseEntityQueriesAndPaginationParams = {
   visibleKeys: string[];
 };
 
+function resolveMetricSortKey(serverMetricSort: boolean, sort: string): keyof ReportRow | null {
+  if (serverMetricSort || !METRIC_SORT_COLUMNS.has(sort)) return null;
+  return (sort === "reportPayout" ? "payout" : sort) as keyof ReportRow;
+}
+
+function useSortedMetricRows(
+  rawRows: EntityRow[] | undefined,
+  stats: Map<string, ReportRow>,
+  metricSortKey: keyof ReportRow | null,
+  order: "asc" | "desc",
+): EntityRow[] {
+  return useMemo(() => {
+    const base = rawRows ?? [];
+    if (!metricSortKey) return base;
+    return [...base].sort((a, b) =>
+      compareSortValues(stats.get(String(a.id))?.[metricSortKey], stats.get(String(b.id))?.[metricSortKey], order),
+    );
+  }, [rawRows, metricSortKey, stats, order]);
+}
+
+function useEntityNameMap(rows: EntityRow[] | undefined): Map<string, string> {
+  return useMemo(() => new Map((rows ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])), [rows]);
+}
+
 function useEntityQueriesAndPagination({
   name,
   ui,
@@ -141,6 +174,8 @@ function useEntityQueriesAndPagination({
 }: UseEntityQueriesAndPaginationParams) {
   const supportsGroup = entityConfig(name).fields.some((field) => field.key === "group_name");
   const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
+  const serverMetricSort = name === "sources" || name === "networks";
+  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(url.urlState.sort);
   const queries = useEntityQueries({
     name,
     ui,
@@ -153,8 +188,8 @@ function useEntityQueriesAndPagination({
     scopedTotals,
     listFilters,
     sortOptions,
-    sort: url.urlState.sort,
-    order: url.urlState.order,
+    sort: clientMetricSort ? "created_at" : url.urlState.sort,
+    order: clientMetricSort ? "desc" : url.urlState.order,
     page: url.page,
     pageSize: url.urlState.size,
     flowsColumnVisible,
@@ -163,7 +198,13 @@ function useEntityQueriesAndPagination({
     clicksFlag: url.urlState.clicks,
     assertOfferReadSession: guards.assertOfferReadSession,
   });
-  const rows = guards.offersReadable ? (queries.listQ.data?.rows ?? []) : [];
+  const metricSortKey = resolveMetricSortKey(serverMetricSort, url.urlState.sort);
+  const rows = useSortedMetricRows(
+    guards.offersReadable ? queries.listQ.data?.rows : undefined,
+    queries.stats,
+    metricSortKey,
+    url.urlState.order,
+  );
   const total = guards.offersReadable ? (queries.listQ.data?.total ?? 0) : 0;
   const pages = totalPages(total, url.urlState.size);
   const pagination = useEntityPaginationEffects({
@@ -180,14 +221,8 @@ function useEntityQueriesAndPagination({
     assertOfferReadSession: guards.assertOfferReadSession,
     writeListState: url.writeListState,
   });
-  const sourceNames = useMemo(
-    () => new Map((queries.sourcesQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
-    [queries.sourcesQ.data],
-  );
-  const networkNames = useMemo(
-    () => new Map((queries.networksQ.data ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])),
-    [queries.networksQ.data],
-  );
+  const sourceNames = useEntityNameMap(queries.sourcesQ.data);
+  const networkNames = useEntityNameMap(queries.networksQ.data);
   return {
     supportsGroup,
     flowsColumnVisible,
