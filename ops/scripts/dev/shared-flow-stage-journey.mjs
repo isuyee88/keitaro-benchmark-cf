@@ -146,11 +146,7 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
   // `/@fs/<abs>/node_modules/...` (env.mjs, @mantine/*/styles.layer.css, mantine-datatable CSS).
   // They are read-only dev assets required to boot the SPA; blocking them leaves the fixture journey
   // on a blank page (async-e2e login field timeout). Only allow node_modules JS/CSS, never arbitrary `/@fs`.
-  if (
-    pathname.startsWith("/@fs/") &&
-    /\/node_modules\/[\w@./-]+\.(?:m?js|css)$/.test(pathname) &&
-    search === ""
-  ) {
+  if (pathname.startsWith("/@fs/") && /\/node_modules\/[\w@./-]+\.(?:m?js|css)$/.test(pathname) && search === "") {
     return true;
   }
   return (
