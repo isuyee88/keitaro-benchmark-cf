@@ -295,13 +295,63 @@ describe("I3 窗口与 AE 保留期边界", () => {
 describe("daily cron gate", () => {
   it("fires once per day at the fixed UTC minute", () => {
     expect(RECONCILIATION_UTC_HOUR).toBe(4);
-    expect(RECONCILIATION_UTC_MINUTE).toBe(17);
-    expect(isReconciliationDue(Date.parse("2026-11-15T04:17:00.000Z"))).toBe(true);
-    expect(isReconciliationDue(Date.parse("2026-11-15T04:16:00.000Z"))).toBe(false);
-    expect(isReconciliationDue(Date.parse("2026-11-15T04:18:00.000Z"))).toBe(false);
-    expect(isReconciliationDue(Date.parse("2026-11-15T05:17:00.000Z"))).toBe(false);
+    expect(RECONCILIATION_UTC_MINUTE).toBe(15);
+    expect(isReconciliationDue(Date.parse("2026-11-15T04:15:00.000Z"))).toBe(true);
+    expect(isReconciliationDue(Date.parse("2026-11-15T04:17:00.000Z"))).toBe(false);
+    expect(isReconciliationDue(Date.parse("2026-11-15T04:14:00.000Z"))).toBe(false);
+    expect(isReconciliationDue(Date.parse("2026-11-15T05:15:00.000Z"))).toBe(false);
+  });
+
+  it("due minute is reachable by every cron expression configured in wrangler.jsonc (#1185)", async () => {
+    // 守卫本质：fixed UTC minute 必须落在真实 `*/5` 槽上；旧 04:17 在 wrangler.jsonc 的 `*/5 * * * *` 下
+    // 永不触发（单测 mock 了 isReconciliationDue，所以只有读真实 cron 配置才能抓到这类漂移）。
+    // @ts-ignore Worker typecheck excludes Node types.
+    const { readFileSync } = await import("node:fs");
+    const raw = readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const match = raw.match(/"crons"\s*:\s*\[([^\]]*)\]/);
+    expect(match, "wrangler.jsonc 必须声明 triggers.crons").not.toBeNull();
+    const crons = [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(crons.length).toBeGreaterThan(0);
+    // 生产现网只允许单条 cron（免费档 cron 唯一落点原则，见 src/cron.ts）。
+    expect(crons).toHaveLength(1);
+    const dueUtcMs = Date.UTC(2026, 10, 15, RECONCILIATION_UTC_HOUR, RECONCILIATION_UTC_MINUTE);
+    const due = new Date(dueUtcMs);
+    for (const expr of crons) {
+      expect(
+        cronFiresAtUtcMinute(expr, due),
+        `${expr} 必须在 UTC ${RECONCILIATION_UTC_HOUR}:${String(RECONCILIATION_UTC_MINUTE).padStart(2, "0")} 触发`,
+      ).toBe(true);
+    }
+    // 反面样例：配置若退回 04:17（*/5 不可达），同一判定应为 false——证明本守卫能抓住旧缺陷。
+    expect(cronFiresAtUtcMinute(crons[0], new Date(Date.UTC(2026, 10, 15, 4, 17)))).toBe(false);
   });
 });
+
+/** 极简 cron 分钟字段求值：支持 `*`、步长 `*` 斜杠 N、数字、逗号列表与 a-b 区间（wrangler.jsonc 仅用每 5 分钟步长）。 */
+function cronFiresAtUtcMinute(expr: string, at: Date): boolean {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return false;
+  const [minute, hour] = fields;
+  const inField = (field: string, value: number, max: number): boolean => {
+    for (const part of field.split(",")) {
+      const stepMatch = /^\*\/(\d+)$/.exec(part);
+      if (stepMatch) {
+        if (value % Number(stepMatch[1]) === 0) return true;
+        continue;
+      }
+      if (part === "*") return true;
+      const rangeMatch = /^(\d+)-(\d+)$/.exec(part);
+      if (rangeMatch) {
+        if (value >= Number(rangeMatch[1]) && value <= Number(rangeMatch[2])) return true;
+        continue;
+      }
+      if (/^\d+$/.test(part) && Number(part) === value) return true;
+      if (value < 0 || value > max) return false;
+    }
+    return false;
+  };
+  return inField(minute, at.getUTCMinutes(), 59) && inField(hour, at.getUTCHours(), 23);
+}
 
 describe("reconciliationToLogs", () => {
   it("writes a cron-category admin log with error summary only on failure", () => {

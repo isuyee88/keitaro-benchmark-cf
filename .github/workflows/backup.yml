@@ -1,0 +1,105 @@
+name: backup
+
+# #1185 D5 F3 / D12：D1 周期 R2 备份（独立于 Worker Cron 与 deploy；不新增 Worker R2 binding，避免部署风险）。
+#
+# 流程：wrangler d1 export --remote → 脚本从 dump 计算恢复基线快照（同时校验可导入 SQLite）→ gzip →
+# sha256 → wrangler r2 object put 到私有桶 keitaro-d1-backups 的备份路径 backups/d1/<db>/<YYYY-MM-DD>/ →
+# 上传 metadata.json artifact（含 sha256/字节数/行数/收入/迁移链基线）。
+#
+# 必备仓库 secrets / 变量（Settings → Secrets and variables → Actions）：
+#   CLOUDFLARE_API_TOKEN   —— 需 **D1 Read**（导出）+ **R2 Edit**（建桶/写对象）；现有 deploy token 若未含
+#                            R2 Edit，本 workflow 会在 ensure-bucket 步骤 fail-closed 并提示 owner 授权/建桶。
+#   CLOUDFLARE_ACCOUNT_ID  —— 账户 ID（与 deploy 共用）。
+#
+# Owner 一次性准备（详见 ops/runbook/backup-restore-drill.md）：
+#   1) 私有桶 keitaro-d1-backups：本 workflow 幂等尝试 `wrangler r2 bucket create`；若 token 无 R2 Edit，
+#      由 owner 在 Cloudflare Dashboard → R2 创建私有桶（不要开 Public access）并为 token 补 R2 Edit。
+#   2) R2 生命周期（7/30/90 天等保留策略）：由 owner 在 R2 控制台/API 配置；本仓不做自动删除
+#      （AGENTS.md §6：删除远端数据须逐次明确批准）。备份对象含业务数据/PII，桶必须保持私有。
+#   3) 恢复演练使用独立 SCRATCH D1（keitaro-restore-drill-*），绝不导入生产库；见 runbook。
+#
+# 触发：每日 02:30 UTC 定时 + 手动 workflow_dispatch（补跑/首次验证）。
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: d1-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: D1 export → R2 backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      D1_BACKUP_BUCKET: keitaro-d1-backups
+      D1_BACKUP_OUT_DIR: backup-out
+      D1_BACKUP_TIMEOUT_MS: "900000"
+      D1_BACKUP_MAX_BYTES: "1073741824"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Preflight Cloudflare credentials
+        shell: bash
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::缺少仓库 secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。Owner action：在 GitHub 仓库 Settings → Secrets and variables → Actions 配置后重跑本 workflow。"
+            exit 1
+          fi
+          echo "credentials present (values redacted)"
+
+      - name: Ensure private R2 bucket (idempotent)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node ops/scripts/prod/d1-backup.mjs --ensure-bucket-only
+          # 失败即 fail-closed：脚本错误信息会给出 owner 步骤（Dashboard 建私有桶 / 为 token 补 R2 Edit），
+          # 且不会打印 token（输出经 redactSecrets）。
+
+      - name: Export D1 → gzip → sha256 → R2 + metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$D1_BACKUP_OUT_DIR"
+          node ops/scripts/prod/d1-backup.mjs --ensure-bucket > "$D1_BACKUP_OUT_DIR/backup-summary.json"
+
+      - name: Publish backup summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## D1 R2 backup"
+            echo ""
+            if [ -f "$D1_BACKUP_OUT_DIR/metadata.json" ]; then
+              node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                const m = JSON.parse(readFileSync(process.env.D1_BACKUP_OUT_DIR + "/metadata.json", "utf8"));
+                console.log("- status: success");
+                console.log("- database: " + m.database.name + " (" + m.database.id + ")");
+                console.log("- dump object: " + m.objects.dump.bucket + "/" + m.objects.dump.key);
+                console.log("- gzip bytes: " + m.objects.dump.bytes + ", sha256: " + m.objects.dump.sha256);
+                console.log("- snapshot: tables=" + Object.keys(m.snapshot.tables).length + ", migrations=" + m.snapshot.migrations.count + ", approvedRevenue=" + m.snapshot.revenue.approvedRevenue);
+              '
+            else
+              echo "- status: FAILED before metadata was produced (see job logs; owner action may be required for R2 bucket/token permissions)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload backup metadata artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d1-backup-metadata-${{ github.run_id }}
+          path: |
+            backup-out/metadata.json
+            backup-out/backup-summary.json
+          retention-days: 30
+          if-no-files-found: warn

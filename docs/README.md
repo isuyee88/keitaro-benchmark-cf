@@ -1,7 +1,7 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **130 篇** `.md`（其中 12 篇历史快照已归档到 `docs/archive/`，见文末「历史归档」分组；另含 5 篇 `docs/superpowers/` v2.1 架构决策、可观测性与 Phase 1 计划文档）。
-**最后核对**：2026-12-12 · **基线**：`e7fc2c04` · 计数口径：排除本文件自身。
+本索引列出 `docs/` 下**全部有效文档**：共 **157 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
+**最后核对**：2026-12-17 · **基线**：`5bd4cb8e` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
 > 1. 新增文档必须在本索引对应分组登记；
@@ -12,7 +12,7 @@
 
 ## 建议入口
 
-新接手先读这 6 篇，其余按需检索：
+新接手先读这 7 篇，其余按需检索：
 
 | 文档 | 为什么先读 |
 |---|---|
@@ -22,24 +22,25 @@
 | [industry-benchmark.md](industry-benchmark.md) | 行业对标与平台预期 |
 | [reviews/audit-2026-12-10/SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md) | 最近一次全平台评审：7×P0 + 38×P1 + 四波路线 |
 | [module-delivery-plan.md](module-delivery-plan.md) | 模块归属、交付粒度与交接 |
+| [../ops/runbook/backup-restore-drill.md](../ops/runbook/backup-restore-drill.md) | D1 周期 R2 备份、恢复演练与 owner 账户准备（#1185） |
 
 ## 分区统计
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 67 | 顶层：设计、契约、计划、审计记录 |
+| `docs/*.md` | 69 | 顶层：设计、契约、计划、审计记录（含本文件时 70） |
 | `docs/briefs/` | 3 | 任务简报 |
-| `docs/evidence/` | 4 | 运行期证据快照 |
+| `docs/evidence/` | 7 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
 | `docs/parity-evidence/` | 1 | 对标采集证据 |
-| `docs/plans/` | 1 | 实施计划 |
-| `docs/superpowers/` | 6 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、演进实施计划与回写、跨仓接线契约与 Phase 1 实施计划 |
-| `docs/reviews/` | 26 | 评审报告（按日期） |
+| `docs/plans/` | 2 | 实施计划 |
+| `docs/superpowers/` | 12 | v2.1 架构决策书、全链路可观测性与归因规范、Next-Gen 目标态演进蓝图、演进实施计划与回写、跨仓接线契约与 Phase 1 实施计划 |
+| `docs/reviews/` | 30 | 评审报告（按日期） |
 | `docs/archive/` | 13 | 历史归档（12 篇快照 + 1 归档索引，不参与活文档维护） |
 
 ---
 
-## 评审报告（`docs/reviews/`，最新优先，27 篇）
+## 评审报告（`docs/reviews/`，最新优先，30 篇）
 
 > 2026-12-16 issue 全量分类、状态核对与优先级矩阵：[SUMMARY.md](reviews/2026-12-16-issue-triage/SUMMARY.md)
 > （配套机器可读 `matrix.json`；覆盖 49 个 open issue 的分类/影响/难度/处置）。
@@ -64,6 +65,7 @@
 - [reviews/2026-12-15-frontend-review/open-source-review-methods.md](reviews/2026-12-15-frontend-review/open-source-review-methods.md)
 - [reviews/2026-12-15-frontend-review/industry-standards.md](reviews/2026-12-15-frontend-review/industry-standards.md)
 - [reviews/audit-2026-12-10/SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md)
+- [reviews/audit-2026-12-10/EXECUTION-PLAN.md](reviews/audit-2026-12-10/EXECUTION-PLAN.md)
 - [reviews/audit-2026-12-10/D9.md](reviews/audit-2026-12-10/D9.md)
 - [reviews/audit-2026-12-10/D8.md](reviews/audit-2026-12-10/D8.md)
 - [reviews/audit-2026-12-10/D7.md](reviews/audit-2026-12-10/D7.md)
@@ -109,7 +111,7 @@
 - [parity/cards/m6.3-objects.md](parity/cards/m6.3-objects.md)
 - [parity/cards/m6.4-settings-users.md](parity/cards/m6.4-settings-users.md)
 
-## 证据快照（6 篇）
+## 证据快照（`docs/evidence/` 7 篇 + `docs/parity-evidence/` 1 篇）
 
 > 运行期/采集期原始证据。数字若缺「基线 commit + 核对日期 + 观测口径 + 样本量」，不可直接引用（见 AGENTS.md §9）。
 
@@ -118,9 +120,11 @@
 - [evidence/2026-12-07-capacity-propagation.md](evidence/2026-12-07-capacity-propagation.md)
 - [evidence/2026-12-cf-baseline.md](evidence/2026-12-cf-baseline.md)
 - [evidence/2026-12-m1-release.md](evidence/2026-12-m1-release.md)
+- [evidence/pr-body-flagship-tunables.md](evidence/pr-body-flagship-tunables.md)
+- [evidence/pr-body-twc-barrier.md](evidence/pr-body-twc-barrier.md)
 - [parity-evidence/g1-2026-11-30/g1-evidence.md](parity-evidence/g1-2026-11-30/g1-evidence.md)
 
-## 架构决策与实施计划（`docs/superpowers/`，11 篇）
+## 架构决策与实施计划（`docs/superpowers/`，12 篇）
 
 > v2.1 自主盈利跟踪与三平面融合架构主线（现阶段权威决策书 + 目标态演进蓝图 + 独立复核与滚动总计划 + 历史计划 + 全链路可观测性规范 + Phase 1 实施与跨仓接线契约）。
 
@@ -128,6 +132,7 @@
 - [superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md](superpowers/specs/2026-12-12-observability-identity-and-attribution-telemetry.md) — **SSOT 规范（Obs-1/Obs-2）**：四大正交追踪 ID、全渠道 8 级分类器、AI Gateway Custom Metadata 与 W3C `traceparent` 传播
 - [superpowers/specs/2026-12-12-next-gen-tracker-design.md](superpowers/specs/2026-12-12-next-gen-tracker-design.md) — **目标态演进蓝图（后续演进方向）**：双平面物理边界、四层配置治理、12 个标准原子接口与长期瘦身目标（当前按 v2.1 Strangler Fig 渐进落地，不做一次性分库重建）
 - [superpowers/plans/2026-12-13-tracker-strangler-program.md](superpowers/plans/2026-12-13-tracker-strangler-program.md) — **Tracker 全项目渐进重构计划**：当前核验边界、前后端模块分片、测试与灰度门禁、单一轮次 TODO 和本轮实施回写
+- [superpowers/plans/2026-12-13-cache-management-refactor.md](superpowers/plans/2026-12-13-cache-management-refactor.md)
 - [superpowers/plans/2026-12-14-backend-single-source-remediation.md](superpowers/plans/2026-12-14-backend-single-source-remediation.md) — **后端单一事实源与业务规则去重方案**：重复实现证据、目标接口、保留差异、实施批次、测试矩阵与回滚条件
 - [superpowers/plans/2026-12-14-frontend-and-business-flow-remediation.md](superpowers/plans/2026-12-14-frontend-and-business-flow-remediation.md) — **前端架构收敛与跨平面业务流程重构实施方案**：查询键收口、Mantine 意图收敛、巨型组件拆分、33 页迁移批次与 BF-1–BF-6 端到端步骤
 - [reviews/2026-12-14-fullstack-business-logic-audit/SUMMARY.md](reviews/2026-12-14-fullstack-business-logic-audit/SUMMARY.md) — **2026-12-14 全栈架构、前后端与核心业务流程深度评审报告**：量化扫描基线、六大后端流程与前端四大问题域定位、行业与 Cloudflare 对标矩阵
@@ -138,14 +143,15 @@
 - [superpowers/specs/2026-12-16-web-performance-rum-design.md](superpowers/specs/2026-12-16-web-performance-rum-design.md) — Web Performance RUM 采集与报表架构设计（Cloudflare GraphQL RUM + 混合 D1/AE 查询）
 - [superpowers/plans/2026-12-16-web-performance-rum-phase1.md](superpowers/plans/2026-12-16-web-performance-rum-phase1.md) — Web Performance RUM Phase 1 实施计划（后端入库、查询聚合与前端报表集成）
 
-## 简报与计划（4 篇）
+## 简报与计划（5 篇）
 
 - [briefs/2026-12-08-deeper-hardening-brief.md](briefs/2026-12-08-deeper-hardening-brief.md)
 - [briefs/2026-12-09-smart-placement-enable-kit.md](briefs/2026-12-09-smart-placement-enable-kit.md)
 - [briefs/progressive-ttl-versions-design.md](briefs/progressive-ttl-versions-design.md)
+- [plans/landing-offer-gate-roadmap.md](plans/landing-offer-gate-roadmap.md)
 - [plans/landing-redirection-middleware.md](plans/landing-redirection-middleware.md)
 
-## 顶层文档（`docs/*.md`，66 篇，按字母序）
+## 顶层文档（`docs/*.md`，69 篇，按字母序，不含本文件）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -175,6 +181,7 @@
 - [db-plan.md](db-plan.md)
 - [design-interaction-cloudflare-review-plan-2026-12-02.md](design-interaction-cloudflare-review-plan-2026-12-02.md)
 - [e2e-strategy.md](e2e-strategy.md)
+- [engineering-scripts.md](engineering-scripts.md)
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
 - [flow-filters-network-fields.md](flow-filters-network-fields.md)
 - [frontend-plan.md](frontend-plan.md)
@@ -216,6 +223,16 @@
 - [uniqueness-three-layer-design-2026-11-15.md](uniqueness-three-layer-design-2026-11-15.md)
 - [verification-probes.md](verification-probes.md)
 
+## 运维手册（`ops/runbook/`，5 篇）
+
+> 发布、备份恢复与本地/远端操作手册；与 `docs/` 同属活文档，不参与上面的 `docs/` 篇数统计。
+
+- [../ops/runbook/backup-restore-drill.md](../ops/runbook/backup-restore-drill.md) — D1 周期 R2 备份、恢复演练、owner 账户准备与 fail-closed 判定（#1185）
+- [../ops/runbook/local-release.md](../ops/runbook/local-release.md) — 本地发布入口与门禁
+- [../ops/runbook/campaign-flows-migration.md](../ops/runbook/campaign-flows-migration.md)
+- [../ops/runbook/cloudflare-dev.md](../ops/runbook/cloudflare-dev.md)
+- [../ops/runbook/codex.md](../ops/runbook/codex.md)
+
 ## 历史归档（`docs/archive/`，12 篇）
 
 > 归档是**移动**，不是删除：原文、字节与追溯链接全部保留，但**不再维护、不再作为当前事实来源**。
@@ -251,5 +268,3 @@
 - ~~p0-execution-revised.md~~ — 文件不存在
 - ~~parity-execution-todo.md~~ — 文件不存在
 - ~~parity-todo.md~~ — 文件不存在
-
-| 脚本健壮性约定（异常自愈+报告） | [docs/engineering-scripts.md](docs/engineering-scripts.md) |
