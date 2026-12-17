@@ -130,6 +130,27 @@ function LandingRichTabPanel({
   );
 }
 
+/** Shown inside the Rich panel while the top settings expand, keeping the tab bar interactive. */
+function LandingRichCollapsedHint({ onActivateRich }: { onActivateRich: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid="landing-rich-collapsed-hint"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-3 text-xs text-[var(--tc-muted)]"
+    >
+      <span>
+        {t(
+          "landingWorkspace.richCollapsedHint",
+          "顶部「基础配置与规则」已展开，富媒体画布已收起以保留完整视口空间；点击「富媒体 (Puck)」即可收起顶部并进入画布编辑。",
+        )}
+      </span>
+      <Button type="button" size="xs" variant="default" onClick={onActivateRich} data-testid="landing-rich-enter-btn">
+        {t("landingWorkspace.richEnter", "▾ 收起配置并进入富媒体 (Puck)")}
+      </Button>
+    </div>
+  );
+}
+
 interface LandingWorkspaceTabsProps {
   isNew: boolean;
   id?: string;
@@ -184,26 +205,7 @@ function LandingWorkspaceTabs({
         ) : (
           // Top settings and the Puck canvas are mutually exclusive: keep the tab bar available,
           // but collapse the heavy canvas until the user enters Rich (or collapses the top panel).
-          <div
-            data-testid="landing-rich-collapsed-hint"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-3 text-xs text-[var(--tc-muted)]"
-          >
-            <span>
-              {t(
-                "landingWorkspace.richCollapsedHint",
-                "顶部「基础配置与规则」已展开，富媒体画布已收起以保留完整视口空间；点击「富媒体 (Puck)」即可收起顶部并进入画布编辑。",
-              )}
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              onClick={onActivateRich}
-              data-testid="landing-rich-enter-btn"
-            >
-              {t("landingWorkspace.richEnter", "▾ 收起配置并进入富媒体 (Puck)")}
-            </Button>
-          </div>
+          <LandingRichCollapsedHint onActivateRich={onActivateRich} />
         )}
       </Tabs.Panel>
 
