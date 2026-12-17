@@ -80,7 +80,97 @@ function AliasTags({
   );
 }
 
-/** Settings → Postback URL 配置弹层。 */
+/** Shared Postback URL, key, parameter aliases, and template body used by both PostbackSettings and PostbackModal. */
+export function PostbackPanelBody({
+  url,
+  keyValue,
+  aliases,
+  onAliasesChange,
+  onDraftChange,
+  onCopyUrl,
+  onCopyKey,
+  copiedKey,
+  error,
+}: {
+  url: string;
+  keyValue: string;
+  aliases: PostbackAliases;
+  onAliasesChange: (next: PostbackAliases) => void;
+  onDraftChange: (label: string, value: string) => void;
+  onCopyUrl: (text: string) => void;
+  onCopyKey: () => void;
+  copiedKey: boolean;
+  error: string | null;
+}) {
+  const { t } = useTranslation();
+  const getTemplate = `${url}?key=<POSTBACK_KEY>&${encodeURIComponent(aliases.subid[0] ?? "subid")}={click_id}&${encodeURIComponent(aliases.tid[0] ?? "transaction_id")}={transaction_id}&${encodeURIComponent(aliases.status[0] ?? "status")}={status}&${encodeURIComponent(aliases.payout[0] ?? "payout")}={payout}&${encodeURIComponent(aliases.date[0] ?? "date")}={date}`;
+  const template = `POST ${url}\nContent-Type: application/json\nx-postback-key: ${keyValue || "<POSTBACK_KEY>"}\n\n{\n  "clickId": "{{click_id}}",\n  "conversionId": "{{transaction_id}}",\n  "status": "{{status}}",\n  "payout": {{payout}},\n  "revenue": {{revenue}}\n}`;
+
+  return (
+    <div data-testid="postback-panel">
+      <label className="mb-2 block text-sm" htmlFor="postback-url">
+        {t("postback.url")}
+      </label>
+      <div className="mb-4 flex items-center gap-2">
+        <TextInput id="postback-url" className="flex-1" readOnly value={url} />
+        <ActionIcon variant="default" size="lg" aria-label={t("postback.copyUrlAria")} onClick={() => onCopyUrl(url)}>
+          <Icon name="copy" width={16} height={16} />
+        </ActionIcon>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <span>{t("postback.key")}</span>
+        <code
+          className="break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 font-mono text-xs"
+          data-testid="postback-key-plain"
+        >
+          {keyValue || t("postback.notConfigured")}
+        </code>
+        <Button
+          size="xs"
+          aria-label={t("postback.copyKeyAria")}
+          title={t("postback.copyKeyTitle")}
+          onClick={onCopyKey}
+          disabled={!keyValue}
+          data-testid="postback-key-copy"
+        >
+          {copiedKey ? t("postback.copied") : t("postback.copy")}
+        </Button>
+      </div>
+
+      <h3 className="mb-3 text-lg font-medium">{t("postback.parameters")}</h3>
+      <p className="mb-3 text-xs text-[var(--tc-text-muted)]">{t("postback.parametersHint")}</p>
+      <div className="mb-4">
+        {(["subid", "status", "payout", "tid", "date"] as const).map((field) => (
+          <AliasTags
+            key={field}
+            label={field}
+            values={aliases[field]}
+            onChange={(v) => onAliasesChange({ ...aliases, [field]: v })}
+            onDraftChange={(v) => onDraftChange(field, v)}
+          />
+        ))}
+      </div>
+
+      <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
+        <summary className="cursor-pointer text-sm">{t("postback.getTemplate")}</summary>
+        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
+      </details>
+      <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
+        <summary className="cursor-pointer text-sm">{t("postback.postTemplate")}</summary>
+        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
+      </details>
+
+      {error && (
+        <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Settings → Postback URL 配置弹层（兼容保留；主工作区入口见 PostbackSettings）。 */
 export default function PostbackModal({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -113,11 +203,6 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
     (aliases !== null && serverAliases !== null && JSON.stringify(aliases) !== JSON.stringify(serverAliases));
   const setAliasDraft = (label: string, value: string) =>
     setDraftTexts((current) => (current[label] === value ? current : { ...current, [label]: value }));
-  const getTemplate =
-    q.data && aliases
-      ? `${url}?key=<POSTBACK_KEY>&${encodeURIComponent(aliases.subid[0] ?? "subid")}={click_id}&${encodeURIComponent(aliases.tid[0] ?? "transaction_id")}={transaction_id}&${encodeURIComponent(aliases.status[0] ?? "status")}={status}&${encodeURIComponent(aliases.payout[0] ?? "payout")}={payout}&${encodeURIComponent(aliases.date[0] ?? "date")}={date}`
-      : "";
-  const template = `POST ${url}\nContent-Type: application/json\nx-postback-key: ${key || "<POSTBACK_KEY>"}\n\n{\n  "clickId": "{{click_id}}",\n  "conversionId": "{{transaction_id}}",\n  "status": "{{status}}",\n  "payout": {{payout}},\n  "revenue": {{revenue}}\n}`;
 
   const save = async () => {
     if (!aliases) return;
@@ -210,87 +295,17 @@ export default function PostbackModal({ onClose }: { onClose: () => void }) {
         />
       )}
       {q.data && aliases && (
-        <div data-testid="postback-panel">
-          <label className="mb-2 block text-sm" htmlFor="postback-url">
-            {t("postback.url")}
-          </label>
-          <div className="mb-4 flex items-center gap-2">
-            <TextInput id="postback-url" className="flex-1" readOnly value={url} />
-            <ActionIcon variant="default" size="lg" aria-label={t("postback.copyUrlAria")} onClick={() => copy(url)}>
-              <Icon name="copy" width={16} height={16} />
-            </ActionIcon>
-          </div>
-
-          <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-            <span>{t("postback.key")}</span>
-            <code
-              className="break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 font-mono text-xs"
-              data-testid="postback-key-plain"
-            >
-              {key || t("postback.notConfigured")}
-            </code>
-            <Button
-              size="xs"
-              aria-label={t("postback.copyKeyAria")}
-              title={t("postback.copyKeyTitle")}
-              onClick={copyKey}
-              disabled={!key}
-              data-testid="postback-key-copy"
-            >
-              {copiedKey ? t("postback.copied") : t("postback.copy")}
-            </Button>
-          </div>
-
-          <h3 className="mb-3 text-lg font-medium">{t("postback.parameters")}</h3>
-          <p className="mb-3 text-xs text-[var(--tc-text-muted)]">{t("postback.parametersHint")}</p>
-          <div className="mb-4">
-            <AliasTags
-              label="subid"
-              values={aliases.subid}
-              onChange={(v) => setAliases({ ...aliases, subid: v })}
-              onDraftChange={(v) => setAliasDraft("subid", v)}
-            />
-            <AliasTags
-              label="status"
-              values={aliases.status}
-              onChange={(v) => setAliases({ ...aliases, status: v })}
-              onDraftChange={(v) => setAliasDraft("status", v)}
-            />
-            <AliasTags
-              label="payout"
-              values={aliases.payout}
-              onChange={(v) => setAliases({ ...aliases, payout: v })}
-              onDraftChange={(v) => setAliasDraft("payout", v)}
-            />
-            <AliasTags
-              label="tid"
-              values={aliases.tid}
-              onChange={(v) => setAliases({ ...aliases, tid: v })}
-              onDraftChange={(v) => setAliasDraft("tid", v)}
-            />
-            <AliasTags
-              label="date"
-              values={aliases.date}
-              onChange={(v) => setAliases({ ...aliases, date: v })}
-              onDraftChange={(v) => setAliasDraft("date", v)}
-            />
-          </div>
-
-          <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
-            <summary className="cursor-pointer text-sm">{t("postback.getTemplate")}</summary>
-            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{getTemplate}</pre>
-          </details>
-          <details className="mb-4 rounded-md bg-[var(--tc-active)] p-3">
-            <summary className="cursor-pointer text-sm">{t("postback.postTemplate")}</summary>
-            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-xs text-[var(--tc-muted)]">{template}</pre>
-          </details>
-
-          {error && (
-            <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">
-              {error}
-            </p>
-          )}
-        </div>
+        <PostbackPanelBody
+          url={url}
+          keyValue={key}
+          aliases={aliases}
+          onAliasesChange={setAliases}
+          onDraftChange={setAliasDraft}
+          onCopyUrl={copy}
+          onCopyKey={copyKey}
+          copiedKey={copiedKey}
+          error={error}
+        />
       )}
       <ConfirmDialog
         open={confirmDiscard}
