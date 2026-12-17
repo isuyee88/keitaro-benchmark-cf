@@ -1,6 +1,6 @@
 // 24px 线性图标集（自绘，不复制参考系统资产）。
 // stroke=currentColor，统一 1.8 描边；尺寸由 className 控制。
-import type { ReactNode, SVGProps } from "react";
+import React, { type ReactNode, type SVGProps } from "react";
 
 export type IconName =
   | "dashboard"
@@ -32,6 +32,7 @@ export type IconName =
   | "bookmark"
   | "download"
   | "copy"
+  | "check"
   | "external"
   | "sun"
   | "moon"
@@ -225,6 +226,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
     </>
   ),
+  check: <path d="m5 12 5 5L20 7" />,
   external: (
     <>
       <path d="M14 4h6v6M20 4l-9 9" />

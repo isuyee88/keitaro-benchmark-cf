@@ -13,6 +13,8 @@ import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import EntityRefLink from "../components/EntityRefLink";
 import LogTextCell from "../components/LogTextCell";
+import ToneValue from "../components/ToneValue";
+import StatusBadge from "../components/StatusBadge";
 import { logEntityForColumn } from "../lib/entity-link";
 import LogRecordDetails from "../components/LogRecordDetails";
 import LogQuickFilterBar from "../components/LogQuickFilterBar";
@@ -305,11 +307,30 @@ function ConversionLogView({
         return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
       }
       const text = String(column.value(row));
-      return column.missing ? (
-        <span title={t("logs.column.notStoredConversion", { defaultValue: "Not stored for this conversion" })}>—</span>
-      ) : (
-        <LogTextCell text={text} display={logCellText(column.key, text)} />
-      );
+      if (column.missing) {
+        return (
+          <span title={t("logs.column.notStoredConversion", { defaultValue: "Not stored for this conversion" })}>
+            —
+          </span>
+        );
+      }
+      if (column.key === "revenue" || column.key === "payout") {
+        const numeric = column.key === "revenue" ? row.revenue : row.payout;
+        return <ToneValue value={numeric} text={text} />;
+      }
+      if (column.key === "status") {
+        const stateKey = (row.conversionType || row.status || "").toLowerCase();
+        const badgeState =
+          stateKey === "sale" || stateKey === "approved" || stateKey === "deposit"
+            ? "success"
+            : stateKey === "rejected" || stateKey === "trash"
+              ? "failed"
+              : stateKey === "lead" || stateKey === "registration"
+                ? "pending"
+                : stateKey;
+        return <StatusBadge state={badgeState} label={logCellText(column.key, text)} />;
+      }
+      return <LogTextCell text={text} display={logCellText(column.key, text)} />;
     },
   }));
 

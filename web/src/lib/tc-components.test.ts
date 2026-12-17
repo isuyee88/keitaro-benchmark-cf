@@ -40,6 +40,10 @@ describe("MetricCell (#676 standard renderer)", () => {
 describe("StatusBadge (#676 standard renderer)", () => {
   it("renders a Badge with a well-known state color and fallback", () => {
     expect(withTheme(createElement(StatusBadge, { state: "active" }))).toContain("green");
+    expect(withTheme(createElement(StatusBadge, { state: "succeeded" }))).toContain("green");
+    expect(withTheme(createElement(StatusBadge, { state: "retry_pending" }))).toContain("yellow");
+    expect(withTheme(createElement(StatusBadge, { state: "waiting" }))).toContain("yellow");
+    expect(withTheme(createElement(StatusBadge, { state: "failed" }))).toContain("red");
     expect(withTheme(createElement(StatusBadge, { state: "archived" }))).toContain("gray");
     expect(withTheme(createElement(StatusBadge, { state: "" }))).toContain("blue");
   });

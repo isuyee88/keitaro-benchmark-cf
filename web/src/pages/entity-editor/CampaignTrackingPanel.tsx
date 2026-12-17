@@ -5,6 +5,7 @@
 import { Button, TextInput, UnstyledButton } from "@mantine/core";
 import CampaignOfferPoolCard from "../../components/CampaignOfferPoolCard";
 import OutboundTrackingBuilder from "../../components/OutboundTrackingBuilder";
+import { TcCopyButton } from "../../components/ui-blocks/barrel";
 import { trackingOutboundPreview } from "../../lib/tracking-link-preview";
 
 /**
@@ -28,13 +29,11 @@ export interface CampaignTrackingPanelProps {
 
 function TrackingLinkResult({
   url,
-  copied,
   setCopied,
   trackingQuery,
   forwardQuery,
 }: {
   url: string;
-  copied: boolean;
   setCopied: (next: boolean) => void;
   trackingQuery: string;
   forwardQuery: boolean;
@@ -51,21 +50,13 @@ function TrackingLinkResult({
           styles={{ input: { fontFamily: "monospace", fontSize: 12 } }}
           onFocus={(e) => e.currentTarget.select()}
         />
-        <Button
-          type="button"
-          variant="default"
-          data-testid="tracking-copy-button"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(url);
-              setCopied(true);
-            } catch {
-              setCopied(false);
-            }
-          }}
-        >
-          {copied ? "已复制" : "Copy to clipboard"}
-        </Button>
+        <TcCopyButton
+          value={url}
+          label="Copy to clipboard"
+          copiedLabel="已复制"
+          testId="tracking-copy-button"
+          onCopied={() => setCopied(true)}
+        />
       </div>
       <div data-testid="tracking-url-query" className="rounded-md bg-[var(--tc-surface)] px-3 py-2">
         <span className="block text-xs text-[var(--tc-text-muted)]">Offer 参数示意（保存配置后生效）</span>
@@ -89,7 +80,6 @@ export function CampaignTrackingPanel({
   onPrimaryOfferChange,
   trackingMethod,
   setTrackingMethod,
-  copied,
   setCopied,
   tracking,
 }: CampaignTrackingPanelProps) {
@@ -150,7 +140,6 @@ export function CampaignTrackingPanel({
         {tracking.data && (
           <TrackingLinkResult
             url={tracking.data.url}
-            copied={copied}
             setCopied={setCopied}
             trackingQuery={trackingQuery}
             forwardQuery={form.send_query_params === 1}
