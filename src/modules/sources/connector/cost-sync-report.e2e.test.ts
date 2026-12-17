@@ -304,4 +304,87 @@ describe("#1193 成本同步 → 报表 overlay（端到端）", () => {
     const badShape = await putConfig(h.env, "1", { kind: "trillion", campaignMap: ["ext-campaign-1"] });
     expect(badShape.status).toBe(400);
   });
+
+  it("#1193 F2 新适配器（Meta）经 campaignMap 命中报表 overlay，且使用加密存储的凭据", async () => {
+    // Meta Graph Insights 响应形状；token 以 Management API 形式放 Authorization 头（不进 URL）。
+    const fetchMock = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+      expect(String(url)).toContain("/v23.0/act_123456/insights");
+      expect(String(url)).not.toContain("meta-stored-token");
+      expect(init?.headers?.authorization).toBe("Bearer meta-stored-token");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        text: async () =>
+          JSON.stringify({
+            data: [
+              {
+                campaign_id: "meta-ext-1",
+                campaign_name: "US Push",
+                date_start: "2026-11-01",
+                date_stop: "2026-11-01",
+                clicks: 6_000,
+                impressions: 120_000,
+                spend: "180",
+                account_currency: "USD",
+                actions: [{ action_type: "purchase", value: "2" }],
+              },
+              {
+                campaign_id: "meta-ext-1",
+                campaign_name: "US Push",
+                date_start: "2026-11-02",
+                date_stop: "2026-11-02",
+                clicks: 4_000,
+                impressions: 80_000,
+                spend: "120",
+                account_currency: "USD",
+                actions: [{ action_type: "purchase", value: "1" }],
+              },
+            ],
+            paging: {},
+          }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    // 内联 token 进入 connector_credentials 加密表；配置只保留 secretRef，不落明文。
+    const saved = await putConfig(h.env, "1", {
+      kind: "meta",
+      advertiserId: "act_123456",
+      authMode: "token",
+      secretRef: "META_ACCESS_TOKEN",
+      apiToken: "meta-stored-token",
+      campaignMap: { "meta-ext-1": "7" },
+    });
+    expect(saved.status).toBe(200);
+    expect(JSON.stringify(h.kvStore)).not.toContain("meta-stored-token");
+
+    const res = await syncCosts(h.env, "1", { from: "2026-11-01", to: "2026-11-02" });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body).toMatchObject({
+      ok: true,
+      dryRun: false,
+      summary: { rows: 2, campaigns: 1, totalSpend: PLATFORM_SPEND, totalClicks: PLATFORM_CLICKS, currency: "USD" },
+      ledger: {
+        applied: true,
+        totalCorrected: PLATFORM_SPEND,
+        mappedCampaigns: 1,
+        campaignIds: ["7"],
+        unmappedSpend: 0,
+        unmappedRows: 0,
+      },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const rows = await reportRows(h.env, "campaignId");
+    const campaign = rows.find((row) => row.campaignId === "7");
+    expect(campaign).toBeTruthy();
+    expect(campaign!.clicks).toBe(PLATFORM_CLICKS);
+    expect(Math.abs(Number(campaign!.cost) - PLATFORM_SPEND)).toBe(0);
+    const ledgers = await ledgerRows(h.db);
+    expect(ledgers).toHaveLength(1);
+    const aggregated = JSON.parse(String(ledgers[0].aggregated_json)) as Array<{ key: string; costCorrected: number }>;
+    expect(aggregated.map((entry) => entry.key)).toEqual(["7"]);
+    expect(Math.abs(Number(ledgers[0].total_corrected) - PLATFORM_SPEND)).toBe(0);
+  });
 });

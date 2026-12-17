@@ -397,12 +397,15 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           kv: env.DOMAIN_CONFIG_CACHE,
           listRules: () => listEnabledAlarmRules(env.DB),
           feishuWebhook: env.FEISHU_WEBHOOK_URL ?? null,
-          cost: () =>
+          now: () => nowMs,
+          // #1185 D4 F4：成本按评估目标作用域过滤（campaign→AE index1；offer→AE blob2；account→全账户）。
+          cost: (scope) =>
             loadClickCost(
               env.ANALYTICS_SQL,
               clickAeDataset(env.ENVIRONMENT),
               new Date(nowMs - 86_400_000).toISOString(),
               new Date(nowMs).toISOString(),
+              scope,
             ),
         });
         const fired = await runAlarmEvaluation(runtime, nowMs);
@@ -415,10 +418,22 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
               entityType: "alarm_rule",
               entityId: f.ruleId,
               action: "rule_fired",
-              metadata: JSON.stringify({ metric: f.metric, message: f.message }),
+              metadata: JSON.stringify({
+                metric: f.metric,
+                message: f.message,
+                scopeType: f.scopeType,
+                scopeId: f.scopeId,
+                targetLabel: f.targetLabel,
+              }),
             })),
           );
-          console.log(JSON.stringify({ event: "alarm", cron: controller.cron, fired: fired.map((f) => f.ruleId) }));
+          console.log(
+            JSON.stringify({
+              event: "alarm",
+              cron: controller.cron,
+              fired: fired.map((f) => `${f.ruleId}:${f.scopeType ?? "account"}:${f.scopeId ?? "account"}`),
+            }),
+          );
         }
       }
     } catch (e) {

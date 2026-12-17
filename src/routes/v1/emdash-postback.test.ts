@@ -1,3 +1,4 @@
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { isUnifiedClickId } from "../../../shared/click-id";
