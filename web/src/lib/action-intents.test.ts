@@ -31,11 +31,11 @@ describe("FE-P1b Button intents", () => {
     expect(tcButtonVars({ variant: "filled", color: "green" }).root).toEqual(primary);
   });
 
-  it("secondary: variant=default uses tc surface/text/border tokens", () => {
+  it("secondary: variant=default uses tc surface/text/border-strong tokens", () => {
     expect(tcButtonVars({ variant: "default" }).root).toEqual({
       "--button-bg": "var(--tc-surface)",
       "--button-color": "var(--tc-text)",
-      "--button-bd": "1px solid var(--tc-border)",
+      "--button-bd": "1px solid var(--tc-border-strong)",
       "--button-hover": "var(--tc-active)",
       "--button-hover-color": "var(--tc-text)",
     });
@@ -66,11 +66,11 @@ describe("FE-P1b Button intents", () => {
 });
 
 describe("FE-P1b ActionIcon intents", () => {
-  it("icon default: variant=default uses tc surface/text/border tokens", () => {
+  it("icon default: variant=default uses tc surface/text/border-strong tokens", () => {
     expect(tcActionIconVars({ variant: "default" }).root).toEqual({
       "--ai-bg": "var(--tc-surface)",
       "--ai-color": "var(--tc-text)",
-      "--ai-bd": "1px solid var(--tc-border)",
+      "--ai-bd": "1px solid var(--tc-border-strong)",
       "--ai-hover": "var(--tc-active)",
       "--ai-hover-color": "var(--tc-text)",
     });

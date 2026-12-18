@@ -19,6 +19,7 @@ import {
   ScrollArea,
   SegmentedControl,
   Select,
+  Switch,
   Table,
   TextInput,
   Tooltip,
@@ -68,7 +69,7 @@ export function tcButtonVars(props: { color?: string; variant?: string }): { roo
       root: {
         "--button-bg": "var(--tc-surface)",
         "--button-color": "var(--tc-text)",
-        "--button-bd": "1px solid var(--tc-border)",
+        "--button-bd": "1px solid var(--tc-border-strong)",
         "--button-hover": "var(--tc-active)",
         "--button-hover-color": "var(--tc-text)",
       },
@@ -113,13 +114,44 @@ export function tcActionIconVars(props: { color?: string; variant?: string }): {
       root: {
         "--ai-bg": "var(--tc-surface)",
         "--ai-color": "var(--tc-text)",
-        "--ai-bd": "1px solid var(--tc-border)",
+        "--ai-bd": "1px solid var(--tc-border-strong)",
         "--ai-hover": "var(--tc-active)",
         "--ai-hover-color": "var(--tc-text)",
       },
     };
   }
   return { root: {} };
+}
+
+/**
+ * #1651：Switch 与输入控件交互边框 / 开关状态对比度映射（全量走 --tc-* token，不写死 hex）。
+ * - Switch：未选中态 track 边框使用 --tc-border-strong（>= 3.0:1），选中态使用 --tc-primary。
+ * - TextInput / Select：default 变体边框收敛至 --tc-border-strong，focus 边框走 --tc-focus-ring。
+ */
+export function tcSwitchVars(): { root: Record<string, string> } {
+  return {
+    root: {
+      "--switch-color": "var(--tc-primary)",
+      "--switch-bg": "var(--tc-surface-muted2)",
+      "--switch-off-bg": "var(--tc-surface-muted2)",
+      "--switch-off-bd": "var(--tc-border-strong)",
+      "--switch-thumb-bg": "var(--tc-surface)",
+      "--switch-disabled-color": "var(--tc-surface-muted)",
+    },
+  };
+}
+
+export function tcInputVars(props: { variant?: string }): { wrapper: Record<string, string> } {
+  if (!props.variant || props.variant === "default") {
+    return {
+      wrapper: {
+        "--input-bd": "var(--tc-border-strong)",
+        "--input-bg": "var(--tc-surface)",
+        "--input-bd-focus": "var(--tc-focus-ring)",
+      },
+    };
+  }
+  return { wrapper: {} };
 }
 
 export const MANTINE_THEME = createTheme({
@@ -139,8 +171,18 @@ export const MANTINE_THEME = createTheme({
       // #1543 + FE-P1b：primary/secondary/danger 走项目 AA 语义色；其余 variant 保持 Mantine 行为。
       vars: (_theme, props) => tcButtonVars(props),
     }),
-    Select: Select.extend({ defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" } }),
-    TextInput: TextInput.extend({ defaultProps: { size: "sm", radius: "sm" } }),
+    Select: Select.extend({
+      defaultProps: { size: "sm", radius: "sm", checkIconPosition: "right" },
+      vars: (_theme, props) => tcInputVars(props),
+    }),
+    Switch: Switch.extend({
+      defaultProps: { size: "sm", withThumbIndicator: true },
+      vars: () => tcSwitchVars(),
+    }),
+    TextInput: TextInput.extend({
+      defaultProps: { size: "sm", radius: "sm" },
+      vars: (_theme, props) => tcInputVars(props),
+    }),
     SegmentedControl: SegmentedControl.extend({ defaultProps: { size: "xs", radius: "sm" } }),
     // #881 动效承载语义：统一 Operate 高频工作台短时长层级过渡（尊重 prefers-reduced-motion）。
     Modal: Modal.extend({
