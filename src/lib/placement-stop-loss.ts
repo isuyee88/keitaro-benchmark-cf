@@ -256,7 +256,7 @@ async function applyPlacementMatch(
   creds: PlatformCredentials,
   nowMs: number,
   fetchImpl: typeof fetch,
-): Promise<"dry_run" | "semi_auto" | "auto"> {
+): Promise<{ mode: RuleMode; blocked: boolean }> {
   let proposalId: string | null = null;
   let platformStatus: string;
   let nextStatus: PlacementStatRow["status"];
@@ -329,7 +329,7 @@ async function applyPlacementMatch(
       platformStatus,
     ],
   );
-  return rule.mode;
+  return { mode: rule.mode, blocked: nextStatus === "blocked" };
 }
 
 function applyGuardrailsToRule(
@@ -397,10 +397,8 @@ export async function runPlacementStopLossCron(
       baselineLpCtr,
       alreadyBlocked,
     );
-    const mode = await applyPlacementMatch(env, match, effectiveRule, creds, nowMs, fetchImpl);
-    if (mode === "auto" && match.action === "blacklist") {
-      autoBlockedCounts.set(stat.campaignId, alreadyBlocked + 1);
-    }
+    const { mode, blocked } = await applyPlacementMatch(env, match, effectiveRule, creds, nowMs, fetchImpl);
+    if (blocked) autoBlockedCounts.set(stat.campaignId, alreadyBlocked + 1);
     counts[mode]++;
     const list = notifyBuckets.get(mode) ?? [];
     list.push(match);
