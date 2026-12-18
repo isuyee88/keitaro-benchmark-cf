@@ -89,6 +89,11 @@ export const BLOCK_CATALOG: readonly BlockCatalogMeta[] = [
   { type: "comparison_table", label: "横向对比表", description: "多款产品参数、评分、价格与 CTA 横向矩阵" },
   { type: "versus_box", label: "Versus 双品 PK", description: "左右双品对比 + 居中 VS 徽章与双 CTA" },
   { type: "rich_media", label: "富媒体图文块", description: "WYSIWYG 富文本 + R2 图片 + 内联追踪链接" },
+  {
+    type: "smart_form",
+    label: "智能多步表单 Smart Form",
+    description: "多步骤向导、条件分支显隐与实时计算字段（WordPress 表单模式）",
+  },
   { type: "quiz", label: "互动微漏斗 Quiz", description: "Push/Native 常用 2-3 步问答并匹配推荐 Offer" },
   { type: "social_proof", label: "Social Proof 证言", description: "用户评价星级、媒体背书与真实体验反馈" },
   { type: "compliance_footer", label: "合规页脚 Footer", description: "FTC 披露、风险免责与 Privacy/Terms 链接" },

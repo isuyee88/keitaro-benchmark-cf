@@ -5,6 +5,7 @@ import {
   type ModularListItem,
   type TrackingConfig,
 } from "../../shared/landing-modular";
+import { normalizeSmartFormProps } from "../../shared/smart-form-schema";
 
 export function escapeHtmlText(value: string): string {
   return value
@@ -224,6 +225,32 @@ function renderComplianceFooter(props: Record<string, unknown>): string {
   return `<footer class="mod-block mod-footer"><p>${disclaimer}</p><p>${copyright}</p><div class="mod-footer-links">${linksHtml}</div></footer>`;
 }
 
+function renderSmartFormBlock(
+  props: Record<string, unknown>,
+  checkedTargetUrl: string,
+  subIdParams: Record<string, string>,
+): string {
+  const cfg = normalizeSmartFormProps(props);
+  const actionUrl = resolveTrackingUrl(cfg.submitActionUrl || "{target}", checkedTargetUrl, subIdParams, "smart_form");
+  const encodedCfg = escapeHtmlText(JSON.stringify({ ...cfg, submitActionUrl: actionUrl }));
+  const stepsHtml = cfg.steps
+    .map(
+      (step, idx) =>
+        `<fieldset class="mod-sf-step" data-step-id="${escapeHtmlText(step.id)}"${idx > 0 ? " hidden" : ""}>` +
+        `<legend>${escapeHtmlText(step.title)}</legend>` +
+        step.fields
+          .map((f) =>
+            f.type === "calculated"
+              ? `<div class="mod-sf-calc" data-calc-field="${escapeHtmlText(f.name)}"><span>${escapeHtmlText(f.label)}</span><strong data-calc-output="${escapeHtmlText(f.name)}">0</strong></div>`
+              : `<label class="mod-sf-field"><span>${escapeHtmlText(f.label)}</span><input name="${escapeHtmlText(f.name)}" type="${escapeHtmlText(f.type === "number" || f.type === "email" ? f.type : "text")}"${f.required ? " required" : ""} /></label>`,
+          )
+          .join("") +
+        `</fieldset>`,
+    )
+    .join("");
+  return `<section class="mod-block mod-smart-form" data-smart-form="${encodedCfg}"><h3>${escapeHtmlText(cfg.title)}</h3><p>${escapeHtmlText(cfg.subtitle || "")}</p><form method="get" action="${escapeHtmlText(actionUrl)}">${stepsHtml}<button type="submit">${escapeHtmlText(cfg.submitLabel)}</button></form></section>`;
+}
+
 export function renderModularBlocksHtml(
   blocks: readonly ModularBlock[],
   checkedTargetUrl: string,
@@ -249,6 +276,8 @@ export function renderModularBlocksHtml(
           return `<section class="mod-block mod-rich">${sanitizeRichHtml(str(block.props, "html"))}</section>`;
         case "quiz":
           return renderQuizBlock(block.props, checkedTargetUrl, subIdParams);
+        case "smart_form":
+          return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
         case "social_proof":
           return renderSocialProofBlock(block.props);
         case "compliance_footer":
