@@ -1,3 +1,7 @@
+/**
+ * @module web/src/components/AppShell
+ * 应用主框架：顶部导航栏、侧边栏导航树、主题切换、全局搜索与 Maintenance 弹层入口。
+ */
 import {
   lazy,
   Suspense,
@@ -8,14 +12,17 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { UnstyledButton } from "@mantine/core";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
+import { groupListId, isGroupActive, isLinkActive } from "../lib/app-nav-active";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { clearDashboardSessionCache } from "../lib/dashboard-cache";
 import { clearSessionExpiry } from "../lib/session-expiry";
 import { HeaderMenu } from "./HeaderMenu";
 import {
@@ -100,7 +107,7 @@ const NAV: TopLevel[] = [
       { label: "Privacy", to: "/settings/privacy" },
       { label: "Branding", to: "/settings/branding" },
       { label: "Appearance", to: "/settings/appearance" },
-      { label: "Postback URL", action: "postback" },
+      { label: "Postback URL", to: "/settings/postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
       { label: "Geo DBs", to: "/settings/geo-dbs" },
@@ -113,7 +120,7 @@ const NAV: TopLevel[] = [
     icon: "maintenance",
     children: [
       { label: "Geo profiles", to: "/maintenance/geo-profiles" },
-      { label: "Status", action: "status" },
+      { label: "Status", to: "/maintenance/status" },
       { label: "Logs", to: "/maintenance/logs" },
       { label: "Archive", to: "/maintenance/archive" },
       { label: "Import conversions", to: "/maintenance/import" },
@@ -137,10 +144,6 @@ function titleRoutes(labelFor: (label: string) => string) {
   // E 当前入口：/reports/trends 与顶层 Trends 同页；补精确映射（pageTitleFor 最长前缀），
   // 避免落到 Reports 容器或错父级标题；/trends 的既有映射保留。
   return [...fromNav, { label: `${labelFor("Trends")} · ${labelFor("Reports")}`, to: "/reports/trends" }];
-}
-
-function isGroupActive(group: Group, pathname: string): boolean {
-  return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
 }
 
 function HealthBadge() {
@@ -212,8 +215,7 @@ function DeployIdentity() {
           </p>
         </div>
       )}
-      <button
-        type="button"
+      <UnstyledButton
         role="menuitem"
         aria-label={copyLabel}
         aria-disabled={!cf}
@@ -224,7 +226,7 @@ function DeployIdentity() {
         }`}
       >
         {copyLabel}
-      </button>
+      </UnstyledButton>
     </div>
   );
 }
@@ -261,8 +263,7 @@ function ThemeToggle() {
 
   const nextMode = mode === "auto" ? "light" : resolved === "light" ? "dark" : "auto";
   return (
-    <button
-      type="button"
+    <UnstyledButton
       data-testid="theme-toggle"
       aria-label={t("shell.theme.change", { resolved: modeLabel(resolved), mode: modeLabel(mode) })}
       title={t("shell.theme.next", { mode: modeLabel(mode), next: modeLabel(nextMode) })}
@@ -270,10 +271,18 @@ function ThemeToggle() {
       className="grid h-11 w-11 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
     >
       <Icon name={mode === "auto" ? "monitor" : resolved === "light" ? "sun" : "moon"} width={20} height={20} />
-    </button>
+    </UnstyledButton>
   );
 }
 
+function findActiveGroupLabel(pathname: string): string | null {
+  for (const node of NAV) {
+    if (node.kind === "group" && isGroupActive(node, pathname)) return node.label;
+  }
+  return null;
+}
+
+/** 应用全局外壳布局组件。 */
 export default function AppShell() {
   const { t } = useTranslation();
   const labels = useCallback((label: string) => t(`shell.nav.${label}`, { defaultValue: label }), [t]);
@@ -289,20 +298,13 @@ export default function AppShell() {
   const sidebarToggleRef = useRef<HTMLButtonElement>(null);
   // 桌面侧栏是常驻导航，不吃移动端焦点陷阱/滚动锁；只有窄屏打开时才进入模态闭环。
   const mobileOpen = !isDesktop && sidebarOpen;
-  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
-    const initial: Record<string, boolean> = {};
-    for (const node of NAV) {
-      if (node.kind === "group" && isGroupActive(node, pathname)) initial[node.label] = true;
-    }
-    return initial;
-  });
+  const [openGroup, setOpenGroup] = useState<string | null>(() => findActiveGroupLabel(pathname));
   const [prevPathname, setPrevPathname] = useState(pathname);
   if (prevPathname !== pathname) {
     setPrevPathname(pathname);
-    for (const node of NAV) {
-      if (node.kind === "group" && isGroupActive(node, pathname) && !expanded[node.label]) {
-        setExpanded((s) => ({ ...s, [node.label]: true }));
-      }
+    const activeGroup = findActiveGroupLabel(pathname);
+    if (activeGroup && openGroup !== activeGroup) {
+      setOpenGroup(activeGroup);
     }
   }
   const [action, setAction] = useState<ActionName | null>(null);
@@ -413,7 +415,7 @@ export default function AppShell() {
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 768px)");
+    const mq = window.matchMedia("(min-width: 48em)");
     const onChange = (e: MediaQueryListEvent) => {
       setIsDesktop(e.matches);
       setSidebarOpen(e.matches);
@@ -439,13 +441,17 @@ export default function AppShell() {
     [navigate, labels],
   );
   const logout = () => {
+    clearDashboardSessionCache();
     clearToken();
     clearSessionExpiry();
     navigate("/login", { replace: true });
   };
 
   return (
-    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]" onClickCapture={handleShellClickCapture}>
+    <div
+      className="min-h-screen overflow-x-clip bg-[var(--tc-surface)] text-[var(--tc-text)]"
+      onClickCapture={handleShellClickCapture}
+    >
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
@@ -453,9 +459,8 @@ export default function AppShell() {
         {t("shell.skip.title", { defaultValue: "Skip to main content" })}
       </a>
       <header className="tc-topbar fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
-        <button
+        <UnstyledButton
           ref={sidebarToggleRef}
-          type="button"
           aria-label={t("shell.sidebar.toggle")}
           aria-expanded={sidebarOpen}
           aria-controls="app-sidebar"
@@ -463,7 +468,7 @@ export default function AppShell() {
           className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
         >
           <Icon name="menu" />
-        </button>
+        </UnstyledButton>
         <NavLink
           to="/"
           className="ml-2 flex min-w-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0"
@@ -507,8 +512,7 @@ export default function AppShell() {
                   </div>
                   <DeployIdentity />
                 </div>
-                <button
-                  type="button"
+                <UnstyledButton
                   role="menuitem"
                   onClick={() => {
                     close();
@@ -518,7 +522,7 @@ export default function AppShell() {
                 >
                   <Icon name="logout" width={18} height={18} />
                   {t("shell.logout")}
-                </button>
+                </UnstyledButton>
               </div>
             )}
           </HeaderMenu>
@@ -553,36 +557,42 @@ export default function AppShell() {
             {NAV.map((node) =>
               node.kind === "link" ? (
                 <li key={node.label}>
-                  <NavLink
-                    to={node.to}
-                    end={node.to === "/"}
-                    onClick={closeMobileSidebar}
-                    {...createPrefetchHandlers(
-                      () => prefetchRouteData(node.to),
-                      () => preloadRouteChunk(node.to),
-                    )}
-                    className={({ isActive }) =>
-                      [
-                        "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10",
-                        isActive
-                          ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
-                          : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
-                      ].join(" ")
-                    }
-                  >
-                    <Icon name={node.icon} width={24} height={24} className="shrink-0" />
-                    <span className="truncate">{labels(node.label)}</span>
-                  </NavLink>
+                  {(() => {
+                    // 顶层链接用段边界 + Trends 旧深链（/reports/trends）归一到 Trends 入口；
+                    // NavLink 的前缀匹配无法表达该别名，因此这里手算 active 与 aria-current。
+                    const active = isLinkActive(node, pathname);
+                    return (
+                      <Link
+                        to={node.to}
+                        onClick={closeMobileSidebar}
+                        aria-current={active ? "page" : undefined}
+                        data-active={active ? "true" : undefined}
+                        {...createPrefetchHandlers(
+                          () => prefetchRouteData(node.to),
+                          () => preloadRouteChunk(node.to),
+                        )}
+                        className={[
+                          "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
+                          active
+                            ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                            : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
+                        ].join(" ")}
+                      >
+                        <Icon name={node.icon} width={24} height={24} className="shrink-0" />
+                        <span className="truncate">{labels(node.label)}</span>
+                      </Link>
+                    );
+                  })()}
                 </li>
               ) : (
                 <li key={node.label}>
-                  <button
-                    type="button"
+                  <UnstyledButton
                     data-testid={`app-nav-${node.icon}`}
-                    aria-expanded={Boolean(expanded[node.label])}
-                    onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
+                    aria-expanded={openGroup === node.label}
+                    aria-controls={groupListId(node.icon)}
+                    onClick={() => setOpenGroup((cur) => (cur === node.label ? null : node.label))}
                     className={[
-                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10",
+                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                       isGroupActive(node, pathname)
                         ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                         : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -594,11 +604,11 @@ export default function AppShell() {
                       name="chevron"
                       width={16}
                       height={16}
-                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
+                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${openGroup === node.label ? "rotate-90" : ""}`}
                     />
-                  </button>
-                  {expanded[node.label] && (
-                    <ul className="py-0.5">
+                  </UnstyledButton>
+                  {openGroup === node.label && (
+                    <ul id={groupListId(node.icon)} className="py-0.5">
                       {node.children.map((child) => (
                         <li key={child.label}>
                           {"to" in child ? (
@@ -611,7 +621,7 @@ export default function AppShell() {
                               )}
                               className={({ isActive }) =>
                                 [
-                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10",
+                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                                   isActive
                                     ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                                     : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -640,8 +650,7 @@ export default function AppShell() {
                               </span>
                             </span>
                           ) : (
-                            <button
-                              type="button"
+                            <UnstyledButton
                               data-testid={`app-nav-action-${child.action}`}
                               onClick={() => {
                                 setAction(child.action);
@@ -652,7 +661,7 @@ export default function AppShell() {
                               className="flex min-h-[44px] w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)] md:min-h-[40px]"
                             >
                               {labels(child.label)}
-                            </button>
+                            </UnstyledButton>
                           )}
                         </li>
                       ))}
@@ -670,7 +679,7 @@ export default function AppShell() {
         tabIndex={-1}
         inert={mobileOpen}
         className={[
-          "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
+          "min-h-screen min-w-0 bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >

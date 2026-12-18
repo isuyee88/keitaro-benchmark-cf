@@ -1,3 +1,7 @@
+/**
+ * @module shared/testing/progression-report-fixture
+ * Deterministic progression report test fixtures.
+ */
 import type {
   ProgressionReportRequest,
   ProgressionState,

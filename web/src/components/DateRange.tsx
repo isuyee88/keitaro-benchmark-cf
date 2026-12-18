@@ -146,7 +146,15 @@ export default function DateRange({
 
   const [now] = useState(() => Date.now());
   const todayYmd = new Date(startOfLocalDay(now) + TZ_OFFSET_MS).toISOString().slice(0, 10);
-  const [pick, setPick] = useState<[string | null, string | null]>([null, null]);
+  const [pick, setPick] = useState<[string | null, string | null]>(() => {
+    if (value.kind !== "custom") return [null, null];
+    const sinceMs = Date.parse(value.range.sinceIso);
+    const untilMs = Date.parse(value.range.untilIso);
+    if (!Number.isFinite(sinceMs) || !Number.isFinite(untilMs)) return [null, null];
+    const startYmd = new Date(sinceMs + TZ_OFFSET_MS).toISOString().slice(0, 10);
+    const endYmd = new Date(Math.max(sinceMs, untilMs - 1) + TZ_OFFSET_MS).toISOString().slice(0, 10);
+    return [startYmd, endYmd];
+  });
   // 日历显示月份：默认当月；已是 custom 时落在区间起点所在月（重开可继续调整）。
   const [cursorYmd, setCursorYmd] = useState(() => {
     const base = value.kind === "custom" ? Date.parse(value.range.sinceIso) : startOfLocalDay(now);
@@ -154,10 +162,17 @@ export default function DateRange({
     return `${new Date(anchor + TZ_OFFSET_MS).toISOString().slice(0, 7)}-01`;
   });
   const initialSinceIso = value.kind === "custom" ? value.range.sinceIso : rangeSinceIso(value, now);
-  const initialUntilIso =
+  const rawInitialUntilIso =
     value.kind === "custom" ? value.range.untilIso : (rangeUntilIso(value, now) ?? new Date(now).toISOString());
+  const parsedInitialUntil = Date.parse(rawInitialUntilIso);
+  const initialUntilIso =
+    Number.isFinite(parsedInitialUntil) && parsedInitialUntil > now ? new Date(now).toISOString() : rawInitialUntilIso;
   const [customSince, setCustomSince] = useState(() => isoToDateTimeLocal(initialSinceIso));
-  const [customUntil, setCustomUntil] = useState(() => isoToDateTimeLocal(initialUntilIso));
+  const [customUntil, setCustomUntil] = useState(() => {
+    const parsed = Date.parse(initialUntilIso);
+    const clampedIso = Number.isFinite(parsed) ? new Date(Math.min(parsed, now)).toISOString() : initialUntilIso;
+    return isoToDateTimeLocal(clampedIso);
+  });
   const [customError, setCustomError] = useState("");
   const maxDateTimeLocal = isoToDateTimeLocal(new Date().toISOString());
 
@@ -341,6 +356,18 @@ export default function DateRange({
           <DatePicker
             type="range"
             allowSingleDateInRange
+            size={isNarrow ? "md" : "sm"}
+            styles={
+              isNarrow
+                ? {
+                    day: { minWidth: 44, minHeight: 44, width: 44, height: 44 },
+                    calendarHeaderControl: { minWidth: 44, minHeight: 44 },
+                    calendarHeaderLevel: { minHeight: 44 },
+                    monthsListControl: { minHeight: 44 },
+                    yearsListControl: { minHeight: 44 },
+                  }
+                : undefined
+            }
             numberOfColumns={isNarrow ? 1 : 2}
             date={cursorYmd}
             onDateChange={setCursorYmd}
@@ -369,7 +396,7 @@ export default function DateRange({
             </Text>
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
               <TextInput
-                size="xs"
+                size="sm"
                 type="datetime-local"
                 label={t("common.startTimeUtc8", { defaultValue: "Start (UTC+8)" })}
                 aria-label={t("common.customStartTime", { defaultValue: "Custom start time" })}
@@ -381,7 +408,7 @@ export default function DateRange({
                 }}
               />
               <TextInput
-                size="xs"
+                size="sm"
                 type="datetime-local"
                 label={t("common.endTimeUtc8", { defaultValue: "End (UTC+8)" })}
                 aria-label={t("common.customEndTime", { defaultValue: "Custom end time" })}
@@ -394,7 +421,7 @@ export default function DateRange({
               />
             </SimpleGrid>
             <Group justify="flex-end">
-              <Button size="xs" variant="default" onClick={applyCustom}>
+              <Button size="sm" variant="default" onClick={applyCustom}>
                 {t("common.applyCustomRange", { defaultValue: "Apply custom range" })}
               </Button>
             </Group>
@@ -413,7 +440,7 @@ export default function DateRange({
                   : t("dateRange.rangeSelected", { defaultValue: "Range selected" })
                 : t("dateRange.pickDates", { defaultValue: "Pick dates for a custom range" })}
             </Text>
-            <Button size="xs" variant="default" onClick={onClose}>
+            <Button size="sm" variant="default" onClick={onClose}>
               {t("common.cancel", { defaultValue: "Cancel" })}
             </Button>
           </Group>

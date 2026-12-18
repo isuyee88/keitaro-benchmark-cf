@@ -1,9 +1,15 @@
-// LandingDomainUrlPreview.tsx —— 着陆页编辑器内展示「绑定域名 + URL 别名」访问预览，
-// 复用 RelationSelect 相同的 ["entity", "domains", domainId] 查询缓存，点击即可复制。
+/**
+ * @module web/src/components/LandingDomainUrlPreview
+ * Landing editor preview bar showing the bound domain + URL alias with one-click copy.
+ */
 import { useState } from "react";
+import { UnstyledButton } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { getEntity } from "../lib/entities";
 
+/**
+ * Displays the resolved Landing access URL for the selected domain and alias, with clipboard copy.
+ */
 export default function LandingDomainUrlPreview({
   domainId,
   alias,
@@ -54,9 +60,9 @@ export default function LandingDomainUrlPreview({
     >
       <span className="text-[var(--tc-muted)]">Access URL:</span>
       <code className="font-mono text-xs break-all">{previewUrl}</code>
-      <button type="button" onClick={copy} className="tc-link ml-auto text-xs">
+      <UnstyledButton type="button" onClick={copy} className="tc-link ml-auto text-xs">
         {copied ? "Copied" : "Copy"}
-      </button>
+      </UnstyledButton>
     </div>
   );
 }

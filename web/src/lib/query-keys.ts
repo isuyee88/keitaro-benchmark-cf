@@ -58,19 +58,30 @@ export const queryKeys = {
   dashboard: {
     all: () => ["dash"] as const,
     bootstrap: dashboardBootstrapQueryKey,
-    campaigns: () => ["dash", "campaigns"] as const,
+    campaigns: (identity?: string) =>
+      identity ? (["dash", "campaigns", identity] as const) : (["dash", "campaigns"] as const),
     // summary 同时服务主区间与对比区间：对比调用传 (compareSinceIso, since, campaignId)，
     // 主区间传 (since, until, campaignId)；两个键形态相同但时段不同，不会碰撞。
-    summary: (since: string, until: string | undefined, campaignId: string) =>
-      ["dash", "summary", since, until, campaignId] as const,
-    series: (bucket: string, since: string, until: string | undefined, campaignId: string) =>
-      ["dash", "series", bucket, since, until, campaignId] as const,
-    compareSeries: (bucket: string, compareSinceIso: string, since: string, campaignId: string) =>
-      ["dash", "compare-series", bucket, compareSinceIso, since, campaignId] as const,
-    recent: (since: string, until: string | undefined, campaignId: string) =>
-      ["dash", "recent", since, until, campaignId] as const,
-    panel: (dim: string, since: string, until: string | undefined, campaignId: string) =>
-      ["dash", "panel", dim, since, until, campaignId] as const,
+    summary: (since: string, until: string | undefined, campaignId: string, identity?: string) =>
+      identity
+        ? (["dash", "summary", since, until, campaignId, identity] as const)
+        : (["dash", "summary", since, until, campaignId] as const),
+    series: (bucket: string, since: string, until: string | undefined, campaignId: string, identity?: string) =>
+      identity
+        ? (["dash", "series", bucket, since, until, campaignId, identity] as const)
+        : (["dash", "series", bucket, since, until, campaignId] as const),
+    compareSeries: (bucket: string, compareSinceIso: string, since: string, campaignId: string, identity?: string) =>
+      identity
+        ? (["dash", "compare-series", bucket, compareSinceIso, since, campaignId, identity] as const)
+        : (["dash", "compare-series", bucket, compareSinceIso, since, campaignId] as const),
+    recent: (since: string, until: string | undefined, campaignId: string, identity?: string) =>
+      identity
+        ? (["dash", "recent", since, until, campaignId, identity] as const)
+        : (["dash", "recent", since, until, campaignId] as const),
+    panel: (dim: string, since: string, until: string | undefined, campaignId: string, identity?: string) =>
+      identity
+        ? (["dash", "panel", dim, since, until, campaignId, identity] as const)
+        : (["dash", "panel", dim, since, until, campaignId] as const),
   },
   integrations: {
     capiStatus: () => ["integrations", "capi"] as const,

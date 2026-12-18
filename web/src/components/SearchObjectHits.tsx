@@ -1,16 +1,19 @@
-// SearchObjectHits.tsx —— #66 对象数据联想。
-// #881 迁移到 @mantine/spotlight：原「渲染 role=option 项」的组件改为数据 hook，
-// 由 GlobalSearch 把命中渲染成 Spotlight.Action（复用 /api/admin/<entity> 白名单 LIKE，
-// 每实体 limit=5）；仅登录会话请求；失败静默（联想是增强，不阻塞导航搜索）。
+/**
+ * @module web/src/components/SearchObjectHits
+ * #66 对象数据联想（#881 迁移到 @mantine/spotlight）：提供防抖检索 hook，
+ * 由 GlobalSearch 把命中渲染成 Spotlight.Action（复用 /api/admin/<entity> 白名单 LIKE，每实体 limit=5）。
+ */
 import { useEffect, useState } from "react";
 import { listEntitiesPage, type EntityName } from "../lib/entities";
 
+/** 单个实体类型的对象检索命中分组。 */
 export interface ObjectHit {
   entity: EntityName;
   path: string;
   rows: Array<{ id: string; label: string }>;
 }
 
+/** 支持全局对象联想检索的实体列表与路由前缀。 */
 export const OBJECT_SEARCH_ENTITIES: Array<{ name: EntityName; path: string; label: string }> = [
   { name: "campaigns", path: "/campaigns", label: "Campaigns" },
   { name: "offers", path: "/offers", label: "Offers" },
@@ -24,7 +27,7 @@ export function useObjectSearch(query: string): { hits: ObjectHit[]; busy: boole
 
   useEffect(() => {
     if (!query.trim()) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear stale search hits immediately when query becomes empty
       setState({ hits: [], busy: false });
       return;
     }

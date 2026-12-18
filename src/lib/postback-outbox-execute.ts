@@ -5,17 +5,10 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { executeSql, queryOne } from "../infra/db";
-import {
-  sendPostbackRequests,
-  hasDeferredPostbackMacro,
-  resolvePostbackDeferredMacros,
-  findUnknownPostbackMacros,
-  type PostbackMacroContext,
-  type PostbackRequest,
-  type PostbackResult,
-} from "./postback-outbound";
+import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import type { OutboxRow } from "./postback-outbox";
+import { resolveMacroTarget, type MacroContextFallback } from "./postback-outbox-macros";
 
 export const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 8;
@@ -28,48 +21,8 @@ export interface OutboxDeliveryDeps {
   now: () => number;
   /** true = 调用方注入确定性时钟（options.now），SQL 时间戳改用 JS 时钟避免口径混用。 */
   deterministic: boolean;
-}
-
-function safeJsonObject(value: string | null | undefined): Record<string, unknown> {
-  if (!value) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function safeSubIds(value: string | null | undefined): string[] | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) && parsed.length === 10 && parsed.every((v) => typeof v === "string")
-      ? (parsed as string[])
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 投递时从 conversion_click_context 读取点击上下文（externalId 在 client_json，subIds 在 sub_ids_json）。
- * 无上下文行返回 null（调用方对含延迟宏的任务应延后，等待上下文 job 物化）。 */
-async function conversionMacroContext(db: D1Database, conversionId: string): Promise<PostbackMacroContext | null> {
-  const row = await queryOne<{ clientJson: string | null; subIdsJson: string | null }>(
-    db,
-    "SELECT x.client_json AS clientJson, x.sub_ids_json AS subIdsJson" +
-      " FROM conversions c" +
-      " LEFT JOIN conversion_click_context x ON x.campaign_id = c.campaign_id AND x.click_id = c.click_id" +
-      " WHERE c.conversion_id = ?",
-    [conversionId],
-  );
-  if (!row || (row.clientJson == null && row.subIdsJson == null)) return null;
-  const client = safeJsonObject(row.clientJson);
-  const subIds = safeSubIds(row.subIdsJson);
-  const ctx: PostbackMacroContext = {};
-  if (typeof client.externalId === "string" && client.externalId.length > 0) ctx.externalId = client.externalId;
-  if (subIds && subIds.some((v) => v.length > 0)) ctx.subIds = subIds;
-  return ctx;
+  /** D1 点击上下文缺失时的兜底宏解析器（生产接线 = AE 点击事件）。 */
+  macroContextFallback?: MacroContextFallback;
 }
 
 /** 延迟宏无法立即解析：尝试次数内延后（等上下文），超过则终态失败并留审计原因。 */
@@ -231,33 +184,6 @@ async function guardNewerDelivery(
   };
 }
 
-type MacroResolution =
-  | { kind: "send"; sendUrl: string }
-  | { kind: "defer"; reason: "conversion_context_unavailable" | "postback_macro_unresolved" };
-
-/** 投递前解析延迟宏 {external_id}/{sub_id_1..10}：上下文缺失/未解析 → 延后重试，
- * 决不把字面量宏发往对端；非延迟宏但上下文已存在时仅告警未知宏。 */
-async function resolveMacroTarget(db: D1Database, row: OutboxRow): Promise<MacroResolution> {
-  const macroCtx = await conversionMacroContext(db, row.conversion_id);
-  if (!hasDeferredPostbackMacro(row.url)) {
-    if (macroCtx !== null) {
-      const unknown = findUnknownPostbackMacros(row.url);
-      if (unknown.length > 0)
-        console.warn({
-          event: "postback_unknown_macro",
-          macros: unknown,
-          conversion_id: row.conversion_id,
-          url: row.url,
-        });
-    }
-    return { kind: "send", sendUrl: row.url };
-  }
-  if (macroCtx === null) return { kind: "defer", reason: "conversion_context_unavailable" };
-  const resolved = resolvePostbackDeferredMacros(row.url, macroCtx);
-  if (resolved.unresolved.length > 0) return { kind: "defer", reason: "postback_macro_unresolved" };
-  return { kind: "send", sendUrl: resolved.url };
-}
-
 function isRetryableResult(result: PostbackResult): boolean {
   return (
     result.error !== "invalid_outbound_url" &&
@@ -384,7 +310,7 @@ export async function deliverOutboxRow(
   const guard = await guardNewerDelivery(db, row, deps, guardAtMs);
   if (guard) return guard;
 
-  const macro = await resolveMacroTarget(db, row);
+  const macro = await resolveMacroTarget(db, row, deps.macroContextFallback);
   if (macro.kind === "defer") return deferMacroUnresolved(db, row, macro.reason, guardAtMs, deps.deterministic);
   const request: PostbackRequest = {
     url: macro.sendUrl,

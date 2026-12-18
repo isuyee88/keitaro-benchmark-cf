@@ -84,7 +84,10 @@ export default function Modal({
       closeOnClickOutside={!closeDisabled}
       trapFocus
       returnFocus
-      closeButtonProps={{ "aria-label": t("common.close", { defaultValue: "Close" }) }}
+      closeButtonProps={{
+        "aria-label": t("common.close", { defaultValue: "Close" }),
+        "aria-disabled": closeDisabled || undefined,
+      }}
       styles={{
         header: {
           borderBottom: "1px solid var(--tc-border)",

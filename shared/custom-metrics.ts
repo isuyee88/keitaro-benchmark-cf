@@ -1,3 +1,7 @@
+/**
+ * @module shared/custom-metrics
+ * Safe AST parser, evaluator, formatter, and highlight rules for user-defined custom metrics.
+ */
 // custom-metrics.ts —— 自定义指标公式的**白名单解析器**（服务端校验 + 前端求值共用）。
 // 目标（#14）：公式只能由报表已返回的基础指标、数字字面量、四则运算与括号构成；
 // 任何未知标识符、函数调用、属性访问、比较/赋值/分号等一律拒绝——不做字符串拼接求值，
@@ -26,20 +30,25 @@ export const CUSTOM_METRIC_FIELDS = [
   "roi",
 ] as const;
 
+/** Allowed base metric field identifier in custom metric formulas. */
 export type CustomMetricField = (typeof CUSTOM_METRIC_FIELDS)[number];
 
+/** Maximum character length for a custom metric formula expression. */
 export const CUSTOM_METRIC_MAX_LENGTH = 500;
 
+/** Parsed expression AST node for custom metric evaluation. */
 export type MetricAst =
   | { kind: "num"; value: number }
   | { kind: "ref"; name: CustomMetricField }
   | { kind: "neg"; operand: MetricAst }
   | { kind: "add" | "sub" | "mul" | "div"; left: MetricAst; right: MetricAst };
 
+/** Result of parsing a custom metric formula string. */
 export type FormulaParse = { ok: true; ast: MetricAst; fields: CustomMetricField[] } | { ok: false; error: string };
 
 type Token = { t: "num"; v: number } | { t: "ident"; v: string } | { t: "op"; v: "+" | "-" | "*" | "/" | "(" | ")" };
 
+/** Optional i18n resolver for formula validation error messages. */
 export type FormulaLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
 
 function formulaMessage(
@@ -289,8 +298,10 @@ export function formatMetricValue(value: number, format: "number" | "money" | "p
 // 规则 = 操作符 + 阈值，命中时值按 tone 显示（"neg" 红 / "pos" 绿）；不以色为唯一通道——
 // 调用方需叠加符号（▲▼），与 #54 B3 的 ToneValue 双通道口径一致。
 
+/** Comparison operator for conditional metric highlight rules. */
 export type HighlightOp = "<" | "<=" | ">" | ">=";
 
+/** Conditional highlight rule applied to evaluated custom metric cells. */
 export interface HighlightRule {
   op: HighlightOp;
   threshold: number;
@@ -311,4 +322,5 @@ export function highlightTone(rule: HighlightRule | undefined, value: number): "
   return hit ? rule.tone : null;
 }
 
+/** Maximum number of highlight rules allowed per custom metric. */
 export const HIGHLIGHT_RULES_MAX = 2;

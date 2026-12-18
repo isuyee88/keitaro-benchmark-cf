@@ -1,16 +1,21 @@
-// TimezoneSelect.tsx —— #947/#942：报表时区可搜索下拉（Combobox 原生，镜像 RelationSelect 模式）。
-// 用 Combobox 而非原生 <select>，是因为 IANA 时区 400+ 项、原生 select 无法输入过滤。
-// 每个选项同时展示标准 UTC 偏移（如 "(UTC+8) Asia/Shanghai"），并支持直接按 "+8" / "UTC-5" / 城市名搜索。
+/**
+ * @module web/src/components/TimezoneSelect
+ * #947/#942：报表时区可搜索下拉（Combobox 原生，镜像 RelationSelect 模式）。
+ * 用 Combobox 而非原生 select，是因为 IANA 时区 400+ 项，原生控件无法输入过滤。
+ * 每个选项同时展示标准 UTC 偏移（如 "(UTC+8) Asia/Shanghai"），并支持直接按 "+8" / "UTC-5" / 城市名搜索。
+ */
 import { useContext, useMemo, useState } from "react";
-import { Combobox, ScrollArea, useCombobox } from "@mantine/core";
+import { Combobox, ScrollArea, TextInput, useCombobox } from "@mantine/core";
 import { utcOffsetLabel } from "../lib/display-timezone";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
+/** 将 IANA 时区名格式化为带 UTC 偏移前缀的展示文本。 */
 export function formatTimezoneOption(zone: string): string {
   const offset = utcOffsetLabel(zone);
   return offset ? `(${offset}) ${zone}` : zone;
 }
 
+/** 可按城市名或 UTC 偏移过滤的时区 Combobox 选择器。 */
 export default function TimezoneSelect({
   value,
   onChange,
@@ -56,9 +61,10 @@ export default function TimezoneSelect({
   return (
     <Combobox store={combobox} withinPortal zIndex={popupZIndex(depth)} onOptionSubmit={(v) => choose(v)}>
       <Combobox.Target withExpandedAttribute>
-        <input
+        <TextInput
           id={id}
-          className="tc-input w-[280px]"
+          size="xs"
+          w={280}
           autoComplete="off"
           role="combobox"
           aria-autocomplete="list"
@@ -72,7 +78,7 @@ export default function TimezoneSelect({
           }}
           onClick={() => setOpen(true)}
           onChange={(event) => {
-            setQuery(event.target.value);
+            setQuery(event.currentTarget.value);
             setOpen(true);
           }}
         />

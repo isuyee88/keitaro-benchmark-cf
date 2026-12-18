@@ -284,12 +284,12 @@ test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }
   const state = await open(page, "/settings/main");
   const sidebar = page.getByTestId("app-sidebar");
   await sidebar.getByTestId("app-nav-settings").click();
-  await sidebar.getByTestId("app-nav-action-postback").click();
+  await sidebar.getByRole("link", { name: "Postback URL" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Postback URL" });
-  await expect(dialog).toBeVisible();
+  const panel = page.getByTestId("postback-panel");
+  await expect(panel).toBeVisible();
   // CI-4（#77）：Postback URL 跟随访问 origin（本地 vite preview 与 CF Preview 均然），不写死 localhost。
-  await expect(dialog.locator("#postback-url")).toHaveValue(
+  await expect(panel.locator("#postback-url")).toHaveValue(
     new RegExp(
       `^${page
         .url()
@@ -297,17 +297,16 @@ test("#137 Postback URL：真实地址、key、别名与保存", async ({ page }
         .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api/postback$`,
     ),
   );
-  await expect(dialog).toContainText("e2e-postback-key");
-  await expect(dialog).toContainText("x-postback-key");
+  await expect(panel).toContainText("e2e-postback-key");
+  await expect(panel).toContainText("x-postback-key");
 
-  await dialog.getByLabel("Add subid alias").fill("click_id");
-  await dialog.getByLabel("Add subid alias").press("Enter");
-  await dialog.getByLabel("Add date alias").fill("event_time");
-  await dialog.getByLabel("Add date alias").press("Enter");
-  await expect(dialog).toContainText("click_id");
-  await dialog.getByTestId("postback-save").click();
+  await panel.getByLabel("Add subid alias").fill("click_id");
+  await panel.getByLabel("Add subid alias").press("Enter");
+  await panel.getByLabel("Add date alias").fill("event_time");
+  await panel.getByLabel("Add date alias").press("Enter");
+  await expect(panel).toContainText("click_id");
+  await page.getByTestId("settings-save").click();
 
-  await expect(dialog).toBeHidden();
   const saved = state.saves.at(-1);
   expect(saved?.key).toBe("postback");
   expect((saved?.value as any).aliases.subid).toContain("click_id");
@@ -318,10 +317,9 @@ test("Status：展示真实运行时计数与组件表", async ({ page }) => {
   await open(page, "/settings/main");
   const sidebar = page.getByTestId("app-sidebar");
   await sidebar.getByTestId("app-nav-maintenance").click();
-  await sidebar.getByTestId("app-nav-action-status").click();
+  await sidebar.getByRole("link", { name: "Status" }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Status" });
-  const panel = dialog.getByTestId("status-panel");
+  const panel = page.getByTestId("status-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toContainText("Tracker version");
   await expect(panel).toContainText("1.5.0");

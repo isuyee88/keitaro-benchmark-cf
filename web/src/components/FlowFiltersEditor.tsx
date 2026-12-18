@@ -1,6 +1,10 @@
+/**
+ * @module web/src/components/FlowFiltersEditor
+ * Flow 流量过滤规则可视化编辑器，支持条件组逻辑关系与多行规则配置。
+ */
 import { useCallback, useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, MultiSelect, NativeSelect, SegmentedControl, TextInput } from "@mantine/core";
+import { ActionIcon, Button, MultiSelect, NativeSelect, Popover, SegmentedControl, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   FLOW_FILTER_CATALOG,
@@ -129,10 +133,10 @@ function FlowFilterRowEditor({
       className="space-y-2 rounded border border-[var(--tc-border)] p-3"
     >
       <legend className="px-1 text-xs">{tr("flowFilters.condition", "Condition {{number}}", { number })}</legend>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <NativeSelect
           aria-label={tr("flowFilters.typeAria", "Filter type {{number}}", { number })}
-          className="min-w-40 flex-1"
+          className="w-full min-w-0"
           value={row.type}
           disabled={unavailable}
           onChange={(event) => onReplaceRow(event.currentTarget.value)}
@@ -159,6 +163,7 @@ function FlowFilterRowEditor({
         </NativeSelect>
         <NativeSelect
           aria-label={tr("flowFilters.modeAria", "Filter mode {{number}}", { number })}
+          className="w-full sm:w-28"
           value={row.mode === "IS_NOT" ? "reject" : "accept"}
           disabled={unavailable}
           onChange={(event) => onUpdate({ mode: event.currentTarget.value === "reject" ? "IS_NOT" : "IS" })}
@@ -179,14 +184,21 @@ function FlowFilterRowEditor({
       {row.type === "parameter" && (
         <TextInput
           label={tr("flowFilters.parameterLabel", "Query parameter or canonical field name")}
+          placeholder="utm_source, sub_id_1"
           size="xs"
           aria-label={tr("flowFilters.parameterAria", "Filter parameter {{number}}", { number })}
           value={row.parameter ?? ""}
           onChange={(event) => onUpdate({ parameter: event.currentTarget.value })}
         />
       )}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-40 flex-1 space-y-1 text-xs">
+      <div
+        className={`grid grid-cols-1 items-end gap-2 ${
+          textMatching || numericMatching
+            ? "sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+            : "sm:grid-cols-[minmax(0,1fr)_auto]"
+        }`}
+      >
+        <div className="min-w-0 space-y-1 text-xs">
           <label htmlFor={`filter-values-${number}`} className="block">
             <span>{tr("flowFilters.valuesLabel", "Values")}</span>
           </label>
@@ -260,7 +272,9 @@ function FlowFilterRowEditor({
           />
         </div>
         <label className="space-y-1 text-xs">
-          <span>{tr("flowFilters.valueRelationLabel", "Relation within values")}</span>
+          <span className="block whitespace-nowrap">
+            {tr("flowFilters.valueRelationLabel", "Relation within values")}
+          </span>
           <NativeSelect
             aria-label={tr("flowFilters.valueRelationAria", "Filter value relation {{number}}", { number })}
             disabled={unavailable}
@@ -273,7 +287,7 @@ function FlowFilterRowEditor({
         </label>
         {textMatching && (
           <label className="space-y-1 text-xs">
-            <span>{tr("flowFilters.matchLabel", "Match")}</span>
+            <span className="block whitespace-nowrap">{tr("flowFilters.matchLabel", "Match")}</span>
             <NativeSelect
               aria-label={tr("flowFilters.matchAria", "Filter match {{number}}", { number })}
               value={row.match}
@@ -287,7 +301,7 @@ function FlowFilterRowEditor({
         )}
         {numericMatching && (
           <label className="space-y-1 text-xs">
-            <span>{tr("flowFilters.comparisonLabel", "Comparison")}</span>
+            <span className="block whitespace-nowrap">{tr("flowFilters.comparisonLabel", "Comparison")}</span>
             <NativeSelect
               aria-label={tr("flowFilters.comparisonAria", "Filter comparison {{number}}", { number })}
               value={row.match}
@@ -303,7 +317,7 @@ function FlowFilterRowEditor({
           </label>
         )}
       </div>
-      {!error && row.values.length === 0 && (
+      {!error && row.values.length === 0 && !row.text.trim() && (
         <p className="text-xs text-[var(--tc-muted)]">
           {tr("flowFilters.noValues", "No values selected. This condition is ignored.")}
         </p>
@@ -410,6 +424,7 @@ function FlowFilterRowEditor({
   );
 }
 
+/** 渲染 Flow 过滤规则编辑器，支持 AND/OR 组合与 JSON 异常兜底编辑。 */
 export default function FlowFiltersEditor({
   value,
   active,
@@ -475,26 +490,63 @@ export default function FlowFiltersEditor({
           {tr("flowFilters.noProfiles", "No Geo profiles available. Enter countries manually.")}
         </p>
       ) : null}
-      <div data-testid="flow-filter-capabilities" className="space-y-1 text-xs text-[var(--tc-muted)]">
-        <p>
-          {tr(
-            "flowFilters.capability.missingData",
-            "A condition with missing counter, Geo or provider data will not match. Unavailable decisions skip the Flow and record a warning.",
-          )}
-        </p>
-        <p>
-          {tr(
-            "flowFilters.capability.matching",
-            "Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠, >, ≥, < and ≤; a missing request value skips the Flow instead of matching zero.",
-          )}
-        </p>
-        {FLOW_FILTER_CATALOG.filter((definition) => definition.availability === "provider_required").map(
-          (definition) => (
-            <p key={definition.type}>
-              {flowFilterCatalogLabel(definition, tr)}: {flowFilterUnavailableReason(definition, tr)}
-            </p>
-          ),
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {draft.rows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5" data-testid="flow-filter-summary">
+            {draft.rows.map((row, index) => {
+              const definition = flowFilterDefinition(row.type);
+              return (
+                <span
+                  key={`pill-${index}`}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] px-2 py-0.5 text-xs text-[var(--tc-text)]"
+                >
+                  <span className="font-medium">
+                    {definition
+                      ? flowFilterCatalogLabel(definition, tr)
+                      : tr("flowFilters.unsupportedType", "{{type}} (unsupported)", { type: row.type })}
+                  </span>
+                  <span className="text-[var(--tc-muted)]">{row.mode}</span>
+                  <span className="max-w-[160px] truncate font-mono">{row.values.join(", ") || "—"}</span>
+                </span>
+              );
+            })}
+          </div>
         )}
+        <Popover width={440} position="bottom-end">
+          <Popover.Target>
+            <ActionIcon
+              variant="default"
+              size="sm"
+              aria-label={tr("flowFilters.helpAria", "Filter syntax and capability notes")}
+              data-testid="flow-filter-help-trigger"
+            >
+              ?
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <div data-testid="flow-filter-capabilities" className="space-y-1.5 text-xs text-[var(--tc-muted)]">
+              <p>
+                {tr(
+                  "flowFilters.capability.missingData",
+                  "A condition with missing counter, Geo or provider data will not match. Unavailable decisions skip the Flow and record a warning.",
+                )}
+              </p>
+              <p>
+                {tr(
+                  "flowFilters.capability.matching",
+                  "Text matching supports exact, contains, or a safe whole-value mask: * matches any span, ? matches one digit (0–9). Use @empty to match an empty value. Regular expressions are unavailable. Numeric fields support =, ≠, >, ≥, < and ≤; a missing request value skips the Flow instead of matching zero.",
+                )}
+              </p>
+              {FLOW_FILTER_CATALOG.filter((definition) => definition.availability === "provider_required").map(
+                (definition) => (
+                  <p key={definition.type}>
+                    {flowFilterCatalogLabel(definition, tr)}: {flowFilterUnavailableReason(definition, tr)}
+                  </p>
+                ),
+              )}
+            </div>
+          </Popover.Dropdown>
+        </Popover>
       </div>
       {draft.error ? (
         <div className="space-y-2" data-testid="flow-filters-invalid">
@@ -517,18 +569,22 @@ export default function FlowFiltersEditor({
         <>
           <div className="flex items-center gap-2 text-sm">
             <span>{tr("flowFilters.relationLabel", "Logical relation between rows")}</span>
-            <div className="tc-seg" role="group" aria-label={tr("flowFilters.relationAria", "Logical relation")}>
-              {(["AND", "OR"] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={draft.mode === mode}
-                  data-testid={`flow-filters-mode-${mode.toLowerCase()}`}
-                  onClick={() => commit(draft.rows, mode)}
-                >
-                  {mode}
-                </button>
-              ))}
+            <div role="group" aria-label={tr("flowFilters.relationAria", "Logical relation")}>
+              <Button.Group>
+                {(["AND", "OR"] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    type="button"
+                    size="compact-xs"
+                    variant={draft.mode === mode ? "filled" : "default"}
+                    aria-pressed={draft.mode === mode}
+                    data-testid={`flow-filters-mode-${mode.toLowerCase()}`}
+                    onClick={() => commit(draft.rows, mode)}
+                  >
+                    {mode}
+                  </Button>
+                ))}
+              </Button.Group>
             </div>
           </div>
           {draft.rows.map((row, index) => (

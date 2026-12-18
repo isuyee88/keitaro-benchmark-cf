@@ -116,11 +116,14 @@
   --tc-text-invert: var(--base-white);
   /* #549 A01：实底绿（success/primary）上的前景，四档一致（#65c367 上 ≥4.5:1）。 */
   --tc-on-success: var(--base-gray-950);
-  --tc-border-strong: var(--base-gray-400);
+  /* #1651：交互控件强边框（WCAG 2.1 SC 1.4.11 非文本对比度 >= 3.0:1 on --tc-surface/--tc-bg）；与装饰线 --tc-divider 分离。 */
+  --tc-border-strong: #8a8a92;
   --tc-border-divider: var(--base-gray-300);
   --tc-divider: var(--base-gray-100);
   --tc-divider-soft: var(--base-gray-150);
   --tc-hover: #fff1ce; /* 待收敛：琥珀悬停面，无对应 Base 原始值，保留字面量 */
+  /* #1651：表格选中行底（4 主题 × 3 accent 下 text/link/pos/neg/text-muted 均 ≥4.5:1）。 */
+  --tc-row-selected: #edf5fa;
   --tc-pos: var(--base-green-700);
   --tc-neg: var(--base-red-700);
   --tc-danger: var(--base-red-600);
@@ -168,11 +171,12 @@
   --tc-text-muted: #b0b4b8;
   --tc-text-faint: #6e7276;
   --tc-border: #3a3a3e;
-  --tc-border-strong: #57575c;
+  --tc-border-strong: #7a7a82;
   --tc-border-divider: #4a4a4f;
   --tc-divider: #333338;
   --tc-divider-soft: #2e2e33;
   --tc-hover: #3e3527;
+  --tc-row-selected: #1e3a4c;
   --tc-pos: #4ade80;
   --tc-neg: #fb8a8a;
   --tc-danger: #ef5350;
@@ -205,11 +209,12 @@
   --tc-text-strong: #3a3a40;
   --tc-muted: #5c6063;
   --tc-border: #d8d8de;
-  --tc-border-strong: #b6b6bd;
+  --tc-border-strong: #85858d;
   --tc-border-divider: #c9c9d0;
   --tc-divider: #e3e3e8;
   --tc-divider-soft: #ececf0;
   --tc-hover: #f3e8cd;
+  --tc-row-selected: #eff4f8;
 }
 
 /* ── #58 高对比深色档（dark-hc）：纯黑底 + 提亮文本/边框/状态色；dark: 变体已纳入本档 ——
@@ -232,6 +237,7 @@
   --tc-divider: #2a2a2e;
   --tc-divider-soft: #232327;
   --tc-hover: #453a26;
+  --tc-row-selected: #163042;
   --tc-pos: #86efac;
   --tc-neg: #fca5a5;
   --tc-danger: #ff6b62;
@@ -449,9 +455,17 @@ textarea {
 .tc-link {
   color: var(--tc-link);
   font-size: var(--tc-font-sm);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  transition: color 120ms ease;
 }
 .tc-link:hover {
   text-decoration: underline;
+}
+.tc-link:focus-visible {
+  outline: 2px solid var(--tc-focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 /* #54 B4：表头文本加深（var(--tc-text-muted)→var(--tc-text-strong)，对比 2.1:1→10.4:1），字重对齐参考 500。 */
@@ -495,8 +509,8 @@ textarea {
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after,
 .tc-table th[aria-sort="descending"] .tc-th-sort::after {
-  font-size: 9px;
-  color: var(--tc-muted);
+  font-size: 12px;
+  color: var(--tc-text-muted);
 }
 .tc-table th[aria-sort="ascending"] .tc-th-sort::after {
   content: " ▲";
@@ -597,10 +611,67 @@ textarea {
   --mantine-datatable-row-border-color: var(--tc-divider);
   --mantine-datatable-row-color: var(--tc-text);
   --mantine-datatable-highlight-on-hover-color: var(--tc-hover);
+  --mantine-datatable-selection-color: var(--tc-row-selected);
   --mantine-datatable-pagination-active-background-color: var(--tc-accent);
   /* #1148：激活页文字取 --tc-text-invert（:root 恒为白，四档均无覆盖 → 渲染值与原字面量逐字相等）。 */
-  --mantine-datatable-pagination-active-text-color: var(--tc-text-invert);
+  --mantine-datatable-pagination-active-text-color: var(--tc-on-success);
   border-radius: 4px;
+}
+
+/* #1651：选中行与固定列/悬停态叠加强化（不透明 --tc-row-selected 防止滚动穿透，左缘强调条提升可辨识度）。 */
+.tc-datatable tbody tr[data-selected] td,
+.tc-mantine-table tbody tr[data-selected] td,
+.tc-log-table tbody tr[data-selected] td,
+.tc-datatable tbody tr[data-selected]:hover td,
+.tc-mantine-table tbody tr[data-selected]:hover td,
+.tc-log-table tbody tr[data-selected]:hover td {
+  background: var(--tc-row-selected);
+}
+
+.tc-datatable tr[data-selected] td[data-pinned],
+.tc-mantine-table tr[data-selected] td[data-pinned],
+.tc-log-table tr[data-selected] td[data-pinned],
+.tc-datatable tr[data-selected] .mantine-datatable-row-selector-cell,
+.tc-mantine-table tr[data-selected] .mantine-datatable-row-selector-cell,
+.tc-log-table tr[data-selected] .mantine-datatable-row-selector-cell {
+  background: var(--tc-row-selected);
+}
+
+.tc-datatable tr[data-selected] > td:first-child,
+.tc-mantine-table tr[data-selected] > td:first-child,
+.tc-log-table tr[data-selected] > td:first-child {
+  box-shadow: inset 3px 0 0 var(--tc-accent);
+}
+
+.tc-datatable .mantine-datatable-scroll-area-scrollbar,
+.tc-mantine-table .mantine-datatable-scroll-area-scrollbar,
+.tc-log-table .mantine-datatable-scroll-area-scrollbar {
+  background-color: color-mix(in srgb, var(--tc-border) 35%, transparent);
+}
+
+.tc-datatable .mantine-datatable-scroll-area-thumb,
+.tc-mantine-table .mantine-datatable-scroll-area-thumb,
+.tc-log-table .mantine-datatable-scroll-area-thumb {
+  background-color: var(--tc-text-faint);
+}
+
+.tc-datatable .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb,
+.tc-mantine-table .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb,
+.tc-log-table .mantine-datatable-scroll-area-scrollbar:hover .mantine-datatable-scroll-area-thumb {
+  background-color: var(--tc-text-muted);
+}
+
+/* V-01: Pagination active state contrast >= 8.95:1 (--tc-primary + --tc-on-success) across all 4 themes. */
+.mantine-Pagination-control[data-active],
+.tc-pagination .mantine-Pagination-control[data-active],
+.tc-datatable .mantine-Pagination-control[data-active],
+.tc-mantine-table .mantine-Pagination-control[data-active],
+.tc-log-table .mantine-Pagination-control[data-active] {
+  --pagination-active-bg: var(--tc-primary);
+  --pagination-active-color: var(--tc-on-success);
+  background-color: var(--tc-primary);
+  border-color: var(--tc-primary);
+  color: var(--tc-on-success);
 }
 
 .tc-datatable thead th,
@@ -805,6 +876,109 @@ textarea {
 .tc-col-drag .tc-col-drag-handle {
   min-width: 0;
   min-height: 0;
+}
+
+/* V-02: Badge contrast >= 4.5:1 across all 4 themes (filled targets 8.95:1 / 6.47:1). */
+.mantine-Badge-root[data-variant="filled"] {
+  background-color: var(--tc-primary);
+  border-color: var(--tc-primary);
+  color: var(--tc-on-success);
+}
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-red-"] {
+  background-color: var(--tc-danger-filled);
+  border-color: var(--tc-danger-filled);
+  color: var(--tc-on-danger);
+}
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-dark-"],
+.mantine-Badge-root[data-variant="filled"][style*="--mantine-color-gray-"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: var(--tc-border-strong);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="light"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: color-mix(in srgb, var(--tc-link) 30%, transparent);
+  color: var(--tc-link);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-green-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-teal-"] {
+  background-color: var(--tc-prof-bg);
+  border-color: color-mix(in srgb, var(--tc-pos) 30%, transparent);
+  color: var(--tc-pos);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-red-"] {
+  background-color: var(--tc-danger-bg);
+  border-color: var(--tc-danger-border);
+  color: var(--tc-neg);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-yellow-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-orange-"] {
+  background-color: var(--tc-warning-bg);
+  border-color: color-mix(in srgb, var(--tc-warning-text) 30%, transparent);
+  color: var(--tc-warning-text);
+}
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-gray-"],
+.mantine-Badge-root[data-variant="light"][style*="--mantine-color-dark-"] {
+  background-color: var(--tc-surface-muted2);
+  border-color: var(--tc-border);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="outline"] {
+  border-color: var(--tc-border-strong);
+  color: var(--tc-text-strong);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-red-"] {
+  border-color: var(--tc-neg);
+  color: var(--tc-neg);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-green-"],
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-teal-"] {
+  border-color: var(--tc-pos);
+  color: var(--tc-pos);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-yellow-"],
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-orange-"] {
+  border-color: var(--tc-warning-text);
+  color: var(--tc-warning-text);
+}
+.mantine-Badge-root[data-variant="outline"][style*="--mantine-color-blue-"] {
+  border-color: var(--tc-link);
+  color: var(--tc-link);
+}
+
+/* #1651：Mantine Switch 开关高对比度视觉规范（4 主题下开/关状态一眼可辨，且未选中态边框满足 >= 3.0:1）。 */
+.mantine-Switch-track {
+  background-color: var(--switch-off-bg, var(--tc-surface-muted2));
+  border: 1px solid var(--switch-off-bd, var(--tc-border-strong));
+  color: var(--tc-text-muted);
+}
+.mantine-Switch-input:checked + .mantine-Switch-track {
+  background-color: var(--switch-color, var(--tc-primary));
+  border-color: var(--switch-color, var(--tc-primary));
+  color: var(--tc-on-success);
+}
+.mantine-Switch-input:focus-visible + .mantine-Switch-track {
+  outline: 2px solid var(--tc-focus-ring);
+  outline-offset: 2px;
+}
+.mantine-Switch-thumb {
+  background-color: var(--switch-thumb-bg, var(--tc-surface));
+  border: 1px solid var(--tc-border-strong);
+}
+.mantine-Switch-input:checked + .mantine-Switch-track > .mantine-Switch-thumb {
+  background-color: var(--tc-text-invert);
+  border-color: var(--tc-on-success);
+}
+.mantine-Switch-input:disabled + .mantine-Switch-track,
+.mantine-Switch-input[data-disabled] + .mantine-Switch-track {
+  background-color: var(--tc-surface-muted);
+  border-color: var(--tc-border);
+}
+
+/* V-03: Ensure Portal ActionIcons outside .tc-mantine-page meet >= 28px touch target floor. */
+.mantine-ActionIcon-root {
+  min-width: 28px;
+  min-height: 28px;
 }
 
 /* 实体列表页：桌面紧凑但抬到项目 36px 下限（Mantine xs 的 18–30px 命中区不足）。 */
@@ -1070,4 +1244,75 @@ textarea {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ── #1676：Puck 富媒体编辑器主题桥接（未分层覆盖 @layer puck-tokens，随 light/soft/dark/dark-hc/auto 联动） ── */
+[data-testid="puck-editor-shell"] {
+  --puck-color-surface: var(--tc-surface);
+  --puck-color-surface-muted: var(--tc-surface-muted);
+  --puck-color-surface-subtle: var(--tc-bg);
+  --puck-color-surface-inverse: var(--tc-text);
+  --puck-color-border: var(--tc-border);
+  --puck-color-border-hover: var(--tc-border-strong);
+  --puck-color-border-muted: var(--tc-divider);
+  --puck-color-text: var(--tc-text);
+  --puck-color-text-secondary: var(--tc-text-muted);
+  --puck-color-text-muted: var(--tc-muted);
+  --puck-color-text-subtle: var(--tc-text-faint);
+  --puck-color-text-inverse: var(--tc-surface);
+  --puck-color-interactive: var(--tc-link);
+  --puck-color-interactive-hover: var(--tc-accent);
+  --puck-color-interactive-active: var(--tc-accent);
+  --puck-color-interactive-neutral-hover: var(--tc-active);
+  --puck-color-interactive-soft: var(--tc-row-selected);
+  --puck-color-interactive-soft-hover: var(--tc-active);
+  --puck-color-interactive-subtle: var(--tc-row-selected);
+  --puck-color-focus-ring: var(--tc-focus-ring);
+  --puck-color-bg-disabled: var(--tc-surface-muted);
+  --puck-color-text-disabled: var(--tc-muted);
+  --puck-canvas-color-bg: var(--tc-bg);
+  --puck-canvas-color-text: var(--tc-text);
+  --puck-canvas-preview-color-bg: var(--tc-surface);
+}
+
+[data-theme="soft"] [data-testid="puck-editor-shell"] {
+  --puck-color-white: var(--tc-surface);
+  --puck-color-grey-12: var(--tc-bg);
+  --puck-color-grey-11: var(--tc-surface-muted);
+  --puck-color-grey-10: var(--tc-active);
+  --puck-color-grey-09: var(--tc-border);
+}
+
+[data-theme="dark"] [data-testid="puck-editor-shell"],
+[data-theme="dark-hc"] [data-testid="puck-editor-shell"] {
+  color-scheme: dark;
+  --puck-color-white: var(--tc-surface);
+  --puck-color-black: var(--tc-text);
+  --puck-color-grey-12: #1f1f23;
+  --puck-color-grey-11: #26262b;
+  --puck-color-grey-10: #323238;
+  --puck-color-grey-09: #3f3f46;
+  --puck-color-grey-08: #52525b;
+  --puck-color-grey-07: #71717a;
+  --puck-color-grey-06: #8e8e96;
+  --puck-color-grey-05: #a1a1aa;
+  --puck-color-grey-04: #b8b8c0;
+  --puck-color-grey-03: #d0d0d6;
+  --puck-color-grey-02: #e4e4e7;
+  --puck-color-grey-01: #f4f4f5;
+  --puck-color-azure-12: #172330;
+  --puck-color-azure-11: #1c2c3d;
+  --puck-color-azure-10: #22374d;
+  --puck-color-azure-09: #2c4a68;
+  --puck-color-azure-08: #3e6b99;
+  --puck-color-azure-04: #6cb6ff;
+  --puck-color-selection-bg: color-mix(in srgb, var(--puck-color-azure-09) 28%, transparent);
+  --puck-color-selection-border: var(--puck-color-azure-08);
+}
+
+[data-theme="dark-hc"] [data-testid="puck-editor-shell"] {
+  --puck-color-grey-12: #0a0a0c;
+  --puck-color-grey-11: #141417;
+  --puck-color-grey-10: #202025;
+  --puck-color-grey-09: #36363d;
 }

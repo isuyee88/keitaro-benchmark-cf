@@ -1,10 +1,11 @@
-// Users.tsx —— #70 多用户：列表 + 新建/编辑（Account/Access）+ 逐对象权限矩阵。
-// #468：新增 Language / Time zone / API keys 列；行内 API key 管理（ApiKeysModal）。
-// 仅 administrator 可 Create/Manage；member 只读列表（后端 403 会兜底）。
+/**
+ * @module web/src/pages/Users
+ * #70 多用户管理页：用户列表、新建/编辑（Account/Access）、逐对象权限矩阵与 API key 管理。
+ */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, NativeSelect } from "@mantine/core";
+import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 import { useBlocker } from "react-router";
 
@@ -26,6 +27,7 @@ import {
   type User,
 } from "../lib/users";
 import ApiKeysModal from "./users/ApiKeysModal";
+import ResetPasswordModal from "./users/ResetPasswordModal";
 
 type EditorState = { user: User | null } | null;
 type ApiKeyModalState = { user: User } | null;
@@ -35,6 +37,7 @@ const ACTION_KEYS = ["read", "write"] as const;
 /** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户。 */
 type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind: "user"; user: User };
 
+/** 多用户与权限管理页面。 */
 export default function Users() {
   const { t } = useTranslation();
   const roleLabel = (role: User["role"] | undefined) =>
@@ -50,6 +53,8 @@ export default function Users() {
   const [editor, setEditor] = useState<EditorState>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [apiKeyModal, setApiKeyModal] = useState<ApiKeyModalState>(null);
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [pendingArchive, setPendingArchive] = useState<User | null>(null);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,14 +107,15 @@ export default function Users() {
               defaultValue: `Failed to load your session: ${(meError as Error).message}`,
             })}
           </p>
-          <button
-            type="button"
-            className="tc-link mt-2 font-medium"
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            mt="xs"
             data-testid="users-session-retry"
             onClick={() => void refetchMe()}
           >
             {t("users.retry", { defaultValue: "Retry" })}
-          </button>
+          </Button>
         </div>
       </section>
     );
@@ -132,9 +138,10 @@ export default function Users() {
               defaultValue: `Load failed: ${(users.error as Error).message}`,
             })}
           </p>
-          <button
-            type="button"
-            className="tc-link mt-2 font-medium disabled:opacity-50"
+          <Button
+            variant="subtle"
+            size="compact-sm"
+            mt="xs"
             data-testid="users-retry"
             disabled={users.isFetching}
             onClick={() => void users.refetch()}
@@ -142,7 +149,7 @@ export default function Users() {
             {users.isFetching
               ? t("users.retrying", { defaultValue: "Retrying…" })
               : t("users.retry", { defaultValue: "Retry" })}
-          </button>
+          </Button>
         </div>
       </section>
     );
@@ -163,6 +170,11 @@ export default function Users() {
       {error && (
         <p role="alert" className="mt-2 text-sm text-[var(--tc-neg)]">
           {error}
+        </p>
+      )}
+      {resetNotice && (
+        <p role="status" className="mt-2 text-sm text-[var(--tc-pos)]" data-testid="reset-password-notice">
+          {resetNotice}
         </p>
       )}
 
@@ -229,14 +241,14 @@ export default function Users() {
                           : t("users.apiKeys.noneShort", "无")}
                       </span>
                       {isAdmin && (
-                        <button
-                          type="button"
-                          className="tc-link"
+                        <Button
+                          variant="subtle"
+                          size="compact-xs"
                           onClick={() => setApiKeyModal({ user: row.user })}
                           data-testid={`manage-api-keys-${row.user.id}`}
                         >
                           {t("users.apiKeys.manage", "Manage")}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   ),
@@ -274,9 +286,20 @@ export default function Users() {
                     </span>
                   ) : isAdmin ? (
                     <div className="flex gap-2">
-                      <button type="button" className="tc-link" onClick={() => setEditor({ user: row.user })}>
+                      <Button variant="subtle" size="compact-xs" onClick={() => setEditor({ user: row.user })}>
                         {t("common.edit", { defaultValue: "Edit" })}
-                      </button>
+                      </Button>
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        onClick={() => {
+                          setResetNotice(null);
+                          setResetTarget(row.user);
+                        }}
+                        data-testid={`reset-password-${row.user.id}`}
+                      >
+                        {t("users.resetPassword.action", { defaultValue: "Reset password" })}
+                      </Button>
                       {row.user.role !== "administrator" && (
                         <Button
                           type="button"
@@ -323,6 +346,23 @@ export default function Users() {
           userId={apiKeyModal.user.id}
           username={apiKeyModal.user.username}
           onClose={() => setApiKeyModal(null)}
+        />
+      )}
+      {resetTarget && (
+        <ResetPasswordModal
+          userId={resetTarget.id}
+          username={resetTarget.username}
+          onClose={() => setResetTarget(null)}
+          onSuccess={(name) => {
+            setResetTarget(null);
+            setResetNotice(
+              t("users.resetPassword.success", {
+                username: name,
+                defaultValue: `Password reset for "${name}".`,
+              }),
+            );
+            void refresh();
+          }}
         />
       )}
       <ConfirmDialog
@@ -498,34 +538,30 @@ function EditorModal({
           <legend className="text-xs text-[var(--tc-muted)]">
             {t("users.editor.account", { defaultValue: "Account" })}
           </legend>
-          <label className="block text-sm">
-            <span className="text-[var(--tc-muted)]">{t("users.editor.username", { defaultValue: "Username" })}</span>
-            <input
-              className="tc-input mt-1 w-full"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              disabled={submitting}
-              data-testid="user-username"
-            />
-          </label>
-          <div className="block text-sm">
-            <label htmlFor="user-password" className="text-[var(--tc-muted)]">
-              {isNew
+          <TextInput
+            label={t("users.editor.username", { defaultValue: "Username" })}
+            value={username}
+            onChange={(e) => setUsername(e.currentTarget.value)}
+            disabled={submitting}
+            data-testid="user-username"
+          />
+          <TextInput
+            id="user-password"
+            label={
+              isNew
                 ? t("users.editor.passwordRequiredLabel", { defaultValue: "Password (required)" })
-                : t("users.editor.passwordKeepLabel", { defaultValue: "Password (blank = keep)" })}
-            </label>
-            <span className="relative mt-1 block">
-              <input
-                id="user-password"
-                className="tc-input w-full pr-28"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={submitting}
-                data-testid="user-password"
-              />
-              <button
-                type="button"
+                : t("users.editor.passwordKeepLabel", { defaultValue: "Password (blank = keep)" })
+            }
+            type={showPassword ? "text" : "password"}
+            value={password}
+            onChange={(e) => setPassword(e.currentTarget.value)}
+            disabled={submitting}
+            data-testid="user-password"
+            rightSectionWidth={112}
+            rightSection={
+              <Button
+                variant="subtle"
+                size="compact-xs"
                 aria-label={
                   showPassword
                     ? t("users.editor.hidePassword", { defaultValue: "Hide password" })
@@ -536,14 +572,13 @@ function EditorModal({
                 onClick={() => setShowPassword((visible) => !visible)}
                 disabled={submitting}
                 data-testid="user-password-toggle"
-                className="absolute inset-y-0 right-0 px-3 text-sm font-medium text-[var(--tc-link)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {showPassword
                   ? t("users.editor.hidePassword", { defaultValue: "Hide password" })
                   : t("users.editor.showPassword", { defaultValue: "Show password" })}
-              </button>
-            </span>
-          </div>
+              </Button>
+            }
+          />
           <NativeSelect
             label={t("users.editor.role", { defaultValue: "Role" })}
             value={role}
@@ -556,12 +591,9 @@ function EditorModal({
             ]}
           />
           <div className="block text-sm">
-            <label htmlFor="user-language" className="text-[var(--tc-muted)]">
-              {t("users.editor.language", { defaultValue: "Language" })}
-            </label>
-            <input
+            <TextInput
               id="user-language"
-              className="tc-input mt-1 w-full"
+              label={t("users.editor.language", { defaultValue: "Language" })}
               value={t("users.editor.languageEnglish", { defaultValue: "English" })}
               disabled
               aria-describedby="user-language-hint"
@@ -597,13 +629,15 @@ function EditorModal({
                   render: (object: (typeof AUTH_OBJECTS)[number]) => {
                     const actions = new Set(permissions[object] ?? []);
                     return (
-                      <input
-                        type="checkbox"
-                        aria-label={`${objectLabel(object)} ${actionLabel(action)}`}
-                        disabled={submitting || role === "administrator"}
-                        checked={role === "administrator" ? true : actions.has(action)}
-                        onChange={() => toggle(object, action)}
-                      />
+                      <div className="flex justify-center">
+                        <Checkbox
+                          size="xs"
+                          aria-label={`${objectLabel(object)} ${actionLabel(action)}`}
+                          disabled={submitting || role === "administrator"}
+                          checked={role === "administrator" ? true : actions.has(action)}
+                          onChange={() => toggle(object, action)}
+                        />
+                      </div>
                     );
                   },
                 })),

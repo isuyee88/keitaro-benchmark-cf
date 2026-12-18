@@ -101,6 +101,15 @@ export async function updateUser(id: number, input: Partial<UserInput>): Promise
   return body.user;
 }
 
+export async function resetUserPassword(id: number, password: string, confirmPassword: string): Promise<User> {
+  const body = await apiFetch<{ ok: true; user: User }>(`/api/admin/users/${id}/password`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ password, confirmPassword }),
+  });
+  return body.user;
+}
+
 export async function archiveUser(id: number): Promise<void> {
   await apiFetch<{ ok: true }>(`/api/admin/users/${id}`, { method: "DELETE" });
 }

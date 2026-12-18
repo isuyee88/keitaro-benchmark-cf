@@ -304,6 +304,7 @@ test("#190 Filters expose trusted-input limits and disable provider-only choices
   await expect(options.locator('option[value="proxy"]')).toBeEnabled();
   await expect(options.locator('option[value="operator"]')).toBeDisabled();
   await expect(options.locator('option[value="connection_type"]')).toBeDisabled();
+  await page.getByTestId("flow-filter-help-trigger").click();
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("provider");
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("will not match");
   await options.selectOption("proxy");
@@ -376,6 +377,7 @@ test("#190 safe mask help distinguishes arbitrary spans from single digits", asy
   await editorApi(page);
   await page.goto("/flows/1");
   await page.getByRole("button", { name: "Filters", exact: true }).click();
+  await page.getByTestId("flow-filter-help-trigger").click();
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("* matches any span");
   await expect(page.getByTestId("flow-filter-capabilities")).toContainText("? matches one digit");
 });

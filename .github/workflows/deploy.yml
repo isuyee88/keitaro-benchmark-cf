@@ -103,6 +103,10 @@ jobs:
 
       # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
       # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
+      # 2026-12-17 误判修复（run 50047344321）：workflow_run 触发的 deploy run 自身记录的 head_sha
+      # 是触发时刻的 main 顶端，可能等于 remote_main；若不排除当前 run（GITHUB_RUN_ID），会把自身
+      # 当作「已部署/在途」而跳过 catch-up，导致 main 前进后无人部署。故必须排除自身，并把所有
+      # 非 completed 状态（含 waiting/requested/pending）都视为在途。
       - name: Catch up when superseded (dispatch deploy of latest main)
         id: latest
         env:
@@ -111,8 +115,8 @@ jobs:
           remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha')
           if [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
             echo "is_latest=false" >> "$GITHUB_OUTPUT"
-            existing=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&per_page=10" \
-              --jq "[.workflow_runs[] | select(.head_sha == \"$remote_main\" and (.status == \"in_progress\" or .status == \"queued\" or .conclusion == \"success\"))] | length")
+            existing=$(gh api "repos/${{ github.repository }}/actions/workflows/deploy.yml/runs?branch=main&per_page=30" \
+              --jq "[.workflow_runs[] | select(.id != (${{ github.run_id }} | tonumber) and .head_sha == \"$remote_main\" and (.status == \"in_progress\" or .status == \"queued\" or .status == \"waiting\" or .status == \"requested\" or .status == \"pending\" or .conclusion == \"success\"))] | length")
             if [ "${existing:-0}" -gt 0 ]; then
               echo "superseded: ${{ steps.target.outputs.sha }} -> $remote_main already deployed or in-flight ($existing); skip duplicate dispatch"
               exit 0

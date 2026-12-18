@@ -1,4 +1,6 @@
-import { RouterProvider } from "react-router";
+// `react-router/dom` 的 RouterProvider 才会接入 ReactDOM.flushSync；日志页排序切换依赖
+// navigate(..., { flushSync: true }) 让 URL 与 React 状态同帧提交（避免旧 handler 覆盖新排序）。
+import { RouterProvider } from "react-router/dom";
 
 import { router } from "./router";
 

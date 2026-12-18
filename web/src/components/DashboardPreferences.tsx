@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/DashboardPreferences
+ * Modal dialog for configuring visible dashboard KPI metrics, entity panels, and recent click columns.
+ */
 import { useState } from "react";
+import { Button, Checkbox } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   DASHBOARD_PANEL_COLUMN_OPTIONS,
@@ -27,27 +32,51 @@ function PreferenceSection<Key extends string>({
       <legend className="mb-3 text-sm font-medium">{title}</legend>
       <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
         {options.map((option) => (
-          <label key={option.key} className="flex min-w-0 items-start gap-2 py-1 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1 shrink-0"
-              checked={selected.includes(option.key)}
-              onChange={() =>
-                onChange(
-                  selected.includes(option.key)
-                    ? selected.filter((key) => key !== option.key)
-                    : [...selected, option.key],
-                )
-              }
-            />
-            <span>{option.label}</span>
-          </label>
+          <Checkbox
+            key={option.key}
+            size="sm"
+            label={option.label}
+            checked={selected.includes(option.key)}
+            onChange={() =>
+              onChange(
+                selected.includes(option.key)
+                  ? selected.filter((key) => key !== option.key)
+                  : [...selected, option.key],
+              )
+            }
+          />
         ))}
       </div>
     </fieldset>
   );
 }
 
+function DashboardPreferencesFooter({
+  onReset,
+  onClose,
+  onApply,
+}: {
+  onReset: () => void;
+  onClose: () => void;
+  onApply: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <Button type="button" variant="default" size="xs" className="mr-auto" onClick={onReset}>
+        {t("common.resetToDefault", { defaultValue: "Restore to default" })}
+      </Button>
+      <Button type="button" variant="default" size="xs" onClick={onClose}>
+        {t("common.cancel", { defaultValue: "Cancel" })}
+      </Button>
+      <Button type="button" size="xs" onClick={onApply}>
+        {t("common.apply", { defaultValue: "Apply" })}
+      </Button>
+    </div>
+  );
+}
+
+/** Modal dialog for editing and applying dashboard preferences. */
 export default function DashboardPreferences({
   value,
   error,
@@ -67,23 +96,13 @@ export default function DashboardPreferences({
       width={800}
       onClose={onClose}
       footer={
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className="tc-btn mr-auto" onClick={() => setDraft(defaultDashboardPreferences())}>
-            {t("common.resetToDefault", { defaultValue: "Restore to default" })}
-          </button>
-          <button type="button" className="tc-btn" onClick={onClose}>
-            {t("common.cancel", { defaultValue: "Cancel" })}
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            onClick={() => {
-              if (onApply(draft)) onClose();
-            }}
-          >
-            {t("common.apply", { defaultValue: "Apply" })}
-          </button>
-        </div>
+        <DashboardPreferencesFooter
+          onReset={() => setDraft(defaultDashboardPreferences())}
+          onClose={onClose}
+          onApply={() => {
+            if (onApply(draft)) onClose();
+          }}
+        />
       }
     >
       <div className="space-y-5">

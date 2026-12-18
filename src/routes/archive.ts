@@ -35,6 +35,9 @@ export const archive = new Hono<{ Bindings: Env }>();
 
 // 自愈逐批上限：KV GET/PUT 都计入 subrequest，单次打开最多处理 100 条，避免撞 1000 上限。
 const SELF_HEAL_LIMIT = 100;
+const ARCHIVE_DEFAULT_LIMIT = 50;
+const ARCHIVE_MAX_LIMIT = 200;
+const ARCHIVE_MAX_OFFSET = 100_000;
 
 async function retentionDays(env: Env): Promise<number | null> {
   try {
@@ -128,34 +131,37 @@ function parseEntity(raw: string | undefined): EntityName | null {
   return (ENTITY_NAMES as string[]).includes(raw) ? (raw as EntityName) : null;
 }
 
-archive.get("/retention-preview", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const report = await auditRetentionDryRun(c.env.DB);
-  return c.json({ ok: true, dryRun: true, ...report });
-});
-
-archive.get("/", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const name = parseEntity(c.req.query("entity") ?? "offers");
-  if (!name) return c.json({ ok: false, status: 400, error: "unknown entity" }, 400);
-
-  const days = await retentionDays(c.env);
-  let purged = 0;
-  // null = System 设置读取/解析失败：跳过自动清理（fail-closed，避免误删）。
-  if (days !== null) {
-    try {
-      purged = await purgeExpiredAll(c.env, days);
-    } catch {
-      /* 清理失败不影响读取；下次打开再试 */
-    }
+function parsePagination(rawLimit: string | undefined, rawOffset: string | undefined) {
+  if (rawLimit === undefined && rawOffset === undefined) {
+    return { ok: true as const, pagination: undefined };
   }
-  if (purged > 0) await bumpLiveConfigVersion(c.env, { caller: "archive", reason: "retention_purge" });
+  const limit = rawLimit !== undefined ? Number(rawLimit) : ARCHIVE_DEFAULT_LIMIT;
+  const offset = rawOffset !== undefined ? Number(rawOffset) : 0;
+  if (!Number.isInteger(limit) || limit < 1 || limit > ARCHIVE_MAX_LIMIT) {
+    return { ok: false as const, error: `bad ?limit=, 1..${ARCHIVE_MAX_LIMIT}` };
+  }
+  if (!Number.isInteger(offset) || offset < 0 || offset > ARCHIVE_MAX_OFFSET) {
+    return { ok: false as const, error: "bad ?offset=" };
+  }
+  return { ok: true as const, pagination: { limit, offset } };
+}
 
+async function readArchiveCounts(db: D1Database): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (const n of ENTITY_NAMES) {
+    const cq = countArchived(getEntity(n)!);
+    const row = await queryOne<{ n: number }>(db, cq.sql);
+    counts[n] = Number(row?.n ?? 0);
+  }
+  return counts;
+}
+
+async function selfHealArchivedCampaigns(env: Env): Promise<void> {
   // 自愈：归档时墓碑写入可能因 KV 故障失败，打开 Archive 时补写，避免点击侧 fail-open 永久放量。
   // 最新归档优先、单次最多 100 条；单条 KV 失败只跳过该条，不中断整批。
   try {
     const acRows = await queryAll<{ id: number | string }>(
-      c.env.DB,
+      env.DB,
       "SELECT id FROM campaigns WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT ?",
       [SELF_HEAL_LIMIT],
     );
@@ -163,9 +169,9 @@ archive.get("/", async (c) => {
       // #60：INTEGER 自增 id，KV 键构造须回到字符串形态。
       const cid = String(id);
       try {
-        const current = await readKvJson<{ state?: string }>(c.env.DOMAIN_CONFIG_CACHE, campaignConfigKey(cid));
+        const current = await readKvJson<{ state?: string }>(env.DOMAIN_CONFIG_CACHE, campaignConfigKey(cid));
         if (current?.state === "archived") continue;
-        await tombstoneCampaignConfig(c.env.DOMAIN_CONFIG_CACHE, cid);
+        await tombstoneCampaignConfig(env.DOMAIN_CONFIG_CACHE, cid);
       } catch {
         /* 单条 KV 故障：继续处理其余行，下次打开再补 */
       }
@@ -173,21 +179,56 @@ archive.get("/", async (c) => {
   } catch {
     /* D1 故障：下次打开再补 */
   }
+}
 
-  const q = listArchived(getEntity(name)!);
-  const rows = await queryAll<Record<string, unknown>>(c.env.DB, q.sql);
-  const counts: Record<string, number> = {};
-  for (const n of ENTITY_NAMES) {
-    const cq = countArchived(getEntity(n)!);
-    const row = await queryOne<{ n: number }>(c.env.DB, cq.sql);
-    counts[n] = Number(row?.n ?? 0);
+archive.get("/retention-preview", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const report = await auditRetentionDryRun(c.env.DB);
+  return c.json({ ok: true, dryRun: true, ...report });
+});
+
+archive.get("/counts", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const [days, counts] = await Promise.all([retentionDays(c.env), readArchiveCounts(c.env.DB)]);
+  return c.json({ ok: true, retentionDays: days, counts });
+});
+
+archive.get("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const name = parseEntity(c.req.query("entity") ?? "offers");
+  if (!name) return c.json({ ok: false, status: 400, error: "unknown entity" }, 400);
+
+  const parsedPage = parsePagination(c.req.query("limit"), c.req.query("offset"));
+  if (!parsedPage.ok) return c.json({ ok: false, status: 400, error: parsedPage.error }, 400);
+  const skipPurge = c.req.query("skip_purge") === "1";
+
+  const days = await retentionDays(c.env);
+  let purged = 0;
+  if (!skipPurge) {
+    // null = System 设置读取/解析失败：跳过自动清理（fail-closed，避免误删）。
+    if (days !== null) {
+      try {
+        purged = await purgeExpiredAll(c.env, days);
+      } catch {
+        /* 清理失败不影响读取；下次打开再试 */
+      }
+    }
+    if (purged > 0) await bumpLiveConfigVersion(c.env, { caller: "archive", reason: "retention_purge" });
+    await selfHealArchivedCampaigns(c.env);
   }
+
+  const q = listArchived(getEntity(name)!, parsedPage.pagination);
+  const rows = await queryAll<Record<string, unknown>>(c.env.DB, q.sql, q.params);
+  const counts = await readArchiveCounts(c.env.DB);
   return c.json({
     ok: true,
     entity: name,
     retentionDays: days,
     purged,
     counts,
+    total: counts[name] ?? 0,
+    limit: parsedPage.pagination?.limit ?? null,
+    offset: parsedPage.pagination?.offset ?? 0,
     // #60：INTEGER 自增 id 出 API 序列化为字符串。
     rows: serializeEntityRows(rows),
   });

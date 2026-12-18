@@ -1,7 +1,9 @@
 /**
- * CampaignFlowsTable.tsx —— #676 / #719 从 EntityEditor.tsx 拆出 Campaign Flows 表，
+ * @module web/src/components/CampaignFlowsTable
+ * #676 / #719 从 EntityEditor.tsx 拆出 Campaign Flows 表，
  * 收敛至 Mantine 9 TcDataTable（同时减轻 EntityEditor.tsx 单文件体积）。
  */
+import { Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
 import FlowFavouriteButton from "./FlowFavouriteButton";
@@ -10,12 +12,14 @@ import { flowStatusLabel } from "../lib/flow-display";
 
 type CampaignFlowsLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
 
+/** 单个 Flow 的点击统计摘要。 */
 export interface CampaignFlowStatsRow {
   clicks: number;
   uniques: number;
   bots: number;
 }
 
+/** CampaignFlowsTable 组件属性。 */
 export interface CampaignFlowsTableProps {
   flows: Array<Record<string, unknown>>;
   flowStats: Map<string, CampaignFlowStatsRow>;
@@ -46,10 +50,11 @@ function FlowNumericCell({
   onCommit: (next: number) => void;
 }) {
   return (
-    <input
+    <TextInput
       key={`${String(value)}`}
+      size="xs"
+      w={64}
       aria-label={label}
-      className="tc-input w-16"
       data-testid={testId}
       type="number"
       min={0}
@@ -58,9 +63,9 @@ function FlowNumericCell({
       disabled={disabled}
       defaultValue={String(value ?? "")}
       onBlur={(e) => {
-        const next = Number(e.target.value);
-        if (!e.target.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
-          e.target.value = String(value ?? 0);
+        const next = Number(e.currentTarget.value);
+        if (!e.currentTarget.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
+          e.currentTarget.value = String(value ?? 0);
           return;
         }
         if (next === Number(value)) return;
@@ -98,53 +103,54 @@ function FlowActionsCell({
   const id = String(f.id);
   const name = String(f.name ?? f.id);
   return (
-    <div className="flex items-center justify-end gap-2">
-      <button
-        type="button"
-        className="tc-link text-xs"
+    <Group gap={4} justify="flex-end" wrap="wrap">
+      <Button
+        variant="subtle"
+        size="compact-xs"
         aria-label={tr("campaignFlows.action.progressionAria", "Progression for {{name}}", { name })}
         aria-expanded={progressionFlowId === id}
         data-testid={`campaign-flow-progression-${f.id}`}
         onClick={() => onToggleProgression(id)}
       >
         {tr("campaignFlows.action.progression", "LP/Offer")}
-      </button>
-      <button
-        type="button"
-        className="tc-link text-xs"
+      </Button>
+      <Button
+        variant="subtle"
+        size="compact-xs"
         data-testid={`campaign-flow-edit-${f.id}`}
         onClick={() => onOpenEdit(id)}
       >
         {tr("campaignFlows.action.edit", "Edit")}
-      </button>
-      <button
-        type="button"
-        className="tc-link text-xs"
+      </Button>
+      <Button
+        variant="subtle"
+        size="compact-xs"
         data-testid={`campaign-flow-clone-${f.id}`}
         disabled={clonePending}
         onClick={() => onClone(f)}
       >
         {tr("campaignFlows.action.clone", "Clone")}
-      </button>
-      <button
-        type="button"
-        className="tc-link text-xs"
+      </Button>
+      <Button
+        variant="subtle"
+        size="compact-xs"
         data-testid={`campaign-flow-detach-${f.id}`}
         disabled={busy}
         onClick={() => onDetach(id, name)}
       >
         {tr("campaignFlows.action.detach", "Detach")}
-      </button>
-      <button
-        type="button"
-        className="text-xs text-[var(--tc-danger)]"
+      </Button>
+      <Button
+        variant="subtle"
+        color="red"
+        size="compact-xs"
         data-testid={`campaign-flow-archive-${f.id}`}
         disabled={archivePending}
         onClick={() => onArchive(id, name)}
       >
         {tr("campaignFlows.action.archive", "Archive")}
-      </button>
-    </div>
+      </Button>
+    </Group>
   );
 }
 
@@ -178,18 +184,19 @@ function buildConfigColumns(
       accessor: "is_default",
       title: tr("campaignFlows.col.type", "Type"),
       render: (f) => (
-        <select
+        <NativeSelect
+          size="xs"
           aria-label={tr("campaignFlows.typeAria", "Flow type for {{name}}", { name: String(f.name ?? f.id) })}
-          className="tc-select"
           data-testid={`campaign-flow-type-${f.id}`}
           disabled={associationBusy === String(f.id)}
           value={String(Number(f.is_default) || 0)}
-          onChange={(e) => onPatchAssociation(String(f.id), { is_default: Number(e.target.value) as 0 | 1 | 2 })}
-        >
-          <option value="0">{tr("campaignFlows.type.regular", "Regular")}</option>
-          <option value="1">{tr("campaignFlows.type.default", "Default")}</option>
-          <option value="2">{tr("campaignFlows.type.forced", "Forced")}</option>
-        </select>
+          onChange={(e) => onPatchAssociation(String(f.id), { is_default: Number(e.currentTarget.value) as 0 | 1 | 2 })}
+          data={[
+            { value: "0", label: tr("campaignFlows.type.regular", "Regular") },
+            { value: "1", label: tr("campaignFlows.type.default", "Default") },
+            { value: "2", label: tr("campaignFlows.type.forced", "Forced") },
+          ]}
+        />
       ),
     },
     {
@@ -236,21 +243,23 @@ function buildStateColumns(
         const inactive = String(f.state ?? "active") !== "active";
         const name = String(f.name ?? f.id);
         return (
-          <label className="inline-flex items-center gap-1" data-testid={`campaign-flow-status-${f.id}`}>
-            <input
-              type="checkbox"
+          <Group gap={6} wrap="nowrap" data-testid={`campaign-flow-status-${f.id}`}>
+            <Checkbox
+              size="xs"
               aria-label={tr("campaignFlows.activeAria", "Active for {{name}}", { name })}
               data-testid={`campaign-flow-active-${f.id}`}
               disabled={associationBusy === String(f.id)}
               checked={(f.association_state ?? f.state ?? "active") === "active"}
-              onChange={(e) => onPatchAssociation(String(f.id), { state: e.target.checked ? "active" : "inactive" })}
+              onChange={(e) =>
+                onPatchAssociation(String(f.id), { state: e.currentTarget.checked ? "active" : "inactive" })
+              }
             />
             {inactive ? (
               <span className="tc-badge">{flowStatusLabel("inactive", tr)}</span>
             ) : (
               flowStatusLabel("active", tr)
             )}
-          </label>
+          </Group>
         );
       },
     },
@@ -258,15 +267,15 @@ function buildStateColumns(
       accessor: "collect_clicks",
       title: tr("campaignFlows.col.collect", "Collect"),
       render: (f) => (
-        <input
-          type="checkbox"
+        <Checkbox
+          size="xs"
           aria-label={tr("campaignFlows.collectAria", "Collect clicks for {{name}}", {
             name: String(f.name ?? f.id),
           })}
           data-testid={`campaign-flow-collect-${f.id}`}
           disabled={associationBusy === String(f.id)}
           checked={Number(f.collect_clicks ?? 1) === 1}
-          onChange={(e) => onPatchAssociation(String(f.id), { collect_clicks: e.target.checked ? 1 : 0 })}
+          onChange={(e) => onPatchAssociation(String(f.id), { collect_clicks: e.currentTarget.checked ? 1 : 0 })}
         />
       ),
     },
@@ -330,6 +339,7 @@ function buildActionColumns(props: CampaignFlowsTableProps): DataTableColumn<Rec
   ];
 }
 
+/** Campaign 关联 Flows 表格组件。 */
 export default function CampaignFlowsTable(props: CampaignFlowsTableProps) {
   const { t } = useTranslation();
   const tr: CampaignFlowsLabelResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});

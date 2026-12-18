@@ -1,4 +1,8 @@
 /**
+ * @module shared/middleware-routing
+ * Zod schemas and parser for edge middleware routing rules.
+ */
+/**
  * shared/middleware-routing.ts —— 重定向中间件「Flow 条件过滤 + A/B 权重分发」共享契约。
  *
  * 复用现有 Flow 过滤规则（parseFlowFilters / evaluateFlowFilters）：
@@ -13,9 +17,12 @@ import { z } from "zod";
 import { parseFlowFilters } from "./flow-filters";
 import { FLOW_ACTION_TYPES } from "./flow-schema";
 
+/** Supported execution modes for middleware routing variants. */
 export const MIDDLEWARE_VARIANT_MODES = ["hosted_jump", "redirect_302", "landing_page", "action"] as const;
+/** Union of middleware routing variant mode strings. */
 export type MiddlewareVariantMode = (typeof MIDDLEWARE_VARIANT_MODES)[number];
 
+/** Zod schema for an individual middleware routing variant. */
 export const middlewareVariantSchema = z.object({
   id: z.string().min(1).max(64).default("v1"),
   name: z.string().trim().max(100).default("Variant"),
@@ -27,6 +34,7 @@ export const middlewareVariantSchema = z.object({
   actionPayload: z.string().max(65_536).nullable().default(null),
 });
 
+/** Zod schema for a conditional middleware routing rule. */
 export const middlewareRoutingRuleSchema = z.object({
   id: z.string().min(1).max(64).default("r1"),
   name: z.string().trim().max(120).default("Rule"),
@@ -39,11 +47,19 @@ export const middlewareRoutingRuleSchema = z.object({
   variants: z.array(middlewareVariantSchema).min(1).max(20),
 });
 
+/** Zod schema for an array of up to 30 middleware routing rules. */
 export const middlewareRoutingRulesSchema = z.array(middlewareRoutingRuleSchema).max(30);
 
+/** Inferred middleware routing variant configuration. */
 export type MiddlewareVariant = z.infer<typeof middlewareVariantSchema>;
+/** Inferred conditional middleware routing rule. */
 export type MiddlewareRoutingRule = z.infer<typeof middlewareRoutingRuleSchema>;
 
+/**
+ * Parses raw input into validated `MiddlewareRoutingRule[]`, returning `[]` if invalid.
+ * @param raw - Unknown JSON/array input.
+ * @returns Validated middleware routing rules.
+ */
 export function parseMiddlewareRoutingRules(raw: unknown): MiddlewareRoutingRule[] {
   if (raw == null || raw === "") return [];
   let value: unknown = raw;

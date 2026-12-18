@@ -72,3 +72,27 @@ export async function resolveLandingDirectTarget(
       : null;
   return { campaignId, offer };
 }
+
+/** 解析激活态 Campaign 的有效默认 Offer ID（已归档的 Offer 返回 null）。 */
+export async function resolveCampaignDefaultOfferId(
+  db: DbLike | null | undefined,
+  campaignIdInput: string | number | null | undefined,
+): Promise<string | null> {
+  if (!db) return null;
+  const campaignId = normalizeDirectCampaignId(campaignIdInput);
+  if (!campaignId) return null;
+  const row = await queryOne<{ default_offer_id?: string | number | null }>(
+    db,
+    `SELECT c.default_offer_id
+       FROM campaigns c
+       JOIN offers o
+         ON CAST(o.id AS TEXT) = CAST(c.default_offer_id AS TEXT)
+        AND o.archived_at IS NULL
+      WHERE CAST(c.id AS TEXT) = ? AND c.state = 'active' AND c.archived_at IS NULL
+      LIMIT 1`,
+    [campaignId],
+  );
+  if (row?.default_offer_id === null || row?.default_offer_id === undefined) return null;
+  const id = String(row.default_offer_id).trim();
+  return id.length > 0 ? id : null;
+}

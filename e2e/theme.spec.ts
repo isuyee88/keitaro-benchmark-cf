@@ -187,7 +187,7 @@ for (const width of [1440, 375]) {
     await page.getByRole("button", { name: "切换到中文" }).click();
     await expect(settings.getByRole("heading", { name: "外观" })).toBeVisible();
     await expect.poll(viewportFits).toBe(true);
-    await settings.getByRole("link", { name: "主题", exact: true }).click();
+    await settings.getByRole("button", { name: "主题", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "帮助 · 外观" })).toBeVisible();
   });
 }

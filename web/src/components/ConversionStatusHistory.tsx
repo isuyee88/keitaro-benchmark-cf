@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/ConversionStatusHistory
+ * Paginated conversion status transition observation history list.
+ */
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 import { fetchConversionHistory, statusLabel, type ConversionStatusObservation } from "../lib/conversions";
 import { fmtDateTime } from "../lib/report";
 import { useDisplayTimezone, utcOffsetLabel } from "../lib/display-timezone";
@@ -33,6 +38,7 @@ function Observation({ row }: { row: ConversionStatusObservation }) {
   );
 }
 
+/** Displays paginated status transition observations for a single conversion. */
 export default function ConversionStatusHistory({ conversionId }: { conversionId: number }) {
   const history = useInfiniteQuery({
     queryKey: ["conversion-status-history", conversionId],
@@ -54,12 +60,15 @@ export default function ConversionStatusHistory({ conversionId }: { conversionId
       {history.isError && (
         <div>
           <p role="alert">Status history could not be loaded.</p>
-          <button
+          <Button
             type="button"
+            variant="default"
+            size="xs"
+            className="mt-2"
             onClick={() => void (history.isFetchNextPageError ? history.fetchNextPage() : history.refetch())}
           >
             Retry history
-          </button>
+          </Button>
         </div>
       )}
       {history.isSuccess && rows.length === 0 && <p>No recorded status history.</p>}
@@ -71,14 +80,16 @@ export default function ConversionStatusHistory({ conversionId }: { conversionId
         </ol>
       )}
       {history.hasNextPage && (
-        <button
+        <Button
           type="button"
-          className="mt-3 rounded border border-[var(--tc-border)] px-3 py-2 text-sm"
+          variant="default"
+          size="xs"
+          className="mt-3"
           disabled={history.isFetching}
           onClick={() => void history.fetchNextPage()}
         >
           {history.isFetchingNextPage ? "Loading earlier history…" : "Load earlier history"}
-        </button>
+        </Button>
       )}
     </section>
   );

@@ -3,7 +3,7 @@
 > 本文件定义**可测量的验收标准**。它是产品需求，不是角色分工；不含协作流程。
 > 协作与完成定义见 [`AGENTS.md`](../AGENTS.md) §4 / §5。
 >
-> **基线**：`main` @ `3695ebd7` · **最后核对**：2026-12-10
+> **基线**：`main` @ `5bd4cb8e` · **最后核对**：2026-12-17（仅 §2.1 与 §五 的 302 首跳行更新；其余指标沿用 2026-12-10 评审结论）
 > **本文件是验收规划，不是达标报告。** 实时状态以 GitHub Issue 为准。
 
 ## 一、通用纪律
@@ -53,6 +53,8 @@
 
 > **当前状态（2026-12-10 核对）**：**未取得达标证据**。线上 AE `d7` p95 ≈ 403ms、冷 isolate 首击 ≈ 728ms；客户端口径 944–1235ms。缺口跟踪：[#1187](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1187)。
 > 探针：`ops/scripts/dev/latency-probe.mjs`（严格模式）+ `latency-probe-evidence.mjs`（证据格式）。
+>
+> **2026-12-17 更新（单地域 400 样本）**：海外 US GitHub Actions runner 客户端首跳 **Warm n=400 P95 41.38ms**（Warm-Fresh 44.80ms / Warm-Returning 26.17ms，各 n=200；405/405 返回 302；热路径缓存 100%，Warm 0 D1 / 0 KV）→ **单地域（US 单探测点）warm 达标**。**未达标 / 未验证**：Cold n=5 P95 1232.88ms（样本量不足 200，仅参考、不构成冷启动达标）、Workers 配额 `quotaPassed=null`（Server-Timing 估算，未对账）、多地域未测；探针 `verdict.allPassed=false`（原因仅配额未核验），且 workflow 未加 `--strict`，run success 不等于验收通过。**多地域验收、冷启动达标与配额对账仍待完成**，缺口继续由 [#1187](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1187) 跟踪。证据：[`docs/evidence/2026-12-17-overseas-perf-400.md`](evidence/2026-12-17-overseas-perf-400.md)。2026-12-10 的 403ms / 728ms / 944–1235ms 为历史口径，保留不改写。
 
 ### 2.2 缓存一致性与精确失效
 
@@ -134,13 +136,15 @@ Offer URL 更新矩阵至少覆盖：多引用全读新值、无关 Campaign 不
 
 ## 五、尚未达标的项目一览
 
-| 指标 | 目标 | 2026-12-10 状态 |
+| 指标 | 目标 | 状态（302 首跳行 2026-12-17 更新；其余为 2026-12-10 评审） |
 |---|---|---|
-| 客户端 302 首跳 | P95 < 200ms | ❌ 未取得达标证据（403ms / 728ms 冷击） |
+| 客户端 302 首跳 | P95 < 200ms | ⚠️ **单地域 warm 通过**：US GitHub runner Warm n=400 P95 **41.38ms**（Warm-Fresh 44.80ms / Warm-Returning 26.17ms，各 n=200；405/405 302；缓存 100% memo）；**多地域未测、冷启动未达标**（Cold n=5 P95 1232.88ms，样本量不足）、**配额未核验**（`allPassed=false`）；见 [`2026-12-17-overseas-perf-400.md`](evidence/2026-12-17-overseas-perf-400.md) |
 | 已登录 Lighthouse 四类 | > 90 | ❌ 无已登录测量（唯一自动化只测匿名 `/login` 且非阻塞） |
 | CWV P75 | LCP ≤ 2.5s / INP ≤ 200ms / CLS ≤ 0.1 | ❌ 无 RUM，未测 |
 | WCAG 2.2 AA | 适用条款通过 | ⚠️ 有 axe 用例但无 CI 执行 |
 | 缓存精确失效 | `\|E−I\|=0` 且 `\|I−E\|=0` | ⚠️ 有实证路径（`docs/evidence/2026-12-07-capacity-propagation.md`），但容量层 TTL 与论证矛盾，见 [#1187](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1187) |
 | 转化对账 | `\|A−F\|=0` 且 `\|F−A\|=0` | ⚠️ 90 天后不可验（AE 保留期），且 I1 为同表自比 |
+
+> 上表除「客户端 302 首跳」外的行均为 2026-12-10 评审结论，未在 2026-12-17 重新核验；302 首跳行只主张单地域 warm 达标，不主张多地域、冷启动或配额达标。
 
 完整证据与缺口见 [`docs/reviews/audit-2026-12-10/SUMMARY.md`](reviews/audit-2026-12-10/SUMMARY.md) 与父 Issue [#1185](https://github.com/isuyee88/keitaro-benchmark-cf/issues/1185)。

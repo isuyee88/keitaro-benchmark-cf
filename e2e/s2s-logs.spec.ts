@@ -106,7 +106,10 @@ test("#272 failed reads never appear as zeros, and retry / empty / loading state
     }),
   );
   await open(page);
-  await expect(page.getByRole("alert")).toContainText("S2S logs unavailable");
+  const errorNotice = page.getByTestId("query-error-log");
+  await expect(errorNotice).toContainText("Unable to load the log");
+  // 错误态只展示安全原因，不回显上游原始 error.message（#1641 Step 5）。
+  await expect(errorNotice).not.toContainText("S2S logs unavailable");
   await expect(page.getByTestId("s2s-summary")).toHaveCount(0);
   await expect(page.getByText("No delivery tasks match these filters.")).toHaveCount(0);
   fail = false;

@@ -1,8 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import {
   mockBrandingApi,
   mockCampaignClickApiMetadata,
+  mockDashboardApi,
   mockEntityApi,
   mockEntityFallbackLists,
   mockNotificationsApi,
@@ -168,6 +169,39 @@ test("390px date portal is clickable above Filters and scrolls to custom times",
   await calendar.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(trigger).toHaveText("Yesterday");
   await expect(trigger).toBeFocused();
+});
+
+test("FilterDialog MultiSelect: Esc closes only the dropdown and keeps the draft", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLog(page, "clicks", {
+    beforeGoto: async () => {
+      await page.route("**/api/admin/campaigns?*", (route) =>
+        route.fulfill({
+          json: { ok: true, rows: [{ id: "camp-1", name: "Campaign One" }], total: 1, limit: 100, offset: 0 },
+        }),
+      );
+    },
+  });
+  await page.getByTestId("filters").click();
+  const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+  await filters.getByRole("button", { name: "Add filter", exact: true }).click();
+  await filters.getByLabel("Filter field 1", { exact: true }).selectOption("campaignId");
+  await filters.getByLabel("Filter operator 1", { exact: true }).selectOption("IN_LIST");
+  await filters.getByLabel("Enter Campaign ID", { exact: true }).fill("draft-id");
+  // MultiSelect 下拉展开时 Escape 归下拉自己消费：先收起下拉，Filters 与草稿保留
+  // （修复前 dialog-layer 的 window-capture 先抢走 Esc，整层 Filters 关闭、草稿丢失）。
+  await filters.getByLabel("Filter value 1", { exact: true }).click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: /Campaign One/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(filters).toBeVisible();
+  await expect(filters.getByLabel("Filter value 1", { exact: true })).toBeVisible();
+  await expect(filters.getByLabel("Enter Campaign ID", { exact: true })).toHaveValue("draft-id");
+  // 下拉层弹出后，第二次 Esc 才轮到 Filters 整层关闭。
+  await page.keyboard.press("Escape");
+  await expect(filters).toHaveCount(0);
 });
 
 test("desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter selects", async ({ page }) => {
@@ -754,4 +788,251 @@ test("Status dialog: load failure shows Retry and recovers", async ({ page }) =>
   await dialog.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(dialog.getByTestId("status-panel")).toBeVisible();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
+});
+
+// #1185 UI Phase-1：Offer 池抽屉（DrawerLayer + StackedMultiSelect + 草稿关闭确认）。
+test("Offer pool drawer: combobox Esc closes only the listbox; clean Esc closes drawer; dirty Esc asks to discard", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await seedLocale(page, "en-US");
+  await mockEditorApi(page, {
+    campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "" }],
+    offers: [
+      { id: "101", name: "Offer One", url: "https://one.example/", state: "active" },
+      { id: "102", name: "Offer Two", url: "https://two.example/", state: "active" },
+      { id: "103", name: "Offer Three", url: "https://three.example/", state: "active" },
+    ],
+    flows: [],
+    sources: [],
+    domains: [],
+  });
+  await mockBrandingApi(page);
+  // 显式桩：Offer 池与 Offer 选项（mockEditorApi 的 ENTITY_RE 不覆盖 /campaigns/1/offers）。
+  const pool = [
+    { offerId: "101", isPrimary: true, sortOrder: 0, offerName: "Offer One" },
+    { offerId: "102", isPrimary: false, sortOrder: 1, offerName: "Offer Two" },
+  ];
+  const poolWrites: unknown[] = [];
+  await page.route(/\/api\/admin\/campaigns\/1\/offers$/, async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON() as { items: unknown[] };
+      poolWrites.push(body);
+      return route.fulfill({ json: { ok: true, items: pool, primaryOfferId: "101" } });
+    }
+    return route.fulfill({ json: { ok: true, items: pool } });
+  });
+  await page.route(/\/api\/admin\/offers\?limit=500$/, (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        items: [
+          { id: 101, name: "Offer One", url: "https://one.example/", state: "active" },
+          { id: 102, name: "Offer Two", url: "https://two.example/", state: "active" },
+          { id: 103, name: "Offer Three", url: "https://three.example/", state: "active" },
+        ],
+      },
+    }),
+  );
+  await page.goto("/campaigns/1");
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+  await page.getByRole("button", { name: "Tracking", exact: true }).click();
+  await expect(page.getByTestId("tracking-link-panel")).toBeVisible();
+  const open = page.getByTestId("open-offer-pool-btn");
+  await expect(page.getByTestId("campaign-offer-pool-card")).toContainText("2 个 Offer");
+  await open.click();
+  const drawer = page.getByRole("dialog", { name: /Offer 池管理/ });
+  await expect(drawer).toBeVisible();
+  await expect(page.getByTestId("campaign-offer-pool-drawer")).toBeVisible();
+  await expect(page.getByTestId("campaign-offer-pool-row-102")).toBeVisible();
+
+  // 1) 下拉展开：Esc 只收起 listbox，抽屉与 URL 保持不变。
+  await page.getByTestId("offer-pool-offers-select").click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: /Offer Three/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  // Tab 切换会写入 ?tab=Tracking；抽屉开关不应再改变 URL。
+  await expect(page).toHaveURL(/\/campaigns\/1\?tab=Tracking$/);
+
+  // 2) 干净草稿：第二次 Esc 关闭抽屉，不弹离开确认，焦点回到触发按钮。
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/\/campaigns\/1\?tab=Tracking$/);
+  await expect(page.getByRole("dialog", { name: "Discard unsaved Offer pool changes?" })).toHaveCount(0);
+  await expect(open).toBeFocused();
+
+  // 3) 脏草稿：移除一个 Offer 后 Esc 先弹确认；确认层 Esc 只关确认；取消保留草稿；接受才关闭。
+  await open.click();
+  await expect(drawer).toBeVisible();
+  await page.getByTestId("campaign-offer-pool-row-102").getByRole("button", { name: "移除" }).click();
+  await page.keyboard.press("Escape");
+  const confirm = page.getByRole("dialog", { name: "Discard unsaved Offer pool changes?", exact: true });
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-cancel").click();
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(page.getByTestId("campaign-offer-pool-row-102")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeVisible();
+  await confirm.getByTestId("confirm-accept").click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/\/campaigns\/1\?tab=Tracking$/);
+  expect(poolWrites).toHaveLength(0);
+});
+
+// #1185 UI Phase-1：Modular 设置抽屉 / SaveTemplateModal（共享 Modal + DrawerLayer + StackedSelect）。
+async function mockModularLandingEditor(page: Page) {
+  await mockEditorApi(page, { campaigns: [], offers: [], flows: [], landings: [], sources: [], domains: [] });
+  await mockBrandingApi(page);
+  await page.route("**/api/admin/landings/templates", (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      return route.fulfill({
+        status: 201,
+        json: {
+          ok: true,
+          template: {
+            id: "tpl-1",
+            name: body.name,
+            channel: body.channel,
+            description: body.description,
+            theme: body.theme,
+            template_url: body.template_url,
+            modular_content_json: body.modular_content_json,
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: { ok: true, templates: [] } });
+  });
+  await page.route("**/api/admin/landings/media*", (route) =>
+    route.fulfill({ json: { ok: true, configured: true, items: [] } }),
+  );
+}
+
+async function zIndexOf(locator: Locator): Promise<number> {
+  return locator.evaluate((el) => {
+    let node: HTMLElement | null = el as HTMLElement;
+    while (node) {
+      const value = Number(getComputedStyle(node).zIndex);
+      if (Number.isFinite(value) && value > 0) return value;
+      node = node.parentElement;
+    }
+    return 0;
+  });
+}
+
+test("Modular settings drawer: Esc closes only the drawer (URL unchanged); interactive Select Esc closes listbox first", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedLocale(page, "en-US");
+  await mockModularLandingEditor(page);
+  await page.goto("/landings/new");
+  await expect(page.getByTestId("landing-page-editor")).toBeVisible();
+  await expect(page.getByTestId("modular-template-form")).toBeVisible();
+  const open = page.getByTestId("modular-settings-drawer-btn");
+  await open.click();
+  const drawer = page.getByRole("dialog", { name: /模板预设/ });
+  await expect(drawer).toBeVisible();
+  await expect(page.getByTestId("modular-settings-drawer-body")).toBeVisible();
+
+  // 抽屉内 StackedSelect 展开：Esc 只关 listbox，抽屉保持；第二次 Esc 才关抽屉。
+  await page.getByTestId("modular-preset-select").click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/\/landings\/new$/);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/\/landings\/new$/);
+  await expect(page.getByTestId("modular-template-form")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "未保存的更改", exact: true })).toHaveCount(0);
+});
+
+test("Save template modal: Select Esc closes only listbox; next Esc closes modal; drawer-opened modal stacks above drawer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedLocale(page, "en-US");
+  await mockModularLandingEditor(page);
+  await page.goto("/landings/new");
+  await expect(page.getByTestId("modular-template-form")).toBeVisible();
+
+  // 从工具栏打开：Select 展开 → Esc 只关 listbox → 再 Esc 关 modal；均不离开编辑器。
+  await page.getByRole("button", { name: "另存为模板", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: /另存为可复用模板/ });
+  await expect(modal).toBeVisible();
+  await expect(page.getByTestId("save-template-submit")).toBeDisabled();
+  await page.getByTestId("save-template-channel").click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(modal).toBeVisible();
+  await expect(page).toHaveURL(/\/landings\/new$/);
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(page).toHaveURL(/\/landings\/new$/);
+  await expect(page.getByRole("dialog", { name: "未保存的更改", exact: true })).toHaveCount(0);
+
+  // 从设置抽屉内打开：Modal 深度 = 抽屉 + 1（z 更高），Esc 先关 Modal 再关抽屉，不离开页面。
+  await page.getByTestId("modular-settings-drawer-btn").click();
+  const drawer = page.getByRole("dialog", { name: /模板预设/ });
+  await expect(drawer).toBeVisible();
+  await drawer.getByRole("button", { name: "另存为新模板", exact: true }).click();
+  const nestedModal = page.getByRole("dialog", { name: /另存为可复用模板/ });
+  await expect(nestedModal).toBeVisible();
+  const drawerZ = await zIndexOf(drawer);
+  const modalZ = await zIndexOf(nestedModal);
+  expect(drawerZ).toBeGreaterThan(0);
+  expect(modalZ).toBeGreaterThan(drawerZ);
+  await page.keyboard.press("Escape");
+  await expect(nestedModal).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/\/landings\/new$/);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(page).toHaveURL(/\/landings\/new$/);
+});
+
+// #1185 安全错误：PostbackModal 加载失败安全文案 + Retry，不回显上游原文。
+test("Postback URL dialog: load failure shows safe notice + Retry and never echoes upstream text", async ({ page }) => {
+  await seedLocale(page, "en-US");
+  await mockDashboardApi(page);
+  await mockSettingsApi(page);
+  await mockBrandingApi(page);
+  let fail = true;
+  await page.route("**/api/admin/settings", (route) =>
+    fail
+      ? route.fulfill({ status: 503, json: { ok: false, error: "postgres connection refused at 10.0.0.9" } })
+      : route.fallback(),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: /仪表盘|Dashboard/ }).first()).toBeVisible();
+  const settingsGroup = page.getByTestId("app-nav-settings");
+  if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
+  await page.getByTestId("app-nav-action-postback").click();
+  const dialog = page.getByRole("dialog", { name: "Postback URL", exact: true });
+  await expect(dialog).toBeVisible();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Could not load postback settings");
+  await expect(alert).not.toContainText("postgres connection refused");
+  await expect(alert).not.toContainText("Load failed:");
+  fail = false;
+  await alert.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(dialog.getByTestId("postback-panel")).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });

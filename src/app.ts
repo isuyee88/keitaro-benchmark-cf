@@ -7,6 +7,7 @@ import { click } from "./routes/click";
 import { clickApi } from "./routes/click-api";
 import { campaignClickApi } from "./routes/campaign-click-api";
 import { createCtaRouter, createHostedMiddlewareRouter, createLandingBridgeRouter } from "./routes/cta";
+import { landingGate } from "./routes/landing-gate";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
 import { progressionCapture } from "./routes/progression-capture";
@@ -23,6 +24,7 @@ import { rum } from "./routes/rum";
 import { trackingLinks } from "./routes/tracking-links";
 import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
+import { adminNetworksSync } from "./routes/admin-networks-sync";
 import { settings } from "./routes/settings";
 import { users } from "./routes/users";
 import { maintenance } from "./routes/maintenance";
@@ -202,6 +204,7 @@ app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route("/lp-redirect", createLandingBridgeRouter());
 app.route("/lp-go", createHostedMiddlewareRouter());
+app.route("/lp-gate", landingGate);
 // #543 K2 / #1194：Landing 站点资源公开服务（解包后按相对路径提供）。
 // 直访 HTML 与 /lp/<alias> 共用同一渲染器：Offer 宏按该 LP 所属 Campaign 的默认 Offer 展开，
 // CTA 指向 Campaign 点击入口 /c/<campaignId>（保留入站 query）——不再把发布契约的
@@ -277,6 +280,7 @@ app.route("/api/admin/slo", sloRouter);
 app.route("/api/admin/flow-capabilities", flowCapabilities);
 app.route("/__livecfg/serve", createLiveConfigServeRoute());
 app.route("/api/admin/landings/templates", createLandingTemplatesRouter());
+app.route("/api/admin/networks", adminNetworksSync);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): Promise<Response> {

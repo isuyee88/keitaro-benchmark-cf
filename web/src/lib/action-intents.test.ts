@@ -31,11 +31,11 @@ describe("FE-P1b Button intents", () => {
     expect(tcButtonVars({ variant: "filled", color: "green" }).root).toEqual(primary);
   });
 
-  it("secondary: variant=default uses tc surface/text/border tokens", () => {
+  it("secondary: variant=default uses tc surface/text/border-strong tokens", () => {
     expect(tcButtonVars({ variant: "default" }).root).toEqual({
       "--button-bg": "var(--tc-surface)",
       "--button-color": "var(--tc-text)",
-      "--button-bd": "1px solid var(--tc-border)",
+      "--button-bd": "1px solid var(--tc-border-strong)",
       "--button-hover": "var(--tc-active)",
       "--button-hover-color": "var(--tc-text)",
     });
@@ -66,11 +66,11 @@ describe("FE-P1b Button intents", () => {
 });
 
 describe("FE-P1b ActionIcon intents", () => {
-  it("icon default: variant=default uses tc surface/text/border tokens", () => {
+  it("icon default: variant=default uses tc surface/text/border-strong tokens", () => {
     expect(tcActionIconVars({ variant: "default" }).root).toEqual({
       "--ai-bg": "var(--tc-surface)",
       "--ai-color": "var(--tc-text)",
-      "--ai-bd": "1px solid var(--tc-border)",
+      "--ai-bd": "1px solid var(--tc-border-strong)",
       "--ai-hover": "var(--tc-active)",
       "--ai-hover-color": "var(--tc-text)",
     });
@@ -150,10 +150,10 @@ describe("FE-P1b theme wiring and migration guard", () => {
     });
   }
 
-  it("keeps Login standalone (no Mantine import) until the public-page batch", () => {
+  it("web/src/pages/Login.tsx uses Mantine action components instead of the legacy button class", () => {
     const source = read("web/src/pages/Login.tsx");
-    expect(source).not.toContain("@mantine/core");
-    expect(source).toContain(LEGACY_BTN);
+    expect(source).toContain("@mantine/core");
+    expect(source).not.toContain(LEGACY_BTN);
   });
 });
 
@@ -227,4 +227,64 @@ describe("FE-P1c flow action convergence", () => {
     expect(favourite).toContain("closeDisabled={insert.isPending}");
     expect(favourite).toContain("submitting.current");
   });
+});
+
+describe("FE-P1d settings action convergence", () => {
+  const files: Array<[string, string[]]> = [
+    [
+      "web/src/pages/settings/CustomMetrics.tsx",
+      [
+        'data-testid="custom-metric-add"',
+        'data-testid="highlight-rule-add"',
+        "onClick={() => setEditing(null)}",
+        "disabled={saving || !validation.canSave}",
+      ],
+    ],
+    [
+      "web/src/pages/settings/ConversionTypes.tsx",
+      [
+        'data-testid="conversion-type-add"',
+        "onClick={() => setEditing(null)}",
+        "disabled={saving || !validation.canSave}",
+      ],
+    ],
+    [
+      "web/src/pages/maintenance/GeoProfiles.tsx",
+      [
+        'data-testid="geo-profile-create"',
+        "disabled={q.isFetching}",
+        'type="submit"',
+        "disabled={saving || !draft.name.trim() || draft.countries.length === 0}",
+      ],
+    ],
+    [
+      "web/src/pages/users/ApiKeysModal.tsx",
+      [
+        'data-testid="api-keys-close"',
+        'data-testid="api-key-copy"',
+        'data-testid="api-key-create"',
+        "data-testid={`api-key-revoke-${apiKey.id}`}",
+        'variant="light"',
+        'color="red"',
+      ],
+    ],
+    [
+      "web/src/pages/settings/BotSettings.tsx",
+      [
+        "aria-label={addLabel}",
+        "aria-label={`${removeLabel} ${entry}`}",
+        "disabled={!draft.trim()}",
+        'className="shrink-0"',
+      ],
+    ],
+  ];
+  for (const [file, markers] of files) {
+    it(`${file} uses Mantine action components instead of legacy hand-written buttons`, () => {
+      const source = read(file);
+      expect(source).toContain('from "@mantine/core"');
+      expect(source).not.toContain(LEGACY_BTN);
+      expect(source).toMatch(/<(Button|ActionIcon)[\s>]/);
+      for (const marker of markers) expect(source, `${file} marker ${marker}`).toContain(marker);
+    });
+  }
 });

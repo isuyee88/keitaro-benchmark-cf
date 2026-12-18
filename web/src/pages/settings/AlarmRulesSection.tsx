@@ -1,12 +1,23 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Group, NumberInput, Table, TextInput } from "@mantine/core";
+import { Button, NumberInput, Switch, Table, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StackedSelect from "../../components/StackedSelect";
 import { apiFetch } from "../../lib/api";
-import { validateAlarmRuleDraft } from "../../lib/alarm-rule-form";
+import {
+  ALARM_SCOPE_ALL,
+  ALARM_SCOPE_TYPES,
+  alarmRuleTogglePayload,
+  alarmMetricLabel,
+  alarmScopeLabel,
+  alarmThresholdText,
+  validateAlarmRuleDraft,
+  type AlarmRuleFormResolver,
+  type AlarmScopeType,
+} from "../../lib/alarm-rule-form";
+import { ChannelCooldownField, ScopeTargetSelect } from "./AlarmRuleTargetFields";
 
 export interface AlarmRuleDto {
   id: string;
@@ -16,71 +27,108 @@ export interface AlarmRuleDto {
   conversionDropRate?: number;
   capRatio?: number;
   cooldownMs: number;
+  scopeType?: "account" | "campaign" | "offer";
+  campaignId?: string;
+  offerId?: string;
+  enabled?: boolean;
 }
 
-function metricLabel(t: TFunction, metric: AlarmRuleDto["metric"]) {
-  return t(`settings.alarms.metric.${metric}`, {
-    defaultValue: {
-      roi: "ROI below threshold (%)",
-      conversionDrop: "Conversion drop rate (0.05–1.0)",
-      capHit: "Offer cap ratio (0.1–1.0)",
-    }[metric],
-  });
+function trOf(t: TFunction): AlarmRuleFormResolver {
+  return (key, fallback, values) => t(key, fallback, values ?? {});
 }
 
-function ruleThresholdText(rule: AlarmRuleDto, t: TFunction): string {
-  if (rule.metric === "roi")
-    return t("settings.alarms.thresholdRoi", {
-      value: rule.roiBelow ?? 0,
-      defaultValue: `< ${rule.roiBelow ?? 0}%`,
-    });
-  if (rule.metric === "conversionDrop") {
-    const value = Math.round((rule.conversionDropRate ?? 0.5) * 100);
-    return t("settings.alarms.thresholdDrop", { value, defaultValue: `drop ≥ ${value}%` });
-  }
-  const value = Math.round((rule.capRatio ?? 1) * 100);
-  return t("settings.alarms.thresholdCap", { value, defaultValue: `usage ≥ ${value}%` });
+/** 新建规则草稿状态 + 同源校验（拆出 hook 以保持 RuleCreateForm 函数体 ≤80 行）。 */
+function useAlarmRuleDraft() {
+  const { t } = useTranslation();
+  const [id, setId] = useState("roi-loss");
+  const [metric, setMetric] = useState<AlarmRuleDto["metric"]>("roi");
+  const [channel, setChannel] = useState<AlarmRuleDto["channel"]>("feishu");
+  const [scopeType, setScopeType] = useState<AlarmScopeType>("account");
+  const [campaignTarget, setCampaignTarget] = useState(ALARM_SCOPE_ALL);
+  const [offerTarget, setOfferTarget] = useState(ALARM_SCOPE_ALL);
+  const [threshold, setThreshold] = useState("0");
+  const [cooldownMin, setCooldownMin] = useState("60");
+  const [enabled, setEnabled] = useState(true);
+  const scopeTarget = scopeType === "campaign" ? campaignTarget : scopeType === "offer" ? offerTarget : "";
+  // #1547/#1185：与后端告警规则 schema 同源（阈值/冷却/作用域/capHit×campaign）；校验不通过时 Save 禁用并就地显示原因。
+  const validation = validateAlarmRuleDraft(
+    { id, metric, channel, threshold, cooldownMin, scopeType, scopeTarget, enabled },
+    trOf(t),
+  );
+  const handleMetricChange = (next: AlarmRuleDto["metric"]) => {
+    setMetric(next);
+    setThreshold(next === "roi" ? "0" : next === "conversionDrop" ? "0.5" : "0.95");
+  };
+  return {
+    id,
+    setId,
+    metric,
+    channel,
+    setChannel,
+    scopeType,
+    setScopeType,
+    setCampaignTarget,
+    setOfferTarget,
+    scopeTarget,
+    threshold,
+    setThreshold,
+    cooldownMin,
+    setCooldownMin,
+    enabled,
+    setEnabled,
+    validation,
+    handleMetricChange,
+  };
 }
 
-function ChannelCooldownField({
-  channel,
-  cooldownMin,
-  cooldownError,
-  onChannel,
-  onCooldown,
-}: {
-  channel: AlarmRuleDto["channel"];
-  cooldownMin: string;
-  cooldownError?: string;
-  onChannel: (v: AlarmRuleDto["channel"]) => void;
-  onCooldown: (v: string) => void;
-}) {
+type AlarmRuleDraftState = ReturnType<typeof useAlarmRuleDraft>;
+
+function RuleTargetFields({ draft }: { draft: AlarmRuleDraftState }) {
   const { t } = useTranslation();
   return (
-    <Group gap="xs" align="flex-start" wrap="wrap">
+    <>
+      <TextInput
+        label={t("settings.alarms.ruleId", { defaultValue: "Rule ID" })}
+        size="xs"
+        data-testid="alarm-rule-id"
+        className="font-mono"
+        value={draft.id}
+        onChange={(e) => draft.setId(e.currentTarget.value)}
+        error={draft.validation.errors.id}
+      />
       <StackedSelect
-        label={t("settings.alarms.channel", { defaultValue: "Channel" })}
+        label={t("settings.alarms.metric", { defaultValue: "Metric" })}
         size="xs"
-        w={120}
+        data-testid="alarm-rule-metric"
         allowDeselect={false}
-        data={[
-          { value: "feishu", label: t("settings.alarms.channel.feishu", { defaultValue: "Feishu" }) },
-          { value: "console", label: t("settings.alarms.channel.console", { defaultValue: "Console" }) },
-        ]}
-        value={channel}
-        onChange={(v) => onChannel((v as AlarmRuleDto["channel"]) ?? "console")}
+        data={(["roi", "conversionDrop", "capHit"] as const).map((k) => ({
+          value: k,
+          label: alarmMetricLabel(trOf(t), k),
+        }))}
+        value={draft.metric}
+        onChange={(v) => draft.handleMetricChange((v as AlarmRuleDto["metric"]) ?? "roi")}
       />
-      <NumberInput
-        label={t("settings.alarms.cooldown", { defaultValue: "Cooldown (min)" })}
+      <StackedSelect
+        label={t("settings.alarms.scope", { defaultValue: "Scope" })}
         size="xs"
-        min={1}
-        max={10080}
-        w={110}
-        value={cooldownMin === "" ? undefined : Number(cooldownMin)}
-        onChange={(v) => onCooldown(v == null ? "" : String(v))}
-        error={cooldownError}
+        data-testid="alarm-rule-scope"
+        allowDeselect={false}
+        error={draft.validation.errors.scope ?? undefined}
+        data={ALARM_SCOPE_TYPES.map((k) => ({
+          value: k,
+          label: t(`settings.alarms.scope.${k}`, { defaultValue: k }),
+        }))}
+        value={draft.scopeType}
+        onChange={(v) => draft.setScopeType((v as AlarmScopeType) ?? "account")}
       />
-    </Group>
+      {draft.scopeType !== "account" && (
+        <ScopeTargetSelect
+          scopeType={draft.scopeType}
+          value={draft.scopeTarget}
+          onChange={(v) => (draft.scopeType === "campaign" ? draft.setCampaignTarget(v) : draft.setOfferTarget(v))}
+        />
+      )}
+    </>
   );
 }
 
@@ -92,62 +140,44 @@ function RuleCreateForm({
   onCreate: (id: string, payload: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation();
-  const [id, setId] = useState("roi-loss");
-  const [metric, setMetric] = useState<AlarmRuleDto["metric"]>("roi");
-  const [channel, setChannel] = useState<AlarmRuleDto["channel"]>("feishu");
-  const [threshold, setThreshold] = useState("0");
-  const [cooldownMin, setCooldownMin] = useState("60");
-  // #1547：与后端告警规则 schema 同源；校验不通过时 Save 禁用并就地显示原因。
-  const validation = validateAlarmRuleDraft(
-    { id, metric, channel, threshold, cooldownMin },
-    (key, defaultValue, values) => t(key, defaultValue, values ?? {}),
-  );
-
-  const handleMetricChange = (next: AlarmRuleDto["metric"]) => {
-    setMetric(next);
-    setThreshold(next === "roi" ? "0" : next === "conversionDrop" ? "0.5" : "0.95");
-  };
-
+  const draft = useAlarmRuleDraft();
   return (
-    <div className="grid grid-cols-1 gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:grid-cols-2 lg:grid-cols-5">
-      <TextInput
-        label={t("settings.alarms.ruleId", { defaultValue: "Rule ID" })}
-        size="xs"
-        data-testid="alarm-rule-id"
-        className="font-mono"
-        value={id}
-        onChange={(e) => setId(e.currentTarget.value)}
-        error={validation.errors.id}
-      />
-      <StackedSelect
-        label={t("settings.alarms.metric", { defaultValue: "Metric" })}
-        size="xs"
-        data-testid="alarm-rule-metric"
-        allowDeselect={false}
-        data={(["roi", "conversionDrop", "capHit"] as const).map((k) => ({ value: k, label: metricLabel(t, k) }))}
-        value={metric}
-        onChange={(v) => handleMetricChange((v as AlarmRuleDto["metric"]) ?? "roi")}
-      />
+    <div className="grid grid-cols-1 gap-2 rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-3 sm:grid-cols-2 lg:grid-cols-4">
+      <RuleTargetFields draft={draft} />
       <NumberInput
         label={t("settings.alarms.threshold", { defaultValue: "Threshold" })}
+        description={
+          draft.metric === "roi"
+            ? t("settings.alarms.thresholdRoiHint", { defaultValue: "Ratio, e.g. 0 = break-even, -0.2 = -20%" })
+            : undefined
+        }
         size="xs"
         data-testid="alarm-rule-threshold"
-        value={threshold === "" ? undefined : Number(threshold)}
-        onChange={(v) => setThreshold(v == null ? "" : String(v))}
-        error={validation.errors.threshold}
+        value={draft.threshold === "" ? undefined : Number(draft.threshold)}
+        onChange={(v) => draft.setThreshold(v == null ? "" : String(v))}
+        error={draft.validation.errors.threshold}
       />
       <ChannelCooldownField
-        channel={channel}
-        cooldownMin={cooldownMin}
-        cooldownError={validation.errors.cooldown ?? undefined}
-        onChannel={setChannel}
-        onCooldown={setCooldownMin}
+        channel={draft.channel}
+        cooldownMin={draft.cooldownMin}
+        cooldownError={draft.validation.errors.cooldown ?? undefined}
+        onChannel={draft.setChannel}
+        onCooldown={draft.setCooldownMin}
       />
+      <div className="flex items-end">
+        <Switch
+          label={t("settings.alarms.enabled", { defaultValue: "Enabled" })}
+          size="xs"
+          data-testid="alarm-rule-enabled"
+          checked={draft.enabled}
+          onChange={(e) => draft.setEnabled(e.currentTarget.checked)}
+        />
+      </div>
       <div className="flex items-end">
         <Button
           fullWidth
-          disabled={busy || !validation.ok}
-          onClick={() => validation.payload && onCreate(id.trim(), validation.payload)}
+          disabled={busy || !draft.validation.ok}
+          onClick={() => draft.validation.payload && onCreate(draft.id.trim(), draft.validation.payload)}
           data-testid="alarm-rule-save"
         >
           {t("settings.alarms.saveRule", { defaultValue: "Save Rule" })}
@@ -157,22 +187,72 @@ function RuleCreateForm({
   );
 }
 
+function AlarmRuleRow({
+  rule: r,
+  busy,
+  onRequestDelete,
+  onToggleEnabled,
+}: {
+  rule: AlarmRuleDto;
+  busy: boolean;
+  onRequestDelete: (id: string) => void;
+  onToggleEnabled: (rule: AlarmRuleDto, enabled: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Table.Tr>
+      <Table.Td w={60}>
+        <Switch
+          size="xs"
+          checked={r.enabled !== false}
+          disabled={busy}
+          aria-label={t("settings.alarms.toggleAria", { id: r.id, defaultValue: `Enable alarm rule ${r.id}` })}
+          onChange={(e) => onToggleEnabled(r, e.currentTarget.checked)}
+          data-testid={`alarm-rule-enabled-${r.id}`}
+        />
+      </Table.Td>
+      <Table.Td>
+        <strong className="font-mono">{r.id}</strong> · {alarmScopeLabel(trOf(t), r)} ·{" "}
+        {alarmMetricLabel(trOf(t), r.metric)} ({alarmThresholdText(trOf(t), r)}) ·{" "}
+        {t(`settings.alarms.channel.${r.channel}`, { defaultValue: r.channel })} ·{" "}
+        {t("settings.alarms.cooldownSuffix", {
+          minutes: Math.round(r.cooldownMs / 60_000),
+          defaultValue: `${Math.round(r.cooldownMs / 60_000)}m cooldown`,
+        })}
+      </Table.Td>
+      <Table.Td w={90} style={{ textAlign: "right" }}>
+        <Button
+          size="xs"
+          variant="default"
+          disabled={busy}
+          onClick={() => onRequestDelete(r.id)}
+          data-testid={`alarm-rule-delete-${r.id}`}
+        >
+          {t("common.delete", { defaultValue: "Delete" })}
+        </Button>
+      </Table.Td>
+    </Table.Tr>
+  );
+}
+
 function AlarmRulesList({
   rules,
   isLoading,
   isError,
   errorMessage,
-  removing,
+  busy,
   onRetry,
   onRequestDelete,
+  onToggleEnabled,
 }: {
   rules: AlarmRuleDto[];
   isLoading: boolean;
   isError: boolean;
   errorMessage?: string;
-  removing: boolean;
+  busy: boolean;
   onRetry: () => void;
   onRequestDelete: (id: string) => void;
+  onToggleEnabled: (rule: AlarmRuleDto, enabled: boolean) => void;
 }) {
   const { t } = useTranslation();
   if (isLoading)
@@ -199,7 +279,7 @@ function AlarmRulesList({
   if (rules.length === 0)
     return (
       <p className="text-xs text-[var(--tc-muted)]">
-        {t("settings.alarms.empty", { defaultValue: "No active alarm rules configured." })}
+        {t("settings.alarms.empty", { defaultValue: "No alarm rules configured." })}
       </p>
     );
   return (
@@ -207,27 +287,13 @@ function AlarmRulesList({
       <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
         <Table.Tbody>
           {rules.map((r) => (
-            <Table.Tr key={r.id}>
-              <Table.Td>
-                <strong className="font-mono">{r.id}</strong> · {metricLabel(t, r.metric)} ({ruleThresholdText(r, t)}) ·{" "}
-                {t(`settings.alarms.channel.${r.channel}`, { defaultValue: r.channel })} ·{" "}
-                {t("settings.alarms.cooldownSuffix", {
-                  minutes: Math.round(r.cooldownMs / 60_000),
-                  defaultValue: `${Math.round(r.cooldownMs / 60_000)}m cooldown`,
-                })}
-              </Table.Td>
-              <Table.Td w={90} style={{ textAlign: "right" }}>
-                <Button
-                  size="xs"
-                  variant="default"
-                  disabled={removing}
-                  onClick={() => onRequestDelete(r.id)}
-                  data-testid={`alarm-rule-delete-${r.id}`}
-                >
-                  {t("common.delete", { defaultValue: "Delete" })}
-                </Button>
-              </Table.Td>
-            </Table.Tr>
+            <AlarmRuleRow
+              key={r.id}
+              rule={r}
+              busy={busy}
+              onRequestDelete={onRequestDelete}
+              onToggleEnabled={onToggleEnabled}
+            />
           ))}
         </Table.Tbody>
       </Table>
@@ -281,6 +347,7 @@ function useAlarmRulesState() {
 export default function AlarmRulesSection() {
   const { t } = useTranslation();
   const { error, notice, pendingDeleteId, setPendingDeleteId, query, save, remove } = useAlarmRulesState();
+  const busy = save.isPending || remove.isPending;
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="alarm-rules-section">
@@ -291,14 +358,11 @@ export default function AlarmRulesSection() {
         <p className="text-xs text-[var(--tc-text-muted)]">
           {t("settings.alarms.description", {
             defaultValue:
-              "Evaluated hourly by Cron. Fired alarms appear in the Notification Center and push to Feishu when FEISHU_WEBHOOK_URL is configured.",
+              "Evaluated every 5 minutes by Cron. Seeded rules start disabled; enable them to receive alerts. Fired alarms appear in the Notification Center and push to Feishu when FEISHU_WEBHOOK_URL is configured.",
           })}
         </p>
       </div>
-      <RuleCreateForm
-        busy={save.isPending || remove.isPending}
-        onCreate={(id, payload) => save.mutate({ id, payload })}
-      />
+      <RuleCreateForm busy={busy} onCreate={(id, payload) => save.mutate({ id, payload })} />
       {notice && (
         <p role="status" data-testid="alarm-rule-notice" className="text-xs text-[var(--tc-pos)]">
           {notice}
@@ -314,9 +378,12 @@ export default function AlarmRulesSection() {
         isLoading={query.isLoading}
         isError={query.isError}
         errorMessage={query.error ? (query.error as Error).message : undefined}
-        removing={remove.isPending}
+        busy={busy}
         onRetry={() => void query.refetch()}
         onRequestDelete={setPendingDeleteId}
+        onToggleEnabled={(rule, enabled) =>
+          save.mutate({ id: rule.id, payload: alarmRuleTogglePayload(rule, enabled) })
+        }
       />
       <ConfirmDialog
         open={pendingDeleteId !== null}

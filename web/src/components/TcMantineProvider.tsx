@@ -51,8 +51,10 @@ const tcVariablesResolver: CSSVariablesResolver = () => ({
     // #1543：Mantine 输入占位默认 gray-5（light on surface 仅 ~2.07:1），映射到 AA 弱文字 token。
     "--mantine-color-placeholder": "var(--tc-text-muted)",
     "--mantine-color-anchor": "var(--tc-link)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
     "--mantine-primary-color-filled": "var(--tc-accent)",
+    "--mantine-color-red-outline": "var(--tc-neg)",
+    "--mantine-color-red-text": "var(--tc-neg)",
   },
   light: {
     "--mantine-color-body": "var(--tc-surface)",
@@ -61,7 +63,7 @@ const tcVariablesResolver: CSSVariablesResolver = () => ({
     "--mantine-color-default": "var(--tc-surface)",
     "--mantine-color-default-hover": "var(--tc-active)",
     "--mantine-color-default-color": "var(--tc-text)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
   },
   dark: {
     "--mantine-color-body": "var(--tc-surface)",
@@ -70,7 +72,7 @@ const tcVariablesResolver: CSSVariablesResolver = () => ({
     "--mantine-color-default": "var(--tc-surface-muted)",
     "--mantine-color-default-hover": "var(--tc-active)",
     "--mantine-color-default-color": "var(--tc-text)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
   },
 });
 

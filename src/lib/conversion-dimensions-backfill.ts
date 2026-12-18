@@ -26,6 +26,8 @@ export interface ClickDimensionSnapshot {
   subId3: string | null;
   subId4: string | null;
   subId5: string | null;
+  site: string | null;
+  mobileOperator: string | null;
 }
 
 export function parseClickDimensions(row: Record<string, unknown>): ClickDimensionSnapshot {
@@ -40,6 +42,8 @@ export function parseClickDimensions(row: Record<string, unknown>): ClickDimensi
     subId3: str(row.subId3),
     subId4: str(row.subId4),
     subId5: str(row.subId5),
+    site: str(row.site),
+    mobileOperator: str(row.mobileOperator),
   };
 }
 
@@ -54,7 +58,9 @@ export function hasAnyDimension(dims: ClickDimensionSnapshot): boolean {
     dims.subId2 ||
     dims.subId3 ||
     dims.subId4 ||
-    dims.subId5,
+    dims.subId5 ||
+    dims.site ||
+    dims.mobileOperator,
   );
 }
 
@@ -64,7 +70,34 @@ const AE_LOOKBACK_DAYS = 35;
 /** 缺失 AE 事件的 click 在落库超过该时长后被记入 conversion_backfill_state（不再重复查询）。 */
 const MISSING_RETIRE_HOURS = 6;
 
-/** 从 AE 按 clickId 批量拉取点击维度（b1=clickId; b6..b9=country/device/os/browser; b14..b18=subId1..5）。 */
+function safeJsonObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string" || value.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** AE 行 → 维度行：site 取 b20 ctx.site；运营商取 b19 mobileOperator ?? asOrganization（与 DO 侧口径一致）。 */
+function withContextDimensions(row: Record<string, unknown>): Record<string, unknown> {
+  const ctx = safeJsonObject(row.ctx);
+  const reqCtx = safeJsonObject(row.reqCtx);
+  return {
+    ...row,
+    site: typeof ctx.site === "string" ? ctx.site : null,
+    mobileOperator:
+      typeof reqCtx.mobileOperator === "string"
+        ? reqCtx.mobileOperator
+        : typeof reqCtx.asOrganization === "string"
+          ? reqCtx.asOrganization
+          : null,
+  };
+}
+
+/** 从 AE 按 clickId 批量拉取点击维度（b1=clickId; b6..b9=country/device/os/browser; b14..b18=subId1..5;
+ * b19=requestContext; b20=context JSON）。 */
 export async function fetchClickDimensionsFromAe(
   env: Env,
   clickIds: readonly (string | null | undefined)[],
@@ -91,7 +124,9 @@ export async function fetchClickDimensionsFromAe(
             blob15 AS subId2,
             blob16 AS subId3,
             blob17 AS subId4,
-            blob18 AS subId5
+            blob18 AS subId5,
+            blob19 AS reqCtx,
+            blob20 AS ctx
           FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
           WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")}) LIMIT 500`,
     params,
@@ -99,7 +134,7 @@ export async function fetchClickDimensionsFromAe(
   for (const row of rows) {
     const clickId = row.clickId == null ? "" : String(row.clickId);
     if (!clickId || out.has(clickId)) continue;
-    out.set(clickId, parseClickDimensions(row));
+    out.set(clickId, parseClickDimensions(withContextDimensions(row)));
   }
   return out;
 }
@@ -115,9 +150,13 @@ export interface BackfillStats {
  * 且当该 click 的所有待回填转化已早于 MISSING_RETIRE_HOURS 时写入 conversion_backfill_state 静默，
  * 避免 Cron 每轮重复查询同一批无 AE 事件的 click（省 AE 配额）。
  */
+/** 缺维度判定（扫描/老化共用）：sub_id_1、country、site、mobile_operator 任一为空即视为待回填。 */
+const MISSING_DIMS_PREDICATE = `(sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = ''
+              OR site IS NULL OR site = '' OR mobile_operator IS NULL OR mobile_operator = '')`;
+
 export async function backfillConversionDimensions(
   env: Env,
-  opts: { limit?: number; conversionId?: string } = {},
+  opts: { limit?: number; conversionId?: string; ignoreRetired?: boolean } = {},
 ): Promise<BackfillStats> {
   if (!env.DB) return { attempted: 0, updated: 0, missingClickIds: [], retired: 0 };
   const limit = Math.min(200, Math.max(1, opts.limit ?? 25));
@@ -132,11 +171,10 @@ export async function backfillConversionDimensions(
       : await queryAll<{ conversion_id: string; click_id: string; created_at: string }>(
           env.DB,
           `SELECT conversion_id, click_id, created_at FROM conversions
-            WHERE click_id != ''
-              AND (sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = '')
-              AND NOT EXISTS (SELECT 1 FROM conversion_backfill_state b WHERE b.click_id = conversions.click_id)
+            WHERE click_id != '' AND ${MISSING_DIMS_PREDICATE}
+              AND (? = 1 OR NOT EXISTS (SELECT 1 FROM conversion_backfill_state b WHERE b.click_id = conversions.click_id))
             ORDER BY created_at DESC LIMIT ?`,
-          [limit],
+          [opts.ignoreRetired ? 1 : 0, limit],
         );
 
   const byClick = await fetchClickDimensionsFromAe(
@@ -173,7 +211,9 @@ const WRITE_DIMS_SQL = `UPDATE conversions SET
   sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
   sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
   sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
-  sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?)
+  sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?),
+  site = COALESCE(NULLIF(site, ''), ?),
+  mobile_operator = COALESCE(NULLIF(mobile_operator, ''), ?)
 WHERE conversion_id = ? AND click_id = ?`;
 
 async function writeRowDimensions(
@@ -191,6 +231,8 @@ async function writeRowDimensions(
     d.subId3,
     d.subId4,
     d.subId5,
+    d.site,
+    d.mobileOperator,
     row.conversion_id,
     row.click_id,
   ]);
@@ -211,7 +253,7 @@ async function retireMissingClicks(env: Env, clickIds: Set<string>, immediate: b
     const oldest = await queryAll<{ oldest_created: string }>(
       env.DB!,
       `SELECT MIN(created_at) AS oldest_created FROM conversions
-        WHERE click_id = ? AND (sub_id_1 IS NULL OR sub_id_1 = '' OR country IS NULL OR country = '')`,
+        WHERE click_id = ? AND ${MISSING_DIMS_PREDICATE}`,
       [clickId],
     );
     const oldestCreated = oldest[0]?.oldest_created;

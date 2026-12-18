@@ -1,17 +1,26 @@
-// Archive.tsx —— Maintenance → Archive（F7 #7）。
-// 归档 = DELETE 软删除；本页列出归档行，支持 Restore / Delete permanently / Delete all archive。
-// 保留期读取 Settings → System 的 archiveRetentionDays，服务端在每次打开时清理过期行。
-// #1549：全量 i18n；归档时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
-import { useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, ScrollArea } from "@mantine/core";
+/**
+ * @module web/src/pages/maintenance/Archive
+ * Maintenance → Archive（F7 #7）：列出软删除归档行，支持 Restore / Delete permanently / Delete all archive。
+ * 保留期读取 Settings → System 的 archiveRetentionDays；时间列按 Settings → Main 展示时区格式化。
+ */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, ScrollArea, UnstyledButton } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import type { EntityName } from "../../lib/entities";
 import type { DataTableColumn } from "mantine-datatable";
+import MantinePager from "../../components/MantinePager";
 import TcDataTable from "../../components/TcDataTable";
-import { listArchive, purgeAllArchive, purgeArchived, restoreArchived, type ArchivedRow } from "../../lib/archive";
+import {
+  listArchive,
+  purgeAllArchive,
+  purgeArchived,
+  restoreArchived,
+  type ArchiveState,
+  type ArchivedRow,
+} from "../../lib/archive";
 import { refreshEntityCache } from "../../lib/entity-cache";
 import { useHelp } from "../../components/HelpPanel";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -19,6 +28,9 @@ import { archiveQueryParams, parseArchiveTab, type ArchiveTab } from "../../lib/
 import { nextTabIndex } from "../../lib/tab-navigation";
 import { formatDateTime } from "../../lib/display-format";
 import { useDisplayTimezone } from "../../lib/display-timezone";
+
+const ARCHIVE_PAGE_SIZE_OPTIONS = [25, 50, 100];
+const DEFAULT_ARCHIVE_PAGE_SIZE = 50;
 
 const TABS: Array<{ key: EntityName | "users"; label: string; labelKey: string }> = [
   { key: "campaigns", label: "Campaigns", labelKey: "shell.nav.Campaigns" },
@@ -44,6 +56,9 @@ function when(iso: string): string {
   return formatDateTime(iso) || iso;
 }
 
+/**
+ * Maintenance → Archive 页面组件。
+ */
 export default function Archive() {
   const { t } = useTranslation();
   const help = useHelp();
@@ -52,17 +67,38 @@ export default function Archive() {
   // #1547：Tab 入 URL（?tab=offers），刷新/分享/后退恢复；Tab 语义与方向键符合 WAI-ARIA tabs。
   const [params, setParams] = useSearchParams();
   const tab: ArchiveTab = parseArchiveTab(params);
-  const setTab = (next: ArchiveTab) => setParams(archiveQueryParams(params, next));
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_ARCHIVE_PAGE_SIZE);
+  const setTab = (next: ArchiveTab) => {
+    setPage(1);
+    setParams(archiveQueryParams(params, next));
+  };
   const [confirmState, setConfirmState] = useState<{ kind: "all" } | { kind: "row"; row: ArchivedRow } | null>(null);
   const qc = useQueryClient();
   const queryEntity: EntityName = tab === "users" ? "offers" : tab;
-  const q = useQuery({
-    queryKey: ["archive", queryEntity],
-    queryFn: () => listArchive(queryEntity),
+  // 首次进入 Archive 时允许服务端执行过期清理与墓碑自愈，之后切 Tab / 翻页跳过重复全表扫描。
+  const purgeSyncedRef = useRef(false);
+  const q = useQuery<ArchiveState>({
+    queryKey: ["archive", queryEntity, page, pageSize],
+    queryFn: ({ signal }) =>
+      listArchive(queryEntity, {
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        skipPurge: purgeSyncedRef.current,
+        signal,
+      }),
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === queryEntity ? keepPreviousData(previousData) : undefined,
+    staleTime: 30_000,
     retry: false,
     // Users 无归档能力：不为占位说明发起无意义的归档请求。
     enabled: tab !== "users",
   });
+  useEffect(() => {
+    if (q.isSuccess && !purgeSyncedRef.current) {
+      purgeSyncedRef.current = true;
+    }
+  }, [q.isSuccess]);
 
   const restore = useMutation({
     mutationFn: async (row: ArchivedRow) => {
@@ -83,11 +119,25 @@ export default function Archive() {
   const purgeAll = useMutation({ mutationFn: purgeAllArchive, onSuccess: () => refreshEntityCache(qc) });
 
   // Users 无归档能力：不展示其他 tab 缓存的 counts/retention，也不提供 Delete all。
-  const counts = tab === "users" ? undefined : q.data?.counts;
+  const cachedMeta = useMemo(() => {
+    if (q.data) return q.data;
+    const queries = qc.getQueriesData<ArchiveState>({ queryKey: ["archive"] });
+    return queries.find(([, data]) => data)?.[1];
+  }, [q.data, qc]);
+  const counts = tab === "users" ? undefined : (q.data?.counts ?? cachedMeta?.counts);
+  const retentionDays = tab === "users" ? undefined : q.data ? q.data.retentionDays : cachedMeta?.retentionDays;
+  const hasRetention = tab !== "users" && (q.data !== undefined || cachedMeta !== undefined);
   const total = useMemo(() => Object.values(counts ?? {}).reduce((a, b) => a + b, 0), [counts]);
+  const entityTotal = tab === "users" ? 0 : (q.data?.total ?? counts?.[queryEntity] ?? 0);
   const rows = tab === "users" ? [] : (q.data?.rows ?? []);
   const busy = restore.isPending || purge.isPending || purgeAll.isPending;
   const isUsers = tab === "users";
+  const showTableSkeleton = q.isPending && rows.length === 0;
+  const showEmpty = !q.isPending && !q.error && rows.length === 0;
+  const pageFrom = entityTotal === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageTo = Math.min(entityTotal, pageFrom + rows.length - 1);
+  const totalPages = Math.max(1, Math.ceil(entityTotal / pageSize));
+  const currentPage = Math.min(page, totalPages);
   const tabText = (item: (typeof TABS)[number]) => t(item.labelKey, { defaultValue: item.label });
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const currentIndex = TABS.findIndex((item) => item.key === tab);
@@ -102,11 +152,10 @@ export default function Archive() {
     <section data-testid="maintenance-archive">
       <header className="mb-4 flex items-center gap-4">
         <h1 className="page-title mb-0">{t("maintenance.archive.title", { defaultValue: "Archive" })}</h1>
-        <button type="button" className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
+        <UnstyledButton className="tc-link inline-flex items-center gap-1" onClick={() => help.open("archive")}>
           {t("maintenance.archive.help", { defaultValue: "How to work with archive?" })}
-        </button>
-        <button
-          type="button"
+        </UnstyledButton>
+        <UnstyledButton
           className="tc-link ml-auto text-[var(--tc-danger-accent)]"
           data-testid="archive-delete-all"
           hidden={isUsers}
@@ -121,7 +170,7 @@ export default function Archive() {
           {purgeAll.isPending
             ? t("maintenance.archive.deleting", { defaultValue: "Deleting…" })
             : t("maintenance.archive.deleteAll", { defaultValue: "Delete all archive" })}
-        </button>
+        </UnstyledButton>
       </header>
 
       <p className="mb-4 rounded-md bg-[var(--tc-warning-bg)] px-4 py-3 text-sm text-[var(--tc-warning-text)]">
@@ -129,20 +178,20 @@ export default function Archive() {
           defaultValue:
             "Deleting an object moves it here instead of removing it. Archived objects are hidden from lists and do not participate in click routing.",
         })}
-        {q.data && !isUsers && (
+        {hasRetention && (
           <span data-testid="archive-retention">
             {" "}
-            {q.data.retentionDays === null
+            {retentionDays === null
               ? t("maintenance.archive.retentionUnreadable", {
                   defaultValue: "Retention: settings unreadable; automatic cleanup skipped.",
                 })
-              : q.data.retentionDays === 0
+              : retentionDays === 0
                 ? t("maintenance.archive.retentionKeepAll", {
                     defaultValue: "Retention: keep all archived objects (Settings → System).",
                   })
                 : t("maintenance.archive.retentionDays", {
-                    days: q.data.retentionDays,
-                    defaultValue: `Retention: ${q.data.retentionDays} day(s) (Settings → System); expired rows are removed when this page opens.`,
+                    days: retentionDays,
+                    defaultValue: `Retention: ${retentionDays} day(s) (Settings → System); expired rows are removed when this page opens.`,
                   })}
           </span>
         )}
@@ -165,10 +214,9 @@ export default function Archive() {
           className="flex w-max flex-nowrap gap-4 border-b border-[var(--tc-border)] text-sm sm:w-full sm:flex-wrap sm:gap-6"
         >
           {TABS.map((item) => (
-            <button
+            <UnstyledButton
               key={item.key}
               id={`archive-tab-${item.key}`}
-              type="button"
               role="tab"
               aria-selected={tab === item.key}
               aria-controls="archive-panel"
@@ -185,7 +233,7 @@ export default function Archive() {
               {item.key !== "users" && counts?.[item.key] ? (
                 <span className="ml-1 text-xs">({counts[item.key]})</span>
               ) : null}
-            </button>
+            </UnstyledButton>
           ))}
         </div>
       </ScrollArea>
@@ -197,10 +245,6 @@ export default function Archive() {
               defaultValue:
                 "Users cannot be archived: this deployment has a single environment-configured admin. Multi-user access control is not available yet.",
             })}
-          </p>
-        ) : q.isLoading ? (
-          <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-loading">
-            {t("common.loading", { defaultValue: "Loading…" })}
           </p>
         ) : q.error ? (
           <div
@@ -218,7 +262,7 @@ export default function Archive() {
               {t("common.retry", { defaultValue: "Retry" })}
             </Button>
           </div>
-        ) : rows.length === 0 ? (
+        ) : showEmpty ? (
           <p className="py-16 text-center text-sm text-[var(--tc-text-muted)]" data-testid="archive-empty">
             {t("maintenance.archive.empty", {
               type: tabText(TABS.find((item) => item.key === tab)!),
@@ -226,66 +270,90 @@ export default function Archive() {
             })}
           </p>
         ) : (
-          <TcDataTable
-            rows={rows}
-            getKey={(row) => row.id}
-            testId="archive-table"
-            emptyText=""
-            resizableColumns
-            storeColumnsKey="archive.columns.v1"
-            columnToggleKey="archive.columns-visible.v1"
-            columns={
-              [
-                {
-                  accessor: "object",
-                  title: t("maintenance.archive.colObject", { defaultValue: "Object" }),
-                  // #676：保留 per-row testid，e2e（settings.spec / parity·object-line）依赖 archive-row-<id>。
-                  render: (row) => (
-                    <span data-testid={`archive-row-${row.id}`}>
-                      <span className="font-medium">{rowLabel(row)}</span>
-                      <span className="ml-2 text-xs text-[var(--tc-text-muted)]">{row.id}</span>
-                    </span>
-                  ),
-                },
-                {
-                  accessor: "archived_at",
-                  title: t("maintenance.archive.colArchivedAt", { defaultValue: "Archived at" }),
-                  render: (row) => (
-                    <time dateTime={row.archived_at} title={row.archived_at} className="whitespace-nowrap">
-                      {when(row.archived_at)}
-                    </time>
-                  ),
-                },
-                {
-                  accessor: "__actions",
-                  title: t("maintenance.archive.colActions", { defaultValue: "Actions" }),
-                  textAlign: "right",
-                  render: (row) => (
-                    <span className="flex justify-end gap-4">
-                      <button
-                        type="button"
-                        className="tc-link mr-4"
-                        data-testid={`archive-restore-${row.id}`}
-                        disabled={busy}
-                        onClick={() => restore.mutate(row)}
-                      >
-                        {t("maintenance.archive.restore", { defaultValue: "Restore" })}
-                      </button>
-                      <button
-                        type="button"
-                        className="tc-link text-[var(--tc-danger-accent)]"
-                        data-testid={`archive-purge-${row.id}`}
-                        disabled={busy}
-                        onClick={() => setConfirmState({ kind: "row", row })}
-                      >
-                        {t("maintenance.archive.purge", { defaultValue: "Delete permanently" })}
-                      </button>
-                    </span>
-                  ),
-                },
-              ] satisfies DataTableColumn<ArchivedRow>[]
-            }
-          />
+          <>
+            <TcDataTable
+              rows={rows}
+              getKey={(row) => row.id}
+              testId="archive-table"
+              fetching={showTableSkeleton || q.isFetching}
+              emptyText=""
+              resizableColumns
+              storeColumnsKey="archive.columns.v1"
+              columnToggleKey="archive.columns-visible.v1"
+              columns={
+                [
+                  {
+                    accessor: "object",
+                    title: t("maintenance.archive.colObject", { defaultValue: "Object" }),
+                    // #676：保留 per-row testid，e2e（settings.spec / parity·object-line）依赖 archive-row-<id>。
+                    render: (row) => (
+                      <span data-testid={`archive-row-${row.id}`}>
+                        <span className="font-medium">{rowLabel(row)}</span>
+                        <span className="ml-2 text-xs text-[var(--tc-text-muted)]">{row.id}</span>
+                      </span>
+                    ),
+                  },
+                  {
+                    accessor: "archived_at",
+                    title: t("maintenance.archive.colArchivedAt", { defaultValue: "Archived at" }),
+                    render: (row) => (
+                      <time dateTime={row.archived_at} title={row.archived_at} className="whitespace-nowrap">
+                        {when(row.archived_at)}
+                      </time>
+                    ),
+                  },
+                  {
+                    accessor: "__actions",
+                    title: t("maintenance.archive.colActions", { defaultValue: "Actions" }),
+                    textAlign: "right",
+                    render: (row) => (
+                      <span className="flex justify-end gap-4">
+                        <UnstyledButton
+                          className="tc-link mr-4"
+                          data-testid={`archive-restore-${row.id}`}
+                          disabled={busy}
+                          onClick={() => restore.mutate(row)}
+                        >
+                          {t("maintenance.archive.restore", { defaultValue: "Restore" })}
+                        </UnstyledButton>
+                        <UnstyledButton
+                          className="tc-link text-[var(--tc-danger-accent)]"
+                          data-testid={`archive-purge-${row.id}`}
+                          disabled={busy}
+                          onClick={() => setConfirmState({ kind: "row", row })}
+                        >
+                          {t("maintenance.archive.purge", { defaultValue: "Delete permanently" })}
+                        </UnstyledButton>
+                      </span>
+                    ),
+                  },
+                ] satisfies DataTableColumn<ArchivedRow>[]
+              }
+            />
+            {entityTotal > 0 && (
+              <MantinePager
+                testId="archive-pagination"
+                rangeTestId="archive-page-range"
+                page={currentPage}
+                pageSize={pageSize}
+                pageSizeOptions={ARCHIVE_PAGE_SIZE_OPTIONS}
+                from={pageFrom}
+                to={pageTo}
+                total={entityTotal}
+                hasPrev={currentPage > 1}
+                hasNext={currentPage < totalPages}
+                onPrev={() => setPage((p) => Math.max(1, Math.min(p, totalPages) - 1))}
+                onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+                onPage={setPage}
+                onPageSize={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                onExport={() => {}}
+                showExport={false}
+              />
+            )}
+          </>
         )}
       </div>
 

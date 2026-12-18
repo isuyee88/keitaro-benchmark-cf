@@ -1,3 +1,7 @@
+/**
+ * @module shared/click-attribution
+ * Versioned server-side click attribution contract stored in Durable Objects.
+ */
 import { isClickIdIdentity } from "./click-id";
 
 /** Server-side attribution facts resolved from a short click reference. Never contains IP/UA/fingerprint. */
@@ -16,6 +20,7 @@ export const CLICK_ATTRIBUTION_MAX_BYTES = 2048;
 const encoder = new TextEncoder();
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
+/** Version 1 click attribution payload persisted per click ID. */
 export interface ClickAttributionV1 {
   v: 1;
   clickId: string;
@@ -28,6 +33,7 @@ export interface ClickAttributionV1 {
   expiresAt: number;
 }
 
+/** Input fields required to construct a click attribution record. */
 export interface ClickAttributionInput {
   clickId: string;
   campaignId: string;
@@ -40,6 +46,7 @@ export interface ClickAttributionInput {
 
 /** What the Durable Object returns; the store wrapper adds "unavailable" on timeout/throw. */
 export type ClickAttributionCapture = "captured" | "expired" | "capacity" | "invalid";
+/** Result of looking up a click attribution record in storage. */
 export type ClickAttributionLookup =
   { status: "captured"; record: ClickAttributionV1 } | { status: "pending" | "expired" };
 
@@ -87,6 +94,12 @@ export function validateClickAttribution(value: unknown): ClickAttributionV1 | n
   return record;
 }
 
+/**
+ * Builds and validates a `ClickAttributionV1` record with clamped attribution window bounds.
+ * @param input - Click and entity identifiers.
+ * @param windowMs - Attribution TTL in milliseconds (clamped between 1 min and 90 days).
+ * @returns Validated attribution record.
+ */
 export function buildClickAttribution(
   input: ClickAttributionInput,
   /** #930：归因窗口（毫秒）。默认 7 天；上限钳到 90 天、下限钳到 1 分钟。 */

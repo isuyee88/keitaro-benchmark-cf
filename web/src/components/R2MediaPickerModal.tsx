@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { ActionIcon, Button, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
+/**
+ * @module web/src/components/R2MediaPickerModal
+ * Modal media library for uploading, browsing, inserting, and deleting R2 landing page images.
+ */
+import { useEffect, useState } from "react";
+import { ActionIcon, Button, FileButton, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { getToken } from "../lib/auth";
 
+/**
+ * Metadata for an image object stored in R2 landing media storage.
+ */
 export interface MediaItem {
   key: string;
   url: string;
@@ -97,7 +104,7 @@ function MediaLibraryGrid({
               </Button>
               <ActionIcon
                 type="button"
-                size="sm"
+                size="md"
                 variant="subtle"
                 color="red"
                 loading={deletingKey === item.key}
@@ -126,25 +133,15 @@ function R2MediaModalActions({
   onRefresh: () => void;
 }) {
   const { t } = useTranslation();
-  const fileRef = useRef<HTMLInputElement | null>(null);
   return (
     <Group justify="space-between">
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
-        className="hidden"
-        onChange={(e) => onUploadFile(e.currentTarget.files?.[0] ?? null)}
-      />
-      <Button
-        type="button"
-        size="sm"
-        loading={uploading}
-        onClick={() => fileRef.current?.click()}
-        data-testid="r2-media-upload-btn"
-      >
-        {t("landingModular.uploadImage", { defaultValue: "Upload Image to R2" })}
-      </Button>
+      <FileButton onChange={onUploadFile} accept="image/png,image/jpeg,image/webp,image/gif,image/avif">
+        {(props) => (
+          <Button {...props} type="button" size="sm" loading={uploading} data-testid="r2-media-upload-btn">
+            {t("landingModular.uploadImage", { defaultValue: "Upload Image to R2" })}
+          </Button>
+        )}
+      </FileButton>
       <Button type="button" size="sm" variant="default" loading={loading} onClick={onRefresh}>
         {t("common.refresh", { defaultValue: "Refresh" })}
       </Button>
@@ -222,6 +219,9 @@ function useR2MediaLibrary(opened: boolean) {
   return { items, loading, uploading, deletingKey, error, load, handleUpload, handleDelete };
 }
 
+/**
+ * Modal picker for selecting, uploading, or deleting R2 media assets for modular landings.
+ */
 export function R2MediaPickerModal({
   opened,
   onClose,

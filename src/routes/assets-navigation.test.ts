@@ -8,8 +8,11 @@ const wranglerPackage: string = "wrangler";
 const { Miniflare } = await import(miniflarePackage);
 const { build } = await import(esbuildPackage);
 const { experimental_readRawConfig } = await import(wranglerPackage);
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { tmpdir } = await import("node:os");
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { basename, dirname, join, resolve } = await import("node:path");
 
 const SECRET = "assets-navigation-local-test-secret-00000000";

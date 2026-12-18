@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/S2sCallbackUrl
+ * Displays and copies the pre-assembled inbound S2S postback callback URL for traffic sources and affiliate networks.
+ */
 import { useState } from "react";
+import { Button } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { fetchSettings, type PostbackAliases } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
@@ -18,7 +23,9 @@ function build(origin: string, key: string, aliases: PostbackAliases | undefined
   );
 }
 
-/** 给流量源/联盟配置 S2S 回传的入站回调地址（自动拼好，一键复制）。用在各类 S2S postback 编辑器顶部。 */
+/**
+ * 给流量源/联盟配置 S2S 回传的入站回调地址（自动拼好，一键复制）。用在各类 S2S postback 编辑器顶部。
+ */
 export default function S2sCallbackUrl() {
   const [copied, setCopied] = useState(false);
   const q = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
@@ -47,15 +54,15 @@ export default function S2sCallbackUrl() {
       >
         {url}
       </code>
-      <button
+      <Button
         type="button"
-        className="tc-btn tc-btn-primary"
+        size="sm"
         disabled={!url.includes("{click_id}")}
         onClick={() => void copy()}
         data-testid="s2s-callback-url-copy"
       >
         {copied ? "已复制" : "复制 S2S 回传地址"}
-      </button>
+      </Button>
     </div>
   );
 }

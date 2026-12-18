@@ -133,7 +133,11 @@ test("提交中禁用整组输入，完成后回到 next 页", async ({ page }) 
 
   await expect(page.getByLabel("用户名")).toBeDisabled();
   await expect(page.getByLabel("密码", { exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "显示密码", exact: true })).toBeDisabled();
+  // Mantine v9 对禁用的 PasswordInput 隐藏可见性切换（.mantine-PasswordInput-visibilityToggle:disabled
+  // { display: none }），按钮仍在 DOM 中且为 disabled；用 includeHidden 断言其禁用且不可交互。
+  const toggle = page.getByRole("button", { name: "显示密码", exact: true, includeHidden: true });
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toBeHidden();
 
   release();
   await expect(page).toHaveURL(/\/offers$/);

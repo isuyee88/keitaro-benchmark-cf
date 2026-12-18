@@ -1,7 +1,10 @@
-// ConversionTypes.tsx —— Settings → Conversion types（列表 + Add new 弹层，CRUD 即时保存）。
+/**
+ * @module web/src/pages/settings/ConversionTypes
+ * Settings → Conversion types 页面（转化类型列表与新建弹层，CRUD 即时保存）。
+ */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { NativeSelect } from "@mantine/core";
+import { Button, Checkbox, NativeSelect, Textarea, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 
 import Modal from "../../components/Modal";
@@ -24,6 +27,7 @@ const EMPTY: ConversionType = {
   trackingSnippet: "",
 };
 
+/** Settings → Conversion types 管理组件。 */
 export default function ConversionTypes({
   initial,
   persist,
@@ -102,9 +106,9 @@ export default function ConversionTypes({
       error={error}
       wide
     >
-      <button type="button" className="tc-btn tc-btn-primary" onClick={openNew} data-testid="conversion-type-add">
+      <Button type="button" onClick={openNew} data-testid="conversion-type-add">
         {t("settings.conversionTypes.addNew")}
-      </button>
+      </Button>
 
       <div className="mt-3" data-testid="conversion-types-table">
         <TcDataTable<ConversionType>
@@ -121,9 +125,9 @@ export default function ConversionTypes({
                 title: t("settings.conversionTypes.colName"),
                 width: 150,
                 render: (item) => (
-                  <button type="button" className="tc-link" onClick={() => openEdit(item)}>
+                  <Button variant="subtle" size="compact-xs" onClick={() => openEdit(item)}>
                     {item.name}
-                  </button>
+                  </Button>
                 ),
               },
               {
@@ -181,14 +185,14 @@ export default function ConversionTypes({
                 title: "",
                 width: 60,
                 render: (item) => (
-                  <button
-                    type="button"
-                    className="tc-link"
+                  <Button
+                    variant="subtle"
+                    size="compact-xs"
                     onClick={() => remove(item)}
                     aria-label={`${t("settings.conversionTypes.delete")} ${item.name}`}
                   >
                     {t("settings.conversionTypes.delete")}
-                  </button>
+                  </Button>
                 ),
               },
             ] satisfies DataTableColumn<ConversionType>[]
@@ -199,16 +203,15 @@ export default function ConversionTypes({
       {editing && (
         <Modal title={t("settings.conversionTypes.dialogTitle")} width={500} onClose={() => setEditing(null)}>
           <div className="space-y-4">
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("settings.conversionTypes.fieldName")}</span>
-              <input
-                className="tc-input w-full"
+            <div>
+              <TextInput
+                label={t("settings.conversionTypes.fieldName")}
                 aria-label={t("settings.conversionTypes.fieldName")}
                 aria-invalid={Boolean(showNameError)}
                 value={draft.name}
                 onChange={(e) => {
                   setTouched((t) => ({ ...t, name: true }));
-                  setDraft({ ...draft, name: e.target.value });
+                  setDraft({ ...draft, name: e.currentTarget.value });
                 }}
               />
               {showNameError && (
@@ -220,18 +223,17 @@ export default function ConversionTypes({
                   {showNameError}
                 </span>
               )}
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("settings.conversionTypes.fieldValues")}</span>
-              <input
-                className="tc-input w-full"
+            </div>
+            <div>
+              <TextInput
+                label={t("settings.conversionTypes.fieldValues")}
                 aria-label={t("settings.conversionTypes.fieldValues")}
                 aria-invalid={Boolean(showValuesError)}
                 placeholder="sale, approved, done"
                 value={valuesText}
                 onChange={(e) => {
                   setTouched((t) => ({ ...t, values: true }));
-                  setValuesText(e.target.value);
+                  setValuesText(e.currentTarget.value);
                 }}
               />
               {showValuesError ? (
@@ -247,43 +249,38 @@ export default function ConversionTypes({
                   {t("settings.conversionTypes.fieldValuesHint")}
                 </span>
               )}
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={draft.includeInConversions}
-                onChange={(e) => setDraft({ ...draft, includeInConversions: e.target.checked })}
-              />
-              {t("settings.conversionTypes.fieldInConversions")}
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={draft.includeInRevenue}
-                onChange={(e) => setDraft({ ...draft, includeInRevenue: e.target.checked })}
-              />
-              {t("settings.conversionTypes.fieldInRevenue")}
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={draft.sendPostback}
-                onChange={(e) => setDraft({ ...draft, sendPostback: e.target.checked })}
-              />
-              {t("settings.conversionTypes.fieldSendPostback")}
-            </label>
+            </div>
+            <Checkbox
+              size="sm"
+              label={t("settings.conversionTypes.fieldInConversions")}
+              checked={draft.includeInConversions}
+              onChange={(e) => setDraft({ ...draft, includeInConversions: e.currentTarget.checked })}
+            />
+            <Checkbox
+              size="sm"
+              label={t("settings.conversionTypes.fieldInRevenue")}
+              checked={draft.includeInRevenue}
+              onChange={(e) => setDraft({ ...draft, includeInRevenue: e.currentTarget.checked })}
+            />
+            <Checkbox
+              size="sm"
+              label={t("settings.conversionTypes.fieldSendPostback")}
+              checked={draft.sendPostback}
+              onChange={(e) => setDraft({ ...draft, sendPostback: e.currentTarget.checked })}
+            />
             {/* #296：Tracking 代码片段（Postback URL / Pixel / JS Script）。纯配置持久化，
                 供运营在转化类型编辑器里复制/粘贴，运行时未消费（见 src/lib/settings.ts 注释）。 */}
-            <label className="block text-sm">
-              <span className="mb-1 block">{t("settings.conversionTypes.fieldTrackingSnippet")}</span>
-              <textarea
-                className="tc-input w-full font-mono"
+            <div>
+              <Textarea
+                label={t("settings.conversionTypes.fieldTrackingSnippet")}
                 aria-label={t("settings.conversionTypes.fieldTrackingSnippet")}
                 aria-invalid={Boolean(validation.snippetError)}
-                rows={6}
+                minRows={6}
+                autosize
+                styles={{ input: { fontFamily: "monospace" } }}
                 placeholder="https://{domain}/api/postback?..."
                 value={draft.trackingSnippet ?? ""}
-                onChange={(e) => setDraft({ ...draft, trackingSnippet: e.target.value })}
+                onChange={(e) => setDraft({ ...draft, trackingSnippet: e.currentTarget.value })}
               />
               <span className="mt-1 block text-xs text-[var(--tc-text-muted)]">
                 {t("settings.conversionTypes.fieldTrackingSnippetHint")}
@@ -297,7 +294,7 @@ export default function ConversionTypes({
                   {validation.snippetError}
                 </span>
               )}
-            </label>
+            </div>
             <label className="block text-sm">
               <span className="mb-1 block">{t("settings.conversionTypes.fieldOfferCapacity")}</span>
               <NativeSelect
@@ -320,22 +317,21 @@ export default function ConversionTypes({
               {items
                 .filter((i) => i.id !== draft.id)
                 .map((i) => (
-                  <label key={i.id} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      data-testid={`next-status-${i.id}`}
-                      checked={draft.nextStatuses.includes(i.id)}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          nextStatuses: e.target.checked
-                            ? [...draft.nextStatuses, i.id]
-                            : draft.nextStatuses.filter((s) => s !== i.id),
-                        })
-                      }
-                    />
-                    {i.name || i.id}
-                  </label>
+                  <Checkbox
+                    key={i.id}
+                    size="sm"
+                    label={i.name || i.id}
+                    data-testid={`next-status-${i.id}`}
+                    checked={draft.nextStatuses.includes(i.id)}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        nextStatuses: e.currentTarget.checked
+                          ? [...draft.nextStatuses, i.id]
+                          : draft.nextStatuses.filter((s) => s !== i.id),
+                      })
+                    }
+                  />
                 ))}
               {items.filter((i) => i.id !== draft.id).length === 0 && (
                 <span className="block text-xs text-[var(--tc-text-muted)]">
@@ -354,17 +350,12 @@ export default function ConversionTypes({
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <button type="button" className="tc-btn" onClick={() => setEditing(null)}>
+              <Button type="button" variant="default" onClick={() => setEditing(null)}>
                 {t("settings.conversionTypes.cancel")}
-              </button>
-              <button
-                type="button"
-                className="tc-btn tc-btn-primary"
-                onClick={() => void commit()}
-                disabled={saving || !validation.canSave}
-              >
+              </Button>
+              <Button type="button" onClick={() => void commit()} disabled={saving || !validation.canSave}>
                 {saving ? t("settings.conversionTypes.saving") : t("settings.conversionTypes.save")}
-              </button>
+              </Button>
             </div>
           </div>
         </Modal>

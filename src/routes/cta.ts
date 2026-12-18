@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { handleCtaBeacon } from "../lib/cta-beacon";
 import type { Env } from "../types";
 import {
   verifyCtaToken,
@@ -61,6 +62,9 @@ async function authenticate(token: string, env: Env, audience: string): Promise<
 
 export function createCtaRouter(options: CtaRouterOptions = {}) {
   const route = protectedRouter();
+  // Phase 1.4: 着陆页直跳模式下的轻量异步打点端点（navigator.sendBeacon 默认 text/plain 或 application/json）
+  route.post("/beacon", handleCtaBeacon);
+
   route.get("/:token", async (c) => {
     const audience = new URL(c.req.url).origin;
     const token = c.req.param("token");

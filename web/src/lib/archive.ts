@@ -12,17 +12,51 @@ export interface ArchiveState {
   retentionDays: number | null;
   purged: number;
   counts: Record<EntityName, number>;
+  total: number;
+  limit: number | null;
+  offset: number;
   rows: ArchivedRow[];
 }
 
-export async function listArchive(entity: EntityName): Promise<ArchiveState> {
-  const data = await apiFetch<ArchiveState & { ok: true }>(`/api/admin/archive?entity=${entity}`);
+export interface ListArchiveOptions {
+  limit?: number;
+  offset?: number;
+  skipPurge?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ArchiveCountsState {
+  retentionDays: number | null;
+  counts: Record<EntityName, number>;
+}
+
+export async function listArchive(entity: EntityName, options: ListArchiveOptions = {}): Promise<ArchiveState> {
+  const qs = new URLSearchParams({ entity });
+  if (options.limit !== undefined) qs.set("limit", String(options.limit));
+  if (options.offset !== undefined) qs.set("offset", String(options.offset));
+  if (options.skipPurge) qs.set("skip_purge", "1");
+  const data = await apiFetch<ArchiveState & { ok: true }>(`/api/admin/archive?${qs.toString()}`, {
+    signal: options.signal,
+  });
+  const rows = data.rows ?? [];
+  const counts = data.counts ?? ({} as Record<EntityName, number>);
   return {
     entity: data.entity,
     retentionDays: data.retentionDays,
     purged: data.purged,
+    counts,
+    total: data.total ?? counts[data.entity] ?? rows.length,
+    limit: data.limit ?? null,
+    offset: data.offset ?? 0,
+    rows,
+  };
+}
+
+export async function fetchArchiveCounts(signal?: AbortSignal): Promise<ArchiveCountsState> {
+  const data = await apiFetch<ArchiveCountsState & { ok: true }>("/api/admin/archive/counts", { signal });
+  return {
+    retentionDays: data.retentionDays ?? null,
     counts: data.counts ?? ({} as Record<EntityName, number>),
-    rows: data.rows ?? [],
   };
 }
 

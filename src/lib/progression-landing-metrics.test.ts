@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { DatabaseSync } = await import("node:sqlite");
 import {
   buildProgressionLandingQuery,

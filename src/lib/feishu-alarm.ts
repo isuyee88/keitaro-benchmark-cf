@@ -12,14 +12,15 @@ export interface FeishuAlarmCard {
   };
 }
 
-/** 单条告警 → markdown 行。 */
+/** 单条告警 → markdown 行；#1185 起带目标标签（如 [Campaign 42]/[Offer 7]），便于群内直接定位。 */
 function fireLine(fire: AlarmFire): string {
   const metric = {
     roi: "ROI",
     conversionDrop: "转化骤降",
     capHit: "容量触顶",
   }[fire.metric];
-  return `**${metric}** · ${fire.message}`;
+  const target = fire.targetLabel ? `[${fire.targetLabel}] ` : "";
+  return `**${metric}** · ${target}${fire.message}`;
 }
 
 /**

@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/CountrySelect
+ * Multi-country selector with search filtering, canonical code normalization, and removal chips.
+ */
 import { useId, useState } from "react";
+import { Button, NativeSelect, TextInput, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { COUNTRIES, countryCode, countryLabel, normalizeCountryValues } from "../../../shared/countries";
 
@@ -28,31 +33,31 @@ export default function CountrySelect({
   return (
     <fieldset className="space-y-2" disabled={disabled}>
       <legend className="mb-1 text-sm">{resolvedLabel}</legend>
-      <input
+      <TextInput
         id={`${id}-search`}
         type="search"
-        className="tc-input w-full"
+        size="xs"
         aria-label={t("countrySelect.searchAria", {
           label: resolvedLabel,
           defaultValue: `Search ${resolvedLabel}`,
         })}
         placeholder={t("countrySelect.searchPlaceholder", { defaultValue: "Search country name or code" })}
         value={search}
-        onChange={(event) => setSearch(event.target.value)}
+        onChange={(event) => setSearch(event.currentTarget.value)}
       />
-      <select
+      <NativeSelect
         aria-label={resolvedLabel}
         aria-describedby={`${id}-help`}
         multiple
-        size={6}
-        className="tc-select w-full"
-        style={{ height: "auto", minHeight: 144 }}
+        size="xs"
+        rightSection={<span />}
+        styles={{ input: { height: "auto", minHeight: 144, overflowY: "auto" } }}
         value={[]}
         onChange={(event) =>
           onChange(
             normalizeCountryValues([
               ...selected,
-              ...Array.from(event.target.selectedOptions, (option) => option.value),
+              ...Array.from(event.currentTarget.selectedOptions, (option) => option.value),
             ]),
           )
         }
@@ -62,7 +67,7 @@ export default function CountrySelect({
             {country.name} ({country.code})
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {options.length === 0 && (
         <p role="status" className="text-xs text-[var(--tc-muted)]">
           {t("countrySelect.noMatch", { defaultValue: "No unselected countries match." })}
@@ -84,7 +89,7 @@ export default function CountrySelect({
             >
               {countryLabel(country)}
               {code ? ` (${code})` : ""}
-              <button
+              <UnstyledButton
                 type="button"
                 className="tc-link"
                 aria-label={t("countrySelect.removeAria", {
@@ -94,15 +99,15 @@ export default function CountrySelect({
                 onClick={() => onChange(selected.filter((value) => value !== country))}
               >
                 ×
-              </button>
+              </UnstyledButton>
             </span>
           );
         })}
       </div>
       {selected.length > 0 && (
-        <button type="button" className="tc-btn text-xs" onClick={() => onChange([])}>
+        <Button type="button" variant="default" size="xs" onClick={() => onChange([])}>
           {t("countrySelect.clear", { label: resolvedLabel, defaultValue: `Clear ${resolvedLabel}` })}
-        </button>
+        </Button>
       )}
       <p id={`${id}-help`} className="text-xs text-[var(--tc-muted)]">
         {t("countrySelect.help", {

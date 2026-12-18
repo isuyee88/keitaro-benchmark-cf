@@ -1,24 +1,18 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Data } from "@puckeditor/core";
-import { Badge, Button, Drawer, Group, Paper, Select, Stack, Tabs, Text, TextInput } from "@mantine/core";
+import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
-  floatingConfigSchema,
   modularContentSchema,
   parseModularContent,
-  trackingConfigSchema,
   type LandingThemeId,
   type ModularContent,
 } from "../../../shared/landing-modular";
 import { BUILTIN_LANDING_PRESETS, createDefaultBlock, THEME_CATALOG } from "../../../shared/landing-presets";
 import { getToken } from "../lib/auth";
 import { modularContentToPuckData, puckDataToModularContent } from "../lib/puck-landing-adapter";
-import {
-  FloatingSettingsSection,
-  SaveTemplateModal,
-  TrackingSettingsSection,
-  type SavedTemplateRecord,
-} from "./ModularSettingsPanels";
+import ModularSettingsDrawer from "./ModularSettingsDrawer";
+import { SaveTemplateModal, type SavedTemplateRecord } from "./ModularSettingsPanels";
 import { R2MediaPickerModal } from "./R2MediaPickerModal";
 
 const LazyPuckModularEditor = lazy(() => import("./PuckModularEditor"));
@@ -95,125 +89,6 @@ function ModularToolbar({
   );
 }
 
-function TemplatesTabPanel({
-  presetOptions,
-  theme,
-  templateUrl,
-  onApplyPreset,
-  onChangeTheme,
-  onChangeTemplateUrl,
-  onOpenSaveModal,
-}: {
-  presetOptions: Array<{ value: string; label: string }>;
-  theme: LandingThemeId;
-  templateUrl: string;
-  onApplyPreset: (id: string | null) => void;
-  onChangeTheme: (theme: LandingThemeId) => void;
-  onChangeTemplateUrl: (url: string) => void;
-  onOpenSaveModal: () => void;
-}) {
-  return (
-    <Stack gap="sm">
-      <Select
-        size="sm"
-        label="一键套用预设 / 已存模板"
-        placeholder="选择渠道模板预设..."
-        data={presetOptions}
-        onChange={onApplyPreset}
-        searchable
-        clearable
-      />
-      <Select
-        size="sm"
-        label="视觉风格皮肤 (Theme Skin)"
-        value={theme}
-        data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
-        onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
-      />
-      <TextInput
-        size="sm"
-        label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
-        placeholder="https://templates.pages.dev/skeleton.html"
-        value={templateUrl}
-        onChange={(e) => onChangeTemplateUrl(e.currentTarget.value)}
-      />
-      <Button type="button" size="xs" variant="light" onClick={onOpenSaveModal}>
-        另存为新模板
-      </Button>
-    </Stack>
-  );
-}
-
-function ModularSettingsDrawer({
-  opened,
-  tab,
-  onClose,
-  onTabChange,
-  presetOptions,
-  parsed,
-  templateUrl,
-  onApplyPreset,
-  onChangeTheme,
-  onChangeTemplateUrl,
-  onCommit,
-  onOpenSaveModal,
-}: {
-  opened: boolean;
-  tab: string | null;
-  onClose: () => void;
-  onTabChange: (tab: string | null) => void;
-  presetOptions: Array<{ value: string; label: string }>;
-  parsed: ModularContent;
-  templateUrl: string;
-  onApplyPreset: (id: string | null) => void;
-  onChangeTheme: (theme: LandingThemeId) => void;
-  onChangeTemplateUrl: (url: string) => void;
-  onCommit: (next: ModularContent) => void;
-  onOpenSaveModal: () => void;
-}) {
-  return (
-    <Drawer
-      opened={opened}
-      onClose={onClose}
-      position="right"
-      size="lg"
-      title="模板预设 · 皮肤 · 浮动块与追踪"
-      data-testid="modular-settings-drawer"
-    >
-      <Tabs value={tab} onChange={onTabChange}>
-        <Tabs.List mb="sm">
-          <Tabs.Tab value="templates">模板与皮肤</Tabs.Tab>
-          <Tabs.Tab value="floating">浮动转化块</Tabs.Tab>
-          <Tabs.Tab value="tracking">内联追踪</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="templates">
-          <TemplatesTabPanel
-            presetOptions={presetOptions}
-            theme={parsed.theme}
-            templateUrl={templateUrl}
-            onApplyPreset={onApplyPreset}
-            onChangeTheme={onChangeTheme}
-            onChangeTemplateUrl={onChangeTemplateUrl}
-            onOpenSaveModal={onOpenSaveModal}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="floating">
-          <FloatingSettingsSection
-            floating={floatingConfigSchema.parse(parsed.floating ?? {})}
-            onChange={(floating) => onCommit({ ...parsed, floating })}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="tracking">
-          <TrackingSettingsSection
-            tracking={trackingConfigSchema.parse(parsed.tracking ?? {})}
-            onChange={(tracking) => onCommit({ ...parsed, tracking })}
-          />
-        </Tabs.Panel>
-      </Tabs>
-    </Drawer>
-  );
-}
-
 function useModularTemplateState(
   modularContentJson: string,
   onChangeTemplateUrl: (next: string) => void,
@@ -280,6 +155,53 @@ function useModularTemplateState(
   };
 }
 
+/** 保存模板弹窗的薄包装：props 在抽屉内/工具栏两个入口保持一致。 */
+function SaveTemplateModalSlot({
+  opened,
+  theme,
+  templateUrl,
+  parsed,
+  onClose,
+  onSaved,
+}: {
+  opened: boolean;
+  theme: LandingThemeId;
+  templateUrl: string;
+  parsed: ModularContent;
+  onClose: () => void;
+  onSaved: (tpl: SavedTemplateRecord) => void;
+}) {
+  return (
+    <SaveTemplateModal
+      opened={opened}
+      onClose={onClose}
+      theme={theme}
+      templateUrl={templateUrl}
+      modularContentJson={JSON.stringify(parsed)}
+      onSaved={onSaved}
+    />
+  );
+}
+
+/** 记录保存模板弹窗的入口：从抽屉内打开时必须嵌进抽屉的 DialogDepth，避免与抽屉同 z-index 并列。 */
+function useSaveModalState() {
+  const [open, setOpen] = useState(false);
+  const [fromDrawer, setFromDrawer] = useState(false);
+  return {
+    open,
+    fromDrawer,
+    openFromToolbar: () => {
+      setFromDrawer(false);
+      setOpen(true);
+    },
+    openFromDrawer: () => {
+      setFromDrawer(true);
+      setOpen(true);
+    },
+    close: () => setOpen(false),
+  };
+}
+
 export default function ModularTemplateForm({
   templateUrl,
   modularContentJson,
@@ -291,11 +213,21 @@ export default function ModularTemplateForm({
   onChangeTemplateUrl: (next: string) => void;
   onChangeModularContentJson: (next: string) => void;
 }) {
-  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const saveModal = useSaveModalState();
   const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<string | null>("templates");
   const st = useModularTemplateState(modularContentJson, onChangeTemplateUrl, onChangeModularContentJson);
   const activeThemeMeta = THEME_CATALOG.find((th) => th.id === st.parsed.theme);
+  const saveSlot = (
+    <SaveTemplateModalSlot
+      opened={saveModal.open}
+      onClose={saveModal.close}
+      theme={st.parsed.theme}
+      templateUrl={templateUrl}
+      parsed={st.parsed}
+      onSaved={(tpl) => st.setSavedTemplates((prev) => [tpl, ...prev])}
+    />
+  );
 
   return (
     <Paper withBorder p="sm" radius="md" data-testid="modular-template-form">
@@ -309,7 +241,7 @@ export default function ModularTemplateForm({
             setSettingsTab(tab);
             setSettingsDrawerOpen(true);
           }}
-          onOpenSaveModal={() => setSaveModalOpen(true)}
+          onOpenSaveModal={saveModal.openFromToolbar}
         />
         <Suspense fallback={PUCK_LOADING_FALLBACK}>
           <LazyPuckModularEditor
@@ -333,16 +265,10 @@ export default function ModularTemplateForm({
         onChangeTheme={(theme) => st.commit({ ...st.parsed, theme }, true)}
         onChangeTemplateUrl={onChangeTemplateUrl}
         onCommit={(next) => st.commit(next)}
-        onOpenSaveModal={() => setSaveModalOpen(true)}
+        onOpenSaveModal={saveModal.openFromDrawer}
+        saveModal={saveModal.fromDrawer ? saveSlot : undefined}
       />
-      <SaveTemplateModal
-        opened={saveModalOpen}
-        onClose={() => setSaveModalOpen(false)}
-        theme={st.parsed.theme}
-        templateUrl={templateUrl}
-        modularContentJson={JSON.stringify(st.parsed)}
-        onSaved={(tpl) => st.setSavedTemplates((prev) => [tpl, ...prev])}
-      />
+      {!saveModal.fromDrawer && saveSlot}
       <R2MediaPickerModal
         opened={st.mediaCallback !== null}
         onClose={() => st.setMediaCallback(null)}

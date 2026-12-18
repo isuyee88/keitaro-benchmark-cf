@@ -1,7 +1,10 @@
 import { useState } from "react";
-import { Button, Group, Modal, NumberInput, Select, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { Button, Group, NumberInput, Stack, Switch, Text, TextInput } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import type { FloatingConfig, LandingThemeId, TrackingConfig, TrafficChannelId } from "../../../shared/landing-modular";
 import { getToken } from "../lib/auth";
+import Modal from "./Modal";
+import StackedSelect from "./StackedSelect";
 
 export interface SavedTemplateRecord {
   id: string;
@@ -218,11 +221,13 @@ function SaveTemplateFields({
         placeholder="例如：Native 健康软文 + Offer Box"
         value={name}
         onChange={(e) => onName(e.currentTarget.value)}
+        data-testid="save-template-name"
         required
       />
-      <Select
+      <StackedSelect
         size="sm"
         label="适用流量渠道"
+        data-testid="save-template-channel"
         value={channel}
         data={CHANNEL_OPTIONS}
         onChange={(v) => onChannel((v as TrafficChannelId) || "custom")}
@@ -235,7 +240,7 @@ function SaveTemplateFields({
         onChange={(e) => onDescription(e.currentTarget.value)}
       />
       {err ? (
-        <Text size="xs" c="red">
+        <Text size="xs" c="red" role="alert" data-testid="save-template-error">
           {err}
         </Text>
       ) : null}
@@ -243,21 +248,20 @@ function SaveTemplateFields({
   );
 }
 
-export function SaveTemplateModal({
-  opened,
-  onClose,
+function useSaveTemplateForm({
   theme,
   templateUrl,
   modularContentJson,
   onSaved,
+  onClose,
 }: {
-  opened: boolean;
-  onClose: () => void;
   theme: LandingThemeId;
   templateUrl: string;
   modularContentJson: string;
   onSaved: (tpl: SavedTemplateRecord) => void;
+  onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState("");
   const [channel, setChannel] = useState<TrafficChannelId>("cps");
   const [description, setDescription] = useState("");
@@ -281,33 +285,99 @@ export function SaveTemplateModal({
       setName("");
       setDescription("");
       onClose();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Failed to save template");
+    } catch {
+      // 不回显上游错误原文；保存失败统一走安全文案，详细原因留在网络/日志层。
+      setErr(
+        t("landingModular.saveTemplateFailed", {
+          defaultValue: "Could not save the template. Check the name and retry.",
+        }),
+      );
     } finally {
       setSaving(false);
     }
   };
+  return { name, setName, channel, setChannel, description, setDescription, saving, err, handleSave };
+}
 
+function SaveTemplateFooter({
+  saving,
+  canSave,
+  onClose,
+  onSave,
+}: {
+  saving: boolean;
+  canSave: boolean;
+  onClose: () => void;
+  onSave: () => void;
+}) {
   return (
-    <Modal opened={opened} onClose={onClose} title="另存为可复用模板 (Save as Template)">
+    <Group justify="flex-end">
+      <Button
+        type="button"
+        size="sm"
+        variant="default"
+        onClick={onClose}
+        disabled={saving}
+        data-testid="save-template-cancel"
+      >
+        取消
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        loading={saving}
+        disabled={!canSave}
+        onClick={onSave}
+        data-testid="save-template-submit"
+      >
+        保存模板
+      </Button>
+    </Group>
+  );
+}
+
+export function SaveTemplateModal({
+  opened,
+  onClose,
+  theme,
+  templateUrl,
+  modularContentJson,
+  onSaved,
+}: {
+  opened: boolean;
+  onClose: () => void;
+  theme: LandingThemeId;
+  templateUrl: string;
+  modularContentJson: string;
+  onSaved: (tpl: SavedTemplateRecord) => void;
+}) {
+  const form = useSaveTemplateForm({ theme, templateUrl, modularContentJson, onSaved, onClose });
+  if (!opened) return null;
+  return (
+    <Modal
+      title="另存为可复用模板 (Save as Template)"
+      onClose={onClose}
+      closeDisabled={form.saving}
+      width={500}
+      footer={
+        <SaveTemplateFooter
+          saving={form.saving}
+          canSave={Boolean(form.name.trim())}
+          onClose={onClose}
+          onSave={form.handleSave}
+        />
+      }
+    >
       <Stack gap="sm">
         <SaveTemplateFields
-          name={name}
-          channel={channel}
-          description={description}
-          err={err}
-          onName={setName}
-          onChannel={setChannel}
-          onDescription={setDescription}
+          name={form.name}
+          channel={form.channel}
+          description={form.description}
+          err={form.err}
+          onName={form.setName}
+          onChannel={form.setChannel}
+          onDescription={form.setDescription}
         />
-        <Group justify="flex-end">
-          <Button type="button" size="sm" variant="default" onClick={onClose}>
-            取消
-          </Button>
-          <Button type="button" size="sm" loading={saving} disabled={!name.trim()} onClick={handleSave}>
-            保存模板
-          </Button>
-        </Group>
       </Stack>
     </Modal>
   );

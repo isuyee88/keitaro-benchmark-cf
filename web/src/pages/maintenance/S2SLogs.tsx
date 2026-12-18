@@ -1,3 +1,7 @@
+/**
+ * @module web/src/pages/maintenance/S2SLogs
+ * S2S 回传投递任务与尝试历史日志页面。
+ */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { DataTableColumn } from "mantine-datatable";
@@ -15,6 +19,8 @@ import {
   type S2SView,
 } from "../../../../shared/postback-log";
 import CursorPager from "../../components/CursorPager";
+import QueryErrorNotice from "../../components/QueryErrorNotice";
+import StatusBadge from "../../components/StatusBadge";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 import { formatDateTime } from "../../lib/display-format";
@@ -45,6 +51,13 @@ function entityLabel(t: TFunction, value: string): string {
 function utcTime(value: string | null | undefined): string {
   if (!value) return "—";
   return formatDateTime(value, { zone: "UTC" }) || value;
+}
+
+function httpStatusToneClass(status: number | null | undefined): string {
+  if (status == null) return "text-[var(--tc-muted)]";
+  if (status >= 200 && status < 300) return "font-medium text-[var(--tc-pos)]";
+  if (status >= 300 && status < 400) return "font-medium text-[var(--tc-warning-text)]";
+  return "font-medium text-[var(--tc-neg)]";
 }
 
 function queueDeliveryLabel(t: TFunction, state: string): string {
@@ -94,6 +107,7 @@ function attemptDeliveryLabel(
   return t("maintenance.s2s.attempt.deliveryFailed", { defaultValue: "Delivery failed" });
 }
 
+/** 展示 S2S 投递队列与历史尝试记录的筛选与分页列表。 */
 export default function S2SLogs() {
   const { t } = useTranslation();
   // #1547：view 与筛选入 URL（刷新/分享/后退恢复）；URL 是已应用筛选的唯一事实源。
@@ -195,24 +209,18 @@ export default function S2SLogs() {
           updateUrl({ view, filter: { ...draft, entity_id: draft.entity_id.trim() } });
         }}
       >
-        <label className="text-sm">
-          {t("maintenance.s2s.fromDate", { defaultValue: "From date (UTC)" })}
-          <input
-            className="tc-input block"
-            type="date"
-            value={draft.since}
-            onChange={(event) => setDraft({ ...draft, since: event.target.value })}
-          />
-        </label>
-        <label className="text-sm">
-          {t("maintenance.s2s.beforeDate", { defaultValue: "Before date (UTC)" })}
-          <input
-            className="tc-input block"
-            type="date"
-            value={draft.until}
-            onChange={(event) => setDraft({ ...draft, until: event.target.value })}
-          />
-        </label>
+        <TextInput
+          type="date"
+          label={t("maintenance.s2s.fromDate", { defaultValue: "From date (UTC)" })}
+          value={draft.since}
+          onChange={(event) => setDraft({ ...draft, since: event.currentTarget.value })}
+        />
+        <TextInput
+          type="date"
+          label={t("maintenance.s2s.beforeDate", { defaultValue: "Before date (UTC)" })}
+          value={draft.until}
+          onChange={(event) => setDraft({ ...draft, until: event.currentTarget.value })}
+        />
         <NativeSelect
           label={t("maintenance.s2s.entityType", { defaultValue: "Entity type" })}
           value={draft.entity_type}
@@ -254,17 +262,7 @@ export default function S2SLogs() {
         </Button>
       </form>
       {validation && <p role="alert">{validation}</p>}
-      {query.isError && (
-        <div role="alert" className="mb-4">
-          {t("maintenance.s2s.loadFailed", {
-            message: query.error.message,
-            defaultValue: `Load failed: ${query.error.message}`,
-          })}{" "}
-          <Button size="xs" variant="outline" type="button" onClick={() => void query.refetch()}>
-            {t("common.retry", { defaultValue: "Retry" })}
-          </Button>
-        </div>
-      )}
+      <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />
       {query.isFetching && <p role="status">{t("common.loading", { defaultValue: "Loading…" })}</p>}
       {data && (
         <>
@@ -315,23 +313,29 @@ export default function S2SLogs() {
                     accessor: "destination",
                     title: t("maintenance.s2s.colDestination", { defaultValue: "Destination" }),
                     render: (row) => (
-                      <div className="whitespace-normal">
-                        <span>{row.method}</span> <span className="break-all font-mono text-xs">{row.destination}</span>
+                      <div
+                        className="flex max-w-[360px] items-center gap-1.5"
+                        title={`${row.method} ${row.destination}`}
+                      >
+                        <span className="shrink-0 font-medium">{row.method}</span>
+                        <span className="min-w-0 truncate font-mono text-xs">{row.destination}</span>
                       </div>
                     ),
                   },
                   {
                     accessor: "state",
                     title: t("maintenance.s2s.colState", { defaultValue: "State" }),
-                    render: (row) => <>{stateLabel(t, row.state)}</>,
+                    render: (row) => <StatusBadge state={row.state} label={stateLabel(t, row.state)} />,
                   },
                   {
                     accessor: "status",
                     title: t("maintenance.s2s.colHttp", { defaultValue: "HTTP" }),
                     render: (row) => (
                       <div className="whitespace-normal">
-                        {row.status ?? "—"}
-                        {row.error && <div>{row.error.replaceAll("_", " ")}</div>}
+                        <span className={httpStatusToneClass(row.status)}>{row.status ?? "—"}</span>
+                        {row.error && (
+                          <div className="text-xs text-[var(--tc-neg)]">{row.error.replaceAll("_", " ")}</div>
+                        )}
                       </div>
                     ),
                   },

@@ -10,7 +10,7 @@ import {
   type AccentKey,
   type ResolvedTheme4,
 } from "./token-contrast";
-import { tcButtonVars } from "./mantine-theme";
+import { MANTINE_THEME, tcButtonVars, tcInputVars, tcSwitchVars } from "./mantine-theme";
 
 // #549 A01：从 styles.css 实际声明解析 token 与档位覆盖，按「4 主题 × 3 accent」矩阵断言。
 // 不手录静态值、不拿 ACCENT_VALUES 当运行时证明（i549 评论与独立评审口径）。
@@ -289,7 +289,10 @@ describe("#1543 组件消费 AA token（源码回归守卫，e2e 另有真实渲
   const read = (rel: string) => readFileSync(resolve(process.cwd(), rel), "utf8");
 
   it("Logs 成功/重试状态文本使用 --tc-success-strong（不再用填充色 --tc-success）", () => {
-    const source = read("web/src/pages/maintenance/Logs.tsx");
+    const source =
+      read("web/src/pages/maintenance/logs/logsColumns.tsx") +
+      "\n" +
+      read("web/src/pages/maintenance/logs/LogsModals.tsx");
     expect(source).toContain("text-[var(--tc-success-strong)]");
     expect(source).not.toContain("text-[var(--tc-success)]");
   });
@@ -321,5 +324,101 @@ describe("#1543 组件消费 AA token（源码回归守卫，e2e 另有真实渲
     // variables + light + dark 三处（scheme 选择器 specificity 高于 :root，必须同时覆盖两档）。
     const mappings = source.match(/"--mantine-color-placeholder": "var\(--tc-text-muted\)"/g) ?? [];
     expect(mappings).toHaveLength(3);
+  });
+});
+
+describe("#1651 读 styles.css：表格行选中色 --tc-row-selected 4 主题 × 3 accent ≥4.5", () => {
+  it("mantine-datatable 桥接块显式声明 --mantine-datatable-selection-color 与 data-selected 规则", () => {
+    expect(css).toContain("--mantine-datatable-selection-color: var(--tc-row-selected);");
+    expect(css).toContain("tr[data-selected] td[data-pinned]");
+  });
+
+  for (const theme of THEMES) {
+    for (const accent of ACCENTS) {
+      it(`${theme}/${accent} 选中行背景与 --tc-text / --tc-link / --tc-pos / --tc-neg / --tc-text-muted 均 ≥4.5`, () => {
+        const selectedBg = effectiveToken(blocks, theme, accent, "--tc-row-selected");
+        const surface = effectiveToken(blocks, theme, accent, "--tc-surface");
+        const hover = effectiveToken(blocks, theme, accent, "--tc-hover");
+        expect(selectedBg, `${theme}/${accent} --tc-row-selected 应从 styles.css 解析`).toBeDefined();
+        expect(surface, `${theme}/${accent} --tc-surface 应从 styles.css 解析`).toBeDefined();
+        expect(hover, `${theme}/${accent} --tc-hover 应从 styles.css 解析`).toBeDefined();
+        expect(selectedBg).not.toBe(surface);
+        expect(selectedBg).not.toBe(hover);
+
+        for (const token of ["--tc-text", "--tc-link", "--tc-pos", "--tc-neg", "--tc-text-muted"] as const) {
+          const fg = effectiveToken(blocks, theme, accent, token);
+          expect(fg, `${theme}/${accent} ${token} 应从 styles.css 解析`).toBeDefined();
+          expect(
+            contrastRatio(fg!, selectedBg!),
+            `${theme}/${accent} ${token}=${fg} on selected=${selectedBg}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      });
+    }
+  }
+});
+
+describe("#1651 读 styles.css：交互控件边框 --tc-border-strong 与 Switch 开关 4 主题对比度 >= 3.0", () => {
+  for (const theme of THEMES) {
+    it(`${theme} --tc-border-strong 对 --tc-surface / --tc-surface-muted / --tc-bg 满足 SC 1.4.11 >= 3.0`, () => {
+      const borderStrong = effectiveToken(blocks, theme, "blue", "--tc-border-strong");
+      const surface = effectiveToken(blocks, theme, "blue", "--tc-surface");
+      const surfaceMuted = effectiveToken(blocks, theme, "blue", "--tc-surface-muted");
+      const surfaceMuted2 = effectiveToken(blocks, theme, "blue", "--tc-surface-muted2");
+      const bg = effectiveToken(blocks, theme, "blue", "--tc-bg");
+      expect(borderStrong, `${theme} --tc-border-strong`).toBeDefined();
+      expect(surface, `${theme} --tc-surface`).toBeDefined();
+      expect(surfaceMuted, `${theme} --tc-surface-muted`).toBeDefined();
+      expect(surfaceMuted2, `${theme} --tc-surface-muted2`).toBeDefined();
+      expect(bg, `${theme} --tc-bg`).toBeDefined();
+
+      expect(contrastRatio(borderStrong!, surface!), `${theme} border-strong on surface`).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(borderStrong!, surfaceMuted!),
+        `${theme} border-strong on surface-muted`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(borderStrong!, surfaceMuted2!),
+        `${theme} border-strong on surface-muted2`,
+      ).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(borderStrong!, bg!), `${theme} border-strong on bg`).toBeGreaterThanOrEqual(3);
+    });
+
+    it(`${theme} Switch 开/关态轨道与滑块对比度 >= 3.0`, () => {
+      const borderStrong = effectiveToken(blocks, theme, "blue", "--tc-border-strong")!;
+      const surface = effectiveToken(blocks, theme, "blue", "--tc-surface")!;
+      const surfaceMuted2 = effectiveToken(blocks, theme, "blue", "--tc-surface-muted2")!;
+      const primary = effectiveToken(blocks, theme, "blue", "--tc-primary")!;
+      const textInvert = effectiveToken(blocks, theme, "blue", "--tc-text-invert")!;
+      const onSuccess = effectiveToken(blocks, theme, "blue", "--tc-on-success")!;
+
+      // 未选中态：轨道边框对表面及轨道底 >= 3.0；滑块与轨道边框 >= 3.0
+      expect(contrastRatio(borderStrong, surface), `${theme} switch off border on surface`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(borderStrong, surfaceMuted2), `${theme} switch off border on track`).toBeGreaterThanOrEqual(
+        3,
+      );
+      // 选中态：轨道主色 --tc-primary 与 --tc-on-success >= 4.5；--tc-primary 与 --tc-surface 区分明显
+      expect(contrastRatio(onSuccess, primary), `${theme} switch on indicator on primary`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(textInvert, onSuccess), `${theme} switch on thumb vs border`).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+
+  it("装饰性分割线 --tc-divider 保持低对比度（与交互边框 --tc-border-strong 分离）", () => {
+    const darkDivider = effectiveToken(blocks, "dark", "blue", "--tc-divider")!;
+    const darkSurface = effectiveToken(blocks, "dark", "blue", "--tc-surface")!;
+    const darkStrong = effectiveToken(blocks, "dark", "blue", "--tc-border-strong")!;
+    expect(contrastRatio(darkDivider, darkSurface)).toBeLessThan(2);
+    expect(contrastRatio(darkStrong, darkSurface)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("Mantine theme 注册了 Switch / TextInput / Select 的 token 映射且不含 hex 字面量", () => {
+    const comps = MANTINE_THEME.components as Record<string, { vars?: unknown }>;
+    expect(typeof comps.Switch?.vars).toBe("function");
+    expect(typeof comps.TextInput?.vars).toBe("function");
+    expect(typeof comps.Select?.vars).toBe("function");
+    expect(tcSwitchVars().root["--switch-off-bd"]).toBe("var(--tc-border-strong)");
+    expect(tcSwitchVars().root["--switch-color"]).toBe("var(--tc-primary)");
+    expect(tcInputVars({}).wrapper["--input-bd"]).toBe("var(--tc-border-strong)");
+    expect(tcInputVars({ variant: "filled" }).wrapper).toEqual({});
   });
 });

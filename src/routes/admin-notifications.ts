@@ -150,8 +150,9 @@ async function readAlarmNotifications(db: D1Database, limit: number): Promise<Ad
     let severity: NotificationSeverity = "warning";
     if (row.metadata) {
       try {
-        const parsed = JSON.parse(row.metadata) as { metric?: string; message?: string };
-        if (parsed.message) detail = parsed.message;
+        const parsed = JSON.parse(row.metadata) as { metric?: string; message?: string; targetLabel?: string };
+        // #1185 D4 F4：作用域化告警带目标标签（如 Campaign 42），通知中心与飞书同口径展示。
+        if (parsed.message) detail = parsed.targetLabel ? `[${parsed.targetLabel}] ${parsed.message}` : parsed.message;
         if (parsed.metric === "capHit") severity = "error";
       } catch {
         /* 保持默认文案 */

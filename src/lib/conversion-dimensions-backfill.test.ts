@@ -153,6 +153,8 @@ describe("backfillConversionDimensions", () => {
         subId3: null,
         subId4: null,
         subId5: null,
+        site: null,
+        mobileOperator: null,
       }),
     ).toBe(false);
     expect(
@@ -166,6 +168,8 @@ describe("backfillConversionDimensions", () => {
         subId3: null,
         subId4: null,
         subId5: null,
+        site: null,
+        mobileOperator: null,
       } as never),
     ).toBe(true);
 
@@ -252,5 +256,83 @@ describe("backfillConversionDimensions", () => {
 
     const second = await backfillConversionDimensions(env, { limit: 25 });
     expect(second.attempted).toBe(0); // 立即 retired，不再空转
+  });
+
+  it("从 AE 的 b19/b20 回填 site 与 mobile_operator（此前这两列永远为空）", async () => {
+    await writeConversion(db, { conversionId: "s1", clickId: "clk-site", campaignId: "1", offerId: "final" });
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [
+            {
+              clickId: "clk-site",
+              country: "US",
+              device: "desktop",
+              os: "windows",
+              browser: "chrome",
+              subId1: "s1",
+              subId2: "",
+              subId3: "",
+              subId4: "",
+              subId5: "",
+              reqCtx: JSON.stringify({ asOrganization: "Charter Communications LLC" }),
+              ctx: JSON.stringify({ site: "198", externalId: "ext-1" }),
+            },
+          ],
+        })),
+      },
+    } as unknown as Env;
+
+    const stats = await backfillConversionDimensions(env, { limit: 25 });
+    expect(stats.updated).toBe(1);
+    const row = (await db
+      .prepare("SELECT site, mobile_operator, country FROM conversions WHERE conversion_id='s1'")
+      .first()) as Record<string, unknown>;
+    expect(row).toMatchObject({
+      site: "198",
+      mobile_operator: "Charter Communications LLC",
+      country: "US",
+    });
+  });
+
+  it("ignoreRetired=true 时无视 conversion_backfill_state 重新扫描（补齐新增维度列）", async () => {
+    await writeConversion(db, { conversionId: "r1", clickId: "clk-retired", campaignId: "1", offerId: "final" });
+    await db
+      .prepare("INSERT INTO conversion_backfill_state(click_id, reason) VALUES ('clk-retired','no_ae_event')")
+      .run();
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [
+            {
+              clickId: "clk-retired",
+              country: "PH",
+              device: "mobile",
+              os: "android",
+              browser: "chrome",
+              subId1: "s1",
+              subId2: "",
+              subId3: "",
+              subId4: "",
+              subId5: "",
+              reqCtx: JSON.stringify({ mobileOperator: "Globe Telecom" }),
+              ctx: JSON.stringify({ site: "77" }),
+            },
+          ],
+        })),
+      },
+    } as unknown as Env;
+
+    // 默认尊重 retire：不再扫描。
+    expect((await backfillConversionDimensions(env, { limit: 25 })).attempted).toBe(0);
+    // 显式 ignoreRetired：重新扫描并补齐 site/mobile_operator。
+    const stats = await backfillConversionDimensions(env, { limit: 25, ignoreRetired: true });
+    expect(stats.updated).toBe(1);
+    const row = (await db
+      .prepare("SELECT site, mobile_operator FROM conversions WHERE conversion_id='r1'")
+      .first()) as Record<string, unknown>;
+    expect(row).toMatchObject({ site: "77", mobile_operator: "Globe Telecom" });
   });
 });

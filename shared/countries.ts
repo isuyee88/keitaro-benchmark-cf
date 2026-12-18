@@ -1,3 +1,7 @@
+/**
+ * @module shared/countries
+ * ISO 3166-1 alpha-2 country catalog, lookup helpers, and Geo profile insertion validation.
+ */
 /** ISO 3166-1 alpha-2 countries, plus XK used by the existing Geo/flag data.
  * Display names come from the platform's English CLDR data via ECMA-402.
  * Region-only flag assets (EU, UN, etc.) are deliberately not country choices.
@@ -16,6 +20,7 @@ export const COUNTRY_CODES: readonly string[] = Object.freeze(
 
 const codes = new Set(COUNTRY_CODES);
 const displayNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "code" });
+/** Frozen catalog of country `{ code, name }` pairs sorted by English name. */
 export const COUNTRIES: readonly Readonly<{ code: string; name: string }>[] = Object.freeze(
   COUNTRY_CODES.map((code) => Object.freeze({ code, name: displayNames.of(code) ?? code })).sort((a, b) =>
     a.name.localeCompare(b.name, "en"),
@@ -34,6 +39,11 @@ export function countryCode(value: string): string | null {
   return codes.has(code) ? code : (names.get(trimmed.toLocaleLowerCase("en")) ?? null);
 }
 
+/**
+ * Formats a country code or alias into its English display name.
+ * @param value - Country code or name.
+ * @returns Display label.
+ */
 export function countryLabel(value: string): string {
   const code = countryCode(value);
   return code ? (displayNames.of(code) ?? code) : `${value} (Unknown country)`;
@@ -47,6 +57,13 @@ export function normalizeCountryValues(values: readonly string[]): string[] {
 /** Geo groups can be larger than a Flow row; insertion must be atomic rather than truncated. */
 export type GeoProfileLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
 
+/**
+ * Atomically validates and merges a Geo profile's countries into an existing Flow filter list (max 50).
+ * @param current - Currently selected country values.
+ * @param countries - Countries from the Geo profile.
+ * @param t - Optional i18n label resolver.
+ * @returns Merged country list or validation error.
+ */
 export function countryProfileInsertion(
   current: readonly string[],
   countries: readonly string[],

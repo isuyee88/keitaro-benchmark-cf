@@ -1,11 +1,11 @@
-// ApiKeysModal.tsx —— #468 行内 API key 管理：列出一个用户的活跃/已撤销 API keys，
-// 支持创建（服务端仅返回一次明文）与撤销。仅 administrator 可见（列表侧已控制入口）。
-// #1546：一次性明文 key 的丢失保护——未复制前关闭/遮罩/Esc/Dismiss 均二次确认；复制失败可见
-// 错误并可手动选中；创建/撤销错误 role=alert、成功清旧错误；名称输入补可访问标签并忽略 IME
-// 组合输入期间的 Enter（避免中文输入法选词误创建）。
+/**
+ * @module web/src/pages/users/ApiKeysModal
+ * #468 行内 API key 管理弹窗：列出用户活跃/已撤销 API keys，支持一次性明文创建与撤销。
+ * #1546 提供未复制关闭拦截、复制失败错误提示与 IME 组合输入保护。
+ */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useState } from "react";
-import { Button } from "@mantine/core";
+import { Button, TextInput, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import Modal from "../../components/Modal";
@@ -14,6 +14,7 @@ import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib
 import { formatDateTime } from "../../lib/display-format";
 import { useCreatedKey, type CreatedKeyState } from "./use-created-key";
 
+/** 用户 API keys 管理弹窗。 */
 export default function ApiKeysModal({
   userId,
   username,
@@ -91,9 +92,9 @@ function ApiKeysFooter({ onClose, disabled }: { onClose: () => void; disabled: b
   const { t } = useTranslation();
   return (
     <div className="flex justify-end">
-      <button type="button" className="tc-btn" onClick={onClose} disabled={disabled} data-testid="api-keys-close">
+      <Button type="button" variant="default" onClick={onClose} disabled={disabled} data-testid="api-keys-close">
         {t("users.apiKeys.close", "Close")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -168,12 +169,17 @@ function CreatedKeyPanel({ created }: { created: CreatedKeyState }) {
         {created.createdRaw}
       </code>
       <div className="mt-2 flex items-center gap-3">
-        <button type="button" className="tc-btn" onClick={created.copyRaw} data-testid="api-key-copy">
+        <Button type="button" variant="default" onClick={created.copyRaw} data-testid="api-key-copy">
           {created.hasCopied ? t("users.apiKeys.copied", "Copied") : t("users.apiKeys.copy", "Copy")}
-        </button>
-        <button type="button" className="tc-link" onClick={created.requestDismiss} data-testid="api-key-dismiss">
+        </Button>
+        <UnstyledButton
+          type="button"
+          className="tc-link"
+          onClick={created.requestDismiss}
+          data-testid="api-key-dismiss"
+        >
           {t("users.apiKeys.dismiss", "Dismiss")}
-        </button>
+        </UnstyledButton>
       </div>
       {created.copyError && (
         <p role="alert" data-testid="api-key-copy-error" className="mt-2 text-xs text-[var(--tc-neg)]">
@@ -221,12 +227,12 @@ function CreateKeyForm({
   return (
     <div className="mb-4">
       <div className="flex gap-2">
-        <input
+        <TextInput
           id="api-key-name"
           aria-label={t("users.apiKeys.nameLabel", "Key name")}
-          className="tc-input flex-1"
+          className="flex-1"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(e) => setName(e.currentTarget.value)}
           placeholder={t("users.apiKeys.namePlaceholder", "Key name")}
           autoComplete="off"
           data-testid="api-key-name"
@@ -236,15 +242,9 @@ function CreateKeyForm({
             if (e.key === "Enter") submit();
           }}
         />
-        <button
-          type="button"
-          className="tc-btn tc-btn-primary"
-          disabled={!name.trim() || create.isPending}
-          onClick={submit}
-          data-testid="api-key-create"
-        >
+        <Button type="button" disabled={!name.trim() || create.isPending} onClick={submit} data-testid="api-key-create">
           {create.isPending ? "…" : t("users.apiKeys.create", "Create")}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -277,15 +277,16 @@ function KeyRow({
           {active ? t("users.apiKeys.active", "active") : t("users.apiKeys.revoked", "revoked")}
         </span>
         {active && (
-          <button
+          <Button
             type="button"
-            className="tc-btn tc-btn-danger"
+            variant="light"
+            color="red"
             disabled={revoking}
             onClick={() => onRequestRevoke(apiKey)}
             data-testid={`api-key-revoke-${apiKey.id}`}
           >
             {revoking ? "…" : t("users.apiKeys.revoke", "Revoke")}
-          </button>
+          </Button>
         )}
       </div>
     </li>
