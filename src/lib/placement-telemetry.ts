@@ -156,7 +156,8 @@ function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent):
     case "conversion":
       delta.conversions += 1;
       delta.revenue += evt.revenue;
-      delta.payoutSample = evt.payout && evt.payout > 0 ? evt.payout : evt.revenue > 0 ? evt.revenue : delta.payoutSample;
+      delta.payoutSample =
+        evt.payout && evt.payout > 0 ? evt.payout : evt.revenue > 0 ? evt.revenue : delta.payoutSample;
       break;
   }
 }
