@@ -42,7 +42,7 @@ const SNAPSHOT_EXTRA_TABLES = [
   "sources",
   "networks",
   "domains",
-  "settings",
+  "app_settings",
 ];
 
 /** 最小可导入 SQL dump：含 d1_migrations + 全部快照表 + 4 条 conversions（含负值/退款口径外的普通行）。 */
@@ -127,7 +127,7 @@ export function expectedMiniSnapshot() {
       { tbl: "sources", n: 0 },
       { tbl: "networks", n: 0 },
       { tbl: "domains", n: 0 },
-      { tbl: "settings", n: 0 },
+      { tbl: "app_settings", n: 0 },
     ],
     revenueRows: [
       { status: "approved", count: 4, revenue: 30.8 },

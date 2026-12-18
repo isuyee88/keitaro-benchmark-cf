@@ -40,7 +40,7 @@ export const SNAPSHOT_TABLES = [
   "sources",
   "networks",
   "domains",
-  "settings",
+  "app_settings",
 ];
 
 /** 配置/前置条件错误（脚本退出码 2）；完整性/对比失败用普通 Error 或退出码 1。 */
