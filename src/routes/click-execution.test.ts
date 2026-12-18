@@ -253,6 +253,18 @@ describe("shared click execution", () => {
     expect(attributionGet).toHaveBeenCalledOnce();
   });
 
+  it("captures CLICK_CONTEXT_DO on tracked tier when UNIQUE_DO is skipped (uniqueStub=null)", async () => {
+    const f = setup({}, { privacy: { allowCollectingData: true } }, {}, { withDecision: false });
+    const putContext = vi.fn().mockResolvedValue({ status: "captured" });
+    f.env.CLICK_CONTEXT_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ putContext }),
+    } as unknown as Env["CLICK_CONTEXT_DO"];
+    const res = await f.run();
+    expect(res.status).toBe(302);
+    expect(f.isUnique).not.toHaveBeenCalled();
+    expect(putContext).toHaveBeenCalledOnce();
+  });
   it("keeps the redirect and (deferred capture) does not block the 302 on durable failure", async () => {
     // #perf A1：click-context DO 写入改为 waitUntil 后台执行，不再 await 在 302 主路径上（消冷分片等待）。
     // 语义取舍（见 click.ts）：同击 AE 行的 clickContextStatus 不再反映本次 DO 结果（无 executionCtx 的
