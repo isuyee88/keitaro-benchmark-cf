@@ -13,6 +13,7 @@ import {
 } from "./lib/env-tuning";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
+import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
@@ -106,7 +107,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
   if (await queueHasLiveWork(env.DB, "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1")) {
     try {
-      const outbox = await drainPostbackOutbox(env.DB);
+      const outbox = await drainPostbackOutbox(env.DB, {
+        macroContextFallback: createAeMacroContextResolver(env),
+      });
       if (outbox.attempted > 0) {
         const logs = postbackResultsToLogs(outbox.results);
         if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);

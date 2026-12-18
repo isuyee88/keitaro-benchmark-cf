@@ -207,6 +207,7 @@ describe("Postback outbound integration", () => {
       maxItems: 3,
       budgetMs: 10000,
       conversionId: "conv123",
+      macroContextFallback: expect.any(Function),
     });
 
     // 验证 batchInsertAdminLogs 被调用
@@ -266,6 +267,7 @@ describe("Postback outbound integration", () => {
       maxItems: 3,
       budgetMs: 10000,
       conversionId: "conv-timeout",
+      macroContextFallback: expect.any(Function),
     });
   });
 
