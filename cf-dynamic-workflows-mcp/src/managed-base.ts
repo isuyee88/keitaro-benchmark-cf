@@ -1,9 +1,4 @@
-import {
-  WorkflowEntrypoint,
-  type WorkflowEvent,
-  type WorkflowStep,
-  type WorkflowStepConfig,
-} from "cloudflare:workers";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep, type WorkflowStepConfig } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
 import { dispatchDualNotifications, redactSecrets } from "./notifications";
 import type { Env, WorkflowRunPayload } from "./types";
@@ -54,9 +49,10 @@ export function buildAdaptiveRetryConfig(
  * - L3: Reverse-order Saga rollback compensation handlers
  * - L4: Guaranteed Feishu + ci-origin-router dual-channel completion & error notifications
  */
-export abstract class ManagedWorkflowBase<
-  P = Record<string, unknown>,
-> extends WorkflowEntrypoint<Env, WorkflowRunPayload<P>> {
+export abstract class ManagedWorkflowBase<P = Record<string, unknown>> extends WorkflowEntrypoint<
+  Env,
+  WorkflowRunPayload<P>
+> {
   private lastCompletedStep = "init";
   private currentStep = "init";
   private rollbacks: Array<{ name: string; fn: () => Promise<void> }> = [];
@@ -81,9 +77,7 @@ export abstract class ManagedWorkflowBase<
         return (await fn()) as any;
       } catch (err) {
         if (isTerminalError(err)) {
-          throw new NonRetryableError(
-            err instanceof Error ? err.message : String(err),
-          );
+          throw new NonRetryableError(err instanceof Error ? err.message : String(err));
         }
         throw err;
       }
@@ -122,26 +116,23 @@ export abstract class ManagedWorkflowBase<
       const outcome = await this.execute(event, step);
       const durationMs = Math.max(0, Date.now() - startedMs);
 
-      const notifyResult = await step.do(
-        "notify-complete",
-        { retries: { limit: 3, delay: "5 seconds" } },
-        async () =>
-          dispatchDualNotifications(
-            this.env,
-            {
-              status: "completed",
-              taskName,
-              instanceId: event.instanceId,
-              templateId,
-              durationMs,
-              summary: outcome.summary,
-              details: outcome.details,
-              lastCompletedStep: this.lastCompletedStep,
-              sessionId: payload.notify?.sessionId,
-              harness: payload.notify?.harness,
-            },
-            payload.notify,
-          ),
+      const notifyResult = await step.do("notify-complete", { retries: { limit: 3, delay: "5 seconds" } }, async () =>
+        dispatchDualNotifications(
+          this.env,
+          {
+            status: "completed",
+            taskName,
+            instanceId: event.instanceId,
+            templateId,
+            durationMs,
+            summary: outcome.summary,
+            details: outcome.details,
+            lastCompletedStep: this.lastCompletedStep,
+            sessionId: payload.notify?.sessionId,
+            harness: payload.notify?.harness,
+          },
+          payload.notify,
+        ),
       );
 
       return {
@@ -157,27 +148,24 @@ export abstract class ManagedWorkflowBase<
       const errorMessage = err instanceof Error ? err.stack || err.message : String(err);
       const rolledBack = await this.runCompensations(step);
 
-      await step.do(
-        "notify-error",
-        { retries: { limit: 3, delay: "5 seconds" } },
-        async () =>
-          dispatchDualNotifications(
-            this.env,
-            {
-              status: "errored",
-              taskName,
-              instanceId: event.instanceId,
-              templateId,
-              durationMs,
-              summary: `步骤 ${this.currentStep} 执行失败${rolledBack.length ? `（已回滚: ${rolledBack.join(", ")}）` : ""}`,
-              failedStep: this.currentStep,
-              lastCompletedStep: this.lastCompletedStep,
-              errorMessage,
-              sessionId: payload.notify?.sessionId,
-              harness: payload.notify?.harness,
-            },
-            payload.notify,
-          ),
+      await step.do("notify-error", { retries: { limit: 3, delay: "5 seconds" } }, async () =>
+        dispatchDualNotifications(
+          this.env,
+          {
+            status: "errored",
+            taskName,
+            instanceId: event.instanceId,
+            templateId,
+            durationMs,
+            summary: `步骤 ${this.currentStep} 执行失败${rolledBack.length ? `（已回滚: ${rolledBack.join(", ")}）` : ""}`,
+            failedStep: this.currentStep,
+            lastCompletedStep: this.lastCompletedStep,
+            errorMessage,
+            sessionId: payload.notify?.sessionId,
+            harness: payload.notify?.harness,
+          },
+          payload.notify,
+        ),
       );
 
       throw err;

@@ -76,9 +76,7 @@ export const BUILTIN_TEMPLATES: TemplateSpec[] = [
         "Array<{ name: string; url: string; method?: string; headers?: Record<string,string>; body?: unknown; sleepAfter?: string; expectStatus?: number }>",
     },
     exampleParams: {
-      steps: [
-        { name: "health-check", url: "https://p.isuyee.com/health", method: "GET", expectStatus: 200 },
-      ],
+      steps: [{ name: "health-check", url: "https://p.isuyee.com/health", method: "GET", expectStatus: 200 }],
     },
   },
 ];
@@ -129,14 +127,11 @@ export class ManagedTemplateWorkflow extends ManagedWorkflowBase<Record<string, 
 
     if (dispatch) {
       await this.runStep(step, "github-dispatch-workflow", async () => {
-        const resp = await fetch(
-          `https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`,
-          {
-            method: "POST",
-            headers: ghHeaders,
-            body: JSON.stringify({ ref, inputs: params.inputs || {} }),
-          },
-        );
+        const resp = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflowFile}/dispatches`, {
+          method: "POST",
+          headers: ghHeaders,
+          body: JSON.stringify({ ref, inputs: params.inputs || {} }),
+        });
         if (!resp.ok) {
           throw new Error(`GitHub dispatch failed: HTTP ${resp.status} ${await resp.text()}`);
         }
@@ -171,10 +166,9 @@ export class ManagedTemplateWorkflow extends ManagedWorkflowBase<Record<string, 
 
     if (latestRun.conclusion !== "success") {
       const failedJobs = await this.runStep(step, "fetch-failed-jobs", async () => {
-        const resp = await fetch(
-          `https://api.github.com/repos/${repo}/actions/runs/${latestRun!.id}/jobs`,
-          { headers: ghHeaders },
-        );
+        const resp = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${latestRun!.id}/jobs`, {
+          headers: ghHeaders,
+        });
         if (!resp.ok) return [];
         const json = (await resp.json()) as {
           jobs?: Array<{ name: string; conclusion: string; steps?: Array<{ name: string; conclusion: string }> }>;
@@ -204,9 +198,7 @@ export class ManagedTemplateWorkflow extends ManagedWorkflowBase<Record<string, 
       throw new NonRetryableError("batch-offer-patrol requires non-empty params.urls[]");
     }
     const chunkSize = Math.min(Math.max(Number(params.chunkSize || 10), 1), 20);
-    const expectedStatus = Array.isArray(params.expectedStatus)
-      ? params.expectedStatus.map(Number)
-      : [200, 301, 302];
+    const expectedStatus = Array.isArray(params.expectedStatus) ? params.expectedStatus.map(Number) : [200, 301, 302];
     const timeoutMs = Math.min(Number(params.timeoutMs || 10_000), 25_000);
 
     const anomalies: Array<{ url: string; status: number | string; finalUrl?: string; latencyMs: number }> = [];

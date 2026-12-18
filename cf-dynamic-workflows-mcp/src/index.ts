@@ -82,13 +82,11 @@ function loadDynamicWorker(env: Env, scriptId: string, hostNotifyUrl?: string) {
 }
 
 // Required export matching wrangler.jsonc workflows[].class_name
-export const DynamicWorkflow = createDynamicWorkflowEntrypoint<Env>(
-  async ({ env, metadata }) => {
-    const scriptId = String(metadata.scriptId || "");
-    const stub = loadDynamicWorker(env, scriptId);
-    return stub.getEntrypoint("DynamicUserWorkflow") as unknown as WorkflowRunner;
-  },
-);
+export const DynamicWorkflow = createDynamicWorkflowEntrypoint<Env>(async ({ env, metadata }) => {
+  const scriptId = String(metadata.scriptId || "");
+  const stub = loadDynamicWorker(env, scriptId);
+  return stub.getEntrypoint("DynamicUserWorkflow") as unknown as WorkflowRunner;
+});
 
 function createMcpServer(env: Env, requestOrigin: string) {
   const server = new McpServer({ name: "cf-dynamic-workflows-mcp", version: "0.1.0" });
@@ -144,11 +142,15 @@ function createMcpServer(env: Env, requestOrigin: string) {
     async ({ instance_id, workflow_kind, workflow_name }) => {
       if (workflow_kind === "template") {
         const inst = await env.TEMPLATE_WORKFLOW.get(instance_id);
-        return { content: [{ type: "text", text: JSON.stringify({ instanceId: instance_id, ...(await inst.status()) }) }] };
+        return {
+          content: [{ type: "text", text: JSON.stringify({ instanceId: instance_id, ...(await inst.status()) }) }],
+        };
       }
       if (workflow_kind === "dynamic") {
         const inst = await env.WORKFLOWS.get(instance_id);
-        return { content: [{ type: "text", text: JSON.stringify({ instanceId: instance_id, ...(await inst.status()) }) }] };
+        return {
+          content: [{ type: "text", text: JSON.stringify({ instanceId: instance_id, ...(await inst.status()) }) }],
+        };
       }
       if (!workflow_name) {
         throw new Error("workflow_name is required when workflow_kind='standard'");
@@ -170,7 +172,10 @@ function createMcpServer(env: Env, requestOrigin: string) {
       template_id: z
         .enum(["ci-deploy-watch", "batch-offer-patrol", "approval-gated-publish", "custom-js-pipeline"])
         .optional(),
-      standard_workflow_name: z.string().optional().describe("Trigger an existing account Workflow by name instead of a built-in template"),
+      standard_workflow_name: z
+        .string()
+        .optional()
+        .describe("Trigger an existing account Workflow by name instead of a built-in template"),
       task_name: z.string().min(1),
       params: z.record(z.unknown()).default({}),
       notify_feishu: z.boolean().default(true),
@@ -195,7 +200,14 @@ function createMcpServer(env: Env, requestOrigin: string) {
           `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workflows/${encodeURIComponent(standard_workflow_name)}/instances`,
           { method: "POST", body: JSON.stringify({ params }) },
         );
-        return { content: [{ type: "text", text: JSON.stringify({ kind: "standard", workflow: standard_workflow_name, result: data }) }] };
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({ kind: "standard", workflow: standard_workflow_name, result: data }),
+            },
+          ],
+        };
       }
 
       if (!template_id) {
