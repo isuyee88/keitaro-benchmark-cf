@@ -100,7 +100,9 @@ function SmartFormSubmittedCard({
       <Text fw={600} size="xs" style={{ color: "var(--tc-text-strong)" }}>
         Submitted payload preview
       </Text>
-      <pre className="overflow-x-auto text-[11px] text-[var(--tc-text-muted)]">{JSON.stringify(payload, null, 2)}</pre>
+      <pre className="whitespace-pre-wrap break-words text-xs text-[var(--tc-text-muted)]">
+        {JSON.stringify(payload, null, 2)}
+      </pre>
       <Button size="compact-xs" variant="default" onClick={onReset}>
         Reset preview
       </Button>
