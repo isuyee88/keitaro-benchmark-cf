@@ -71,4 +71,23 @@ describe("Issue #1641 log long-text cells", () => {
     expect(css).toMatch(/text-overflow:\s*ellipsis/);
     expect(css).toMatch(/overflow:\s*hidden/);
   });
+
+  it("MantineLogTable keeps a stable DataTable instance during column resize without key={widthVersion} remount", () => {
+    const source = read("../components/MantineLogTable.tsx");
+    expect(source).not.toContain("widthVersion");
+    expect(source).not.toContain("setWidthVersion");
+    expect(source).toContain("syncTableColumnWidths");
+    expect(source).toContain('tableLayout = hasCustomWidths ? "fixed" : ""');
+    expect(source).toContain('document.body.style.userSelect = "none"');
+    expect(source).toContain('document.body.style.cursor = "col-resize"');
+    expect(source).toContain("resizeCleanupRef");
+  });
+
+  it("GlobalSearch exposes keyboard shortcut hint Tooltip and aria-keyshortcuts without breaking aria-label", () => {
+    const source = read("../components/GlobalSearch.tsx");
+    expect(source).toContain('aria-label={t("shell.search.open")}');
+    expect(source).toContain('aria-keyshortcuts="Control+k Meta+k"');
+    expect(source).toContain("<Tooltip");
+    expect(source).toContain('shortcut="mod + K"');
+  });
 });
