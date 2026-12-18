@@ -13,6 +13,7 @@
  * - `redirect`：按 `redirect_type`（`302` / `meta` / `js` / `without_referrer` / `middleware`）跳转目标 `url`；
  * - `action`：直接执行 `show_404` / `do_nothing` / `show_html` / `show_text`。
  */
+import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
@@ -95,21 +96,11 @@ export async function resolveLandingByAlias(
 }
 
 function escapeHtmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return escapeHtmlAttribute(value);
 }
 
 function escapeScriptString(value: string): string {
-  return JSON.stringify(value)
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("&", "\\u0026")
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
+  return escapeJavaScriptString(value);
 }
 
 const NO_STORE_HEADERS = {

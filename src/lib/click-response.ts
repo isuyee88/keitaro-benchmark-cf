@@ -1,3 +1,4 @@
+import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";
 import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
 import { CTA_TOKEN_MAX_LENGTH } from "./cta-token";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
@@ -64,12 +65,7 @@ function htmlAttribute(value: string): string {
 }
 
 function scriptString(value: string): string {
-  return JSON.stringify(value)
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("&", "\\u0026")
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
+  return escapeJavaScriptString(value);
 }
 
 /** targetUrl has click attribution applied once; validate old/corrupt KV before browser navigation. */

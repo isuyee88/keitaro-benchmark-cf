@@ -1,3 +1,4 @@
+import { escapeHtmlAttribute } from "./output-escaping";
 import { normalizeOfferLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
 import {
   BLOCKED_ELEMENTS,
@@ -12,8 +13,8 @@ const MACRO = new RegExp(MACRO_SOURCE, "gi");
 const CONTEXT_MACRO_TEST = new RegExp(CONTEXT_MACRO_TEST_SOURCE, "i");
 const RANDOM_MACRO_TEST = /\{random\}/i;
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
-const escapeText = (value: string) =>
-  value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+// escapeText 与 escapeHtmlAttribute 为同一五字符集（B07），直接委托单一实现。
+const escapeText = escapeHtmlAttribute;
 
 export interface LandingMacroContext {
   clickId?: string;
