@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
  */
 export default function MantinePager({
   pageSize,
-  pageSizeOptions = [25, 100],
+  pageSizeOptions = [25, 50, 100],
   onPageSize,
   from,
   to,
@@ -37,6 +37,7 @@ export default function MantinePager({
   showExport = true,
   exportExtra,
   zeroRange,
+  sticky = false,
 }: {
   pageSize: number;
   pageSizeOptions?: number[];
@@ -65,6 +66,7 @@ export default function MantinePager({
   showExport?: boolean;
   exportExtra?: ReactNode;
   zeroRange?: string;
+  sticky?: boolean;
 }) {
   const { t } = useTranslation();
   const separator = rangeSeparator === "spaced" ? " - " : rangeSeparator === "en" ? "–" : total != null ? " - " : "–";
@@ -83,7 +85,7 @@ export default function MantinePager({
   const following = nextLabel ?? t("common.nextPage", { defaultValue: "Next page" });
   const sizeLabel = pageSizeLabel ?? t("common.itemsPerPage", { defaultValue: "Items per page" });
 
-  return (
+  const pager = (
     <Group
       gap="xs"
       wrap="wrap"
@@ -161,5 +163,11 @@ export default function MantinePager({
         </Group>
       )}
     </Group>
+  );
+  if (!sticky) return pager;
+  return (
+    <div className="sticky bottom-0 z-10 mt-auto border-t border-[var(--tc-border)] bg-[var(--tc-bg)] py-2">
+      {pager}
+    </div>
   );
 }
