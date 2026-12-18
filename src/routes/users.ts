@@ -53,9 +53,9 @@ const updateSchema = z
 const resetPasswordSchema = z
   .object({
     password: z.string().min(8).max(200),
-    confirmPassword: z.string().min(8).max(200).optional(),
+    confirmPassword: z.string().min(8).max(200),
   })
-  .refine((value) => value.confirmPassword === undefined || value.password === value.confirmPassword, {
+  .refine((value) => value.password === value.confirmPassword, {
     message: "passwords do not match",
   });
 
