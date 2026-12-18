@@ -40,6 +40,6 @@ describe("Issue #1641 Step 1 UI baseline contract", () => {
     const provider = read("../../components/TcMantineProvider.tsx");
     expect(provider).toContain('"--mantine-color-body": "var(--tc-surface)"');
     expect(provider).toContain('"--mantine-color-text": "var(--tc-text)"');
-    expect(provider).toContain('"--mantine-color-default-border": "var(--tc-border)"');
+    expect(provider).toContain('"--mantine-color-default-border": "var(--tc-border-strong)"');
   });
 });
