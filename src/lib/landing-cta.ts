@@ -1,38 +1,19 @@
 import { normalizeOfferLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
+import {
+  BLOCKED_ELEMENTS,
+  CONTEXT_MACRO_TEST_SOURCE,
+  INERT_ATTRIBUTES,
+  MACRO_SOURCE,
+  MAX_MACRO_LENGTH,
+  generateRandomMacro,
+} from "./landing-macro-contract";
 
-const CONTEXT_MACRO_NAMES =
-  "click_id|campaign_id|flow_id|landing_id|offer_id|source|keyword|country|device|sub_id_(?:[1-9]|10)|random";
-const MACRO = new RegExp(`\\{(?:offer_name|offer_value:([^{}]{1,100})|(${CONTEXT_MACRO_NAMES}))\\}`, "gi");
-const CONTEXT_MACRO_TEST = new RegExp(`\\{(?:${CONTEXT_MACRO_NAMES})\\}`, "i");
+const MACRO = new RegExp(MACRO_SOURCE, "gi");
+const CONTEXT_MACRO_TEST = new RegExp(CONTEXT_MACRO_TEST_SOURCE, "i");
 const RANDOM_MACRO_TEST = /\{random\}/i;
-const RANDOM_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const BLOCKED_ELEMENTS = new Set([
-  "script",
-  "style",
-  "textarea",
-  "title",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "plaintext",
-  "noscript",
-]);
-const INERT_ATTRIBUTES = ["title", "alt", "aria-label"];
-const MAX_MACRO_LENGTH = 114;
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const escapeText = (value: string) =>
   value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-
-function generateRandomMacro(): string {
-  const bytes = new Uint8Array(8);
-  crypto.getRandomValues(bytes);
-  let out = "";
-  for (let i = 0; i < bytes.length; i++) {
-    out += RANDOM_ALPHABET[bytes[i]! % RANDOM_ALPHABET.length];
-  }
-  return out;
-}
 
 export interface LandingMacroContext {
   clickId?: string;
