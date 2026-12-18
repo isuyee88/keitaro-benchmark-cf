@@ -18,6 +18,7 @@ import i18n from "../../lib/i18n";
 import { L } from "../../lib/ui-label";
 
 import { EntityColumnsPopover, type EntityColumnsPopoverProps } from "./EntityColumnsPopover";
+import { EntityFiltersResetButton } from "./EntityFiltersResetButton";
 import type { EntityUiSpec } from "./types";
 
 /** Props for `EntityListToolbar`. */
@@ -389,6 +390,7 @@ export function EntityListToolbar(props: EntityListToolbarProps) {
             />
           ))}
         <EntityExtraFilters {...props} />
+        <EntityFiltersResetButton {...props} />
       </Group>
     </>
   );

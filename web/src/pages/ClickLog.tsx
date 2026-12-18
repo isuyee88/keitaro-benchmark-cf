@@ -327,7 +327,7 @@ function ClickLogView({
   if (!log.ready) return null;
 
   return (
-    <section>
+    <section className="flex min-h-[calc(100vh-88px)] flex-col">
       <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
         <Button
@@ -404,7 +404,7 @@ function ClickLogView({
         </p>
       )}
 
-      <div className="mt-[11px]">
+      <div className="mt-[11px] flex-1">
         <MantineLogTable
           tableId="click-table"
           columns={logColumns}
@@ -455,7 +455,9 @@ function ClickLogView({
       )}
 
       <MantinePager
+        sticky
         pageSize={pageSize}
+        pageSizeOptions={[25, 50, 100]}
         onPageSize={log.setPageSize}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}

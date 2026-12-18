@@ -40,6 +40,60 @@ const VALID = [
 ] as const;
 type Section = (typeof VALID)[number];
 
+const SETTINGS_GROUPS: Array<{ sections: Array<{ key: Section; labelKey: string; defaultLabel: string }> }> = [
+  {
+    sections: [
+      { key: "main", labelKey: "nav.settingsMain", defaultLabel: "General" },
+      { key: "branding", labelKey: "nav.settingsBranding", defaultLabel: "Branding" },
+      { key: "appearance", labelKey: "nav.settingsAppearance", defaultLabel: "Appearance" },
+    ],
+  },
+  {
+    sections: [
+      { key: "postback", labelKey: "nav.settingsPostback", defaultLabel: "Postback" },
+      { key: "custom-metrics", labelKey: "nav.settingsCustomMetrics", defaultLabel: "Custom metrics" },
+      { key: "conversion-types", labelKey: "nav.settingsConversionTypes", defaultLabel: "Conversion types" },
+    ],
+  },
+  {
+    sections: [
+      { key: "bots", labelKey: "nav.settingsBots", defaultLabel: "Bots" },
+      { key: "privacy", labelKey: "nav.settingsPrivacy", defaultLabel: "Privacy" },
+    ],
+  },
+];
+
+function SettingsGroupTabs({ current }: { current: Section }) {
+  const { t } = useTranslation();
+  const group = SETTINGS_GROUPS.find((g) => g.sections.some((item) => item.key === current));
+  if (!group) return null;
+  return (
+    <nav
+      aria-label={t("settings.groupTabsAria", { defaultValue: "Related settings" })}
+      data-testid="settings-group-tabs"
+      className="mb-4 flex flex-wrap items-center gap-1 border-b border-[var(--tc-border)] pb-2"
+    >
+      {group.sections.map((item) => {
+        const active = item.key === current;
+        return (
+          <Link
+            key={item.key}
+            to={"/settings/" + item.key}
+            aria-current={active ? "page" : undefined}
+            className={
+              active
+                ? "rounded-md bg-[var(--tc-active)] px-3 py-1.5 text-xs font-medium text-[var(--tc-text)]"
+                : "rounded-md px-3 py-1.5 text-xs text-[var(--tc-muted)] hover:bg-[var(--tc-surface)] hover:text-[var(--tc-text)]"
+            }
+          >
+            {t(item.labelKey, { defaultValue: item.defaultLabel })}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 export default function SettingsPage() {
   const { t } = useTranslation();
   const { section = "main" } = useParams();
@@ -118,115 +172,123 @@ export default function SettingsPage() {
   const s = q.data.settings;
   const common = { saving: feedback.savingKey !== null, error: feedback.error };
 
-  switch (section as Section) {
-    case "main":
-      return (
-        <MainSettings
-          initial={s.main}
-          onSave={(v) => void save("main", v)}
-          saved={feedback.savedKey === "main"}
-          {...common}
-        />
-      );
-    case "bots":
-      return (
-        <BotSettings
-          initial={s.bots}
-          onSave={(v) => void save("bots", v)}
-          saved={feedback.savedKey === "bots"}
-          {...common}
-        />
-      );
-    case "system":
-      return (
-        <>
-          <SystemSettings
-            initial={s.system}
-            onSave={(v) => void save("system", v)}
-            saved={feedback.savedKey === "system"}
-            effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
+  const renderSection = () => {
+    switch (section as Section) {
+      case "main":
+        return (
+          <MainSettings
+            initial={s.main}
+            onSave={(v) => void save("main", v)}
+            saved={feedback.savedKey === "main"}
             {...common}
           />
-          <AlarmRulesSection />
-          <OptimizationProposalsSection />
-          <div className="mb-6 text-sm">
-            <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
-              {t("settings.system.viewAudit", { defaultValue: "View recent settings changes" })}
-            </Link>
-          </div>
-        </>
-      );
-    case "privacy":
-      return (
-        <PrivacySettings
-          initial={s.privacy}
-          onSave={(v) => void save("privacy", v)}
-          saved={feedback.savedKey === "privacy"}
-          {...common}
-        />
-      );
-    case "branding":
-      return <BrandingSettings />;
-    case "appearance":
-      return <AppearanceSettings />;
-    case "postback":
-      return (
-        <PostbackSettings
-          initial={s.postback}
-          postbackPath={q.data.postback.path}
-          postbackKey={q.data.postback.key}
-          onSave={(v) => void save("postback", v)}
-          saved={feedback.savedKey === "postback"}
-          {...common}
-        />
-      );
-    case "custom-metrics":
-      return (
-        <CustomMetrics
-          initial={s.custom_metrics.items}
-          persist={async (items) => (await save("custom_metrics", { items })).ok}
-          {...common}
-        />
-      );
-    case "conversion-types":
-      return (
-        <ConversionTypes
-          initial={s.conversion_types.items}
-          persist={async (items) => (await save("conversion_types", { items })).ok}
-          {...common}
-        />
-      );
-    case "geo-dbs":
-      return (
-        <GeoDbs
-          initial={s.ip_dbs}
-          reputation={s.ip_reputation}
-          onSave={async (v, reputation) => {
-            const db = await save("ip_dbs", v, { invalidate: false });
-            if (!db.ok) return;
-            const rep = await save("ip_reputation", reputation);
-            if (!rep.ok) {
-              // #1547：两次 PUT 不做跨端点原子化；第一键已落库时明确告知“部分成功”，
-              // 并保留 rep 草稿（dirty）供管理员重试，而不是把失败伪装成整体失败/成功。
-              setFeedback((current) =>
-                current.section === section
-                  ? {
-                      ...current,
-                      error: t("settings.page.ipReputationPartial", {
-                        error: rep.error ?? t("settings.main.unknown", { defaultValue: "unknown" }),
-                        defaultValue: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
-                      }),
-                    }
-                  : current,
-              );
-            }
-          }}
-          saving={feedback.savingKey !== null}
-          saved={feedback.savedKey === "ip_dbs" || feedback.savedKey === "ip_reputation"}
-          error={feedback.error}
-        />
-      );
-    default:
-      return <Navigate to="/settings/main" replace />;
-  }
+        );
+      case "bots":
+        return (
+          <BotSettings
+            initial={s.bots}
+            onSave={(v) => void save("bots", v)}
+            saved={feedback.savedKey === "bots"}
+            {...common}
+          />
+        );
+      case "system":
+        return (
+          <>
+            <SystemSettings
+              initial={s.system}
+              onSave={(v) => void save("system", v)}
+              saved={feedback.savedKey === "system"}
+              effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
+              {...common}
+            />
+            <AlarmRulesSection />
+            <OptimizationProposalsSection />
+            <div className="mb-6 text-sm">
+              <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
+                {t("settings.system.viewAudit", { defaultValue: "View recent settings changes" })}
+              </Link>
+            </div>
+          </>
+        );
+      case "privacy":
+        return (
+          <PrivacySettings
+            initial={s.privacy}
+            onSave={(v) => void save("privacy", v)}
+            saved={feedback.savedKey === "privacy"}
+            {...common}
+          />
+        );
+      case "branding":
+        return <BrandingSettings />;
+      case "appearance":
+        return <AppearanceSettings />;
+      case "postback":
+        return (
+          <PostbackSettings
+            initial={s.postback}
+            postbackPath={q.data.postback.path}
+            postbackKey={q.data.postback.key}
+            onSave={(v) => void save("postback", v)}
+            saved={feedback.savedKey === "postback"}
+            {...common}
+          />
+        );
+      case "custom-metrics":
+        return (
+          <CustomMetrics
+            initial={s.custom_metrics.items}
+            persist={async (items) => (await save("custom_metrics", { items })).ok}
+            {...common}
+          />
+        );
+      case "conversion-types":
+        return (
+          <ConversionTypes
+            initial={s.conversion_types.items}
+            persist={async (items) => (await save("conversion_types", { items })).ok}
+            {...common}
+          />
+        );
+      case "geo-dbs":
+        return (
+          <GeoDbs
+            initial={s.ip_dbs}
+            reputation={s.ip_reputation}
+            onSave={async (v, reputation) => {
+              const db = await save("ip_dbs", v, { invalidate: false });
+              if (!db.ok) return;
+              const rep = await save("ip_reputation", reputation);
+              if (!rep.ok) {
+                // #1547：两次 PUT 不做跨端点原子化；第一键已落库时明确告知“部分成功”，
+                // 并保留 rep 草稿（dirty）供管理员重试，而不是把失败伪装成整体失败/成功。
+                setFeedback((current) =>
+                  current.section === section
+                    ? {
+                        ...current,
+                        error: t("settings.page.ipReputationPartial", {
+                          error: rep.error ?? t("settings.main.unknown", { defaultValue: "unknown" }),
+                          defaultValue: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
+                        }),
+                      }
+                    : current,
+                );
+              }
+            }}
+            saving={feedback.savingKey !== null}
+            saved={feedback.savedKey === "ip_dbs" || feedback.savedKey === "ip_reputation"}
+            error={feedback.error}
+          />
+        );
+      default:
+        return <Navigate to="/settings/main" replace />;
+    }
+  };
+  return (
+    <>
+      <SettingsGroupTabs current={section as Section} />
+      {renderSection()}
+    </>
+  );
 }

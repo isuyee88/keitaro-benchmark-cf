@@ -131,6 +131,62 @@ function LandingRichTabPanel({
 }
 
 /** Shown inside the Rich panel while the top settings expand, keeping the tab bar interactive. */
+const STARTER_LANDING_HTML = [
+  "<!doctype html>",
+  '<html lang="en">',
+  "<head>",
+  '  <meta charset="utf-8" />',
+  '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
+  "  <title>Landing Page</title>",
+  "</head>",
+  "<body>",
+  "  <main>",
+  "    <h1>Landing Page</h1>",
+  '    <a href="{offer}">Continue</a>',
+  "  </main>",
+  "</body>",
+  "</html>",
+].join("\n");
+
+function LandingHtmlTabPanel({
+  htmlValue,
+  htmlFieldsNode,
+  onInsertStarter,
+}: {
+  htmlValue: string;
+  htmlFieldsNode: ReactNode;
+  onInsertStarter: () => void;
+}) {
+  const { t } = useTranslation();
+  const hasHtml = htmlValue.trim().length > 0;
+  return (
+    <div
+      data-testid="landing-html-mode-panel"
+      className="w-full space-y-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--tc-border)] pb-2 text-xs text-[var(--tc-muted)]">
+        <span>
+          {hasHtml
+            ? t("landingWorkspace.htmlStats", "HTML 源码已加载（{{chars}} 字符）", { chars: htmlValue.length })
+            : t("landingWorkspace.htmlEmptyHint", "当前 HTML 源码为空；可直接粘贴源码，或点击右侧插入基础响应式骨架。")}
+        </span>
+        {!hasHtml && (
+          <Button
+            type="button"
+            size="compact-xs"
+            variant="default"
+            data-testid="landing-html-insert-starter"
+            onClick={onInsertStarter}
+          >
+            {t("landingWorkspace.insertStarterHtml", "插入基础 HTML 骨架")}
+          </Button>
+        )}
+      </div>
+      {htmlFieldsNode}
+    </div>
+  );
+}
+
 function LandingRichCollapsedHint({ onActivateRich }: { onActivateRich: () => void }) {
   const { t } = useTranslation();
   return (
@@ -210,12 +266,11 @@ function LandingWorkspaceTabs({
       </Tabs.Panel>
 
       <Tabs.Panel value="html">
-        <div
-          data-testid="landing-html-mode-panel"
-          className="w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
-        >
-          {htmlFieldsNode}
-        </div>
+        <LandingHtmlTabPanel
+          htmlValue={String(form.html ?? "")}
+          htmlFieldsNode={htmlFieldsNode}
+          onInsertStarter={() => onFormPatch({ html: STARTER_LANDING_HTML })}
+        />
       </Tabs.Panel>
 
       <Tabs.Panel value="template">

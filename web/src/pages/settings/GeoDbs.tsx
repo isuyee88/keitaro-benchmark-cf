@@ -458,13 +458,13 @@ export default function GeoDbs({
               <h3 className="mb-2 text-sm font-medium text-[var(--tc-text)]">
                 {t("settings.geoDbs.sourcesTitle", { defaultValue: "Sources" })}
               </h3>
-              <div className="overflow-hidden rounded-md border border-[var(--tc-border)]">
+              <div data-testid="geo-db-sources-grid" className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
                 {IP_DB_SOURCES.map((src) => {
                   const setting = draft.sources[src.id];
                   return (
                     <div
                       key={src.id}
-                      className="flex min-w-0 items-center gap-3 border-b border-[var(--tc-border)] px-3 py-2 last:border-b-0"
+                      className="flex min-w-0 items-center gap-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 py-2.5"
                     >
                       <div className="min-w-0 flex-1">
                         {/* #1148：原生 checkbox → Mantine Checkbox；label 只放 src.name 保持可访问名精确
