@@ -325,6 +325,22 @@ describe("#468 /api/admin/users API keys", () => {
         })
       ).status,
     ).toBe(400);
+    // 400 on missing confirmPassword
+    expect((await call(`/api/admin/users/${user.id}/password`, "POST", { password: "new-password-123" })).status).toBe(
+      400,
+    );
+    // 403 when member role attempts to reset a password
+    const memberToken = (await signJwt("sub-member", SECRET, Date.now(), { role: "member" })).token;
+    expect(
+      (
+        await call(
+          `/api/admin/users/${user.id}/password`,
+          "POST",
+          { password: "new-password-123", confirmPassword: "new-password-123" },
+          memberToken,
+        )
+      ).status,
+    ).toBe(403);
     // 404 on unknown user
     expect(
       (
