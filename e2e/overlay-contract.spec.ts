@@ -405,7 +405,9 @@ test("Simulate traffic: short viewport keeps footer actions visible; pending run
   await expect.poll(() => release !== undefined).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click({ timeout: 5000 });
+  const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(closeBtn).toHaveAttribute("aria-disabled", "true");
+  await closeBtn.click({ force: true });
   await expect(dialog).toBeVisible();
   expect(bodies).toHaveLength(1);
   hold = false;
@@ -616,7 +618,9 @@ test("FlowAttachDialog: footer pinned on short viewport; dirty confirm; pending 
   await fixture.waitForRelease();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click({ timeout: 5000 });
+  const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(closeBtn).toHaveAttribute("aria-disabled", "true");
+  await closeBtn.click({ force: true });
   await expect(dialog).toBeVisible();
   expect(fixture.attachCalls).toEqual(["11"]);
   fixture.stopHolding();
