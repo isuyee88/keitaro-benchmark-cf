@@ -3,6 +3,7 @@ import { chunkedInQuery, executeSql, queryOne } from "../infra/db";
 import type { PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { deliverOutboxRow, DEFAULT_TIMEOUT_MS } from "./postback-outbox-execute";
+import type { MacroContextFallback } from "./postback-outbox-macros";
 
 export interface OutboxRow {
   id: number;
@@ -21,6 +22,8 @@ export interface DrainPostbackOutboxOptions {
   now?: () => number;
   timeoutMs?: number;
   maxItems?: number;
+  /** D1 点击上下文缺失时的兜底宏解析器（生产接线 = AE 点击事件，见 click-macro-context-ae.ts）。 */
+  macroContextFallback?: MacroContextFallback;
   /** Opportunistic request work must not claim unrelated conversions. */
   conversionId?: string;
   /** 批量受限范围（最多一片 200 个）：只领取这些 conversion 的待投递/租约过期任务。 */
@@ -301,6 +304,7 @@ export async function drainPostbackOutbox(
         deadline,
         now,
         deterministic: options.now !== undefined,
+        macroContextFallback: options.macroContextFallback,
       }),
     ),
   );

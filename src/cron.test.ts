@@ -157,7 +157,10 @@ describe("scheduled worker tasks", () => {
       {} as ExecutionContext,
     );
 
-    expect(mocks.drainPostbackOutbox).toHaveBeenCalledWith(env.DB);
+    expect(mocks.drainPostbackOutbox).toHaveBeenCalledWith(
+      env.DB,
+      expect.objectContaining({ macroContextFallback: expect.any(Function) }),
+    );
     expect(mocks.runDueMonitoringTasks).toHaveBeenCalledWith(env, { now: Date.parse("2026-11-08T00:08:00.000Z") });
     expect(mocks.drainFlowRuntimePublications).toHaveBeenCalledWith(env);
     expect(mocks.runRollup).not.toHaveBeenCalled();

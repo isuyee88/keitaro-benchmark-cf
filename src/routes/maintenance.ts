@@ -56,25 +56,33 @@ maintenance.get("/limits", (c) => {
 
 /**
  * 手动修复存量转化维度：从 Analytics Engine 反查点击维度并回填 conversions 空值列。
- * body: { limit?: number; conversionId?: string }（limit 默认 25，上限 200）。
+ * body: { limit?: number; conversionId?: string; ignoreRetired?: boolean }
+ * （limit 默认 25，上限 200；ignoreRetired=true 时无视 conversion_backfill_state 重新扫描，
+ *  用于补齐此前已被 retire 的 click 上新增的维度列 site/mobile_operator）。
  */
 maintenance.post("/backfill-conversion-dimensions", async (c) => {
   if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
   if (!c.env.ANALYTICS_SQL) return c.json({ ok: false, status: 503, error: "analytics binding unavailable" }, 503);
   let limit: number | undefined;
   let conversionId: string | undefined;
+  let ignoreRetired: boolean | undefined;
   try {
-    const body = (await c.req.json().catch(() => ({}))) as { limit?: unknown; conversionId?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      limit?: unknown;
+      conversionId?: unknown;
+      ignoreRetired?: unknown;
+    };
     if (body.limit !== undefined) {
       const n = Number(body.limit);
       limit = Number.isFinite(n) ? Math.trunc(n) : undefined;
     }
     if (typeof body.conversionId === "string" && body.conversionId.trim()) conversionId = body.conversionId.trim();
+    if (typeof body.ignoreRetired === "boolean") ignoreRetired = body.ignoreRetired;
   } catch {
     /* keep defaults */
   }
   try {
-    const stats = await backfillConversionDimensions(c.env, { limit, conversionId });
+    const stats = await backfillConversionDimensions(c.env, { limit, conversionId, ignoreRetired });
     return c.json({ ok: true, ...stats });
   } catch (e: unknown) {
     // 真实 AE SQL / D1 异常透出给管理端诊断（不吞 500）。
