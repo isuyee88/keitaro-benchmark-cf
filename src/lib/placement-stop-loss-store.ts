@@ -246,3 +246,47 @@ export async function listPlacementAuditLogs(
     params,
   );
 }
+
+export async function unblockPlacement(
+  db: DbLike,
+  input: { campaignId: string; siteId: string; reason?: string },
+): Promise<boolean> {
+  const existing = await queryOne<Record<string, unknown>>(
+    db,
+    "SELECT status, last_rule_tier, clicks, conversions, spend, revenue FROM placement_stats WHERE campaign_id = ? AND site_id = ?",
+    [input.campaignId, input.siteId],
+  );
+  if (!existing) return false;
+  await executeSql(
+    db,
+    `UPDATE placement_stats
+     SET status = 'active', last_rule_tier = NULL, last_triggered_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE campaign_id = ? AND site_id = ?`,
+    [input.campaignId, input.siteId],
+  );
+  const rawTier = String(existing.last_rule_tier ?? "L3");
+  const tier = rawTier === "L1" || rawTier === "L2" || rawTier === "L3" ? rawTier : "L3";
+  await executeSql(
+    db,
+    `INSERT INTO placement_rule_audit_logs (
+      id, campaign_id, site_id, tier, action, mode, reason, metrics_json, proposal_id, platform_status
+    ) VALUES (?, ?, ?, ?, 'unblock', 'semi_auto', ?, ?, NULL, 'manual_unblock')`,
+    [
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `unblock-${Date.now()}`,
+      input.campaignId,
+      input.siteId,
+      tier,
+      input.reason || "manual unblock",
+      JSON.stringify({
+        previousStatus: String(existing.status ?? "unknown"),
+        clicks: num(existing.clicks),
+        conversions: num(existing.conversions),
+        spend: num(existing.spend),
+        revenue: num(existing.revenue),
+      }),
+    ],
+  );
+  return true;
+}

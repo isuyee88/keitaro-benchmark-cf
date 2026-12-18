@@ -4,6 +4,31 @@ import { placements } from "./placements";
 
 function createAdminMockDb() {
   const savedRules = new Map<string, Record<string, unknown>>();
+  const auditLogs: Array<Record<string, unknown>> = [];
+  const placementsMap = new Map<string, Record<string, unknown>>([
+    [
+      "c1:s-bot",
+      {
+        campaign_id: "c1",
+        site_id: "s-bot",
+        source_id: "taboola",
+        clicks: 80,
+        unique_clicks: 80,
+        interactive_visitors: 5,
+        total_active_dwell_ms: 80_000,
+        scroll_to_offer1_count: 2,
+        lp_clicks: 0,
+        conversions: 0,
+        spend: 18,
+        revenue: 0,
+        avg_payout: 30,
+        status: "blocked",
+        last_rule_tier: "L1",
+        last_triggered_at: 1700000000000,
+        updated_at: "2026-12-18T00:00:00Z",
+      },
+    ],
+  ]);
   return {
     prepare(sql: string) {
       let bound: unknown[] = [];
@@ -32,11 +57,32 @@ function createAdminMockDb() {
               platform: bound[14],
             });
           }
+          if (sql.includes("UPDATE placement_stats")) {
+            const key = `${String(bound[0])}:${String(bound[1])}`;
+            const cur = placementsMap.get(key);
+            if (cur) {
+              cur.status = "active";
+              cur.last_rule_tier = null;
+              cur.last_triggered_at = null;
+            }
+          }
+          if (sql.includes("INSERT INTO placement_rule_audit_logs")) {
+            auditLogs.push({
+              id: bound[0],
+              campaign_id: bound[1],
+              site_id: bound[2],
+              tier: bound[3],
+              action: "unblock",
+            });
+          }
           return { success: true, meta: { changes: 1 } };
         },
         async first() {
           if (sql.includes("FROM placement_stop_loss_rules WHERE campaign_id = ?")) {
             return savedRules.get(String(bound[0])) ?? null;
+          }
+          if (sql.includes("FROM placement_stats WHERE campaign_id = ? AND site_id = ?")) {
+            return placementsMap.get(`${String(bound[0])}:${String(bound[1])}`) ?? null;
           }
           return null;
         },
@@ -70,7 +116,7 @@ function createAdminMockDb() {
             };
           }
           if (sql.includes("FROM placement_rule_audit_logs")) {
-            return { results: [] };
+            return { results: auditLogs };
           }
           return { results: [] };
         },
@@ -141,5 +187,40 @@ describe("/api/admin/placements routes", () => {
       env,
     );
     expect(res.status).toBe(400);
+  });
+
+  it("unblocks a blocked placement and records an audit log", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+    const res = await placements.request(
+      "/unblock",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ campaignId: "c1", siteId: "s-bot", reason: "false positive" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; status: string };
+    expect(json.ok).toBe(true);
+    expect(json.status).toBe("active");
+
+    const auditRes = await placements.request("/audit?campaignId=c1", { method: "GET" }, env);
+    const auditJson = (await auditRes.json()) as { items: Array<{ action: string }> };
+    expect(auditJson.items.some((i) => i.action === "unblock")).toBe(true);
+  });
+
+  it("returns 404 when unblocking an unknown placement", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+    const res = await placements.request(
+      "/unblock",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ campaignId: "c1", siteId: "s-missing" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(404);
   });
 });

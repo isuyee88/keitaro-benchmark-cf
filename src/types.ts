@@ -8,6 +8,7 @@ import type {
   RateLimit,
   Fetcher,
   R2Bucket,
+  Queue,
 } from "@cloudflare/workers-types";
 import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
