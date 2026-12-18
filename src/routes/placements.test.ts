@@ -53,8 +53,9 @@ function createAdminMockDb() {
               l2_action: bound[10],
               l3_payout_multiplier: bound[11],
               l3_default_payout: bound[12],
-              cooldown_ms: bound[13],
-              platform: bound[14],
+              l3_min_age_hours: bound[13],
+              cooldown_ms: bound[14],
+              platform: bound[15],
             });
           }
           if (sql.includes("UPDATE placement_stats")) {
