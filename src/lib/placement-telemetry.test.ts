@@ -57,6 +57,16 @@ describe("placement-telemetry HMAC signature", () => {
     expect(await verifyTelemetryClickId(secret, "clk-123", "camp-1", "site-b", sig)).toBe(false);
     expect(await verifyTelemetryClickId("other-secret", "clk-123", "camp-1", "site-a", sig)).toBe(false);
   });
+
+  it("enforces optional exp timestamp in HMAC payload for anti-replay (#1689)", async () => {
+    const secret = "test-telemetry-secret";
+    const now = 1_700_000_000_000;
+    const exp = now + 60_000;
+    const sig = await signTelemetryClickId(secret, "clk-exp", "camp-1", "site-a", exp);
+    expect(await verifyTelemetryClickId(secret, "clk-exp", "camp-1", "site-a", sig, exp, now)).toBe(true);
+    expect(await verifyTelemetryClickId(secret, "clk-exp", "camp-1", "site-a", sig, exp, exp + 1)).toBe(false);
+    expect(await verifyTelemetryClickId(secret, "clk-exp", "camp-1", "site-a", sig, exp + 1000, now)).toBe(false);
+  });
 });
 
 describe("ingestPlacementTelemetryBatch", () => {
@@ -109,12 +119,12 @@ describe("ingestPlacementTelemetryBatch", () => {
     expect(res).toEqual({ accepted: 2, deduplicated: 1, upserted: 1 });
     expect(upserts).toHaveLength(1);
     const params = upserts[0].params;
-    // clicks=1, unique=1, interactive=1, dwell=4200, spend=0.25
+    // clicks=1, unique=1, interactive=1, dwell=4200, client spend stripped to 0 by default (#1689)
     expect(params[3]).toBe(1);
     expect(params[4]).toBe(1);
     expect(params[5]).toBe(1);
     expect(params[6]).toBe(4200);
-    expect(params[10]).toBe(0.25);
+    expect(params[10]).toBe(0);
   });
 });
 

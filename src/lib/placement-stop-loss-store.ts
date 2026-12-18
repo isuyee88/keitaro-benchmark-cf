@@ -24,6 +24,7 @@ export interface PlacementStatRow {
   status: "active" | "alerted" | "bid_lowered" | "blocked";
   lastRuleTier: RuleTier | null;
   lastTriggeredAt: number | null;
+  createdAt?: string;
   updatedAt: string;
 }
 
@@ -49,6 +50,7 @@ export interface PlacementStopLossRule {
   l2Action: "lower_bid" | "blacklist";
   l3PayoutMultiplier: number;
   l3DefaultPayout: number;
+  l3MinAgeHours?: number;
   cooldownMs: number;
   platform: AdPlatform;
 }
@@ -67,6 +69,7 @@ export const DEFAULT_PLACEMENT_RULE: PlacementStopLossRule = {
   l2Action: "lower_bid",
   l3PayoutMultiplier: 1.5,
   l3DefaultPayout: 30,
+  l3MinAgeHours: 0,
   cooldownMs: 6 * 3_600_000,
   platform: "",
 };
@@ -98,6 +101,7 @@ export function mapRuleRow(r: Record<string, unknown>): PlacementStopLossRule {
     l2Action: r.l2_action === "blacklist" ? "blacklist" : "lower_bid",
     l3PayoutMultiplier: num(r.l3_payout_multiplier, 1.5),
     l3DefaultPayout: num(r.l3_default_payout, 30),
+    l3MinAgeHours: num(r.l3_min_age_hours, 0),
     cooldownMs: num(r.cooldown_ms, 6 * 3_600_000),
     platform: String(r.platform ?? "") as AdPlatform,
   };
@@ -123,6 +127,7 @@ export function mapStatRow(r: Record<string, unknown>): PlacementStatRow {
     status: (r.status as PlacementStatRow["status"]) ?? "active",
     lastRuleTier: rawTier ? (String(rawTier) as RuleTier) : null,
     lastTriggeredAt: rawTriggered !== null && rawTriggered !== undefined ? Number(rawTriggered) : null,
+    createdAt: r.created_at ? String(r.created_at) : undefined,
     updatedAt: String(r.updated_at ?? ""),
   };
 }
@@ -157,8 +162,8 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       campaign_id, enabled, mode,
       l1_min_clicks, l1_max_avg_dwell_ms, l1_min_interactive_rate, l1_require_zero_lp_ctr,
       l2_min_clicks, l2_min_scroll_rate, l2_lp_ctr_ratio_below_avg, l2_action,
-      l3_payout_multiplier, l3_default_payout, cooldown_ms, platform, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      l3_payout_multiplier, l3_default_payout, l3_min_age_hours, cooldown_ms, platform, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     ON CONFLICT(campaign_id) DO UPDATE SET
       enabled = excluded.enabled,
       mode = excluded.mode,
@@ -172,6 +177,7 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       l2_action = excluded.l2_action,
       l3_payout_multiplier = excluded.l3_payout_multiplier,
       l3_default_payout = excluded.l3_default_payout,
+      l3_min_age_hours = excluded.l3_min_age_hours,
       cooldown_ms = excluded.cooldown_ms,
       platform = excluded.platform,
       updated_at = excluded.updated_at`,
@@ -189,6 +195,7 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       rule.l2Action,
       rule.l3PayoutMultiplier,
       rule.l3DefaultPayout,
+      rule.l3MinAgeHours ?? 0,
       rule.cooldownMs,
       rule.platform,
     ],
@@ -245,4 +252,48 @@ export async function listPlacementAuditLogs(
     `SELECT * FROM placement_rule_audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ?`,
     params,
   );
+}
+
+export async function unblockPlacement(
+  db: DbLike,
+  input: { campaignId: string; siteId: string; reason?: string },
+): Promise<boolean> {
+  const existing = await queryOne<Record<string, unknown>>(
+    db,
+    "SELECT status, last_rule_tier, clicks, conversions, spend, revenue FROM placement_stats WHERE campaign_id = ? AND site_id = ?",
+    [input.campaignId, input.siteId],
+  );
+  if (!existing) return false;
+  await executeSql(
+    db,
+    `UPDATE placement_stats
+     SET status = 'active', last_rule_tier = NULL, last_triggered_at = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+     WHERE campaign_id = ? AND site_id = ?`,
+    [input.campaignId, input.siteId],
+  );
+  const rawTier = String(existing.last_rule_tier ?? "L3");
+  const tier = rawTier === "L1" || rawTier === "L2" || rawTier === "L3" ? rawTier : "L3";
+  await executeSql(
+    db,
+    `INSERT INTO placement_rule_audit_logs (
+      id, campaign_id, site_id, tier, action, mode, reason, metrics_json, proposal_id, platform_status
+    ) VALUES (?, ?, ?, ?, 'unblock', 'semi_auto', ?, ?, NULL, 'manual_unblock')`,
+    [
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `unblock-${Date.now()}`,
+      input.campaignId,
+      input.siteId,
+      tier,
+      input.reason || "manual unblock",
+      JSON.stringify({
+        previousStatus: String(existing.status ?? "unknown"),
+        clicks: num(existing.clicks),
+        conversions: num(existing.conversions),
+        spend: num(existing.spend),
+        revenue: num(existing.revenue),
+      }),
+    ],
+  );
+  return true;
 }

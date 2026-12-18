@@ -32,13 +32,13 @@ placementTelemetry.post("/", async (c) => {
     return c.json({ ok: false, error: "invalid_payload" }, 400);
   }
 
-  const evt = parsed.data;
-  const secret = c.env.TELEMETRY_SIGNING_SECRET || c.env.ADMIN_JWT_SECRET;
+  const evt = { ...parsed.data, spend: 0 }; // #1689：剥离前端 spend，真实成本仅由平台 Cost Sync 写入。
+  const secret = c.env.TELEMETRY_SIGNING_SECRET; // #1689：强制独立签名密钥，禁止回落 ADMIN_JWT_SECRET。
   if (!secret) {
     return c.json({ ok: false, error: "signing_secret_unconfigured" }, 503);
   }
 
-  const sigValid = await verifyTelemetryClickId(secret, evt.clickId, evt.campaignId, evt.siteId, evt.sig);
+  const sigValid = await verifyTelemetryClickId(secret, evt.clickId, evt.campaignId, evt.siteId, evt.sig, evt.exp);
   if (!sigValid) {
     return c.json({ ok: false, error: "invalid_signature" }, 401);
   }

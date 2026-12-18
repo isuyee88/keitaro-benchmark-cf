@@ -41,6 +41,7 @@ export {
   type RuleMode,
   type RuleTier,
 };
+export { unblockPlacement } from "./placement-stop-loss-store";
 
 export interface PlacementEvaluationMatch {
   campaignId: string;
@@ -120,9 +121,19 @@ function checkL2Filter(
   return reasons.length > 0 ? `L2 low-intent filter: ${reasons.join(", ")} (${stat.clicks} clicks)` : null;
 }
 
-function checkL3StopLoss(stat: PlacementStatRow, rule: PlacementStopLossRule, inCooldown: boolean): string | null {
+function checkL3StopLoss(
+  stat: PlacementStatRow,
+  rule: PlacementStopLossRule,
+  inCooldown: boolean,
+  nowMs: number,
+): string | null {
   if (stat.conversions !== 0) return null;
   if (inCooldown && stat.lastRuleTier === "L3") return null;
+  const minAgeHours = rule.l3MinAgeHours ?? 0;
+  if (minAgeHours > 0 && stat.createdAt) {
+    const createdMs = Date.parse(stat.createdAt);
+    if (Number.isFinite(createdMs) && nowMs - createdMs < minAgeHours * 3_600_000) return null;
+  }
   const effectivePayout = stat.avgPayout > 0 ? stat.avgPayout : rule.l3DefaultPayout;
   const maxAllowedSpend = effectivePayout * rule.l3PayoutMultiplier;
   if (effectivePayout <= 0 || stat.spend < maxAllowedSpend) return null;
@@ -170,7 +181,7 @@ export function evaluatePlacementRule(
       metrics,
     };
   }
-  const l3Reason = checkL3StopLoss(stat, rule, inCooldown);
+  const l3Reason = checkL3StopLoss(stat, rule, inCooldown, nowMs);
   if (l3Reason) {
     return {
       campaignId: stat.campaignId,
@@ -321,6 +332,33 @@ async function applyPlacementMatch(
   return rule.mode;
 }
 
+function applyGuardrailsToRule(
+  rule: PlacementStopLossRule,
+  match: PlacementEvaluationMatch,
+  campActive: number,
+  baselineLpCtr: number,
+  alreadyBlocked: number,
+): PlacementStopLossRule {
+  if (rule.mode !== "auto") return rule;
+  const maxAutoBlocks = Math.max(1, Math.ceil(campActive * 0.2));
+  const lpOutageSuspected = campActive >= 5 && baselineLpCtr === 0 && match.tier !== "L3";
+  const overBlockCap = match.action === "blacklist" && alreadyBlocked >= maxAutoBlocks;
+  return lpOutageSuspected || overBlockCap ? { ...rule, mode: "semi_auto" } : rule;
+}
+
+async function notifyPlacementBuckets(
+  webhookUrl: string | undefined,
+  buckets: Map<RuleMode, PlacementEvaluationMatch[]>,
+  nowMs: number,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  if (!webhookUrl) return;
+  for (const [mode, list] of buckets.entries()) {
+    const card = buildFeishuPlacementCard(list, mode, nowMs);
+    if (card) await sendFeishuAlarmCard(webhookUrl, card as never, fetchImpl);
+  }
+}
+
 /** Cron 主流程：扫描活跃媒体位，按 Campaign 规则执行 dry_run / semi_auto / auto 并记录审计日志。 */
 export async function runPlacementStopLossCron(
   env: Env,
@@ -337,6 +375,9 @@ export async function runPlacementStopLossCron(
 
   const stats = rawRows.map(mapStatRow);
   const baselines = computeCampaignLpCtrBaseline(stats);
+  const activeCounts = new Map<string, number>();
+  for (const s of stats) activeCounts.set(s.campaignId, (activeCounts.get(s.campaignId) ?? 0) + 1);
+  const autoBlockedCounts = new Map<string, number>();
   const ruleCache = new Map<string, PlacementStopLossRule>();
   const creds = readPlatformCredentials(env);
   const notifyBuckets = new Map<RuleMode, PlacementEvaluationMatch[]>();
@@ -345,21 +386,28 @@ export async function runPlacementStopLossCron(
   for (const stat of stats) {
     const rule = ruleCache.get(stat.campaignId) ?? (await getEffectivePlacementRule(env.DB, stat.campaignId));
     ruleCache.set(stat.campaignId, rule);
-    const match = evaluatePlacementRule(stat, baselines.get(stat.campaignId) ?? 0, rule, nowMs);
+    const baselineLpCtr = baselines.get(stat.campaignId) ?? 0;
+    const match = evaluatePlacementRule(stat, baselineLpCtr, rule, nowMs);
     if (!match) continue;
-    const mode = await applyPlacementMatch(env, match, rule, creds, nowMs, fetchImpl);
+    const alreadyBlocked = autoBlockedCounts.get(stat.campaignId) ?? 0;
+    const effectiveRule = applyGuardrailsToRule(
+      rule,
+      match,
+      activeCounts.get(stat.campaignId) ?? 1,
+      baselineLpCtr,
+      alreadyBlocked,
+    );
+    const mode = await applyPlacementMatch(env, match, effectiveRule, creds, nowMs, fetchImpl);
+    if (mode === "auto" && match.action === "blacklist") {
+      autoBlockedCounts.set(stat.campaignId, alreadyBlocked + 1);
+    }
     counts[mode]++;
     const list = notifyBuckets.get(mode) ?? [];
     list.push(match);
     notifyBuckets.set(mode, list);
   }
 
-  if (env.FEISHU_WEBHOOK_URL) {
-    for (const [mode, list] of notifyBuckets.entries()) {
-      const card = buildFeishuPlacementCard(list, mode, nowMs);
-      if (card) await sendFeishuAlarmCard(env.FEISHU_WEBHOOK_URL, card as never, fetchImpl);
-    }
-  }
+  await notifyPlacementBuckets(env.FEISHU_WEBHOOK_URL, notifyBuckets, nowMs, fetchImpl);
 
   const matched = counts.dry_run + counts.semi_auto + counts.auto;
   return {
