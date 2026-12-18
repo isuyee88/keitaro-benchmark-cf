@@ -935,6 +935,7 @@ test("Save template modal: Select Esc closes only listbox; next Esc closes modal
   await seedLocale(page, "en-US");
   await mockModularLandingEditor(page);
   await page.goto("/landings/new");
+  await expect(page.getByTestId("landing-page-editor")).toBeVisible();
   const enterRich2 = page.getByTestId("landing-rich-enter-btn");
   if (await enterRich2.isVisible()) await enterRich2.click();
   await expect(page.getByTestId("modular-template-form")).toBeVisible();
