@@ -12,6 +12,7 @@ import { drainConversionContexts } from "../../lib/conversion-context";
 import { backfillConversionDimensions } from "../../lib/conversion-dimensions-backfill";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../../lib/conversions";
 import { drainPostbackOutbox } from "../../lib/postback-outbox";
+import { createAeMacroContextResolver } from "../../lib/click-macro-context-ae";
 import type { Ct3TokenPayload, Env } from "../../types";
 import type { SettledPostbackPayload } from "./settlement";
 import type { PostbackEntityRef, PostbackResponders, PostbackRuntimeSettings } from "./types";
@@ -51,6 +52,7 @@ function schedulePostbackWaitUntilTasks(
         maxItems: 3,
         timeoutMs: Math.min(runtime.main.s2sTimeoutSeconds * 1000, 5000),
         budgetMs: 10000,
+        macroContextFallback: createAeMacroContextResolver(env),
       });
       const logs = postbackResultsToLogs(drained.results);
       if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
