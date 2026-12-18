@@ -133,10 +133,10 @@ function FlowFilterRowEditor({
       className="space-y-2 rounded border border-[var(--tc-border)] p-3"
     >
       <legend className="px-1 text-xs">{tr("flowFilters.condition", "Condition {{number}}", { number })}</legend>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
         <NativeSelect
           aria-label={tr("flowFilters.typeAria", "Filter type {{number}}", { number })}
-          className="min-w-40 flex-1"
+          className="w-full min-w-0"
           value={row.type}
           disabled={unavailable}
           onChange={(event) => onReplaceRow(event.currentTarget.value)}
@@ -163,6 +163,7 @@ function FlowFilterRowEditor({
         </NativeSelect>
         <NativeSelect
           aria-label={tr("flowFilters.modeAria", "Filter mode {{number}}", { number })}
+          className="w-full sm:w-28"
           value={row.mode === "IS_NOT" ? "reject" : "accept"}
           disabled={unavailable}
           onChange={(event) => onUpdate({ mode: event.currentTarget.value === "reject" ? "IS_NOT" : "IS" })}
@@ -183,14 +184,21 @@ function FlowFilterRowEditor({
       {row.type === "parameter" && (
         <TextInput
           label={tr("flowFilters.parameterLabel", "Query parameter or canonical field name")}
+          placeholder="utm_source, sub_id_1"
           size="xs"
           aria-label={tr("flowFilters.parameterAria", "Filter parameter {{number}}", { number })}
           value={row.parameter ?? ""}
           onChange={(event) => onUpdate({ parameter: event.currentTarget.value })}
         />
       )}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-40 flex-1 space-y-1 text-xs">
+      <div
+        className={`grid grid-cols-1 items-end gap-2 ${
+          textMatching || numericMatching
+            ? "sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+            : "sm:grid-cols-[minmax(0,1fr)_auto]"
+        }`}
+      >
+        <div className="min-w-0 space-y-1 text-xs">
           <label htmlFor={`filter-values-${number}`} className="block">
             <span>{tr("flowFilters.valuesLabel", "Values")}</span>
           </label>
@@ -264,7 +272,9 @@ function FlowFilterRowEditor({
           />
         </div>
         <label className="space-y-1 text-xs">
-          <span>{tr("flowFilters.valueRelationLabel", "Relation within values")}</span>
+          <span className="block whitespace-nowrap">
+            {tr("flowFilters.valueRelationLabel", "Relation within values")}
+          </span>
           <NativeSelect
             aria-label={tr("flowFilters.valueRelationAria", "Filter value relation {{number}}", { number })}
             disabled={unavailable}
@@ -277,7 +287,7 @@ function FlowFilterRowEditor({
         </label>
         {textMatching && (
           <label className="space-y-1 text-xs">
-            <span>{tr("flowFilters.matchLabel", "Match")}</span>
+            <span className="block whitespace-nowrap">{tr("flowFilters.matchLabel", "Match")}</span>
             <NativeSelect
               aria-label={tr("flowFilters.matchAria", "Filter match {{number}}", { number })}
               value={row.match}
@@ -291,7 +301,7 @@ function FlowFilterRowEditor({
         )}
         {numericMatching && (
           <label className="space-y-1 text-xs">
-            <span>{tr("flowFilters.comparisonLabel", "Comparison")}</span>
+            <span className="block whitespace-nowrap">{tr("flowFilters.comparisonLabel", "Comparison")}</span>
             <NativeSelect
               aria-label={tr("flowFilters.comparisonAria", "Filter comparison {{number}}", { number })}
               value={row.match}
@@ -307,7 +317,7 @@ function FlowFilterRowEditor({
           </label>
         )}
       </div>
-      {!error && row.values.length === 0 && (
+      {!error && row.values.length === 0 && !row.text.trim() && (
         <p className="text-xs text-[var(--tc-muted)]">
           {tr("flowFilters.noValues", "No values selected. This condition is ignored.")}
         </p>

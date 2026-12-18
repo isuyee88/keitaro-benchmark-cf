@@ -63,8 +63,25 @@ describe("Issue #1641 KpiStatCard", () => {
     expect(html).toContain("-18.2%");
     expect(html).toContain("On target");
     expect(html).toContain("Lower is better");
+    expect(html).toContain("TTFB budget");
+    expect(html).toContain("72%");
     expect(html).toContain("mantine-Progress-root");
     expect(html).not.toContain("NaN");
+  });
+
+  it("clamps progress values and styles progress bar by polarity/tone", () => {
+    const html = render(
+      createElement(KpiStatCard, {
+        label: "Revenue goal",
+        value: "$8,500",
+        deltaPercent: 12.5,
+        polarity: "higher-better",
+        progress: { value: 140, label: "Monthly target" },
+      }),
+    );
+    expect(html).toContain("Monthly target");
+    expect(html).toContain("100%");
+    expect(html).toContain("var(--tc-pos)");
   });
 });
 

@@ -4,6 +4,7 @@
  */
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Button, Textarea, UnstyledButton } from "@mantine/core";
+import { Icon } from "../../components/icons";
 import CampaignClickApi from "../../components/CampaignClickApi";
 import CampaignLists from "../../components/CampaignLists";
 import type { parseRulesResult } from "../../lib/lists";
@@ -47,6 +48,7 @@ export interface CampaignFormPaneProps {
   };
   savePending: boolean;
   saveDisabled: boolean;
+  saveSuccess?: boolean;
   removePending: boolean;
   offersBlocked: boolean;
   setEditorConfirm: (next: EditorConfirmState | null) => void;
@@ -164,6 +166,7 @@ function CampaignFormActions({
   singular,
   savePending,
   saveDisabled,
+  saveSuccess,
   removePending,
   offersBlocked,
   onClose,
@@ -175,6 +178,7 @@ function CampaignFormActions({
   | "singular"
   | "savePending"
   | "saveDisabled"
+  | "saveSuccess"
   | "removePending"
   | "offersBlocked"
   | "onClose"
@@ -182,9 +186,17 @@ function CampaignFormActions({
   | "setEditorConfirm"
 >) {
   const label = savePending ? "Saving…" : isNew ? "Create" : "Save";
+  const showSaved = Boolean(saveSuccess) && !savePending;
   return (
     <div className="mt-5 flex items-center gap-2">
-      <Button variant="action-primary" type="submit" data-testid="entity-form-submit" disabled={saveDisabled}>
+      <Button
+        variant="action-primary"
+        color={showSaved ? "green" : undefined}
+        leftSection={showSaved ? <Icon name="check" width={14} height={14} /> : undefined}
+        type="submit"
+        data-testid="entity-form-submit"
+        disabled={saveDisabled}
+      >
         {label}
       </Button>
       <Button type="button" variant="default" onClick={onClose}>

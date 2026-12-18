@@ -3,7 +3,7 @@
  * Issue #1641 Step 2: compact additive summary row rendered above the Trends chart.
  */
 import { useTranslation } from "react-i18next";
-import { KpiStatCard } from "../../components/ui-blocks/barrel";
+import { KpiStatCard, type MetricTrendPolarity } from "../../components/ui-blocks/barrel";
 import {
   formatTrendsSummaryValue,
   TRENDS_SUMMARY_METRICS,
@@ -17,6 +17,14 @@ const LABEL_FALLBACKS: Record<TrendsSummaryMetricKey, string> = {
   cost: "Cost",
   revenue: "Revenue",
   profit: "Profit/Loss (all)",
+};
+
+const TRENDS_SUMMARY_POLARITY: Record<TrendsSummaryMetricKey, MetricTrendPolarity> = {
+  clicks: "neutral",
+  conversions: "higher-better",
+  cost: "neutral",
+  revenue: "higher-better",
+  profit: "higher-better",
 };
 
 /**
@@ -58,7 +66,7 @@ export function TrendsSummary({ summary, grouped = false }: TrendsSummaryProps) 
             size="compact"
             label={t(`trends.metric.${key}`, { defaultValue: LABEL_FALLBACKS[key] })}
             value={formatTrendsSummaryValue(key, summary.metrics[key])}
-            polarity="neutral"
+            polarity={TRENDS_SUMMARY_POLARITY[key]}
             testId={`trends-summary-${key}`}
             valueTestId={`trends-summary-${key}-value`}
           />

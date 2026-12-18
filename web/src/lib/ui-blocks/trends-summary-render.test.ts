@@ -79,6 +79,11 @@ describe("Issue #1641 Step 2 TrendsSummary", () => {
     expect(article(html, "revenue")).toContain("$15.00");
     expect(article(html, "profit")).toContain("Profit/Loss (all)");
     expect(article(html, "profit")).toContain("$13.50");
+    expect(article(html, "clicks")).toContain('data-polarity="neutral"');
+    expect(article(html, "cost")).toContain('data-polarity="neutral"');
+    expect(article(html, "conversions")).toContain('data-polarity="higher-better"');
+    expect(article(html, "revenue")).toContain('data-polarity="higher-better"');
+    expect(article(html, "profit")).toContain('data-polarity="higher-better"');
     expect(html).not.toContain("(confirmed)");
     expect(html).not.toContain("UC (campaign)");
     expect(html).not.toContain("NaN");

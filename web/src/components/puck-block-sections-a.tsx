@@ -3,7 +3,7 @@
  * Puck editor section block configs: Trust Header, Hero, Offer Box, Top List, and Comparison Table.
  */
 import type { ComponentConfig } from "@puckeditor/core";
-import { Badge, Group, Paper, Stack, Table, Text } from "@mantine/core";
+import { Badge, Card, Divider, Group, Paper, Rating, Stack, Table, Text } from "@mantine/core";
 import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor, makeImageField } from "./puck-block-shared";
 import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
@@ -97,65 +97,135 @@ export function buildHeroBlock(
   };
 }
 
-function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
-  const { enabled, badge, title, rating, price, oldPrice, couponCode, summary, ctaText } = props;
+function parseOfferRating(raw: unknown): number {
+  const num = Number.parseFloat(String(raw ?? ""));
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return num > 5 ? Math.min(5, num / 2) : Math.min(5, num);
+}
+
+function OfferBoxHeader({ badge, title, rating }: { badge: unknown; title: unknown; rating: unknown }) {
+  const stars = parseOfferRating(rating);
   return (
-    <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
-      <Group justify="space-between" wrap="wrap">
-        <Group gap="xs">
-          {Boolean(badge) && (
-            <Badge size="xs" color="teal">
-              {String(badge)}
-            </Badge>
-          )}
-          <Text fw={700} size="md">
-            {String(title ?? "")}
-          </Text>
-        </Group>
-        <Group gap="xs">
-          {Boolean(rating) && (
-            <Badge color="red" variant="filled">
-              {String(rating)}
-            </Badge>
-          )}
-          {Boolean(oldPrice) && (
-            <Text size="xs" c="dimmed" td="line-through">
-              {String(oldPrice)}
-            </Text>
-          )}
-          {Boolean(price) && (
-            <Text fw={700} size="sm">
-              {String(price)}
-            </Text>
-          )}
-        </Group>
-      </Group>
-      {Boolean(summary) && (
-        <Text size="xs" c="dimmed" mt={6}>
-          {String(summary)}
+    <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
+      <Group gap="xs" wrap="wrap">
+        {Boolean(badge) && (
+          <Badge size="xs" variant="light" color="teal">
+            {String(badge)}
+          </Badge>
+        )}
+        <Text fw={700} size="md" style={{ color: "var(--tc-text-strong)" }}>
+          {String(title ?? "")}
         </Text>
-      )}
-      <Group justify="space-between" mt={10}>
-        {couponCode ? (
-          <Badge variant="outline" color="orange">
+      </Group>
+      <Group gap="xs" align="center" wrap="wrap">
+        {stars > 0 && <Rating value={stars} fractions={2} readOnly size="xs" aria-label={`Rating ${String(rating)}`} />}
+        {Boolean(rating) && (
+          <Badge size="sm" variant="light" color="orange">
+            {String(rating)}
+          </Badge>
+        )}
+      </Group>
+    </Group>
+  );
+}
+
+function OfferBoxFooter({
+  price,
+  oldPrice,
+  discountTag,
+  couponCode,
+  ctaText,
+  accent,
+}: {
+  price: unknown;
+  oldPrice: unknown;
+  discountTag: unknown;
+  couponCode: unknown;
+  ctaText: unknown;
+  accent: string;
+}) {
+  return (
+    <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+      <Group gap="xs" align="baseline" wrap="wrap">
+        {Boolean(price) && (
+          <Text fw={700} size="lg" style={{ color: "var(--tc-text-strong)" }}>
+            {String(price)}
+          </Text>
+        )}
+        {Boolean(oldPrice) && (
+          <Text size="xs" td="line-through" style={{ color: "var(--tc-muted)" }}>
+            {String(oldPrice)}
+          </Text>
+        )}
+        {Boolean(discountTag) && (
+          <Badge size="xs" variant="filled" color="red">
+            {String(discountTag)}
+          </Badge>
+        )}
+        {Boolean(couponCode) && (
+          <Badge variant="outline" color="orange" size="sm">
             Code: {String(couponCode)}
           </Badge>
-        ) : (
-          <span />
         )}
-        <span
-          style={{
-            backgroundColor: accent,
-            color: "#fff",
-            padding: "6px 14px",
-            borderRadius: 6,
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          {String(ctaText ?? "Claim Offer")}
-        </span>
       </Group>
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          minHeight: 36,
+          backgroundColor: accent || "var(--tc-primary)",
+          color: "var(--tc-text-invert)",
+          padding: "6px 14px",
+          borderRadius: 6,
+          fontSize: 12,
+          fontWeight: 600,
+          boxShadow: "0 1px 2px rgba(15, 23, 42, 0.12)",
+        }}
+      >
+        {String(ctaText ?? "Claim Offer")}
+      </span>
+    </Group>
+  );
+}
+
+function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
+  const { enabled, badge, title, rating, price, oldPrice, discountTag, couponCode, image, summary, ctaText } = props;
+  return (
+    <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
+      <Card
+        withBorder
+        padding="sm"
+        radius="md"
+        style={{
+          backgroundColor: "var(--tc-surface-muted2)",
+          borderColor: "var(--tc-border)",
+          color: "var(--tc-text)",
+        }}
+      >
+        <OfferBoxHeader badge={badge} title={title} rating={rating} />
+        {Boolean(image) && (
+          <img
+            src={String(image)}
+            alt={String(title ?? "Offer preview")}
+            style={{ marginTop: 8, maxHeight: 140, borderRadius: 6, objectFit: "cover", width: "100%" }}
+          />
+        )}
+        {Boolean(summary) && (
+          <Text size="xs" style={{ color: "var(--tc-text-muted)" }} mt={8}>
+            {String(summary)}
+          </Text>
+        )}
+        <Divider my={10} color="var(--tc-divider)" />
+        <OfferBoxFooter
+          price={price}
+          oldPrice={oldPrice}
+          discountTag={discountTag}
+          couponCode={couponCode}
+          ctaText={ctaText}
+          accent={accent}
+        />
+      </Card>
     </BlockShell>
   );
 }
