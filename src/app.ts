@@ -38,6 +38,8 @@ import { adminRum } from "./routes/admin/rum";
 import { alarmRules } from "./routes/alarm-rules";
 import { proposals } from "./routes/proposals";
 import { feishuCallback } from "./routes/feishu-callback";
+import { placementTelemetry } from "./routes/placement-telemetry";
+import { placements } from "./routes/placements";
 import { adminBranding, branding } from "./routes/branding";
 import { adminBootstrap, runtime } from "./routes/runtime";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
@@ -237,6 +239,7 @@ app.route("/api/runtime", runtime);
 app.route("/api/rum", rum);
 // #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。
 app.route("/api/callbacks/feishu", feishuCallback);
+app.route("/t/e", placementTelemetry); // #1554 前端行为遥测采集端点（HMAC 验签 + Queue 削峰）
 // #1192 D6 F4：对外只读 REST API（/api/v1/*），每路由内自挂 API key 鉴权（read:overview），
 // 位于 /api/admin/* 守卫之外；返回非敏感只读汇总。
 app.route("/api/v1/overview", overview);
@@ -268,6 +271,7 @@ app.route("/api/admin/notifications", adminNotifications);
 app.route("/api/admin/rum", adminRum); // #1195 D9 F3：RUM 消费面只读概览（GET /api/admin/rum/summary）
 app.route("/api/admin/alarm-rules", alarmRules);
 app.route("/api/admin/proposals", proposals);
+app.route("/api/admin/placements", placements); // #1554 媒体位统计、L1/L2/L3 止损规则与审计
 app.route("/api/admin/integrations/capi", capi);
 app.route("/api/admin/archive", archive);
 app.route("/api/admin/exports", exports);

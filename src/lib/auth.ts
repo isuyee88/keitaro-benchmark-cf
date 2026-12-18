@@ -70,6 +70,7 @@ export const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   "alarm-rules": "settings",
   "tracking-links": "campaigns",
   simulate: "campaigns",
+  placements: "campaigns",
   integrations: "integrations",
   archive: "maintenance",
   maintenance: "maintenance",

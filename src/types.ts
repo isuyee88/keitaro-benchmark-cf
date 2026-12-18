@@ -8,6 +8,7 @@ import type {
   RateLimit,
   Fetcher,
   R2Bucket,
+  Queue,
 } from "@cloudflare/workers-types";
 import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
@@ -195,6 +196,10 @@ export interface Env {
   POSTBACK_STATUS_MODE?: string;
   /** #985 飞书交互回调独立签名密钥（不得复用 ADMIN_JWT_SECRET）。 */
   FEISHU_CALLBACK_SECRET?: string;
+  /** #1554 前端行为遥测队列（未绑定时 /t/e 自动降级 waitUntil 直写 D1）。 */
+  PLACEMENT_TELEMETRY_QUEUE?: Queue<unknown>;
+  /** #1554 /t/e 行为上报 HMAC-SHA256 独立签名密钥（未设置时回落 ADMIN_JWT_SECRET）。 */
+  TELEMETRY_SIGNING_SECRET?: string;
   /** #1188 F3：可选环境变量汇率覆盖（JSON 对象，如 {"EUR->USD":1.1}）。 */
   FX_RATES_JSON?: string;
   /** #1188 F2：是否允许缺省 tid（默认 false 保持原有 400 校验；设为 true/1/on 时按 subid+status 派生稳定键）。 */

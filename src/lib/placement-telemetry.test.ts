@@ -1,0 +1,154 @@
+// @ts-expect-error -- Node 18 vitest lacks globalThis.crypto; worker runtime has native Web Crypto
+import { webcrypto } from "node:crypto";
+if (!("crypto" in globalThis) || !(globalThis as { crypto?: unknown }).crypto)
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto });
+import { describe, expect, it, vi } from "vitest";
+import type { DbLike } from "../infra/db";
+import type { Env } from "../types";
+import {
+  handlePlacementTelemetryQueue,
+  ingestPlacementTelemetryBatch,
+  signTelemetryClickId,
+  verifyTelemetryClickId,
+  type PlacementTelemetryEvent,
+} from "./placement-telemetry";
+
+function createMockDb(dedupSet = new Set<string>()) {
+  const upserts: Array<{ sql: string; params: unknown[] }> = [];
+  const db: DbLike = {
+    prepare(sql: string) {
+      let bound: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          bound = args;
+          return stmt;
+        },
+        async run() {
+          if (sql.includes("placement_telemetry_dedup")) {
+            const eventId = String(bound[0]);
+            if (dedupSet.has(eventId)) return { success: true, meta: { changes: 0 } };
+            dedupSet.add(eventId);
+            return { success: true, meta: { changes: 1 } };
+          }
+          upserts.push({ sql, params: bound });
+          return { success: true, meta: { changes: 1 } };
+        },
+        async first() {
+          return null;
+        },
+        async all() {
+          return { results: [] };
+        },
+      };
+      return stmt as never;
+    },
+    async batch() {
+      return [];
+    },
+  } as unknown as DbLike;
+  return { db, upserts, dedupSet };
+}
+
+describe("placement-telemetry HMAC signature", () => {
+  it("verifies valid signatures and rejects tampered site_id or wrong secret", async () => {
+    const secret = "test-telemetry-secret";
+    const sig = await signTelemetryClickId(secret, "clk-123", "camp-1", "site-a");
+    expect(await verifyTelemetryClickId(secret, "clk-123", "camp-1", "site-a", sig)).toBe(true);
+    expect(await verifyTelemetryClickId(secret, "clk-123", "camp-1", "site-b", sig)).toBe(false);
+    expect(await verifyTelemetryClickId("other-secret", "clk-123", "camp-1", "site-a", sig)).toBe(false);
+  });
+});
+
+describe("ingestPlacementTelemetryBatch", () => {
+  it("aggregates events idempotently and skips re-delivered event_ids", async () => {
+    const { db, upserts } = createMockDb();
+    const events: PlacementTelemetryEvent[] = [
+      {
+        eventId: "e1",
+        clickId: "c1",
+        sig: "abc",
+        campaignId: "10",
+        siteId: "site-1",
+        sourceId: "taboola",
+        eventType: "pageview",
+        dwellMs: 0,
+        interacted: false,
+        spend: 0.25,
+        revenue: 0,
+      },
+      {
+        eventId: "e2",
+        clickId: "c1",
+        sig: "abc",
+        campaignId: "10",
+        siteId: "site-1",
+        sourceId: "taboola",
+        eventType: "engagement",
+        dwellMs: 4200,
+        interacted: true,
+        spend: 0,
+        revenue: 0,
+      },
+      // duplicate eventId e1
+      {
+        eventId: "e1",
+        clickId: "c1",
+        sig: "abc",
+        campaignId: "10",
+        siteId: "site-1",
+        sourceId: "taboola",
+        eventType: "pageview",
+        dwellMs: 0,
+        interacted: false,
+        spend: 0.25,
+        revenue: 0,
+      },
+    ];
+
+    const res = await ingestPlacementTelemetryBatch(db, events, 1_700_000_000_000);
+    expect(res).toEqual({ accepted: 2, deduplicated: 1, upserted: 1 });
+    expect(upserts).toHaveLength(1);
+    const params = upserts[0].params;
+    // clicks=1, unique=1, interactive=1, dwell=4200, spend=0.25
+    expect(params[3]).toBe(1);
+    expect(params[4]).toBe(1);
+    expect(params[5]).toBe(1);
+    expect(params[6]).toBe(4200);
+    expect(params[10]).toBe(0.25);
+  });
+});
+
+describe("handlePlacementTelemetryQueue", () => {
+  it("acks malformed and valid messages cleanly", async () => {
+    const { db } = createMockDb();
+    const ackValid = vi.fn();
+    const ackBad = vi.fn();
+    const retryValid = vi.fn();
+    const retryBad = vi.fn();
+
+    const batch = {
+      queue: "placement-telemetry",
+      messages: [
+        { body: { bad: true }, ack: ackBad, retry: retryBad },
+        {
+          body: {
+            eventId: "q1",
+            clickId: "c1",
+            sig: "s1",
+            campaignId: "10",
+            siteId: "site-9",
+            eventType: "lp_click",
+          },
+          ack: ackValid,
+          retry: retryValid,
+        },
+      ],
+    } as unknown as MessageBatch<unknown>;
+
+    await handlePlacementTelemetryQueue(batch, { DB: db } as unknown as Env);
+    expect(ackBad).toHaveBeenCalledTimes(1);
+    expect(ackValid).toHaveBeenCalledTimes(1);
+    expect(retryBad).not.toHaveBeenCalled();
+    expect(retryValid).not.toHaveBeenCalled();
+  });
+});
