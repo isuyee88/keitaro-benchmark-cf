@@ -1,5 +1,6 @@
 /** Click API capability lifecycle. Never store or return the plaintext outside rotation. */
 import { dbSession, queryOne } from "../infra/db";
+import { base64UrlEncode, sha256HexText } from "./crypto-primitives";
 
 const TOKEN_FORMAT = /^cai1_[A-Za-z0-9_-]{43}$/;
 
@@ -33,17 +34,12 @@ function primary(db: D1Database): D1DatabaseSession {
 }
 
 async function digest(token: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return sha256HexText(token);
 }
 
 function generateToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const encoded = btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-  return `cai1_${encoded}`;
+  return `cai1_${base64UrlEncode(bytes)}`;
 }
 
 const metadata = (row: MetadataRow): ClickApiTokenMetadata => ({
