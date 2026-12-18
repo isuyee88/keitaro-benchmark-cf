@@ -35,13 +35,13 @@ export function buildAdaptiveRetryConfig(
   return {
     retries: {
       limit: maxRetries,
-      delay: (({ ctx, error }: { ctx: { attempt: number }; error: Error }) => {
+      delay: ({ ctx, error }) => {
         const msg = String(error?.message ?? "");
         if (RATE_LIMIT_RE.test(msg)) {
-          return `${Math.min(ctx.attempt, 6) * 30} seconds`;
+          return `${Math.min(ctx.attempt, 6) * 30} seconds` as const;
         }
-        return "10 seconds";
-      }) as unknown as string,
+        return "10 seconds" as const;
+      },
     },
     timeout,
   };
@@ -75,9 +75,10 @@ export abstract class ManagedWorkflowBase<
     this.currentStep = name;
     const config = buildAdaptiveRetryConfig(opts.maxRetries ?? 4, opts.timeout ?? "10 minutes");
 
-    const value = await step.do(name, config, async () => {
+    const value = (await step.do(name, config, async () => {
       try {
-        return await fn();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (await fn()) as any;
       } catch (err) {
         if (isTerminalError(err)) {
           throw new NonRetryableError(
@@ -86,7 +87,7 @@ export abstract class ManagedWorkflowBase<
         }
         throw err;
       }
-    });
+    })) as unknown as T;
 
     this.lastCompletedStep = name;
     if (opts.rollback) {
