@@ -261,6 +261,75 @@ export function parseMobileCarrierAsns(body: string): Record<string, string> {
   return out;
 }
 
+/** 单个启用源：逐值归一、短 v6 跳过、按桶加入 v4/v6 索引；返回新增数与短 v6 跳过数。 */
+function indexSourceValues(
+  values: readonly string[],
+  rule: SourceRule,
+  id: string,
+  v4: Map<string, IpIndexEntry[]>,
+  v6: Map<string, IpIndexEntry[]>,
+): { added: number; omitted: number } {
+  let added = 0;
+  let omitted = 0;
+  for (const value of values) {
+    const normalized = normalizeCidr(value.trim());
+    if (!normalized) continue;
+    if (normalized.v6 && normalized.bits < 32) {
+      omitted += 1;
+      continue;
+    }
+    const entry: IpIndexEntry = { n: normalized.network, b: normalized.bits, c: rule.class, r: rule.reason, s: id };
+    if (normalized.v6) pushEntry(v6, v6Bucket(normalized.network), entry);
+    else pushEntry(v4, v4Bucket(normalized.network), entry);
+    added += 1;
+  }
+  return { added, omitted };
+}
+
+/** ASN 来源（hosting/vpn）合并去重并记账。 */
+function mergeAsnSources(
+  raw: ReadonlyMap<string, string>,
+  enabledIds: readonly string[],
+  asn: { hosting: number[]; vpn: number[]; mobileCarrier: Record<string, string> },
+  counts: Record<string, number>,
+): void {
+  for (const [id, kind] of Object.entries(ASN_SOURCES)) {
+    if (!enabledIds.includes(id)) continue;
+    const body = raw.get(id);
+    if (!body) continue;
+    try {
+      const list = parseAsnTokens(body);
+      if (!list.length) continue;
+      asn[kind] = [...new Set([...asn[kind], ...list])];
+      counts[id] = (counts[id] ?? 0) + list.length;
+    } catch {
+      // 单源坏文件跳过。
+    }
+  }
+}
+
+/** 移动运营商 ASN → 展示名映射（非空才生效并记账）。 */
+function mergeMobileCarriers(
+  raw: ReadonlyMap<string, string>,
+  enabledIds: readonly string[],
+  asn: { hosting: number[]; vpn: number[]; mobileCarrier: Record<string, string> },
+  counts: Record<string, number>,
+): void {
+  if (!enabledIds.includes("mobile-carrier-asns")) return;
+  const body = raw.get("mobile-carrier-asns");
+  if (!body) return;
+  try {
+    const carriers = parseMobileCarrierAsns(body);
+    const carrierCount = Object.keys(carriers).length;
+    if (carrierCount > 0) {
+      asn.mobileCarrier = carriers;
+      counts["mobile-carrier-asns"] = carrierCount;
+    }
+  } catch {
+    // 单源坏文件跳过。
+  }
+}
+
 /**
  * 编译启用源的原始文件。未知/未列出的源忽略；单源解析失败只跳过该源（不拖垮整轮）。
  * 返回的 Map 只含非空桶。
@@ -283,51 +352,13 @@ export function buildIpIndex(raw: ReadonlyMap<string, string>, enabledIds: reado
     } catch {
       continue;
     }
-    let added = 0;
-    for (const value of values) {
-      const normalized = normalizeCidr(value.trim());
-      if (!normalized) continue;
-      if (normalized.v6 && normalized.bits < 32) {
-        omittedShortV6 += 1;
-        continue;
-      }
-      const entry: IpIndexEntry = { n: normalized.network, b: normalized.bits, c: rule.class, r: rule.reason, s: id };
-      if (normalized.v6) pushEntry(v6, v6Bucket(normalized.network), entry);
-      else pushEntry(v4, v4Bucket(normalized.network), entry);
-      added += 1;
-    }
-    if (added > 0) counts[id] = (counts[id] ?? 0) + added;
+    const result = indexSourceValues(values, rule, id, v4, v6);
+    omittedShortV6 += result.omitted;
+    if (result.added > 0) counts[id] = (counts[id] ?? 0) + result.added;
   }
 
-  for (const [id, kind] of Object.entries(ASN_SOURCES)) {
-    if (!enabledIds.includes(id)) continue;
-    const body = raw.get(id);
-    if (!body) continue;
-    try {
-      const list = parseAsnTokens(body);
-      if (!list.length) continue;
-      asn[kind] = [...new Set([...asn[kind], ...list])];
-      counts[id] = (counts[id] ?? 0) + list.length;
-    } catch {
-      // 单源坏文件跳过。
-    }
-  }
-
-  if (enabledIds.includes("mobile-carrier-asns")) {
-    const body = raw.get("mobile-carrier-asns");
-    if (body) {
-      try {
-        const carriers = parseMobileCarrierAsns(body);
-        const carrierCount = Object.keys(carriers).length;
-        if (carrierCount > 0) {
-          asn.mobileCarrier = carriers;
-          counts["mobile-carrier-asns"] = carrierCount;
-        }
-      } catch {
-        // 单源坏文件跳过。
-      }
-    }
-  }
+  mergeAsnSources(raw, enabledIds, asn, counts);
+  mergeMobileCarriers(raw, enabledIds, asn, counts);
 
   return { v4, v6, asn, counts, omittedShortV6 };
 }
