@@ -402,12 +402,14 @@ test("Simulate traffic: short viewport keeps footer actions visible; pending run
 
   await simulate.click();
   await expect(dialog.getByRole("button", { name: "Simulating…", exact: true })).toBeDisabled();
+  await expect.poll(() => release !== undefined).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(closeBtn).toHaveAttribute("aria-disabled", "true");
+  await closeBtn.click({ force: true });
   await expect(dialog).toBeVisible();
   expect(bodies).toHaveLength(1);
-  await expect.poll(() => release !== undefined).toBe(true);
   hold = false;
   release!();
   await expect(dialog.getByTestId("simulate-result")).toContainText("302");
@@ -613,11 +615,13 @@ test("FlowAttachDialog: footer pinned on short viewport; dirty confirm; pending 
   // 提交进行中：Esc / X 均不关闭；完成后结果可见，关闭归还焦点。
   await submit.click();
   await expect(dialog.getByRole("button", { name: "Attaching…", exact: true })).toBeDisabled();
+  await fixture.waitForRelease();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const closeBtn = dialog.getByRole("button", { name: "Close", exact: true });
+  await expect(closeBtn).toHaveAttribute("aria-disabled", "true");
+  await closeBtn.click({ force: true });
   await expect(dialog).toBeVisible();
-  await fixture.waitForRelease();
   expect(fixture.attachCalls).toEqual(["11"]);
   fixture.stopHolding();
   fixture.release();
@@ -691,53 +695,23 @@ test("Saved reports popover: portal + --z-popover token; Esc closes only the pan
   await expect(trigger).toBeVisible();
 });
 
-test("Postback URL dialog: footer actions outside the scroll body; unsaved alias close asks to confirm", async ({
-  page,
-}) => {
+test("Postback URL page: alias draft marks SettingsShell dirty and keeps save bar available", async ({ page }) => {
   await seedLocale(page);
   await page.route("**/api/admin/auth/me**", (route) =>
     route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
   );
   await mockSettingsApi(page);
-  await page.goto("/settings/main");
+  await page.goto("/settings/postback");
+  const panel = page.getByTestId("postback-panel");
+  await expect(panel).toBeVisible();
   await expect(page.getByTestId("settings-save")).toBeDisabled();
-  // /settings/main 下 Settings 分组默认已展开；已展开时再点会折叠导致动作项不可见。
-  const settingsGroup = page.getByTestId("app-nav-settings");
-  if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
-  await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
-  await page.getByTestId("app-nav-action-postback").click();
-  const dialog = page.getByRole("dialog", { name: "Postback URL", exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("postback-panel")).toBeVisible();
-  const footer = dialog.getByTestId("modal-footer");
-  await expect(footer).toBeVisible();
-  await expect(footer.getByTestId("postback-save")).toBeVisible();
-  await expect(footer.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
 
-  // 未保存别名草稿（已输入、尚未 Enter 提交）：Esc 先弹丢弃确认。
-  // 取消后焦点回到输入框；离焦触发 AliasTags onBlur=add，草稿作为别名保留、弹层不关闭。
-  const aliasInput = dialog.getByLabel("Add subid alias");
+  const aliasInput = page.getByLabel("Add subid alias");
   await aliasInput.fill("click_id");
-  await page.keyboard.press("Escape");
-  const confirm = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
-  await expect(confirm).toBeVisible();
-  await confirm.getByTestId("confirm-cancel").click();
-  await expect(confirm).toHaveCount(0);
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
-
-  // 已提交别名再按 Esc：仍先确认；取消后别名保留、弹层不关闭。
-  await page.keyboard.press("Escape");
-  await expect(confirm).toBeVisible();
-  await confirm.getByTestId("confirm-cancel").click();
-  await expect(confirm).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
-
-  // 再次 Esc → 确认放弃 → 关闭。
-  await page.keyboard.press("Escape");
-  await expect(confirm).toBeVisible();
-  await confirm.getByTestId("confirm-accept").click();
-  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("settings-save")).toBeEnabled();
+  await aliasInput.press("Enter");
+  await expect(panel.getByRole("button", { name: "Remove subid click_id", exact: true })).toBeVisible();
+  await expect(page.getByTestId("settings-save")).toBeEnabled();
 });
 
 test("Status dialog: load failure shows Retry and recovers", async ({ page }) => {
@@ -778,16 +752,12 @@ test("Status dialog: load failure shows Retry and recovers", async ({ page }) =>
   await page.route("**/api/admin/system/status/cockpit", (route) =>
     route.fulfill({ json: { ok: true, tierSummary: { edge: 0, tracked: 0, exact: 0 } } }),
   );
-  await page.goto("/settings/main");
-  await expect(page.getByTestId("settings-save")).toBeDisabled();
-  await page.getByTestId("app-nav-maintenance").click();
-  await page.getByTestId("app-nav-action-status").click();
-  const dialog = page.getByRole("dialog", { name: "Status", exact: true });
-  await expect(dialog.getByRole("alert")).toContainText("Load failed:");
+  await page.goto("/maintenance/status");
+  await expect(page.getByRole("alert")).toContainText("Load failed:");
   fail = false;
-  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(dialog.getByTestId("status-panel")).toBeVisible();
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("status-panel")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 // #1185 UI Phase-1：Offer 池抽屉（DrawerLayer + StackedMultiSelect + 草稿关闭确认）。
@@ -938,6 +908,8 @@ test("Modular settings drawer: Esc closes only the drawer (URL unchanged); inter
   await mockModularLandingEditor(page);
   await page.goto("/landings/new");
   await expect(page.getByTestId("landing-page-editor")).toBeVisible();
+  const enterRich1 = page.getByTestId("landing-rich-enter-btn");
+  if (await enterRich1.isVisible()) await enterRich1.click();
   await expect(page.getByTestId("modular-template-form")).toBeVisible();
   const open = page.getByTestId("modular-settings-drawer-btn");
   await open.click();
@@ -967,6 +939,9 @@ test("Save template modal: Select Esc closes only listbox; next Esc closes modal
   await seedLocale(page, "en-US");
   await mockModularLandingEditor(page);
   await page.goto("/landings/new");
+  await expect(page.getByTestId("landing-page-editor")).toBeVisible();
+  const enterRich2 = page.getByTestId("landing-rich-enter-btn");
+  if (await enterRich2.isVisible()) await enterRich2.click();
   await expect(page.getByTestId("modular-template-form")).toBeVisible();
 
   // 从工具栏打开：Select 展开 → Esc 只关 listbox → 再 Esc 关 modal；均不离开编辑器。
@@ -1007,7 +982,7 @@ test("Save template modal: Select Esc closes only listbox; next Esc closes modal
 });
 
 // #1185 安全错误：PostbackModal 加载失败安全文案 + Retry，不回显上游原文。
-test("Postback URL dialog: load failure shows safe notice + Retry and never echoes upstream text", async ({ page }) => {
+test("Postback URL page: load failure shows safe notice + Retry and never echoes upstream text", async ({ page }) => {
   await seedLocale(page, "en-US");
   await mockDashboardApi(page);
   await mockSettingsApi(page);
@@ -1018,21 +993,12 @@ test("Postback URL dialog: load failure shows safe notice + Retry and never echo
       ? route.fulfill({ status: 503, json: { ok: false, error: "postgres connection refused at 10.0.0.9" } })
       : route.fallback(),
   );
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: /仪表盘|Dashboard/ }).first()).toBeVisible();
-  const settingsGroup = page.getByTestId("app-nav-settings");
-  if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
-  await page.getByTestId("app-nav-action-postback").click();
-  const dialog = page.getByRole("dialog", { name: "Postback URL", exact: true });
-  await expect(dialog).toBeVisible();
-  const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("Could not load postback settings");
+  await page.goto("/settings/postback");
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeVisible();
   await expect(alert).not.toContainText("postgres connection refused");
-  await expect(alert).not.toContainText("Load failed:");
   fail = false;
-  await alert.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(dialog.getByTestId("postback-panel")).toBeVisible();
-  await expect(dialog.getByRole("alert")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("postback-panel")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });

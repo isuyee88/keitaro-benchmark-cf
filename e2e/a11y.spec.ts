@@ -142,20 +142,14 @@ test.describe("#1542 settings form focus and labels", () => {
     expect(ring.parentOverflow).not.toBe("hidden");
   });
 
-  test("PostbackModal alias input keeps a visible focus outline", async ({ page }) => {
+  test("PostbackSettings alias input keeps a visible focus outline", async ({ page }) => {
     await mockDashboardApi(page);
     await mockSettingsApi(page);
     await mockEntityApi(page);
     await mockBrandingApi(page);
-    await page.goto("/settings/main");
-    const sidebar = page.getByTestId("app-sidebar");
-    const settingsGroup = sidebar.getByTestId("app-nav-settings");
-    if ((await settingsGroup.getAttribute("aria-expanded")) !== "true") await settingsGroup.click();
-    await expect(settingsGroup).toHaveAttribute("aria-expanded", "true");
-    await sidebar.getByTestId("app-nav-action-postback").click();
-    const dialog = page.getByRole("dialog", { name: "回传 URL" });
-    await expect(dialog).toBeVisible();
-    const input = dialog.getByLabel("添加 subid 别名");
+    await page.goto("/settings/postback");
+    await expect(page.getByTestId("postback-panel")).toBeVisible();
+    const input = page.getByLabel("添加 subid 别名");
     await input.focus();
     const outline = await input.evaluate((element) => {
       const style = getComputedStyle(element);
