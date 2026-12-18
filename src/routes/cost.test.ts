@@ -180,7 +180,8 @@ describe("#1193 F11：CPV 成本回写", () => {
 
   it("账本写入失败 → 502（不 500、不静默）：返回指纹与审计状态，审计已落库可重试补齐", async () => {
     db.raw.exec("DROP TABLE cost_writeback_ledger_v2");
-    const res = await post({ ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } });
+    const cpvBody = { ...body, basis: { model: "cpv", staticCost: 0.01, costAuto: false } };
+    const res = await post(cpvBody);
     expect(res.status).toBe(502);
     const json: any = await res.json();
     expect(json.ok).toBe(false);
@@ -190,6 +191,28 @@ describe("#1193 F11：CPV 成本回写", () => {
     expect(json.auditInserted).toBe(1);
     expect(json.auditAlreadyPresent).toBe(false);
     // 半写不再静默：审计行存在、账本未落，响应明确告知可幂等重试。
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
+      1,
+    );
+
+    // 重试幂等：表恢复后同指纹重发 → 200（不再重复审计，账本补齐）。
+    // @ts-expect-error Worker typecheck excludes Node types.
+    const { readFileSync } = await import("node:fs");
+    // @ts-expect-error Worker typecheck excludes Node types.
+    const { fileURLToPath } = await import("node:url");
+    const migration = readFileSync(
+      fileURLToPath(new URL("../../migrations/0088_cost_ledger_v2.sql", import.meta.url)),
+      "utf8",
+    );
+    db.raw.exec(migration);
+    const retry = await post(cpvBody);
+    expect(retry.status).toBe(200);
+    const retryJson: any = await retry.json();
+    expect(retryJson.ok).toBe(true);
+    expect(retryJson.persisted).toBe(true);
+    expect(retryJson.auditInserted).toBe(0);
+    expect(retryJson.auditAlreadyPresent).toBe(true);
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()).n).toBe(1);
     expect((await db.prepare("SELECT COUNT(*) AS n FROM admin_logs WHERE category='cost_writeback'").first()).n).toBe(
       1,
     );
