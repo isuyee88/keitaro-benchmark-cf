@@ -7,7 +7,7 @@
  *   再按 (campaign_id, site_id) 原子 UPSERT 累加点击、活跃停留、交互率、滚动到达 #1 Offer、LP CTR 与 S2S 转化。
  */
 import { z } from "zod";
-import { executeSql, queryOne, type DbLike } from "../infra/db";
+import { executeBatch, executeSql, prepareStmt, queryOne, type DbLike } from "../infra/db";
 import type { Env } from "../types";
 
 export const placementTelemetryEventSchema = z.object({
@@ -23,6 +23,7 @@ export const placementTelemetryEventSchema = z.object({
   spend: z.number().min(0).max(1_000_000).default(0),
   revenue: z.number().min(0).max(1_000_000).default(0),
   payout: z.number().min(0).max(100_000).optional(),
+  exp: z.number().int().positive().optional(),
   ts: z.number().int().positive().optional(),
 });
 
@@ -49,26 +50,32 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** 对 clickId + campaignId + siteId 生成 HMAC-SHA256 签名，供着陆页埋点上报时附带校验。 */
+/** 对 clickId + campaignId + siteId（可选 exp 过期时间戳）生成 HMAC-SHA256 签名。 */
 export async function signTelemetryClickId(
   secret: string,
   clickId: string,
   campaignId: string,
   siteId: string,
+  exp?: number,
 ): Promise<string> {
-  return computeHmacHex(secret, `${clickId}:${campaignId}:${siteId}`);
+  const payload =
+    exp !== undefined ? `${clickId}:${campaignId}:${siteId}:${exp}` : `${clickId}:${campaignId}:${siteId}`;
+  return computeHmacHex(secret, payload);
 }
 
-/** 常量时间校验遥测事件签名，防止伪造 site_id 污染止损决策。 */
+/** 常量时间校验遥测事件签名与可选 exp 防重放有效期。 */
 export async function verifyTelemetryClickId(
   secret: string,
   clickId: string,
   campaignId: string,
   siteId: string,
   signature: string,
+  exp?: number,
+  nowMs = Date.now(),
 ): Promise<boolean> {
   if (!secret || !signature) return false;
-  const expected = await signTelemetryClickId(secret, clickId, campaignId, siteId);
+  if (exp !== undefined && exp < nowMs) return false;
+  const expected = await signTelemetryClickId(secret, clickId, campaignId, siteId, exp);
   return timingSafeEqual(expected, signature.toLowerCase());
 }
 
@@ -134,9 +141,9 @@ function createEmptyDelta(evt: PlacementTelemetryEvent): PlacementDelta {
   };
 }
 
-function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
+function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, allowClientSpend = false): void {
   if (evt.sourceId) delta.sourceId = evt.sourceId;
-  if (evt.spend > 0) delta.spend += evt.spend;
+  if (allowClientSpend && evt.spend > 0) delta.spend += evt.spend;
 
   switch (evt.eventType) {
     case "pageview":
@@ -156,7 +163,8 @@ function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent):
     case "conversion":
       delta.conversions += 1;
       delta.revenue += evt.revenue;
-      delta.payoutSample = evt.payout && evt.payout > 0 ? evt.payout : evt.revenue > 0 ? evt.revenue : delta.payoutSample;
+      delta.payoutSample =
+        evt.payout && evt.payout > 0 ? evt.payout : evt.revenue > 0 ? evt.revenue : delta.payoutSample;
       break;
   }
 }
@@ -167,17 +175,21 @@ function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent):
  * - 仅对本次新增（changes === 1）的事件做内存预聚合，再按 (campaign_id, site_id) 一次性 UPSERT，
  *   避免 Queue 重投造成重复累加，并最大限度减少 D1 写次数。
  */
-export async function ingestPlacementTelemetryBatch(
+async function runDedupBatch(
   db: DbLike,
   events: readonly PlacementTelemetryEvent[],
-  nowMs = Date.now(),
-): Promise<{ accepted: number; deduplicated: number; upserted: number }> {
-  if (events.length === 0) return { accepted: 0, deduplicated: 0, upserted: 0 };
-
-  const grouped = new Map<string, PlacementDelta>();
-  let accepted = 0;
-  let deduplicated = 0;
-
+  nowMs: number,
+): Promise<boolean[]> {
+  if (typeof db.batch === "function" && events.length > 1) {
+    const stmts = events.map((evt) =>
+      prepareStmt(db, DEDUP_INSERT_SQL, [evt.eventId, evt.campaignId, evt.siteId, evt.eventType, evt.ts ?? nowMs]),
+    );
+    const results = await executeBatch<{ meta?: { changes?: number } }>(db, stmts);
+    if (Array.isArray(results) && results.length === events.length) {
+      return results.map((r) => Number(r?.meta?.changes ?? 0) > 0);
+    }
+  }
+  const inserted: boolean[] = [];
   for (const evt of events) {
     const dedupRes = await executeSql(db, DEDUP_INSERT_SQL, [
       evt.eventId,
@@ -186,14 +198,35 @@ export async function ingestPlacementTelemetryBatch(
       evt.eventType,
       evt.ts ?? nowMs,
     ]);
-    if (dedupRes.changes === 0) {
+    inserted.push(dedupRes.changes > 0);
+  }
+  return inserted;
+}
+
+export async function ingestPlacementTelemetryBatch(
+  db: DbLike,
+  events: readonly PlacementTelemetryEvent[],
+  nowMs = Date.now(),
+  options: { allowClientSpend?: boolean } = {},
+): Promise<{ accepted: number; deduplicated: number; upserted: number }> {
+  if (events.length === 0) return { accepted: 0, deduplicated: 0, upserted: 0 };
+
+  const allowClientSpend = options.allowClientSpend === true;
+  const insertedFlags = await runDedupBatch(db, events, nowMs);
+  const grouped = new Map<string, PlacementDelta>();
+  let accepted = 0;
+  let deduplicated = 0;
+
+  for (let i = 0; i < events.length; i++) {
+    if (!insertedFlags[i]) {
       deduplicated++;
       continue;
     }
+    const evt = events[i];
     accepted++;
     const key = `${evt.campaignId}\0${evt.siteId}`;
     const delta = grouped.get(key) ?? createEmptyDelta(evt);
-    applyEventToDelta(delta, evt);
+    applyEventToDelta(delta, evt, allowClientSpend);
     grouped.set(key, delta);
   }
 
