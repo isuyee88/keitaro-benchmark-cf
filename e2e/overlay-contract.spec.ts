@@ -402,12 +402,12 @@ test("Simulate traffic: short viewport keeps footer actions visible; pending run
 
   await simulate.click();
   await expect(dialog.getByRole("button", { name: "Simulating…", exact: true })).toBeDisabled();
+  await expect.poll(() => release !== undefined).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click({ timeout: 5000 });
   await expect(dialog).toBeVisible();
   expect(bodies).toHaveLength(1);
-  await expect.poll(() => release !== undefined).toBe(true);
   hold = false;
   release!();
   await expect(dialog.getByTestId("simulate-result")).toContainText("302");
@@ -613,11 +613,11 @@ test("FlowAttachDialog: footer pinned on short viewport; dirty confirm; pending 
   // 提交进行中：Esc / X 均不关闭；完成后结果可见，关闭归还焦点。
   await submit.click();
   await expect(dialog.getByRole("button", { name: "Attaching…", exact: true })).toBeDisabled();
+  await fixture.waitForRelease();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click({ timeout: 5000 });
   await expect(dialog).toBeVisible();
-  await fixture.waitForRelease();
   expect(fixture.attachCalls).toEqual(["11"]);
   fixture.stopHolding();
   fixture.release();
