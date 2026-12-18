@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
-import { ActionIcon } from "@mantine/core";
+import { ActionIcon, Tooltip } from "@mantine/core";
 import { Spotlight, createSpotlight } from "@mantine/spotlight";
 import { Icon } from "./icons";
 import { parseSearchIntent, type IntentSuggestion } from "../lib/search-intent";
@@ -95,22 +95,28 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
 
   const entityLabel = (label: string) => t(`shell.nav.${label}`, { defaultValue: label });
 
+  const shortcutHint =
+    typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform ?? "") ? "⌘K" : "Ctrl+K";
+
   return (
     <>
-      <ActionIcon
-        type="button"
-        variant="subtle"
-        size="lg"
-        aria-label={t("shell.search.open")}
-        aria-haspopup="dialog"
-        onClick={() => {
-          onMobileOpen();
-          searchController.open();
-        }}
-        className="h-10 w-10 shrink-0 rounded text-[var(--tc-topbar-text)] hover:bg-white/10 md:h-9 md:w-9"
-      >
-        <Icon name="search" width={20} height={20} />
-      </ActionIcon>
+      <Tooltip label={`${t("shell.search.open")} (${shortcutHint})`} withArrow>
+        <ActionIcon
+          type="button"
+          variant="subtle"
+          size="lg"
+          aria-label={t("shell.search.open")}
+          aria-keyshortcuts="Control+k Meta+k"
+          aria-haspopup="dialog"
+          onClick={() => {
+            onMobileOpen();
+            searchController.open();
+          }}
+          className="h-10 w-10 shrink-0 rounded text-[var(--tc-topbar-text)] hover:bg-white/10 md:h-9 md:w-9"
+        >
+          <Icon name="search" width={20} height={20} />
+        </ActionIcon>
+      </Tooltip>
 
       <Spotlight.Root
         store={searchStore}
