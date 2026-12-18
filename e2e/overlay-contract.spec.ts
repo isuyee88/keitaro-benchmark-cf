@@ -204,7 +204,7 @@ test("FilterDialog MultiSelect: Esc closes only the dropdown and keeps the draft
   await expect(filters).toHaveCount(0);
 });
 
-test("desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter selects", async ({ page }) => {
+test("@smoke desktop (1280x800): Clicks log exposes inline DateRange and 3 quick-filter selects", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openLog(page, "clicks");
   await expect(page.getByTestId("log-quick-date")).toBeVisible();
