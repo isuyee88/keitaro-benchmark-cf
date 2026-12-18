@@ -38,31 +38,35 @@ async function rearmAlarm(txn: DurableObjectTransaction): Promise<void> {
     .sort((a, b) => a - b)[0];
   if (oldest !== undefined) await txn.setAlarm(Math.max(Date.now() + 1000, oldest));
 }
+/** putContext 输入校验：形状/引用/容量/字节界全部通过才算有效。 */
+function validClickContext(value: ClickContext): boolean {
+  return !(
+    !value ||
+    value.schemaVersion !== 1 ||
+    !id(value.clickId) ||
+    !Array.isArray(value.campaignIds) ||
+    value.campaignIds.length < 1 ||
+    value.campaignIds.length > 16 ||
+    !value.campaignIds.every(id) ||
+    !Array.isArray(value.subIds) ||
+    value.subIds.length !== 10 ||
+    !value.subIds.every((v) => typeof v === "string") ||
+    !isObject(value.network) ||
+    !isObject(value.client) ||
+    !isObject(value.dimensions) ||
+    !["captured", "absent", "oversize", "serialization_failed"].includes(value.rawCfStatus) ||
+    (value.rawCfStatus === "captured" ? !isObject(value.rawCf) : value.rawCf !== null) ||
+    !Number.isFinite(Date.parse(value.capturedAt)) ||
+    value.expiresAt !== Date.parse(value.capturedAt) + CLICK_CONTEXT_TTL_MS ||
+    Date.parse(value.capturedAt) > Date.now() + 300_000 ||
+    new TextEncoder().encode(JSON.stringify(value)).length > CLICK_CONTEXT_MAX_BYTES
+  );
+}
+
 /** Separate namespace from UV. Each immutable record is private to this root click's allowed Campaigns. */
 export class ClickContextShard extends DurableObject<{ CLICK_CONTEXT_CLEANUP_ENABLED?: string }> {
   async putContext(value: ClickContext): Promise<ClickContextCapture> {
-    if (
-      !value ||
-      value.schemaVersion !== 1 ||
-      !id(value.clickId) ||
-      !Array.isArray(value.campaignIds) ||
-      value.campaignIds.length < 1 ||
-      value.campaignIds.length > 16 ||
-      !value.campaignIds.every(id) ||
-      !Array.isArray(value.subIds) ||
-      value.subIds.length !== 10 ||
-      !value.subIds.every((v) => typeof v === "string") ||
-      !isObject(value.network) ||
-      !isObject(value.client) ||
-      !isObject(value.dimensions) ||
-      !["captured", "absent", "oversize", "serialization_failed"].includes(value.rawCfStatus) ||
-      (value.rawCfStatus === "captured" ? !isObject(value.rawCf) : value.rawCf !== null) ||
-      !Number.isFinite(Date.parse(value.capturedAt)) ||
-      value.expiresAt !== Date.parse(value.capturedAt) + CLICK_CONTEXT_TTL_MS ||
-      Date.parse(value.capturedAt) > Date.now() + 300_000 ||
-      new TextEncoder().encode(JSON.stringify(value)).length > CLICK_CONTEXT_MAX_BYTES
-    )
-      return { status: "invalid" };
+    if (!validClickContext(value)) return { status: "invalid" };
     if (value.expiresAt <= Date.now()) return { status: "expired" };
     const { payloadHash, ...body } = value;
     if ((await contextHash(body)) !== payloadHash) return { status: "invalid" };
