@@ -14,6 +14,7 @@ import {
   listPlacementRules,
   listPlacementStats,
   runPlacementStopLossCron,
+  unblockPlacement,
   upsertPlacementRule,
 } from "../lib/placement-stop-loss";
 
@@ -112,4 +113,23 @@ placements.get("/audit", async (c) => {
     limit: Number.isFinite(limitRaw) ? limitRaw : 100,
   });
   return c.json({ ok: true, items });
+});
+
+const unblockBodySchema = z.object({
+  campaignId: z.string().trim().min(1).max(64),
+  siteId: z.string().trim().min(1).max(128),
+  reason: z.string().trim().max(256).optional(),
+});
+
+placements.post("/unblock", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const parsed = unblockBodySchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ ok: false, error: "invalid_unblock_payload" }, 400);
+  }
+  const ok = await unblockPlacement(c.env.DB, parsed.data);
+  if (!ok) {
+    return c.json({ ok: false, error: "placement_not_found" }, 404);
+  }
+  return c.json({ ok: true, campaignId: parsed.data.campaignId, siteId: parsed.data.siteId, status: "active" });
 });

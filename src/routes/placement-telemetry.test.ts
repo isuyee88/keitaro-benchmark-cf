@@ -58,5 +58,56 @@ describe("POST /t/e placementTelemetry route", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ ok: true, accepted: true, via: "queue" });
     expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].spend).toBe(0);
+  });
+
+  it("refuses ADMIN_JWT_SECRET fallback when TELEMETRY_SIGNING_SECRET is missing (#1689)", async () => {
+    const res = await placementTelemetry.request(
+      "/",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          eventId: "e-no-secret",
+          clickId: "clk-1",
+          sig: "abcd",
+          campaignId: "1",
+          siteId: "site-1",
+          eventType: "pageview",
+        }),
+      },
+      { ADMIN_JWT_SECRET: "admin-secret", DB: {} } as unknown as Env,
+    );
+    expect(res.status).toBe(503);
+  });
+
+  it("strips client-supplied spend and rejects expired exp timestamps (#1689)", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const expiredExp = Date.now() - 1000;
+    const expiredSig = await signTelemetryClickId(secret, "clk-exp", "camp-9", "site-77", expiredExp);
+    const res = await placementTelemetry.request(
+      "/",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          eventId: "e-exp",
+          clickId: "clk-exp",
+          sig: expiredSig,
+          exp: expiredExp,
+          campaignId: "camp-9",
+          siteId: "site-77",
+          eventType: "pageview",
+          spend: 999,
+        }),
+      },
+      {
+        TELEMETRY_SIGNING_SECRET: secret,
+        PLACEMENT_TELEMETRY_QUEUE: { send },
+        DB: {},
+      } as unknown as Env,
+    );
+    expect(res.status).toBe(401);
+    expect(send).not.toHaveBeenCalled();
   });
 });

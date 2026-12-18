@@ -120,6 +120,8 @@ const MIGRATIONS = [
   "0094_alarm_rules_scope.sql",
   // #1554：媒体位行为遥测、去重索引、止损规则与审计日志表（expand-only）。
   "0095_placement_telemetry_and_rules.sql",
+  // #1689 Phase 2 P1：小时粒度滚动时间窗表与 L3 转化延迟缓冲列（expand-only）。
+  "0096_placement_stats_hourly.sql",
 ];
 
 interface SqliteStatement {

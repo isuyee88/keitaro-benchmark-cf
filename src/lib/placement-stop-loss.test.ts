@@ -83,6 +83,28 @@ describe("evaluatePlacementRule (L1 / L2 / L3 funnel)", () => {
     expect(match!.action).toBe("blacklist");
   });
 
+  it("defers L3 stop-loss during l3MinAgeHours conversion-lag buffer", () => {
+    const now = Date.parse("2026-12-18T12:00:00Z");
+    const young = makeStat({
+      clicks: 80,
+      uniqueClicks: 80,
+      interactiveVisitors: 40,
+      totalActiveDwellMs: 640_000,
+      scrollToOffer1Count: 40,
+      lpClicks: 20,
+      spend: 60,
+      conversions: 0,
+      avgPayout: 30,
+      createdAt: "2026-12-18T08:00:00Z", // 4h old
+    });
+    const rule = { ...DEFAULT_PLACEMENT_RULE, l3MinAgeHours: 6 };
+    expect(evaluatePlacementRule(young, 0.25, rule, now)).toBeNull();
+
+    const mature = { ...young, createdAt: "2026-12-18T04:00:00Z" }; // 8h old
+    const match = evaluatePlacementRule(mature, 0.25, rule, now);
+    expect(match?.tier).toBe("L3");
+  });
+
   it("respects cooldown and skips already-blocked placements", () => {
     const now = 10_000_000;
     const cooled = makeStat({
