@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { ActionIcon, Group, Tooltip } from "@mantine/core";
+import { useClipboard } from "@mantine/hooks";
 
 import { Icon } from "../../components/icons";
 import { createTrackingLink, type EntityName, type EntityRow } from "../../lib/entities";
@@ -18,31 +19,32 @@ import { entityTr } from "./types";
  * Renders inline quick-actions (copy tracking link, open report, duplicate) next to an entity's name cell.
  */
 function CopyLinkButton({ id, active, iconSize }: { id: string; active: boolean; iconSize: "md" | "sm" }) {
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboard({ timeout: 1500 });
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyLink = async () => {
     setCopyError(null);
     try {
       const link = await createTrackingLink(id);
       await navigator.clipboard.writeText(link.url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
+      clipboard.copy(link.url);
     } catch (error) {
       setCopyError((error as Error).message);
     }
   };
+  const copied = clipboard.copied;
   return (
     <Tooltip label={copyError ?? (active ? (copied ? L("Copied") : L("Copy link")) : L("Copy link disabled"))}>
       <ActionIcon
         size={iconSize}
-        variant="subtle"
-        color={copyError ? "red" : "gray"}
+        variant={copied ? "light" : "subtle"}
+        color={copyError ? "red" : copied ? "green" : "gray"}
         aria-label={i18n.t("entity.copyLinkAria", { id, defaultValue: `Copy link ${id}` })}
         data-testid={`row-link-${id}`}
+        data-copied={copied ? "true" : "false"}
         disabled={!active}
         onClick={() => void copyLink()}
       >
-        <Icon name="link" width={15} height={15} />
+        <Icon name={copied ? "check" : "link"} width={15} height={15} />
       </ActionIcon>
     </Tooltip>
   );
@@ -117,7 +119,11 @@ export function EntityNameActions({
  */
 export function GroupFilterLink({ basePath, group }: { basePath: string; group: string | null | undefined }) {
   if (!group || group === "—") return <span>—</span>;
-  return <Link to={`${basePath}?group=${encodeURIComponent(group)}`}>{group}</Link>;
+  return (
+    <Link className="tc-link" to={`${basePath}?group=${encodeURIComponent(group)}`}>
+      {group}
+    </Link>
+  );
 }
 
 /**

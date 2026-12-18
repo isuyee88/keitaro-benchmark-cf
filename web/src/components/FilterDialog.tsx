@@ -190,7 +190,7 @@ function EntityValue({
           {t("filter.loadMore", { defaultValue: "Load more options" })}
         </Button>
       )}
-      {multiple && (
+      {multiple && rule.values.filter((v) => v.trim().length > 0).length === 0 && (
         <p className="text-xs text-[var(--tc-muted)]">
           {t("filter.multiHint", { defaultValue: "Select multiple values with Ctrl / ⌘." })}
         </p>
@@ -323,7 +323,7 @@ export default function FilterDialog({
             <div
               key={id}
               data-testid="filter-row"
-              className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,.8fr)_minmax(0,1.2fr)_auto]"
+              className="grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,.85fr)_minmax(0,1.25fr)_auto]"
             >
               <NativeSelect
                 aria-label={t("filter.field", { n: index + 1, defaultValue: `Filter field ${index + 1}` })}
@@ -427,7 +427,7 @@ export default function FilterDialog({
                           })
                         }
                       />
-                      {multiple && (
+                      {multiple && rule.values.filter((v) => v.trim().length > 0).length === 0 && (
                         <p className="mt-1 text-xs text-[var(--tc-muted)]">
                           {t("filter.separateCommas", { defaultValue: "Separate values with commas." })}
                         </p>

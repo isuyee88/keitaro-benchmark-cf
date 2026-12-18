@@ -51,7 +51,7 @@ export default function CountrySelect({
         multiple
         size="xs"
         rightSection={<span />}
-        styles={{ input: { height: "auto", minHeight: 144 } }}
+        styles={{ input: { height: "auto", minHeight: 144, overflowY: "auto" } }}
         value={[]}
         onChange={(event) =>
           onChange(

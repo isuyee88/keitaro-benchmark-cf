@@ -281,6 +281,7 @@ describe("prefetchRouteData alignment", () => {
   });
 
   it("dashboard prefetch key still matches the Dashboard bootstrap key for the default 24h window", () => {
+    stubSession();
     const { since, until } = rangeBounds({ kind: "preset", key: "24h" }, NOW);
     const expectedBootstrap: unknown[] = [
       "dash",
@@ -293,6 +294,7 @@ describe("prefetchRouteData alignment", () => {
       true,
       true,
       null,
+      sessionIdentity(),
     ];
     expect(dashboardDefaultQueryKeys(NOW)).toEqual([expectedBootstrap]);
   });

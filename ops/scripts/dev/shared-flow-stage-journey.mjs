@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isUnifiedClickId } from "../../../shared/click-id.ts";
 import { decodeOutboundSubIdToUuid } from "../../../src/lib/crockford-base32.ts";
 import { createJourneyTransport } from "./shared-flow-stage-transport.mjs";
 
@@ -105,7 +106,10 @@ const viteEntryPaths = new Set([
   "/node_modules/@mantine/dates/styles.layer.css",
   "/node_modules/@mantine/notifications/styles.layer.css",
   "/node_modules/@mantine/spotlight/styles.layer.css",
-  "/node_modules/mantine-datatable/styles.layer.css",
+  // mantine-datatable's `./styles.layer.css` export maps to `./dist/styles.layer.css`, so on a
+  // checkout where node_modules sits inside the project root (CI) Vite requests the `/dist/` path.
+  // Without this entry the Login page's lazy TcMantineProvider chunk never resolves (async-e2e).
+  "/node_modules/mantine-datatable/dist/styles.layer.css",
 ]);
 
 // HTTP method alone is not a read boundary: GET /api/admin/archive can purge old entries.
@@ -156,6 +160,38 @@ function isJourneyBrowserRead(request, { pathname, search, searchParams }) {
   );
 }
 
+const rumMetricNames = new Set(["CLS", "INP", "LCP", "FCP", "TTFB"]);
+const rumReportKeys = new Set(["name", "value", "id", "delta", "path"]);
+
+// The SPA sends best-effort RUM beacons (`POST /api/rum`) on navigation and Core Web Vitals events.
+// They are telemetry, not journey effects: drop the beacon (never forward it) so the stage keeps
+// "exactly one scoped UI mutation per recorded step". Any other write, or a malformed beacon,
+// still falls through to the fail-closed denial path.
+function isJourneyTelemetryBeacon(request, { pathname, search }) {
+  if (request.method() !== "POST" || pathname !== "/api/rum" || search !== "") return false;
+  const type = request.resourceType();
+  if (type !== "fetch" && type !== "xhr") return false;
+  try {
+    if (!(request.headers()["content-type"] ?? "").toLowerCase().startsWith("application/json")) return false;
+    const payload = request.postDataJSON();
+    const items = Array.isArray(payload) ? payload : [payload];
+    if (items.length === 0 || items.length > 50) return false;
+    return items.every(
+      (item) =>
+        item !== null &&
+        typeof item === "object" &&
+        rumMetricNames.has(item.name) &&
+        Number.isFinite(item.value) &&
+        Number.isFinite(item.delta) &&
+        typeof item.id === "string" &&
+        typeof item.path === "string" &&
+        Object.keys(item).every((key) => rumReportKeys.has(key)),
+    );
+  } catch {
+    return false;
+  }
+}
+
 // No external navigation, and exactly one scoped UI mutation per recorded step.
 export async function runSharedFlowJourney({
   base,
@@ -170,7 +206,10 @@ export async function runSharedFlowJourney({
   need(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(base) && new URL(base).origin === base);
   const transport = createJourneyTransport(base);
   const requestTimeout = localFixture ? 12_000 : 60_000;
-  const responseTimeout = localFixture ? 12_000 : 70_000;
+  // Local fixture reloads re-boot every Vite dev module, so the first UI action after navigation
+  // can wait on locator readiness before any request is even sent; keep the response wait above the
+  // 60s local locator budget so readiness waits surface as ui_action rather than ui_wait_response.
+  const responseTimeout = localFixture ? 75_000 : 70_000;
   if (localFixture) {
     const response = await transport.request(`${base}/__fixture/identity`, {
       redirect: "error",
@@ -246,6 +285,7 @@ export async function runSharedFlowJourney({
           }
         }
       }
+      if (isJourneyTelemetryBeacon(request, url)) return route.abort();
       const method = request.method();
       if (method !== "GET" && method !== "HEAD") noteDenial("local_write");
       else if (request.resourceType() === "document") noteDenial("local_document");
@@ -337,6 +377,9 @@ export async function runSharedFlowJourney({
       return rows.find((row) => row.id === flowId);
     };
     const panelInput = (id, field) => page.getByTestId(`campaign-flow-${field}-${id}`);
+    // Detach/Archive actions are confirmed through the shared ConfirmDialog (Mantine portal).
+    const confirmDetach = () =>
+      page.getByRole("dialog", { name: "Detach flow", exact: true }).getByTestId("confirm-accept").click();
 
     settingUp = false;
     await page.goto(`${base}/login${LOGIN_QUERY}`);
@@ -458,7 +501,6 @@ export async function runSharedFlowJourney({
         },
       );
     }
-    await page.reload();
     const assocPath = `/api/admin/flows/${flow}/attach/${b}`;
     const input = (field) => panelInput(flow, field);
     const patch = (label, field, value, status, action) =>
@@ -471,9 +513,15 @@ export async function runSharedFlowJourney({
       await input(field).fill(String(value));
       await input(field).blur();
     };
+    // A reload re-boots every Vite dev module; wait for the row controls before timing the edits.
+    const reloadCampaign = async () => {
+      await page.reload();
+      await input("weight").waitFor({ state: "visible" });
+    };
+    await reloadCampaign();
     await patch("edit-weight", "weight", 42, 200, () => setNumber("weight", 42));
     await patch("edit-position", "position", 7, 200, () => setNumber("position", 7));
-    await page.reload();
+    await reloadCampaign();
     await expect(input("weight")).toHaveValue("42");
     await expect(input("position")).toHaveValue("7");
     const [aRoute, bRoute] = await Promise.all([listed(a, flow), listed(b, flow)]);
@@ -496,10 +544,11 @@ export async function runSharedFlowJourney({
             assocPath,
             409,
             () => true,
-            // Detach asks for an in-app ConfirmDialog; the journey cannot currently complete this step
-            // (see #1645: reject-detach unresolved), so keep the historical single click and let the
-            // spec report it instead of silently passing.
-            () => input("detach").click(),
+            // Detach asks for an in-app ConfirmDialog before sending DELETE; confirm it.
+            async () => {
+              await input("detach").click();
+              await confirmDetach();
+            },
           )
         ).error?.includes("retain an executable route"),
       );
@@ -508,7 +557,9 @@ export async function runSharedFlowJourney({
     await expect(input("active")).toBeChecked();
 
     await input("edit").click();
-    const editor = page.getByRole("dialog", { name: `Flow #${flow}`, exact: true });
+    // Campaign-side Edit opens the shared Flow editor inline (`?flow=<id>`), not as a modal dialog.
+    const editor = page.getByTestId("fullpage-entity-editor");
+    await expect(editor.getByRole("heading", { name: `Flow #${flow}`, exact: true })).toBeVisible();
     const renamed = `${prefix} saved`;
     await editor.getByLabel("Flow name", { exact: true }).fill(renamed);
     await effect("rename-shared-flow", { id: flow, name: renamed }, async () => {
@@ -517,14 +568,25 @@ export async function runSharedFlowJourney({
         `/api/admin/flows/${flow}`,
         200,
         (body) => body?.name === renamed,
-        () => editor.getByRole("button", { name: "Save", exact: true }).click(),
+        async () => {
+          await editor.getByRole("button", { name: "Save", exact: true }).click();
+          // The Flow is shared by both Campaigns, so saving confirms the impact first.
+          await page
+            .getByRole("dialog", { name: "Update shared Flow", exact: true })
+            .getByRole("button", { name: "Save", exact: true })
+            .click();
+        },
       );
       return { id: flow };
     });
+    // Saving keeps the inline editor open; go back and re-open it to verify the persisted rename.
+    await editor.getByRole("button", { name: "← Back", exact: true }).click();
     await expect(editor).toBeHidden();
     await input("edit").click();
+    await expect(editor.getByRole("heading", { name: `Flow #${flow}`, exact: true })).toBeVisible();
     await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue(renamed);
-    await editor.getByRole("button", { name: "关闭", exact: true }).click();
+    await editor.getByRole("button", { name: "← Back", exact: true }).click();
+    await expect(editor).toBeHidden();
     const renamedRoute = await listed(b, flow);
     need(
       renamedRoute.name === renamed &&
@@ -562,7 +624,9 @@ export async function runSharedFlowJourney({
         const url = new URL(response.headers.get("location"));
         need(url.origin === offerTarget.origin && url.pathname === offerTarget.pathname);
         subid = url.searchParams.get("subid");
-        const clickId = subid && decodeOutboundSubIdToUuid(subid);
+        // #UnifiedClickId: with CLICK_ID_FORMAT=unified the outbound subid IS the click id; legacy
+        // deployments still emit the 26-char Crockford reference that maps to a UUID click id.
+        const clickId = subid && (isUnifiedClickId(subid) ? subid : decodeOutboundSubIdToUuid(subid));
         need(clickId);
         return { clickId, httpStatus: 302 };
       },
@@ -639,7 +703,7 @@ export async function runSharedFlowJourney({
 
     await attach(spare, `${prefix} S`, "attach-spare-flow");
     await patch("disable-with-fallback", "state", "inactive", 200, () => input("active").click());
-    await page.reload();
+    await reloadCampaign();
     await expect(input("active")).not.toBeChecked();
     await patch("restore-with-fallback", "state", "active", 200, () => input("active").click());
     await effect("detach-with-fallback", { id: flow, campaignId: b }, async () => {
@@ -648,7 +712,10 @@ export async function runSharedFlowJourney({
         assocPath,
         200,
         () => true,
-        () => input("detach").click(),
+        async () => {
+          await input("detach").click();
+          await confirmDetach();
+        },
       );
       return { id: flow, campaignId: b };
     });

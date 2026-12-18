@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { describe, expect, it } from "vitest";
 
-import { EmptyOrErrorState, KpiStatCard } from "../../components/ui-blocks/barrel";
+import { EmptyOrErrorState, KpiStatCard, SliderNumberInput, TcCopyButton } from "../../components/ui-blocks/barrel";
 
 const dshGlobal = globalThis as typeof globalThis & { React?: unknown };
 if (!dshGlobal.React) dshGlobal.React = React;
@@ -63,8 +63,25 @@ describe("Issue #1641 KpiStatCard", () => {
     expect(html).toContain("-18.2%");
     expect(html).toContain("On target");
     expect(html).toContain("Lower is better");
+    expect(html).toContain("TTFB budget");
+    expect(html).toContain("72%");
     expect(html).toContain("mantine-Progress-root");
     expect(html).not.toContain("NaN");
+  });
+
+  it("clamps progress values and styles progress bar by polarity/tone", () => {
+    const html = render(
+      createElement(KpiStatCard, {
+        label: "Revenue goal",
+        value: "$8,500",
+        deltaPercent: 12.5,
+        polarity: "higher-better",
+        progress: { value: 140, label: "Monthly target" },
+      }),
+    );
+    expect(html).toContain("Monthly target");
+    expect(html).toContain("100%");
+    expect(html).toContain("var(--tc-pos)");
   });
 });
 
@@ -98,5 +115,66 @@ describe("Issue #1641 EmptyOrErrorState", () => {
     expect(error).toContain('data-testid="ui-state-error"');
     expect(error).toContain("Retry");
     expect(error).not.toContain('data-state-kind="empty"');
+  });
+});
+
+describe("Issue #1651 TcCopyButton", () => {
+  it("renders button and icon modes with testId and aria-label", () => {
+    const btnHtml = render(
+      createElement(TcCopyButton, {
+        value: "https://track.example/c/1",
+        label: "Copy URL",
+        testId: "copy-url-btn",
+      }),
+    );
+    expect(btnHtml).toContain('data-testid="copy-url-btn"');
+    expect(btnHtml).toContain('data-copied="false"');
+    expect(btnHtml).toContain("Copy URL");
+
+    const iconHtml = render(
+      createElement(TcCopyButton, {
+        mode: "icon",
+        value: "secret-key",
+        ariaLabel: "Copy postback key",
+        testId: "copy-key-icon",
+      }),
+    );
+    expect(iconHtml).toContain('data-testid="copy-key-icon"');
+    expect(iconHtml).toContain('aria-label="Copy postback key"');
+    expect(iconHtml).toContain('data-copied="false"');
+  });
+});
+
+describe("Issue #1651 SliderNumberInput", () => {
+  it("renders synchronized NumberInput and Slider with clamped value and aria-labels", () => {
+    const html = render(
+      createElement(SliderNumberInput, {
+        value: 250,
+        onChange: () => {},
+        ariaLabel: "Row 1 weight",
+        min: 0,
+        max: 10000,
+        testId: "weight-number",
+        sliderTestId: "weight-slider",
+      }),
+    );
+    expect(html).toContain('aria-label="Row 1 weight"');
+    expect(html).toContain('aria-label="Row 1 weight slider"');
+    expect(html).toContain('data-testid="weight-number"');
+    expect(html).toContain('data-testid="weight-slider"');
+    expect(html).toContain('value="250"');
+    expect(html).toContain('aria-valuenow="250"');
+
+    const clamped = render(
+      createElement(SliderNumberInput, {
+        value: 99999,
+        onChange: () => {},
+        ariaLabel: "Offer pool 1 weight",
+        min: 0,
+        max: 10000,
+      }),
+    );
+    expect(clamped).toContain('value="10000"');
+    expect(clamped).toContain('aria-valuenow="10000"');
   });
 });

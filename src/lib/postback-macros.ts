@@ -18,14 +18,18 @@ import type { S2SStatusMapping } from "../../shared/s2s-status-mapping";
  */
 const MACRO_PATTERN =
   /\{(_?)(click_id|conversion_id|tid|revenue|payout|cost|status|offer_id|campaign_id|unix_timestamp|conversion_time)(?::([^{}]*))?\}/gi;
-/** 延迟宏（drain 时从点击上下文解析，见 postback-outbox 投递）：{external_id} / {sub_id_1..10}（支持 `_` 原样前缀）。
+/** 延迟宏（drain 时从点击上下文解析，见 postback-outbox 投递）：{external_id} / {sub_id_1..10} / {t1..t10}
+ * （均支持 `_` 原样前缀）。{tN} 是 sub_id_N 的入站参数别名形式（默认入站别名即 t1..t10），
+ * 2026-12-18 生产取证：Source 模板曾写 `token={t10}`，因不在宏集内被字面量外发，平台无法归因。
  * 写入时 rec 无可解析值 → 模板保持字面量入 outbox；投递前用 conversion_click_context 补齐，
- * 上下文或值缺失则延后而非发出注定 4xx 的占位符（2026-12-07 PropellerAds 400 实证）。 */
+ * D1 上下文缺失时回退 AE 点击事件（click-macro-context-ae.ts）；上下文或值缺失则延后而非发出
+ * 注定 4xx / 无法归因的占位符（2026-12-07 PropellerAds 400、2026-12-17 conversionpx 200 实证）。 */
 const DEFERRED_MACRO_NAMES = new Set<string>([
   "external_id",
   ...Array.from({ length: 10 }, (_, i) => `sub_id_${i + 1}`),
+  ...Array.from({ length: 10 }, (_, i) => `t${i + 1}`),
 ]);
-const DEFERRED_MACRO_RE = /\{(_?)(external_id|sub_id_[1-9]|sub_id_10)\}/gi;
+const DEFERRED_MACRO_RE = /\{(_?)(external_id|sub_id_10|sub_id_[1-9]|t10|t[1-9])\}/gi;
 /** 与 MACRO_PATTERN 同源的基础/扩展宏名（rec 可解析），用于识别「未知宏」告警。 */
 const BASE_MACRO_NAMES = new Set<string>([
   "click_id",
@@ -59,7 +63,7 @@ export function resolvePostbackDeferredMacros(
   const unresolved: string[] = [];
   const next = url.replace(DEFERRED_MACRO_RE, (whole, rawPrefix: string, nameRaw: string) => {
     const name = nameRaw.toLowerCase();
-    const value = name === "external_id" ? ctx.externalId : ctx.subIds?.[Number(name.slice("sub_id_".length)) - 1];
+    const value = name === "external_id" ? ctx.externalId : ctx.subIds?.[deferredSubIdIndex(name)];
     if (typeof value !== "string" || value.length === 0) {
       unresolved.push(whole);
       return whole;
@@ -67,6 +71,12 @@ export function resolvePostbackDeferredMacros(
     return rawPrefix === "_" ? value : encodeURIComponent(value);
   });
   return { url: next, unresolved };
+}
+
+/** 延迟宏名 → subIds 下标：sub_id_N 与别名 tN 等价（1-based）。 */
+function deferredSubIdIndex(name: string): number {
+  const ordinal = name.startsWith("sub_id_") ? name.slice("sub_id_".length) : name.slice(1);
+  return Number(ordinal) - 1;
 }
 
 const UNKNOWN_MACRO_RE = /\{([a-zA-Z_][a-zA-Z0-9_]*)(?::[^{}]*)?\}/g;

@@ -2,8 +2,9 @@
  * @module web/src/pages/dashboard/dashboardQueryHooks
  * Bootstrap and standalone React Query hooks and section resolvers for the Dashboard.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchClicks, type ClickPage } from "../../lib/clicks";
+import { readDashboardSessionCache, writeDashboardSessionCache } from "../../lib/dashboard-cache";
 import {
   fetchDashboardBootstrap,
   type BootstrapSection,
@@ -22,6 +23,7 @@ export type DashboardBucket = "hour" | "day" | "month";
 
 /** Scope parameters derived from the Dashboard URL query state. */
 export interface DashboardQueryScope {
+  identity: string;
   since: string;
   until?: string;
   campaignId: string;
@@ -40,6 +42,23 @@ function toSeriesSection(
   return section.ok ? { ok: true, data: section.data.rows } : section;
 }
 
+function buildBootstrapScopeHash(scope: DashboardQueryScope): string {
+  return JSON.stringify([
+    scope.since,
+    scope.until ?? "",
+    scope.campaignId,
+    scope.bucket,
+    scope.panelDimsKey,
+    scope.needSummary,
+    scope.needRecent,
+    scope.compareSinceIso ?? "",
+  ]);
+}
+
+function resolveCampaignTruncated(bootstrapData?: Extract<DashboardBootstrapResult, { supported: true }>): boolean {
+  return Boolean(bootstrapData?.campaigns?.ok && bootstrapData.campaigns.data.truncated);
+}
+
 /**
  * Fetches the consolidated Dashboard bootstrap payload and computes the standalone fallback plan.
  */
@@ -48,19 +67,23 @@ export function useDashboardBootstrap(
   activeRetries: { scope: string; summary?: boolean; series?: boolean; campaigns?: boolean },
 ) {
   const qc = useQueryClient();
+  const bootstrapKey = queryKeys.dashboard.bootstrap({
+    since: scope.since,
+    until: scope.until,
+    campaignId: scope.campaignId,
+    bucket: scope.bucket,
+    panelDimsKey: scope.panelDimsKey,
+    needSummary: scope.needSummary,
+    needRecent: scope.needRecent,
+    compareSinceIso: scope.compareSinceIso,
+    identity: scope.identity,
+  });
+  const scopeHash = buildBootstrapScopeHash(scope);
+  const campaignsKey = queryKeys.dashboard.campaigns(scope.identity);
   const bootstrapQuery = useQuery({
-    queryKey: queryKeys.dashboard.bootstrap({
-      since: scope.since,
-      until: scope.until,
-      campaignId: scope.campaignId,
-      bucket: scope.bucket,
-      panelDimsKey: scope.panelDimsKey,
-      needSummary: scope.needSummary,
-      needRecent: scope.needRecent,
-      compareSinceIso: scope.compareSinceIso,
-    }),
-    queryFn: ({ signal }) =>
-      fetchDashboardBootstrap({
+    queryKey: bootstrapKey,
+    queryFn: async ({ signal }) => {
+      const result = await fetchDashboardBootstrap({
         sinceIso: scope.since,
         untilIso: scope.until,
         campaignId: scope.campaignId || undefined,
@@ -69,16 +92,26 @@ export function useDashboardBootstrap(
         includeSummary: scope.needSummary,
         includeRecent: scope.needRecent,
         recentLimit: 10,
-        includeCampaigns: !qc.getQueryData(queryKeys.dashboard.campaigns()),
+        includeCampaigns: !qc.getQueryData(campaignsKey),
         compareSinceIso: scope.compareSinceIso,
         signal,
-      }),
+      });
+      if (result.supported) {
+        writeDashboardSessionCache(scope.identity, scopeHash, result);
+      }
+      return result;
+    },
+    initialData: () => readDashboardSessionCache(scope.identity, scopeHash),
+    initialDataUpdatedAt: 0,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[10] === scope.identity ? keepPreviousData(previousData) : undefined,
+    staleTime: 60_000,
     retry: false,
   });
   const bootstrapData = bootstrapQuery.data?.supported ? bootstrapQuery.data : undefined;
   const fallbackEnabled = bootstrapQuery.data?.supported === false;
   const bootstrapError = bootstrapQuery.isError ? (bootstrapQuery.error as Error) : null;
-  const cachedCampaigns = qc.getQueryData<CampaignOption[]>(queryKeys.dashboard.campaigns());
+  const cachedCampaigns = qc.getQueryData<CampaignOption[]>(campaignsKey);
   const plan = dashboardStandalonePlan({
     bootstrapPending: bootstrapQuery.isPending,
     bootstrapError,
@@ -86,7 +119,7 @@ export function useDashboardBootstrap(
     needSummary: scope.needSummary,
     needRecent: scope.needRecent,
     compareSinceIso: scope.compareSinceIso,
-    campaignsTruncated: Boolean(bootstrapData?.campaigns?.ok && bootstrapData.campaigns.data.truncated),
+    campaignsTruncated: resolveCampaignTruncated(bootstrapData),
     hasBootstrapSummary: Boolean(bootstrapData?.summary),
     hasBootstrapCompareSummary: Boolean(bootstrapData?.compareSummary),
     hasBootstrapSeries: Boolean(bootstrapData?.series),
@@ -108,18 +141,19 @@ export function useStandaloneQueries(args: {
   campaignId: string;
   bucket: DashboardBucket;
   compareSinceIso: string | null;
+  identity: string;
   bootstrapCampaignRows?: CampaignOption[];
   plan: ReturnType<typeof dashboardStandalonePlan>;
 }) {
-  const { since, until, campaignId, bucket, compareSinceIso, bootstrapCampaignRows, plan } = args;
+  const { since, until, campaignId, bucket, compareSinceIso, identity, bootstrapCampaignRows, plan } = args;
   const compareSummaryQuery = useQuery({
-    queryKey: queryKeys.dashboard.summary(compareSinceIso ?? "", since, campaignId),
+    queryKey: queryKeys.dashboard.summary(compareSinceIso ?? "", since, campaignId, identity),
     queryFn: () => fetchSummary(compareSinceIso!, { untilIso: since, campaignId: campaignId || undefined }),
     retry: false,
     enabled: plan.compareSummary,
   });
   const compareSeriesQuery = useQuery({
-    queryKey: queryKeys.dashboard.compareSeries(bucket, compareSinceIso ?? "", since, campaignId),
+    queryKey: queryKeys.dashboard.compareSeries(bucket, compareSinceIso ?? "", since, campaignId, identity),
     queryFn: () =>
       fetchTimeSeriesReport(bucket, compareSinceIso!, {
         metrics: true,
@@ -130,7 +164,7 @@ export function useStandaloneQueries(args: {
     enabled: plan.compareSeries,
   });
   const campaignsQuery = useQuery({
-    queryKey: queryKeys.dashboard.campaigns(),
+    queryKey: queryKeys.dashboard.campaigns(identity),
     queryFn: async () =>
       (await listAllEntities("campaigns")).map((row) => ({ id: String(row.id), name: String(row.name ?? row.id) })),
     initialData: bootstrapCampaignRows,
@@ -138,20 +172,20 @@ export function useStandaloneQueries(args: {
     enabled: plan.campaigns,
   });
   const summaryQuery = useQuery({
-    queryKey: queryKeys.dashboard.summary(since, until, campaignId),
+    queryKey: queryKeys.dashboard.summary(since, until, campaignId, identity),
     queryFn: () => fetchSummary(since, { untilIso: until, campaignId: campaignId || undefined }),
     retry: false,
     enabled: plan.summary,
   });
   const seriesQuery = useQuery({
-    queryKey: queryKeys.dashboard.series(bucket, since, until, campaignId),
+    queryKey: queryKeys.dashboard.series(bucket, since, until, campaignId, identity),
     queryFn: () =>
       fetchTimeSeriesReport(bucket, since, { metrics: true, campaignId: campaignId || undefined, untilIso: until }),
     retry: false,
     enabled: plan.series,
   });
   const recentQuery = useQuery({
-    queryKey: queryKeys.dashboard.recent(since, until, campaignId),
+    queryKey: queryKeys.dashboard.recent(since, until, campaignId, identity),
     queryFn: () => fetchClicks({ sinceIso: since, untilIso: until, limit: 10, campaignId: campaignId || undefined }),
     retry: false,
     enabled: plan.recent,

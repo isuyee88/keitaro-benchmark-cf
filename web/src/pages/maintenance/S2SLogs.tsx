@@ -20,6 +20,7 @@ import {
 } from "../../../../shared/postback-log";
 import CursorPager from "../../components/CursorPager";
 import QueryErrorNotice from "../../components/QueryErrorNotice";
+import StatusBadge from "../../components/StatusBadge";
 import TcDataTable from "../../components/TcDataTable";
 import { apiFetch } from "../../lib/api";
 import { formatDateTime } from "../../lib/display-format";
@@ -50,6 +51,13 @@ function entityLabel(t: TFunction, value: string): string {
 function utcTime(value: string | null | undefined): string {
   if (!value) return "—";
   return formatDateTime(value, { zone: "UTC" }) || value;
+}
+
+function httpStatusToneClass(status: number | null | undefined): string {
+  if (status == null) return "text-[var(--tc-muted)]";
+  if (status >= 200 && status < 300) return "font-medium text-[var(--tc-pos)]";
+  if (status >= 300 && status < 400) return "font-medium text-[var(--tc-warning-text)]";
+  return "font-medium text-[var(--tc-neg)]";
 }
 
 function queueDeliveryLabel(t: TFunction, state: string): string {
@@ -305,23 +313,29 @@ export default function S2SLogs() {
                     accessor: "destination",
                     title: t("maintenance.s2s.colDestination", { defaultValue: "Destination" }),
                     render: (row) => (
-                      <div className="whitespace-normal">
-                        <span>{row.method}</span> <span className="break-all font-mono text-xs">{row.destination}</span>
+                      <div
+                        className="flex max-w-[360px] items-center gap-1.5"
+                        title={`${row.method} ${row.destination}`}
+                      >
+                        <span className="shrink-0 font-medium">{row.method}</span>
+                        <span className="min-w-0 truncate font-mono text-xs">{row.destination}</span>
                       </div>
                     ),
                   },
                   {
                     accessor: "state",
                     title: t("maintenance.s2s.colState", { defaultValue: "State" }),
-                    render: (row) => <>{stateLabel(t, row.state)}</>,
+                    render: (row) => <StatusBadge state={row.state} label={stateLabel(t, row.state)} />,
                   },
                   {
                     accessor: "status",
                     title: t("maintenance.s2s.colHttp", { defaultValue: "HTTP" }),
                     render: (row) => (
                       <div className="whitespace-normal">
-                        {row.status ?? "—"}
-                        {row.error && <div>{row.error.replaceAll("_", " ")}</div>}
+                        <span className={httpStatusToneClass(row.status)}>{row.status ?? "—"}</span>
+                        {row.error && (
+                          <div className="text-xs text-[var(--tc-neg)]">{row.error.replaceAll("_", " ")}</div>
+                        )}
                       </div>
                     ),
                   },

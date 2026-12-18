@@ -5,6 +5,8 @@
  */
 
 import { queryOne } from "../../infra/db";
+import { readClickContext } from "../../lib/click-context-store";
+import { extractConversionDimensions } from "../../lib/conversion-context";
 import { scopeConversionId, type ConversionRecord } from "../../lib/conversions";
 import { convertAmount, loadFxRates } from "../../lib/fx-rates";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../../lib/offer-config";
@@ -176,6 +178,24 @@ function buildInitialConversionRecord(
   };
 }
 
+async function hydrateConversionFromClickContext(
+  env: Env,
+  rec: ConversionRecord,
+  clickId: string,
+  runtime: PostbackRuntimeSettings,
+): Promise<void> {
+  const canReadContext =
+    Boolean(env.CLICK_CONTEXT_DO) &&
+    Boolean(rec.campaignId) &&
+    runtime.privacy.allowCollectingData === true &&
+    runtime.privacySnapshotConfirmed === true;
+  if (!canReadContext || !rec.campaignId) return;
+  const result = await readClickContext(env, clickId, rec.campaignId).catch(() => null);
+  if (result?.status === "captured") {
+    Object.assign(rec, extractConversionDimensions(result.context));
+  }
+}
+
 /** Loads campaign/source/offer/existing-conversion rows, settles payout and FX amounts, and builds outbound requests. */
 export async function settlePostbackConversion(
   env: Env,
@@ -220,6 +240,7 @@ export async function settlePostbackConversion(
             [persistedConversionId],
           )
         : Promise.resolve(null),
+      hydrateConversionFromClickContext(env, rec, clickPayload.clickId, runtime),
     ]);
     campaign = campaignResult;
     source = sourceResult;

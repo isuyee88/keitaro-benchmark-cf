@@ -59,7 +59,7 @@ afterEach(async () => {
 });
 
 describe("Issue #1641 Step 2 KpiCards", () => {
-  it("keeps 7 direct article tiles with exact values, delta text and neutral delta tone", () => {
+  it("keeps 7 direct article tiles with exact values, delta text and domain-aware delta tones", () => {
     const html = render(createElement(KpiCards, { summary: SUMMARY, deltas: summaryDeltas(SUMMARY, COMPARE_SUMMARY) }));
     expect(html).toContain('data-testid="dashboard-kpis-wrap"');
     expect(html).toContain('data-testid="dashboard-kpis"');
@@ -80,12 +80,22 @@ describe("Issue #1641 Step 2 KpiCards", () => {
     expect(article(html, "profit")).toContain("$12.08");
     expect(article(html, "roi")).toContain("28.55%");
 
-    for (const key of ["clicks", "uniques", "conversions", "cost", "revenue", "profit", "roi"]) {
+    for (const key of ["clicks", "uniques", "cost"]) {
       const card = article(html, key);
       expect(card).toContain('data-polarity="neutral"');
       expect(card).toContain('data-outcome="neutral"');
       expect(card).toContain(`data-testid="kpi-delta-${key}"`);
     }
+    for (const key of ["conversions", "revenue", "profit"]) {
+      const card = article(html, key);
+      expect(card).toContain('data-polarity="higher-better"');
+      expect(card).toContain('data-outcome="positive"');
+      expect(card).toContain(`data-testid="kpi-delta-${key}"`);
+    }
+    const roiCard = article(html, "roi");
+    expect(roiCard).toContain('data-polarity="higher-better"');
+    expect(roiCard).toContain('data-outcome="negative"');
+    expect(roiCard).toContain('data-testid="kpi-delta-roi"');
     expect(html).not.toContain("NaN");
   });
 

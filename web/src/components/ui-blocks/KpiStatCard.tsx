@@ -69,6 +69,14 @@ function outcomeTone(isPositiveOutcome: boolean | null): KpiTone {
   return "neutral";
 }
 
+function progressToneColor(tone: KpiTone, polarity: MetricTrendPolarity): string {
+  if (tone === "positive") return "var(--tc-pos)";
+  if (tone === "negative") return "var(--tc-neg)";
+  if (tone === "warning") return "var(--tc-warning-text)";
+  if (polarity === "lower-better") return "var(--tc-accent)";
+  return "var(--tc-primary)";
+}
+
 const COMPACT_ROOT_CLASS =
   "relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]";
 const CARD_ROOT_CLASS =
@@ -176,6 +184,7 @@ function CardBody({
   formattedValue,
   shownDelta,
   tone,
+  polarity,
   valueTone,
   valueClassName,
   badge,
@@ -189,6 +198,7 @@ function CardBody({
   formattedValue: string;
   shownDelta: string | null;
   tone: KpiTone;
+  polarity: MetricTrendPolarity;
   valueTone?: KpiTone;
   valueClassName?: string;
   badge?: KpiStatBadge | null;
@@ -198,6 +208,7 @@ function CardBody({
   deltaTestId?: string;
   children?: ReactNode;
 }) {
+  const clampedProgress = progress ? Math.max(0, Math.min(100, progress.value)) : null;
   return (
     <Stack gap="xs" className="min-w-0">
       <CardHeader label={label} badge={badge} />
@@ -210,13 +221,25 @@ function CardBody({
         valueTestId={valueTestId}
         deltaTestId={deltaTestId}
       />
-      {progress ? (
-        <Progress
-          value={progress.value}
-          size="xs"
-          aria-label={progress.label ?? label}
-          styles={{ section: { backgroundColor: "var(--tc-primary)" } }}
-        />
+      {clampedProgress !== null && progress ? (
+        <div className="space-y-1">
+          {progress.label ? (
+            <Group justify="space-between" gap="xs">
+              <Text component="span" size="xs" className="text-[var(--tc-muted)]">
+                {progress.label}
+              </Text>
+              <Text component="span" size="xs" className="tabular-nums text-[var(--tc-muted)]">
+                {Math.round(clampedProgress)}%
+              </Text>
+            </Group>
+          ) : null}
+          <Progress
+            value={clampedProgress}
+            size="xs"
+            aria-label={progress.label ?? label}
+            styles={{ section: { backgroundColor: progressToneColor(valueTone ?? tone, polarity) } }}
+          />
+        </div>
       ) : null}
       {hint ? (
         <Text component="span" size="xs" className="min-w-0 text-[var(--tc-muted)] [overflow-wrap:anywhere]">
@@ -288,6 +311,7 @@ export function KpiStatCard({
           formattedValue={formattedValue}
           shownDelta={shownDelta}
           tone={tone}
+          polarity={polarity}
           valueTone={valueTone}
           valueClassName={valueClassName}
           badge={badge}

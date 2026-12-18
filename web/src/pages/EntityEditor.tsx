@@ -205,6 +205,7 @@ function EntityEditorBody(props: EntityEditorProps) {
         tracking={st.tracking}
         savePending={st.save.isPending}
         saveDisabled={st.saveDisabled}
+        saveSuccess={st.save.isSuccess}
         removePending={st.remove.isPending}
         offersBlocked={st.offersBlocked}
         setMabOpen={campaignFlowState.setMabOpen}

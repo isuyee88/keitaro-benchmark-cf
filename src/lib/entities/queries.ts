@@ -292,15 +292,20 @@ export function purgeEntity(def: EntityDef, id: string): EntityQuery {
 }
 
 /**
- * Builds a query to list all archived rows for an entity.
+ * Builds a query to list archived rows for an entity, optionally paginated.
  *
  * @param def - Entity definition.
+ * @param pagination - Optional limit and offset for paginated archive queries.
  * @returns Parameterized SQL query.
  */
-export function listArchived(def: EntityDef): EntityQuery {
+export function listArchived(def: EntityDef, pagination?: { limit: number; offset?: number }): EntityQuery {
+  const baseSql = `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC`;
+  if (!pagination) {
+    return { sql: baseSql, params: [] };
+  }
   return {
-    sql: `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC`,
-    params: [],
+    sql: `${baseSql} LIMIT ? OFFSET ?`,
+    params: [pagination.limit, pagination.offset ?? 0],
   };
 }
 

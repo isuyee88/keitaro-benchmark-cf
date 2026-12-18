@@ -673,4 +673,84 @@ describe("drain resolves deferred postback macros from click context", () => {
       db.close();
     }
   });
+
+  it("falls back to the injected resolver (AE click events) when D1 click context is absent", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://ad.propellerads.com/conversion.php?aid=1&visitor_id={external_id}&sub={sub_id_1}&tid=PAY-1",
+          method: "GET",
+          entityType: "source_id",
+          entityId: "1",
+        },
+      ]);
+      const fallback = vi.fn(async (clickId: string) =>
+        clickId === "click-outbox-1" ? { externalId: "$1153683374880331661", subIds: ["zone-42"] } : null,
+      );
+      const res = await drainPostbackOutbox(db, { conversionId: "tid-outbox-1", macroContextFallback: fallback });
+      expect(fallback).toHaveBeenCalledWith("click-outbox-1");
+      expect(res.delivered).toBe(1);
+      expect(fetchMock.mock.calls[0][0] as string).toBe(
+        "https://ad.propellerads.com/conversion.php?aid=1&visitor_id=%241153683374880331661&sub=zone-42&tid=PAY-1",
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("resolves the inbound-alias macro {t10} from subIds instead of sending it literally", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://www.conversionpx.com/?id=1G79&value=0.07&token={t10}",
+          method: "GET",
+          entityType: "source_id",
+          entityId: "198",
+        },
+      ]);
+      const subIds = ["", "", "", "", "", "", "", "", "", "ext-token-10"];
+      const res = await drainPostbackOutbox(db, {
+        conversionId: "tid-outbox-1",
+        macroContextFallback: async () => ({ subIds }),
+      });
+      expect(res.delivered).toBe(1);
+      expect(fetchMock.mock.calls[0][0] as string).toBe(
+        "https://www.conversionpx.com/?id=1G79&value=0.07&token=ext-token-10",
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("never sends an unknown macro literally (defers instead of a 200 that cannot be attributed)", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [
+        {
+          url: "https://trends.revcontent.com/api/v1/conversion.php?rc_uuid={external_id}&amount=1&api_key={REPLACE}",
+          method: "GET",
+          entityType: "source_id",
+          entityId: "7",
+        },
+      ]);
+      const res = await drainPostbackOutbox(db, {
+        conversionId: "tid-outbox-1",
+        macroContextFallback: async () => ({ externalId: "rc-uuid-1" }),
+      });
+      expect(res.delivered).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+      const row = await db.prepare("SELECT state,last_error FROM postback_outbox").first();
+      expect(row).toMatchObject({ state: "pending", last_error: "postback_unknown_macro" });
+    } finally {
+      db.close();
+    }
+  });
 });
