@@ -46,7 +46,6 @@ export function EntityFiltersResetButton(props: EntityListToolbarProps) {
             source: undefined,
             network: undefined,
             landing: undefined,
-            withClicks: undefined,
             favourite: undefined,
             page: 0,
           },

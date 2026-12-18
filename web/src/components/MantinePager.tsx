@@ -85,16 +85,12 @@ export default function MantinePager({
   const following = nextLabel ?? t("common.nextPage", { defaultValue: "Next page" });
   const sizeLabel = pageSizeLabel ?? t("common.itemsPerPage", { defaultValue: "Items per page" });
 
-  return (
+  const pager = (
     <Group
       gap="xs"
       wrap="wrap"
       mt="sm"
-      className={
-        sticky
-          ? "tc-pager sticky bottom-0 z-10 mt-auto border-t border-[var(--tc-border)] bg-[var(--tc-bg)] py-2"
-          : "tc-pager"
-      }
+      className="tc-pager"
       data-testid={testId}
       data-mantine-pager={cursor ? "cursor" : "offset"}
     >
@@ -167,5 +163,11 @@ export default function MantinePager({
         </Group>
       )}
     </Group>
+  );
+  if (!sticky) return pager;
+  return (
+    <div className="sticky bottom-0 z-10 mt-auto border-t border-[var(--tc-border)] bg-[var(--tc-bg)] py-2">
+      {pager}
+    </div>
   );
 }
