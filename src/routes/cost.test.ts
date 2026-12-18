@@ -196,7 +196,9 @@ describe("#1193 F11：CPV 成本回写", () => {
     );
 
     // 重试幂等：表恢复后同指纹重发 → 200（不再重复审计，账本补齐）。
+    // @ts-expect-error Worker typecheck excludes Node types.
     const { readFileSync } = await import("node:fs");
+    // @ts-expect-error Worker typecheck excludes Node types.
     const { fileURLToPath } = await import("node:url");
     const migration = readFileSync(
       fileURLToPath(new URL("../../migrations/0088_cost_ledger_v2.sql", import.meta.url)),
