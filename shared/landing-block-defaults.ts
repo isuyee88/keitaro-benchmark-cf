@@ -3,6 +3,7 @@
  * Factory defaults for modular landing page blocks.
  */
 import type { ModularBlock, ModularBlockType } from "./landing-modular";
+import { DEFAULT_SMART_FORM_CONFIG } from "./smart-form-schema";
 
 const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   trust_header: {
@@ -110,6 +111,15 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     resultSubtitle: "Based on your selection, you qualify for our exclusive reader discount.",
     ctaText: "Unlock Matched Offer",
     ctaUrl: "{target}",
+  },
+  smart_form: {
+    title: DEFAULT_SMART_FORM_CONFIG.title,
+    subtitle: DEFAULT_SMART_FORM_CONFIG.subtitle,
+    submitLabel: DEFAULT_SMART_FORM_CONFIG.submitLabel,
+    submitActionUrl: DEFAULT_SMART_FORM_CONFIG.submitActionUrl,
+    showProgressBar: DEFAULT_SMART_FORM_CONFIG.showProgressBar,
+    stepsJson: JSON.stringify(DEFAULT_SMART_FORM_CONFIG.steps, null, 2),
+    rulesJson: JSON.stringify(DEFAULT_SMART_FORM_CONFIG.rules, null, 2),
   },
   social_proof: {
     heading: "Verified Reader Feedback",

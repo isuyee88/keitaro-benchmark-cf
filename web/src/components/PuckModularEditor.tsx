@@ -18,6 +18,7 @@ import {
   buildSocialProofBlock,
   buildVersusBoxBlock,
 } from "./puck-block-sections-b";
+import { buildSmartFormBlock } from "./puck-block-smart-form";
 
 interface PuckEditorProps {
   puckKey: number;
@@ -32,7 +33,7 @@ function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) 
     categories: {
       首屏与信任: { components: ["trust_header", "hero", "offer_box"] },
       榜单与对比: { components: ["top_list", "comparison_table", "versus_box"] },
-      内容与互动: { components: ["rich_media", "quiz", "social_proof"] },
+      内容与互动: { components: ["rich_media", "quiz", "smart_form", "social_proof"] },
       合规与页脚: { components: ["compliance_footer"] },
     },
     components: {
@@ -44,6 +45,7 @@ function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) 
       versus_box: buildVersusBoxBlock(accent),
       rich_media: buildRichMediaBlock(accent),
       quiz: buildQuizBlock(accent),
+      smart_form: buildSmartFormBlock(accent),
       social_proof: buildSocialProofBlock(accent),
       compliance_footer: buildComplianceFooterBlock(accent),
     },

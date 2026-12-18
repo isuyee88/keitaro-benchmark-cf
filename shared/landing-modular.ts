@@ -37,6 +37,7 @@ export const BLOCK_TYPES = [
   "versus_box",
   "rich_media",
   "quiz",
+  "smart_form",
   "social_proof",
   "compliance_footer",
 ] as const;
