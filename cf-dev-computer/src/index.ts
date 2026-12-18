@@ -27,7 +27,7 @@ function getComputerStub(env: Env, instanceName = "default") {
 }
 
 function createServer(env: Env, instanceName = "default") {
-  const server = new McpServer({ name: "cf-dev-computer", version: "0.2.0" });
+  const server = new McpServer({ name: "cf-dev-computer", version: "0.3.0" });
   const stub = getComputerStub(env, instanceName);
 
   server.tool("vm_status", "Check container state, latest snapshot ID, and persistent KV config.", {}, async () => {
@@ -81,14 +81,40 @@ function createServer(env: Env, instanceName = "default") {
 
   server.tool(
     "vm_exec",
-    "Execute a shell command inside the Cloudflare Container virtual computer with GitHub/Cloudflare credentials injected.",
+    "Execute a short (<45s) synchronous shell command inside the container with GH_TOKEN & CLOUDFLARE_API_TOKEN. For long builds/tests/Playwright, use vm_exec_bg + vm_job_status to avoid MCP Portal gateway timeouts.",
     {
       command: z.string().min(1),
       cwd: z.string().default("/workspace"),
-      timeout_sec: z.number().int().min(5).max(600).default(180),
+      timeout_sec: z.number().int().min(5).max(600).default(120),
     },
     async ({ command, cwd, timeout_sec }) => {
       const data = await stub.execShell(command, cwd, timeout_sec);
+      return { content: [{ type: "text", text: JSON.stringify(data) }] };
+    },
+  );
+
+  server.tool(
+    "vm_exec_bg",
+    "Launch a long-running command (vitest, playwright, npm ci, build) in the background and return jobId immediately (<2s) so MCP Portal / Gemini Web never times out.",
+    {
+      command: z.string().min(1),
+      cwd: z.string().default("/workspace/keitaro-benchmark-cf"),
+    },
+    async ({ command, cwd }) => {
+      const data = await stub.execBackground(command, cwd);
+      return { content: [{ type: "text", text: JSON.stringify(data) }] };
+    },
+  );
+
+  server.tool(
+    "vm_job_status",
+    "Check running status, exitCode, and recent log lines of a background job started by vm_exec_bg.",
+    {
+      job_id: z.string().min(1),
+      tail_lines: z.number().int().min(10).max(400).default(80),
+    },
+    async ({ job_id, tail_lines }) => {
+      const data = await stub.jobStatus(job_id, tail_lines);
       return { content: [{ type: "text", text: JSON.stringify(data) }] };
     },
   );
@@ -133,8 +159,9 @@ function createServer(env: Env, instanceName = "default") {
       pr_body: z.string().optional(),
       harness: HARNESS_ENUM.optional(),
       session_id: z.string().optional(),
+      skip_hooks: z.boolean().default(true),
     },
-    async ({ repo, repo_dir, branch, message, create_pr, pr_title, pr_body, harness, session_id }) => {
+    async ({ repo, repo_dir, branch, message, create_pr, pr_title, pr_body, harness, session_id, skip_hooks }) => {
       const data = await stub.gitCommitAndPush({
         repo,
         repoDir: repo_dir,
@@ -145,6 +172,7 @@ function createServer(env: Env, instanceName = "default") {
         prBody: pr_body,
         harness,
         sessionId: session_id,
+        skipHooks: skip_hooks,
       });
       return { content: [{ type: "text", text: JSON.stringify(data) }] };
     },
@@ -183,7 +211,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") {
-      return Response.json({ status: "ok", service: "cf-dev-computer", version: "0.2.0" });
+      return Response.json({ status: "ok", service: "cf-dev-computer", version: "0.3.0" });
     }
     if (url.pathname !== "/mcp") {
       return new Response("Not Found", { status: 404 });
