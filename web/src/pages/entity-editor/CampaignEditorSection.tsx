@@ -60,6 +60,7 @@ export interface CampaignEditorSectionProps {
   };
   savePending: boolean;
   saveDisabled: boolean;
+  saveSuccess?: boolean;
   removePending: boolean;
   offersBlocked: boolean;
   setMabOpen: (open: boolean) => void;

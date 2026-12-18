@@ -48,13 +48,25 @@ function ShellActions({
   savingLabel: string;
   saveLabel: string;
 }) {
+  const showSaved = saved && !dirty;
   return (
     <>
-      {saved && !dirty && <span className="text-sm text-[var(--tc-muted)]">{savedLabel}</span>}
+      {showSaved && (
+        <span
+          role="status"
+          data-testid="settings-saved-indicator"
+          className="inline-flex items-center gap-1 text-sm font-medium text-[var(--tc-success-strong)]"
+        >
+          <Icon name="check" width={14} height={14} />
+          {savedLabel}
+        </span>
+      )}
       {onSave && (
         <Button
           type="button"
           className="min-w-[61px]"
+          color={showSaved ? "green" : undefined}
+          leftSection={showSaved ? <Icon name="check" width={14} height={14} /> : undefined}
           onClick={onSave}
           disabled={saving || !dirty}
           data-testid="settings-save"

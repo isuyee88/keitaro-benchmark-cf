@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import type { ComponentConfig } from "@puckeditor/core";
-import { Badge, Group, Paper, Stack, Text } from "@mantine/core";
+import { Badge, Card, Group, Paper, Rating, Stack, Text } from "@mantine/core";
 import { sanitizeRichHtml } from "../../../shared/landing-modular";
 import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor } from "./puck-block-shared";
 
@@ -124,6 +124,12 @@ export function buildQuizBlock(accent: string): ComponentConfig {
   };
 }
 
+function parseStarRating(raw: unknown): number {
+  const num = Number.parseFloat(String(raw ?? "5"));
+  if (!Number.isFinite(num) || num <= 0) return 5;
+  return Math.min(5, Math.max(0.5, num));
+}
+
 export function buildSocialProofBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("social_proof"),
@@ -145,15 +151,41 @@ export function buildSocialProofBlock(accent: string): ComponentConfig {
       const list = Array.isArray(reviews) ? (reviews as Array<Record<string, unknown>>) : [];
       return (
         <BlockShell type="social_proof" enabled={enabled as boolean} accent={accent}>
-          <Text fw={700} size="sm" mb={6}>
+          <Text fw={700} size="sm" mb={8} style={{ color: "var(--tc-text-strong)" }}>
             {String(heading ?? "")}
           </Text>
-          <Stack gap={4}>
-            {list.map((rv, i) => (
-              <Text key={i} size="xs" c="dimmed">
-                ★ {String(rv.rating ?? "5.0")} <strong>{String(rv.author ?? "")}</strong>: {String(rv.quote ?? "")}
-              </Text>
-            ))}
+          <Stack gap="xs">
+            {list.map((rv, i) => {
+              const starValue = parseStarRating(rv.rating);
+              return (
+                <Card
+                  key={i}
+                  withBorder
+                  padding="xs"
+                  radius="sm"
+                  style={{
+                    backgroundColor: "var(--tc-surface-muted2)",
+                    borderColor: "var(--tc-border)",
+                    color: "var(--tc-text)",
+                  }}
+                >
+                  <Group justify="space-between" align="center" gap="xs" mb={4}>
+                    <Text size="xs" fw={600} style={{ color: "var(--tc-text-strong)" }}>
+                      {String(rv.author ?? "")}
+                    </Text>
+                    <Group gap={6} align="center">
+                      <Rating value={starValue} fractions={2} readOnly size="xs" aria-label={`${starValue} stars`} />
+                      <Text size="xs" fw={600} style={{ color: "var(--tc-text-muted)" }}>
+                        {String(rv.rating ?? "5.0")}
+                      </Text>
+                    </Group>
+                  </Group>
+                  <Text size="xs" style={{ color: "var(--tc-text-muted)" }}>
+                    {String(rv.quote ?? "")}
+                  </Text>
+                </Card>
+              );
+            })}
           </Stack>
         </BlockShell>
       );
