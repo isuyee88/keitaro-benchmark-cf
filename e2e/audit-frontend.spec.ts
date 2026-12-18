@@ -60,7 +60,7 @@ test("report refresh refetches applied filters even while draft grouping differs
   expect(requests[2].searchParams.get("dims")).toBe("offerId");
 });
 
-test("dashboard current and previous windows keep the same campaign across every request", async ({ page }) => {
+test("@smoke dashboard current and previous windows keep the same campaign across every request", async ({ page }) => {
   await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/admin/campaigns?**", (route) =>
