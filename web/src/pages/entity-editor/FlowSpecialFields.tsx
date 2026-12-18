@@ -72,7 +72,7 @@ function FlowTypeSelector({
       <p className="text-xs text-[var(--tc-muted)]">
         {isDefault
           ? "Default is the fallback when no other Flow applies. Filters, Position and Weight are kept but do not affect fallback selection."
-          : "Forced = 强制 rotation（Forced 组按 position 优先拦截点击，#101 已接线）。"}
+          : "Forced = 强制优先轮换（Forced 组按 position 优先匹配并拦截点击）。"}
       </p>
     </fieldset>
   );

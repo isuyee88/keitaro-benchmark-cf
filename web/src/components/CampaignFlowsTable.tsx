@@ -3,7 +3,8 @@
  * #676 / #719 从 EntityEditor.tsx 拆出 Campaign Flows 表，
  * 收敛至 Mantine 9 TcDataTable（同时减轻 EntityEditor.tsx 单文件体积）。
  */
-import { Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
+import { useState } from "react";
+import { ActionIcon, Button, Checkbox, Group, Menu, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
 import FlowFavouriteButton from "./FlowFavouriteButton";
@@ -49,6 +50,7 @@ function FlowNumericCell({
   disabled: boolean;
   onCommit: (next: number) => void;
 }) {
+  const [invalid, setInvalid] = useState(false);
   return (
     <TextInput
       key={`${String(value)}`}
@@ -61,13 +63,28 @@ function FlowNumericCell({
       max={10000}
       step={1}
       disabled={disabled}
+      error={invalid}
       defaultValue={String(value ?? "")}
+      onChange={() => {
+        if (invalid) setInvalid(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.currentTarget.value = String(value ?? 0);
+          setInvalid(false);
+          e.currentTarget.blur();
+        }
+      }}
       onBlur={(e) => {
         const next = Number(e.currentTarget.value);
         if (!e.currentTarget.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
           e.currentTarget.value = String(value ?? 0);
+          setInvalid(true);
           return;
         }
+        setInvalid(false);
         if (next === Number(value)) return;
         onCommit(next);
       }}
@@ -103,7 +120,7 @@ function FlowActionsCell({
   const id = String(f.id);
   const name = String(f.name ?? f.id);
   return (
-    <Group gap={4} justify="flex-end" wrap="wrap">
+    <Group gap={4} justify="flex-end" wrap="nowrap">
       <Button
         variant="subtle"
         size="compact-xs"
@@ -122,34 +139,44 @@ function FlowActionsCell({
       >
         {tr("campaignFlows.action.edit", "Edit")}
       </Button>
-      <Button
-        variant="subtle"
-        size="compact-xs"
-        data-testid={`campaign-flow-clone-${f.id}`}
-        disabled={clonePending}
-        onClick={() => onClone(f)}
-      >
-        {tr("campaignFlows.action.clone", "Clone")}
-      </Button>
-      <Button
-        variant="subtle"
-        size="compact-xs"
-        data-testid={`campaign-flow-detach-${f.id}`}
-        disabled={busy}
-        onClick={() => onDetach(id, name)}
-      >
-        {tr("campaignFlows.action.detach", "Detach")}
-      </Button>
-      <Button
-        variant="subtle"
-        color="red"
-        size="compact-xs"
-        data-testid={`campaign-flow-archive-${f.id}`}
-        disabled={archivePending}
-        onClick={() => onArchive(id, name)}
-      >
-        {tr("campaignFlows.action.archive", "Archive")}
-      </Button>
+      <Menu position="bottom-end" withinPortal>
+        <Menu.Target>
+          <ActionIcon
+            variant="subtle"
+            size="sm"
+            aria-label={tr("campaignFlows.action.moreAria", "More actions for {{name}}", { name })}
+            data-testid={`campaign-flow-more-${f.id}`}
+          >
+            ⋯
+          </ActionIcon>
+        </Menu.Target>
+        <Menu.Dropdown>
+          <Menu.Item
+            data-testid={`campaign-flow-clone-${f.id}`}
+            disabled={clonePending}
+            onClick={() => onClone(f)}
+          >
+            {tr("campaignFlows.action.clone", "Clone")}
+          </Menu.Item>
+          <Menu.Divider />
+          <Menu.Item
+            color="red"
+            data-testid={`campaign-flow-detach-${f.id}`}
+            disabled={busy}
+            onClick={() => onDetach(id, name)}
+          >
+            {tr("campaignFlows.action.detach", "Detach")}
+          </Menu.Item>
+          <Menu.Item
+            color="red"
+            data-testid={`campaign-flow-archive-${f.id}`}
+            disabled={archivePending}
+            onClick={() => onArchive(id, name)}
+          >
+            {tr("campaignFlows.action.archive", "Archive")}
+          </Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
     </Group>
   );
 }
