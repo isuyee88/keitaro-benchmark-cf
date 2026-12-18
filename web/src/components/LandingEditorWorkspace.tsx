@@ -98,13 +98,7 @@ function LandingTopSummaryBar({
         )}
       </div>
       {!metaCollapsed && (
-        <Button
-          type="button"
-          size="xs"
-          variant="light"
-          data-testid="landing-top-done-btn"
-          onClick={onDoneCollapse}
-        >
+        <Button type="button" size="xs" variant="light" data-testid="landing-top-done-btn" onClick={onDoneCollapse}>
           完成并收起
         </Button>
       )}
@@ -181,47 +175,107 @@ function LandingRichTabPanel({
   );
 }
 
-export default function LandingEditorWorkspace({
+interface LandingContentTabsProps {
+  isNew: boolean;
+  id?: string;
+  form: Record<string, unknown>;
+  isLocal: boolean;
+  richCollapsed: boolean;
+  activeTab: LandingWorkspaceTab;
+  htmlFieldsNode: ReactNode;
+  templateFieldsNode: ReactNode;
+  zipPanelNode?: ReactNode;
+  onTabChange: (tab: LandingWorkspaceTab) => void;
+  onFocusRich: () => void;
+  onFormPatch: (patch: Record<string, string | number>) => void;
+}
+
+function LandingContentTabs({
   isNew,
   id,
   form,
-  metaCollapsed,
-  onSetMetaCollapsed,
+  isLocal,
+  richCollapsed,
   activeTab,
-  onTabChange,
-  routingRuleCount,
-  metaFieldsNode,
   htmlFieldsNode,
   templateFieldsNode,
   zipPanelNode,
-  redirectOfferLinkNode,
-  linkedRefs,
+  onTabChange,
+  onFocusRich,
   onFormPatch,
-}: LandingEditorWorkspaceProps) {
+}: LandingContentTabsProps) {
+  return (
+    <Tabs
+      value={activeTab}
+      onChange={(v) => onTabChange((v as LandingWorkspaceTab) || "rich")}
+      keepMounted={false}
+      data-testid="landing-workspace-tabs"
+    >
+      <Tabs.List grow className="mb-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2">
+        <Tabs.Tab value="rich" data-testid="landing-tab-rich" onClick={onFocusRich}>
+          富媒体 (Puck)
+        </Tabs.Tab>
+        <Tabs.Tab value="html" data-testid="landing-tab-html">
+          HTML 源码
+        </Tabs.Tab>
+        <Tabs.Tab value="template" data-testid="landing-tab-template">
+          模板 / 压缩包
+        </Tabs.Tab>
+      </Tabs.List>
+
+      <Tabs.Panel value="rich">
+        <LandingRichTabPanel
+          isLocal={isLocal}
+          richCollapsed={richCollapsed}
+          form={form}
+          onExpandRich={onFocusRich}
+          onFormPatch={onFormPatch}
+        />
+      </Tabs.Panel>
+
+      <Tabs.Panel value="html">
+        <div
+          data-testid="landing-html-mode-panel"
+          className="w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
+        >
+          {htmlFieldsNode}
+        </div>
+      </Tabs.Panel>
+
+      <Tabs.Panel value="template">
+        <div
+          data-testid="landing-zip-mode-panel"
+          className="w-full space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
+        >
+          <div className="grid gap-3 md:grid-cols-2">{templateFieldsNode}</div>
+          {!isNew && id ? (
+            zipPanelNode
+          ) : (
+            <p className="text-xs text-[var(--tc-muted)]">请先创建并保存着陆页，随后即可上传 .zip 压缩包。</p>
+          )}
+        </div>
+      </Tabs.Panel>
+    </Tabs>
+  );
+}
+
+export default function LandingEditorWorkspace(props: LandingEditorWorkspaceProps) {
+  const { isNew, id, form, metaCollapsed, onSetMetaCollapsed, activeTab, onTabChange, routingRuleCount } = props;
   const isLocal = String(form.type ?? "local") === "local";
   const isRedirect = String(form.type ?? "") === "redirect";
   const richCollapsed = isRichMutexActive(activeTab, isLocal) && !metaCollapsed;
 
-  const handleToggleTop = () => {
-    const next = transitionTopPanel({ topCollapsed: metaCollapsed, richCollapsed }, !metaCollapsed, activeTab, isLocal);
-    onSetMetaCollapsed(next.topCollapsed);
-  };
-
-  const handleDoneCollapseTop = () => {
-    const next = transitionTopPanel({ topCollapsed: metaCollapsed, richCollapsed }, true, activeTab, isLocal);
-    onSetMetaCollapsed(next.topCollapsed);
-  };
-
+  const setTopCollapsed = (collapsed: boolean) =>
+    onSetMetaCollapsed(
+      transitionTopPanel({ topCollapsed: metaCollapsed, richCollapsed }, collapsed, activeTab, isLocal).topCollapsed,
+    );
   const handleFocusRich = () => {
-    if (!metaCollapsed) {
-      const next = transitionFocusRichMedia();
-      onSetMetaCollapsed(next.topCollapsed);
-    }
+    if (!metaCollapsed) onSetMetaCollapsed(transitionFocusRichMedia().topCollapsed);
   };
-
   const handleTabChange = (nextTab: LandingWorkspaceTab) => {
-    const next = transitionSelectContentTab({ topCollapsed: metaCollapsed, richCollapsed }, nextTab, isLocal);
-    onSetMetaCollapsed(next.topCollapsed);
+    onSetMetaCollapsed(
+      transitionSelectContentTab({ topCollapsed: metaCollapsed, richCollapsed }, nextTab, isLocal).topCollapsed,
+    );
     onTabChange(nextTab);
   };
 
@@ -237,15 +291,15 @@ export default function LandingEditorWorkspace({
           form={form}
           metaCollapsed={metaCollapsed}
           routingRuleCount={routingRuleCount}
-          onToggle={handleToggleTop}
-          onDoneCollapse={handleDoneCollapseTop}
+          onToggle={() => setTopCollapsed(!metaCollapsed)}
+          onDoneCollapse={() => setTopCollapsed(true)}
         />
         {!metaCollapsed && (
           <div className="grid gap-4 border-t border-[var(--tc-border)] p-4 lg:grid-cols-2">
             <div data-testid="landing-meta-pane" className="min-w-0">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--tc-muted)]">基础设置</div>
-              <div className="grid gap-3 md:grid-cols-2">{metaFieldsNode}</div>
-              <LandingLinkedRefs isNew={isNew} linkedRefs={linkedRefs} />
+              <div className="grid gap-3 md:grid-cols-2">{props.metaFieldsNode}</div>
+              <LandingLinkedRefs isNew={isNew} linkedRefs={props.linkedRefs} />
             </div>
             <div
               data-testid="landing-rules-panel"
@@ -253,67 +307,30 @@ export default function LandingEditorWorkspace({
             >
               <LandingRoutingPanel
                 value={String(form.routing_rules ?? "")}
-                onChange={(next) => onFormPatch({ routing_rules: next ?? "" })}
+                onChange={(next) => props.onFormPatch({ routing_rules: next ?? "" })}
               />
             </div>
           </div>
         )}
       </div>
 
-      {isRedirect && redirectOfferLinkNode}
+      {isRedirect && props.redirectOfferLinkNode}
 
       {isLocal && (
-        <Tabs
-          value={activeTab}
-          onChange={(v) => handleTabChange((v as LandingWorkspaceTab) || "rich")}
-          keepMounted={false}
-          data-testid="landing-workspace-tabs"
-        >
-          <Tabs.List grow className="mb-3 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2">
-            <Tabs.Tab value="rich" data-testid="landing-tab-rich" onClick={handleFocusRich}>
-              富媒体 (Puck)
-            </Tabs.Tab>
-            <Tabs.Tab value="html" data-testid="landing-tab-html">
-              HTML 源码
-            </Tabs.Tab>
-            <Tabs.Tab value="template" data-testid="landing-tab-template">
-              模板 / 压缩包
-            </Tabs.Tab>
-          </Tabs.List>
-
-          <Tabs.Panel value="rich">
-            <LandingRichTabPanel
-              isLocal={isLocal}
-              richCollapsed={richCollapsed}
-              form={form}
-              onExpandRich={handleFocusRich}
-              onFormPatch={onFormPatch}
-            />
-          </Tabs.Panel>
-
-          <Tabs.Panel value="html">
-            <div
-              data-testid="landing-html-mode-panel"
-              className="w-full rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
-            >
-              {htmlFieldsNode}
-            </div>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="template">
-            <div
-              data-testid="landing-zip-mode-panel"
-              className="w-full space-y-4 rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4"
-            >
-              <div className="grid gap-3 md:grid-cols-2">{templateFieldsNode}</div>
-              {!isNew && id ? (
-                zipPanelNode
-              ) : (
-                <p className="text-xs text-[var(--tc-muted)]">请先创建并保存着陆页，随后即可上传 .zip 压缩包。</p>
-              )}
-            </div>
-          </Tabs.Panel>
-        </Tabs>
+        <LandingContentTabs
+          isNew={isNew}
+          id={id}
+          form={form}
+          isLocal={isLocal}
+          richCollapsed={richCollapsed}
+          activeTab={activeTab}
+          htmlFieldsNode={props.htmlFieldsNode}
+          templateFieldsNode={props.templateFieldsNode}
+          zipPanelNode={props.zipPanelNode}
+          onTabChange={handleTabChange}
+          onFocusRich={handleFocusRich}
+          onFormPatch={props.onFormPatch}
+        />
       )}
     </div>
   );
