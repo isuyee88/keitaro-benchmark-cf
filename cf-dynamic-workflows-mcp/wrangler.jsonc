@@ -12,6 +12,13 @@
     "CLOUDFLARE_ACCOUNT_ID": "d1215a30b84b673ef0367010b0e78c10",
     "CI_ORIGIN_ROUTER_URL": "https://ci-origin-router.suyee88.workers.dev"
   },
+  "services": [
+    {
+      "binding": "CI_ORIGIN_ROUTER",
+      "service": "ci-origin-router",
+      "entrypoint": "WorkflowBridge"
+    }
+  ],
   "worker_loaders": [
     {
       "binding": "LOADER"

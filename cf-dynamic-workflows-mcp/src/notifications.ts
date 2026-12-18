@@ -3,7 +3,7 @@ import type { Env, NotificationEvent } from "./types";
 const SECRET_PATTERNS: RegExp[] = [
   /Bearer\s+[A-Za-z0-9._\-+/=]{8,}/gi,
   /\b(gh[pousr]_[A-Za-z0-9_]{12,})\b/g,
-  /\b(sk-[A-Za-z0-9_\-]{12,})\b/g,
+  /\b(sk-[A-Za-z0-9_-]{12,})\b/g,
   /(api[_-]?key|token|secret|password)\s*[:=]\s*["']?[^\s"',;]{6,}/gi,
 ];
 
@@ -52,22 +52,19 @@ function buildFeishuCard(evt: NotificationEvent) {
   }
 
   return {
-    msg_type: "interactive",
-    card: {
-      header: {
-        template: palette.template,
-        title: {
-          tag: "plain_text",
-          content: `${palette.badge} · ${evt.taskName}`,
-        },
+    header: {
+      template: palette.template,
+      title: {
+        tag: "plain_text",
+        content: `${palette.badge} · ${evt.taskName}`,
       },
-      elements: [
-        {
-          tag: "markdown",
-          content: lines.join("\n"),
-        },
-      ],
     },
+    elements: [
+      {
+        tag: "markdown",
+        content: lines.join("\n"),
+      },
+    ],
   };
 }
 
@@ -78,7 +75,42 @@ export async function dispatchDualNotifications(
 ): Promise<{ feishu: string; ciOriginRouter: string }> {
   const enableFeishu = options?.feishu !== false;
   const enableRouter = options?.ciOriginRouter !== false;
+  const card = buildFeishuCard(evt);
 
+  // Preferred path: zero-token Worker-to-Worker RPC via CI_ORIGIN_ROUTER Service Binding
+  if (env.CI_ORIGIN_ROUTER && typeof env.CI_ORIGIN_ROUTER.notifyWorkflow === "function") {
+    try {
+      const rpcRes = await env.CI_ORIGIN_ROUTER.notifyWorkflow({
+        eventId: `wf_${evt.instanceId}_${evt.status}`,
+        taskName: evt.taskName,
+        instanceId: evt.instanceId,
+        templateId: evt.templateId,
+        status: evt.status,
+        durationMs: evt.durationMs,
+        summary: redactSecrets(evt.summary),
+        failedStep: evt.failedStep,
+        lastCompletedStep: evt.lastCompletedStep,
+        errorMessage: evt.errorMessage ? redactSecrets(evt.errorMessage) : undefined,
+        sessionId: evt.sessionId,
+        harness: evt.harness,
+        feishuCard: card,
+        sendFeishu: enableFeishu,
+        sendInbox: enableRouter,
+      });
+      return {
+        feishu: rpcRes.feishu,
+        ciOriginRouter: rpcRes.inbox,
+      };
+    } catch (err) {
+      const msg = `rpc_failed: ${redactSecrets(String(err))}`;
+      return {
+        feishu: enableFeishu ? msg : "skipped",
+        ciOriginRouter: enableRouter ? msg : "skipped",
+      };
+    }
+  }
+
+  // Fallback path: direct HTTP webhook if Service Binding is not attached
   const [feishuRes, routerRes] = await Promise.allSettled([
     (async () => {
       if (!enableFeishu) return "skipped";
@@ -87,7 +119,7 @@ export async function dispatchDualNotifications(
       const resp = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildFeishuCard(evt)),
+        body: JSON.stringify({ msg_type: "interactive", card }),
         signal: AbortSignal.timeout(10_000),
       });
       if (!resp.ok) throw new Error(`Feishu HTTP ${resp.status}`);
