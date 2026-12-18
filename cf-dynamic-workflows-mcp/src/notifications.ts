@@ -153,13 +153,8 @@ export async function dispatchDualNotifications(
   ]);
 
   return {
-    feishu:
-      feishuRes.status === "fulfilled"
-        ? feishuRes.value
-        : `failed: ${redactSecrets(String(feishuRes.reason))}`,
+    feishu: feishuRes.status === "fulfilled" ? feishuRes.value : `failed: ${redactSecrets(String(feishuRes.reason))}`,
     ciOriginRouter:
-      routerRes.status === "fulfilled"
-        ? routerRes.value
-        : `failed: ${redactSecrets(String(routerRes.reason))}`,
+      routerRes.status === "fulfilled" ? routerRes.value : `failed: ${redactSecrets(String(routerRes.reason))}`,
   };
 }

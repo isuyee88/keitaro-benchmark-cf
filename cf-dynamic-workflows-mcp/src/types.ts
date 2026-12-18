@@ -43,11 +43,7 @@ export interface Env {
   CI_ROUTER_TOKEN?: string;
 }
 
-export type TemplateId =
-  | "ci-deploy-watch"
-  | "batch-offer-patrol"
-  | "approval-gated-publish"
-  | "custom-js-pipeline";
+export type TemplateId = "ci-deploy-watch" | "batch-offer-patrol" | "approval-gated-publish" | "custom-js-pipeline";
 
 export interface NotifyOptions {
   feishu?: boolean;
