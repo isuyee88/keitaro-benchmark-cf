@@ -54,28 +54,16 @@ async function existingIds(db: D1Database, ids: string[]): Promise<Set<string>> 
   return found;
 }
 
-export async function importConversions(
-  db: D1Database,
+/** 行级校验 + 文件内去重；dryRun 下重复行计 error，实导入计 skipped。 */
+function validateImportBatch(
   rows: unknown[],
+  conversionTypes: ConversionType[],
   dryRun: boolean,
-  conversionTypes: ConversionType[] = [],
-  /**
-   * 可选内部收集器（私有，不进入公开 ImportResult / 路由 JSON）：
-   * 本片实际 `inserted:true` 且生成了非空回传目标的 conversionId。
-   * dryRun、全 skipped、失败或无目标不会写入。
-   */
-  scope?: string[],
-  /**
-   * #666-B/缓存收敛 方案 A：转化写入后同步写回容量缓存键的可选回调。
-   * route 层持有 env 时传入 (db, rec)，在 res.inserted 后触发 write-through，命中即读到实时计数。
-   */
-  onInserted?: (db: D1Database, rec: ConversionRecord) => Promise<void> | void,
-): Promise<ImportResult> {
+): { errors: ImportError[]; valid: Array<{ rec: ConversionRecord; row: number }>; duplicates: number } {
   const errors: ImportError[] = [];
   const valid: Array<{ rec: ConversionRecord; row: number }> = [];
   const seen = new Set<string>();
   let duplicates = 0;
-
   rows.forEach((raw, i) => {
     const row = i + 1;
     const parsed = validateImportRow(raw, row);
@@ -107,24 +95,72 @@ export async function importConversions(
       row,
     });
   });
+  return { errors, valid, duplicates };
+}
 
-  if (dryRun) {
-    const existing = await existingIds(
-      db,
-      valid.map((v) => v.rec.conversionId),
-    );
-    return {
-      dryRun: true,
-      total: rows.length,
-      valid: valid.length,
-      inserted: 0,
-      skipped: valid.filter((v) => existing.has(v.rec.conversionId)).length,
-      failed: errors.length,
-      errors,
-    };
-  }
+export async function importConversions(
+  db: D1Database,
+  rows: unknown[],
+  dryRun: boolean,
+  conversionTypes: ConversionType[] = [],
+  /**
+   * 可选内部收集器（私有，不进入公开 ImportResult / 路由 JSON）：
+   * 本片实际 `inserted:true` 且生成了非空回传目标的 conversionId。
+   * dryRun、全 skipped、失败或无目标不会写入。
+   */
+  scope?: string[],
+  /**
+   * #666-B/缓存收敛 方案 A：转化写入后同步写回容量缓存键的可选回调。
+   * route 层持有 env 时传入 (db, rec)，在 res.inserted 后触发 write-through，命中即读到实时计数。
+   */
+  onInserted?: (db: D1Database, rec: ConversionRecord) => Promise<void> | void,
+): Promise<ImportResult> {
+  const { errors, valid, duplicates } = validateImportBatch(rows, conversionTypes, dryRun);
+  if (dryRun) return dryRunImportResult(db, valid, rows.length, errors);
+  const write = await performImportWrites(db, valid, duplicates, conversionTypes, scope, onInserted);
+  return {
+    dryRun: false,
+    total: rows.length,
+    valid: valid.length,
+    inserted: write.inserted,
+    skipped: write.skipped,
+    failed: errors.length + write.writeFailed,
+    errors: [...errors, ...write.errors],
+  };
+}
 
-  const invalid = errors.length;
+/** dryRun：只读去重后的实际已存在数汇总。 */
+async function dryRunImportResult(
+  db: D1Database,
+  valid: Array<{ rec: ConversionRecord; row: number }>,
+  total: number,
+  errors: ImportError[],
+): Promise<ImportResult> {
+  const existing = await existingIds(
+    db,
+    valid.map((v) => v.rec.conversionId),
+  );
+  return {
+    dryRun: true,
+    total,
+    valid: valid.length,
+    inserted: 0,
+    skipped: valid.filter((v) => existing.has(v.rec.conversionId)).length,
+    failed: errors.length,
+    errors,
+  };
+}
+
+/** 实导入写循环：每行写转化 + 容量 write-through；失败计入 errors。 */
+async function performImportWrites(
+  db: D1Database,
+  valid: Array<{ rec: ConversionRecord; row: number }>,
+  duplicates: number,
+  conversionTypes: ConversionType[],
+  scope?: string[],
+  onInserted?: (db: D1Database, rec: ConversionRecord) => Promise<void> | void,
+): Promise<{ inserted: number; skipped: number; writeFailed: number; errors: ImportError[] }> {
+  const errors: ImportError[] = [];
   let inserted = 0;
   let skipped = duplicates;
   let writeFailed = 0;
@@ -153,14 +189,5 @@ export async function importConversions(
       });
     }
   }
-
-  return {
-    dryRun: false,
-    total: rows.length,
-    valid: valid.length,
-    inserted,
-    skipped,
-    failed: invalid + writeFailed,
-    errors,
-  };
+  return { inserted, skipped, writeFailed, errors };
 }

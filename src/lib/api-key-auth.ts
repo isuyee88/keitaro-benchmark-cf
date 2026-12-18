@@ -9,6 +9,7 @@ import type { Context, MiddlewareHandler } from "hono";
 
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
+import { sha256HexText } from "./crypto-primitives";
 import { bearerToken } from "./auth";
 import { noStore } from "./cache";
 
@@ -73,8 +74,7 @@ function toHex(bytes: Uint8Array): string {
 
 /** SHA-256(token) 的 64 位小写十六进制哈希；持久化用，绝不存明文。 */
 export async function hashApiKey(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  return toHex(new Uint8Array(digest));
+  return sha256HexText(token);
 }
 
 /** 生成 256 位随机密钥；明文仅在本函数产生一次，调用方负责只落库哈希。 */

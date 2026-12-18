@@ -1,7 +1,7 @@
 // latency-probe.mjs —— #379 点击热路径首跳响应头测速。
-// node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination]
+// node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination] [p95BelowMs=200]
 // Sequential GET, no redirect following. With expectedDestination, all attempts must
-// return 302 to the given origin/path and client P95 must be <200 ms.
+// return 302 to the given origin/path and client P95 must be below the threshold.
 // Exit: 0 diagnostic or acceptance pass, 1 failed, 2 invalid arguments.
 
 import {
@@ -15,6 +15,7 @@ const rawUrl = process.argv[2];
 const n = Number(process.argv[3] ?? 20);
 const timeoutMs = Number(process.argv[4] ?? 20000);
 const expectedArgument = process.argv[5];
+const targetMs = Number(process.argv[6] ?? STRICT_P95_MS);
 let url;
 let expected;
 try {
@@ -39,9 +40,15 @@ if (
   n < 1 ||
   !Number.isInteger(timeoutMs) ||
   timeoutMs < 1 ||
-  timeoutMs > 2_147_483_647
+  timeoutMs > 2_147_483_647 ||
+  !Number.isSafeInteger(targetMs) ||
+  targetMs < 1 ||
+  targetMs > STRICT_P95_MS ||
+  process.argv.length > 7
 ) {
-  console.error("usage: node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination]");
+  console.error(
+    "usage: node latency-probe.mjs <clickUrl> [n=20] [timeoutMs=20000] [expectedDestination] [p95BelowMs=200]",
+  );
   process.exit(2);
 }
 
@@ -147,7 +154,7 @@ for (let i = 0; i < n; i++) {
 }
 
 const client = summarize(ttfbSamples);
-const passed = strictProbePasses(n, ttfbSamples.length, client.p95);
+const passed = strictProbePasses(n, ttfbSamples.length, client.p95, targetMs);
 console.log(
   JSON.stringify(
     {
@@ -163,7 +170,7 @@ console.log(
         ? {
             acceptance: {
               passed,
-              p95_below_ms: STRICT_P95_MS,
+              p95_below_ms: targetMs,
               min_samples: MIN_ACCEPTANCE_SAMPLES,
               wrong_destination: wrongDestination,
             },

@@ -20,6 +20,8 @@ import { evaluateFlowFilters } from "./flow-filter-runtime";
  *   可选按 `middlewareAllowedHosts` 白名单校验主机；非法或缺失时渲染错误页，绝不跳转到任意/危险协议。
  */
 
+import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";
+
 const ENCODER = new TextEncoder();
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const MAX_URL_BYTES = 8192;
@@ -142,21 +144,11 @@ export function validateMiddlewareTarget(
 }
 
 function escapeHtmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return escapeHtmlAttribute(value);
 }
 
 function escapeScriptString(value: string): string {
-  return JSON.stringify(value)
-    .replaceAll("<", "\\u003c")
-    .replaceAll(">", "\\u003e")
-    .replaceAll("&", "\\u0026")
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
+  return escapeJavaScriptString(value);
 }
 
 const SECURITY_HEADERS = {

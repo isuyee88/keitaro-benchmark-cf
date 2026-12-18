@@ -5,6 +5,7 @@
 // 兼容：#666 遗留的 "npk_<64位hex>" 密钥仍可鉴权（resolve 同时接受 10–24 位字母数字与 npk_ 前缀）。
 
 import { queryOne } from "../infra/db";
+import { sha256HexText } from "./crypto-primitives";
 
 /** #666 遗留密钥前缀（仅用于向后兼容解析；新密钥不再带该前缀）。 */
 export const NETWORK_POSTBACK_KEY_TAG = "npk_";
@@ -31,8 +32,7 @@ export function globalKeyMode(value: string | undefined): GlobalKeyMode {
 }
 
 export async function sha256Hex(value: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256HexText(value);
 }
 
 export interface GeneratedNetworkKey {

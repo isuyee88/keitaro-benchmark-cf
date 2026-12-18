@@ -8,14 +8,15 @@
  * 行为契约：与抽取前逐字节一致（迁移期由 click.ts 的既有测试继续覆盖）。
  */
 import { type FlowConfig } from "./flow-config";
+import { sha256Bytes } from "./crypto-primitives";
 import { parseFlowFilters } from "../../shared/flow-filters";
 
 /** visitor code：ip+ua 的 SHA-256 前 6 字节 hex；不可用时返回空串（绝不抛错）。 */
 export async function computeVisitorCode(ip: string, ua: string): Promise<string> {
   if (!ip && !ua) return "";
   try {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}\0${ua}`));
-    return [...new Uint8Array(digest.slice(0, 6))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const digest = await sha256Bytes(new TextEncoder().encode(`${ip}\0${ua}`));
+    return Array.from(digest.slice(0, 6), (b) => b.toString(16).padStart(2, "0")).join("");
   } catch {
     return "";
   }

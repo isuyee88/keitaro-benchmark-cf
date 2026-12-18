@@ -3,7 +3,7 @@
 export const STRICT_P95_MS = 200;
 export const MIN_ACCEPTANCE_SAMPLES = 200;
 
-export function strictProbePasses(requested, successful, p95) {
+export function strictProbePasses(requested, successful, p95, targetMs = STRICT_P95_MS) {
   return (
     Number.isSafeInteger(requested) &&
     requested >= MIN_ACCEPTANCE_SAMPLES &&
@@ -11,7 +11,7 @@ export function strictProbePasses(requested, successful, p95) {
     typeof p95 === "number" &&
     Number.isFinite(p95) &&
     p95 >= 0 &&
-    p95 < STRICT_P95_MS
+    p95 < targetMs
   );
 }
 
