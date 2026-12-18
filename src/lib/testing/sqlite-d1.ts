@@ -118,6 +118,8 @@ const MIGRATIONS = [
   "0093_retention_purge.sql",
   // #1185 D4 F4：alarm_rules 作用域列（scope_type/campaign_id/offer_id）+ 作用域索引 + 默认规则 seed。
   "0094_alarm_rules_scope.sql",
+  // #1554：媒体位行为遥测、去重索引、止损规则与审计日志表（expand-only）。
+  "0095_placement_telemetry_and_rules.sql",
 ];
 
 interface SqliteStatement {

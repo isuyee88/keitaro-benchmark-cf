@@ -120,11 +120,7 @@ function checkL2Filter(
   return reasons.length > 0 ? `L2 low-intent filter: ${reasons.join(", ")} (${stat.clicks} clicks)` : null;
 }
 
-function checkL3StopLoss(
-  stat: PlacementStatRow,
-  rule: PlacementStopLossRule,
-  inCooldown: boolean,
-): string | null {
+function checkL3StopLoss(stat: PlacementStatRow, rule: PlacementStopLossRule, inCooldown: boolean): string | null {
   if (stat.conversions !== 0) return null;
   if (inCooldown && stat.lastRuleTier === "L3") return null;
   const effectivePayout = stat.avgPayout > 0 ? stat.avgPayout : rule.l3DefaultPayout;
@@ -154,15 +150,36 @@ export function evaluatePlacementRule(
 
   const l1Reason = checkL1Fuse(stat, derived, rule, inCooldown);
   if (l1Reason) {
-    return { campaignId: stat.campaignId, siteId: stat.siteId, tier: "L1", action: "blacklist", reason: l1Reason, metrics };
+    return {
+      campaignId: stat.campaignId,
+      siteId: stat.siteId,
+      tier: "L1",
+      action: "blacklist",
+      reason: l1Reason,
+      metrics,
+    };
   }
   const l2Reason = checkL2Filter(stat, derived, baselineLpCtr, rule, inCooldown);
   if (l2Reason) {
-    return { campaignId: stat.campaignId, siteId: stat.siteId, tier: "L2", action: rule.l2Action, reason: l2Reason, metrics };
+    return {
+      campaignId: stat.campaignId,
+      siteId: stat.siteId,
+      tier: "L2",
+      action: rule.l2Action,
+      reason: l2Reason,
+      metrics,
+    };
   }
   const l3Reason = checkL3StopLoss(stat, rule, inCooldown);
   if (l3Reason) {
-    return { campaignId: stat.campaignId, siteId: stat.siteId, tier: "L3", action: "blacklist", reason: l3Reason, metrics };
+    return {
+      campaignId: stat.campaignId,
+      siteId: stat.siteId,
+      tier: "L3",
+      action: "blacklist",
+      reason: l3Reason,
+      metrics,
+    };
   }
   return null;
 }
@@ -267,7 +284,13 @@ async function applyPlacementMatch(
       fetchImpl,
     );
     platformStatus = actionRes.status;
-    nextStatus = match.action === "blacklist" ? "blocked" : "bid_lowered";
+    // 仅在外部平台真实执行成功时才推进为 blocked / bid_lowered；失败/缺凭据回退 alerted 以便冷却后重试，杜绝漏封烧钱。
+    nextStatus =
+      actionRes.ok && actionRes.status === "executed"
+        ? match.action === "blacklist"
+          ? "blocked"
+          : "bid_lowered"
+        : "alerted";
   }
 
   await executeSql(
