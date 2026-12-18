@@ -23,6 +23,8 @@ import { backfillConversionDimensions } from "./lib/conversion-dimensions-backfi
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { auditRetentionDryRun } from "./lib/retention";
+import { runPlacementStopLossCron } from "./lib/placement-stop-loss";
+import { prunePlacementTelemetryDedup } from "./lib/placement-telemetry";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { runDueConnectorSyncs } from "./lib/connector-scheduler";
 import { prewarmActiveCampaignConfigs } from "./lib/live-config-prewarm";
@@ -444,6 +446,28 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           error: e instanceof Error ? e.message : String(e),
         }),
       );
+    }
+  }
+
+  // #1554 媒体位（Site ID）三层漏斗自动止损巡检：每 15 分钟执行一次，前置空表门卫避免无流量空扫。
+  if (
+    new Date(nowMs).getUTCMinutes() % 15 === 0 &&
+    (await queueHasLiveWork(env.DB, "SELECT 1 FROM placement_stats WHERE status <> 'blocked' LIMIT 1"))
+  ) {
+    try {
+      const stopLoss = await runWithTimeout(
+        runPlacementStopLossCron(env, nowMs),
+        cronTaskTimeoutMs(env),
+        "placement-stop-loss",
+      );
+      console.log(JSON.stringify({ event: "placement-stop-loss", cron: controller.cron, ...stopLoss }));
+      await runWithTimeout(
+        prunePlacementTelemetryDedup(env.DB, 7 * 86_400_000, nowMs),
+        cronTaskTimeoutMs(env),
+        "placement-dedup-prune",
+      );
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "placement-stop-loss", error: e instanceof Error ? e.message : String(e) }));
     }
   }
 
