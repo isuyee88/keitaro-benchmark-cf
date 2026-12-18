@@ -63,9 +63,15 @@ export async function captureClickObservation(
     .filter((parent) => parent.selectedFlow?.collectClicks !== false)
     .map((parent) => parent.payload.campaignId),
 ): Promise<void> {
-  const { state, clickId, requestUrl, dims, isBot, collection, uniqueness } = ctx;
-  const { env, c, input, timingOn } = state;
-  if (!env.CLICK_CONTEXT_DO || !privacyAllowed || !runtime.privacySnapshotConfirmed || !uniqueness.uniqueStub) {
+  const { state, clickId, requestUrl, dims, isBot, collection, entryStateTier } = ctx;
+  const { env, c, input, options, timingOn } = state;
+  if (
+    options.dryRun ||
+    entryStateTier.tier === "edge" ||
+    !env.CLICK_CONTEXT_DO ||
+    !privacyAllowed ||
+    !runtime.privacySnapshotConfirmed
+  ) {
     return;
   }
   if (!shouldCaptureRawClickContext(env, clickId)) return;
@@ -153,13 +159,13 @@ export async function captureFailedDeliveryParents(
   parents: readonly FlowSelectionResult[],
   observedParents: readonly FlowSelectionResult[],
 ): Promise<void> {
-  const { state, uniqueness } = ctx;
-  const { env, c, timingOn } = state;
+  const { state } = ctx;
+  const { env, c, options, timingOn } = state;
   if (
     selectedFlow?.flowDeliveryVersion !== 2 ||
+    options.dryRun ||
     !env.CLICK_CONTEXT_DO ||
     !runtime.privacySnapshotConfirmed ||
-    !uniqueness.uniqueStub ||
     !observedParents.length
   ) {
     return;
