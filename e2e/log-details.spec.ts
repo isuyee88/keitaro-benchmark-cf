@@ -5,6 +5,8 @@ import { pinReportTimezone, seedLocale } from "./helpers";
 import type { ClickRow } from "../web/src/lib/clicks";
 import type { ConversionRow } from "../web/src/lib/conversions";
 
+test.describe.configure({ mode: "serial" });
+
 const click: ClickRow = {
   clickId: "click-1",
   ts: "2026-01-01 00:30:00",
