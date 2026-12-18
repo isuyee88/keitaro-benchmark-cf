@@ -41,6 +41,7 @@ export {
   type RuleMode,
   type RuleTier,
 };
+export { unblockPlacement } from "./placement-stop-loss-store";
 
 export interface PlacementEvaluationMatch {
   campaignId: string;
