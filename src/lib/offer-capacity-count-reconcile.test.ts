@@ -210,6 +210,48 @@ describe("#379 offer capacity counters", () => {
     expect(await counter("1")).toEqual({ total_used: 1, day_key: "2026-11-10", day_used: 1 });
     expect(await counter("5")).toEqual({ total_used: 0, day_key: null, day_used: 0 });
   });
+
+  it("有界分页触发 maxPages 时持久化 app_meta 游标并在下一轮续扫完成 (#1746 PR 1.4)", async () => {
+    await offer(1, 10);
+    await offer(2, 10);
+    await writePostbackConversion(DB, {
+      conversionId: "c1",
+      clickId: "k1",
+      campaignId: "1",
+      offerId: "1",
+      status: "sale",
+      createdAt: "2026-11-10T00:00:00.000Z",
+    });
+    await writePostbackConversion(DB, {
+      conversionId: "c2",
+      clickId: "k2",
+      campaignId: "1",
+      offerId: "2",
+      status: "sale",
+      createdAt: "2026-11-10T01:00:00.000Z",
+    });
+    await DB.prepare("UPDATE offer_capacity_counters SET total_used=99").run();
+
+    const first = await reconcileCapacityCounters(DB, { nowMs: NOW, pageSize: 1, maxPages: 1 });
+    expect(first.offers).toBe(1);
+    expect(first.updated).toBe(1);
+    expect(first.truncated).toBe(true);
+    const saved = await DB.prepare(
+      "SELECT value FROM app_meta WHERE key = 'capacity_reconcile:counted_cursor'",
+    ).first();
+    expect(saved).toEqual({ value: "1" });
+
+    const second = await reconcileCapacityCounters(DB, { nowMs: NOW, pageSize: 1, maxPages: 2 });
+    expect(second.offers).toBe(1);
+    expect(second.updated).toBe(1);
+    expect(second.truncated).toBeUndefined();
+    const cleared = await DB.prepare(
+      "SELECT value FROM app_meta WHERE key = 'capacity_reconcile:counted_cursor'",
+    ).first();
+    expect(cleared).toEqual({ value: "" });
+    expect(await counter("1")).toEqual({ total_used: 1, day_key: "2026-11-10", day_used: 1 });
+    expect(await counter("2")).toEqual({ total_used: 1, day_key: "2026-11-10", day_used: 1 });
+  });
 });
 
 describe("offerCapacityDay 民事日口径", () => {
