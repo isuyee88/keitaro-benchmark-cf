@@ -10,6 +10,8 @@ import {
   isAdminEntryPath,
   isAssetPath,
   isServicePath,
+  loadHostPolicyCached,
+  invalidateHostPolicyCache,
   type HostTrackingDomainRow,
 } from "./host-policy";
 
@@ -267,5 +269,56 @@ describe("#147 语义：管理面板开启时 catch 不得劫持 SPA 深链", ()
     const res = await app.request("https://track.example.com/campaigns/42/flows/new", {}, { DB } as never);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/c/42");
+  });
+});
+
+describe("loadHostPolicyCached（持久快照 + 负缓存 TTL + isolate 内存缓存）", () => {
+  it("命中域写入持久 KV（无短 TTL），重复读走 isolate 内存；失效后重新回源", async () => {
+    const store = new Map<string, string>();
+    const kv = {
+      get: async (k: string) => store.get(k) ?? null,
+      put: async (k: string, v: string, opts?: unknown) => {
+        store.set(k, v);
+        putCalls.push({ k, v, opts });
+      },
+      delete: async (k: string) => {
+        store.delete(k);
+      },
+    };
+    const putCalls: Array<{ k: string; v: string; opts?: unknown }> = [];
+    let loads = 0;
+    const loader = async () => {
+      loads += 1;
+      return base({ hostname: "cached.example.com" });
+    };
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv } as never;
+    const first = await loadHostPolicyCached(env, "cached.example.com", loader, kv);
+    const second = await loadHostPolicyCached(env, "cached.example.com", loader, kv);
+    expect(first?.hostname).toBe("cached.example.com");
+    expect(second?.hostname).toBe("cached.example.com");
+    expect(loads).toBe(1);
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0]?.opts).toBeUndefined();
+
+    await invalidateHostPolicyCache(env, "cached.example.com");
+    await loadHostPolicyCached(env, "cached.example.com", loader, kv);
+    expect(loads).toBe(2);
+  });
+
+  it("未命中域写入 1h 负缓存 TTL", async () => {
+    const putCalls: Array<{ k: string; v: string; opts?: unknown }> = [];
+    const kv = {
+      get: async () => null,
+      put: async (k: string, v: string, opts?: unknown) => {
+        putCalls.push({ k, v, opts });
+      },
+      delete: async () => {},
+    };
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv } as never;
+    const res = await loadHostPolicyCached(env, "unknown.example.com", async () => null, kv);
+    expect(res).toBeNull();
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0]?.v).toBe("");
+    expect(putCalls[0]?.opts).toEqual({ expirationTtl: 3600 });
   });
 });
