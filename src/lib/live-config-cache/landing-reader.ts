@@ -142,13 +142,13 @@ export async function readLandingHtmlCached(
     return null;
   }
   const [version, landingEpoch] = await Promise.all([
-    readLiveConfigVersion(env, undefined, observe && ((...args) => observe("version", ...args))),
+    readLiveConfigVersion(env, defer, observe && ((...args) => observe("version", ...args))),
     readEntityEpoch(
       env,
       landingEpochMemo,
       landingEpochKey,
       landingId,
-      undefined,
+      defer,
       observe && ((...args) => observe("epoch", ...args)),
     ),
   ]);
