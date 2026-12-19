@@ -28,6 +28,46 @@ function formatWeightShare(weight: number, totalWeight: number): string {
   return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
 }
 
+function FlowRowMetricsFields({
+  row,
+  idx,
+  onPatch,
+}: {
+  row: FlowRowEntry;
+  idx: number;
+  onPatch: (patch: Partial<FlowRowEntry>) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      <div className="space-y-1">
+        <span className="block text-xs text-[var(--tc-muted)]">Weight</span>
+        <SliderNumberInput
+          ariaLabel={`Row ${idx + 1} weight`}
+          min={0}
+          max={10000}
+          step={1}
+          size="sm"
+          className="w-28"
+          value={row.weight}
+          onChange={(weight) => onPatch({ weight })}
+        />
+      </div>
+      <div className="space-y-1">
+        <span className="block text-xs text-[var(--tc-muted)]">Position</span>
+        <TextInput
+          aria-label={`Row ${idx + 1} position`}
+          type="number"
+          min={0}
+          max={10000}
+          className="w-24"
+          value={row.position}
+          onChange={(e) => onPatch({ position: Number(e.currentTarget.value) })}
+        />
+      </div>
+    </div>
+  );
+}
+
 function FlowRowItem({
   row,
   idx,
@@ -61,7 +101,14 @@ function FlowRowItem({
             {shareLabel}
           </span>
         </div>
-        <Button type="button" variant="subtle" color="red" size="compact-xs" aria-label={`Remove row ${idx + 1}`} onClick={onRemove}>
+        <Button
+          type="button"
+          variant="subtle"
+          color="red"
+          size="compact-xs"
+          aria-label={`Remove row ${idx + 1}`}
+          onClick={onRemove}
+        >
           Remove
         </Button>
       </div>
@@ -84,33 +131,7 @@ function FlowRowItem({
           onChange={(offer_id) => onPatch({ offer_id })}
         />
       </div>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <span className="block text-xs text-[var(--tc-muted)]">Weight</span>
-          <SliderNumberInput
-            ariaLabel={`Row ${idx + 1} weight`}
-            min={0}
-            max={10000}
-            step={1}
-            size="sm"
-            className="w-28"
-            value={row.weight}
-            onChange={(weight) => onPatch({ weight })}
-          />
-        </div>
-        <div className="space-y-1">
-          <span className="block text-xs text-[var(--tc-muted)]">Position</span>
-          <TextInput
-            aria-label={`Row ${idx + 1} position`}
-            type="number"
-            min={0}
-            max={10000}
-            className="w-24"
-            value={row.position}
-            onChange={(e) => onPatch({ position: Number(e.currentTarget.value) })}
-          />
-        </div>
-      </div>
+      <FlowRowMetricsFields row={row} idx={idx} onPatch={onPatch} />
     </div>
   );
 }
