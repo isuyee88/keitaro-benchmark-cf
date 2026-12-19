@@ -17,6 +17,7 @@ import { listAllEntities, updateEntity, type EntityRow } from "../lib/entities";
 import { campaignListsInvalid } from "../lib/lists";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { closeIntent } from "../lib/dialog-layer";
+import { safeErrorMessage } from "../lib/safe-error";
 
 type ListKey = "blacklist" | "whitelist" | "list_mode" | "block_redirect";
 type ListDraft = Record<ListKey, string>;
@@ -105,7 +106,7 @@ export default function BlackWhiteListsModal({ onClose }: { onClose: () => void 
       await refreshEntityCache(qc, "campaigns", [selectedId]);
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(safeErrorMessage(e));
     } finally {
       setSaving(false);
     }

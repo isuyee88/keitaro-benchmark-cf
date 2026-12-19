@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import Modal from "../../components/Modal";
 import { closeIntent } from "../../lib/dialog-layer";
 import { resetUserPassword } from "../../lib/users";
+import { safeErrorMessage } from "../../lib/safe-error";
 
 export interface ResetPasswordModalProps {
   userId: number;
@@ -156,7 +157,7 @@ export default function ResetPasswordModal({ userId, username, onClose, onSucces
       setConfirmPassword("");
       onSuccess(username);
     } catch (e: unknown) {
-      setError((e as Error).message);
+      setError(safeErrorMessage(e));
     } finally {
       setSubmitting(false);
     }

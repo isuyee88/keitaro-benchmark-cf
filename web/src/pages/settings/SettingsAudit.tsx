@@ -3,7 +3,7 @@
 // #1549：全量 i18n + 时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Button, Table } from "@mantine/core";
+import { Button, NativeSelect, Table, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { fetchSettingsAudit, type SettingsAuditEntry } from "../../lib/settings";
@@ -54,6 +54,143 @@ function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
         ))}
       </Table.Tbody>
     </Table>
+  );
+}
+
+function filterAuditRows(rows: SettingsAuditEntry[], query: string, keyFilter: string): SettingsAuditEntry[] {
+  const q = query.trim().toLowerCase();
+  if (!q && !keyFilter) return rows;
+  return rows.filter((r) => {
+    if (keyFilter && r.key !== keyFilter) return false;
+    if (!q) return true;
+    return (
+      r.key.toLowerCase().includes(q) ||
+      r.actor.toLowerCase().includes(q) ||
+      r.changedFields.some((f) => f.toLowerCase().includes(q))
+    );
+  });
+}
+
+function AuditToolbar({
+  query,
+  keyFilter,
+  availableKeys,
+  shownCount,
+  totalCount,
+  isFetching,
+  onQueryChange,
+  onKeyFilterChange,
+  onClear,
+  onRefresh,
+}: {
+  query: string;
+  keyFilter: string;
+  availableKeys: string[];
+  shownCount: number;
+  totalCount: number;
+  isFetching: boolean;
+  onQueryChange: (val: string) => void;
+  onKeyFilterChange: (val: string) => void;
+  onClear: () => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const activeCount = (query.trim() ? 1 : 0) + (keyFilter ? 1 : 0);
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="settings-audit-toolbar">
+      <TextInput
+        aria-label={t("settings.audit.searchAria", { defaultValue: "Filter audit entries" })}
+        className="w-full sm:w-[240px]"
+        size="sm"
+        data-testid="settings-audit-search"
+        placeholder={t("settings.audit.searchPlaceholder", { defaultValue: "Search field, actor, or key…" })}
+        value={query}
+        onChange={(e) => onQueryChange(e.currentTarget.value)}
+      />
+      <NativeSelect
+        aria-label={t("settings.audit.keyAria", { defaultValue: "Filter by setting key" })}
+        className="w-full sm:w-[170px]"
+        size="sm"
+        data-testid="settings-audit-key-filter"
+        value={keyFilter}
+        onChange={(e) => onKeyFilterChange(e.currentTarget.value)}
+        data={[
+          { value: "", label: t("settings.audit.allKeys", { defaultValue: "All sections" }) },
+          ...availableKeys.map((k) => ({ value: k, label: k })),
+        ]}
+      />
+      {activeCount > 0 && (
+        <>
+          <Button type="button" variant="subtle" size="sm" data-testid="settings-audit-clear" onClick={onClear}>
+            {t("common.clear", { defaultValue: "Clear" })} <span className="tabular-nums">({activeCount})</span>
+          </Button>
+          <span className="text-xs tabular-nums text-[var(--tc-muted)]" data-testid="settings-audit-filter-count">
+            {shownCount} / {totalCount}
+          </span>
+        </>
+      )}
+      <Button
+        type="button"
+        variant="default"
+        size="sm"
+        className="ml-auto"
+        data-testid="settings-audit-refresh"
+        disabled={isFetching}
+        onClick={onRefresh}
+      >
+        {t("common.refresh", { defaultValue: "Refresh" })}
+      </Button>
+    </div>
+  );
+}
+
+function AuditContent({
+  rows,
+  isFetching,
+  onRefresh,
+}: {
+  rows: SettingsAuditEntry[];
+  isFetching: boolean;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [keyFilter, setKeyFilter] = useState("");
+  if (rows.length === 0) {
+    return (
+      <p data-testid="settings-audit-empty" className="text-sm text-[var(--tc-muted)]">
+        {t("settings.audit.empty", { defaultValue: "No settings changes recorded yet." })}
+      </p>
+    );
+  }
+  const availableKeys = Array.from(new Set(rows.map((r) => r.key))).sort();
+  const filteredRows = filterAuditRows(rows, query, keyFilter);
+  return (
+    <>
+      <AuditToolbar
+        query={query}
+        keyFilter={keyFilter}
+        availableKeys={availableKeys}
+        shownCount={filteredRows.length}
+        totalCount={rows.length}
+        isFetching={isFetching}
+        onQueryChange={setQuery}
+        onKeyFilterChange={setKeyFilter}
+        onClear={() => {
+          setQuery("");
+          setKeyFilter("");
+        }}
+        onRefresh={onRefresh}
+      />
+      {filteredRows.length === 0 ? (
+        <p data-testid="settings-audit-no-matches" className="text-sm text-[var(--tc-muted)]">
+          {t("settings.audit.noMatches", { defaultValue: "No audit entries match the current filter." })}
+        </p>
+      ) : (
+        <AuditRows rows={filteredRows} />
+      )}
+    </>
   );
 }
 
@@ -109,7 +246,6 @@ export default function SettingsAudit() {
     );
   }
 
-  const rows = q.data.rows;
   return (
     <SettingsShell title={t("settings.audit.title", { defaultValue: "Settings audit" })} pageId="audit">
       <p className="mb-4 text-sm text-[var(--tc-muted)]">
@@ -124,13 +260,7 @@ export default function SettingsAudit() {
           defaultValue: `Times are shown in ${zoneLabel}.`,
         })}
       </p>
-      {rows.length === 0 ? (
-        <p data-testid="settings-audit-empty" className="text-sm text-[var(--tc-muted)]">
-          {t("settings.audit.empty", { defaultValue: "No settings changes recorded yet." })}
-        </p>
-      ) : (
-        <AuditRows rows={rows} />
-      )}
+      <AuditContent rows={q.data.rows} isFetching={q.isFetching} onRefresh={() => setRetryTick((n) => n + 1)} />
     </SettingsShell>
   );
 }

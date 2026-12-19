@@ -264,7 +264,7 @@ export function EntityColumnsPopover(props: EntityColumnsPopoverProps) {
       shadow="lg"
       id={`${name}-columns-popover`}
     >
-      <Tooltip label={L("Columns")}>
+      <Tooltip withinPortal label={L("Columns")}>
         <span data-testid="column-picker" className="inline-flex">
           <Popover.Target>
             <ActionIcon
