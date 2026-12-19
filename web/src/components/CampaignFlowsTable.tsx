@@ -116,7 +116,10 @@ function FlowMoreMenu({
   onClone,
   onDetach,
   onArchive,
-}: Pick<FlowActionsCellProps, "f" | "busy" | "clonePending" | "archivePending" | "onClone" | "onDetach" | "onArchive"> & {
+}: Pick<
+  FlowActionsCellProps,
+  "f" | "busy" | "clonePending" | "archivePending" | "onClone" | "onDetach" | "onArchive"
+> & {
   id: string;
   name: string;
   tr: CampaignFlowsLabelResolver;
@@ -138,10 +141,20 @@ function FlowMoreMenu({
           {tr("campaignFlows.action.clone", "Clone")}
         </Menu.Item>
         <Menu.Divider />
-        <Menu.Item color="red" data-testid={`campaign-flow-detach-${f.id}`} disabled={busy} onClick={() => onDetach(id, name)}>
+        <Menu.Item
+          color="red"
+          data-testid={`campaign-flow-detach-${f.id}`}
+          disabled={busy}
+          onClick={() => onDetach(id, name)}
+        >
           {tr("campaignFlows.action.detach", "Detach")}
         </Menu.Item>
-        <Menu.Item color="red" data-testid={`campaign-flow-archive-${f.id}`} disabled={archivePending} onClick={() => onArchive(id, name)}>
+        <Menu.Item
+          color="red"
+          data-testid={`campaign-flow-archive-${f.id}`}
+          disabled={archivePending}
+          onClick={() => onArchive(id, name)}
+        >
           {tr("campaignFlows.action.archive", "Archive")}
         </Menu.Item>
       </Menu.Dropdown>
