@@ -9,7 +9,6 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
-import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "./landing-alias";
 
 export interface HostTrackingDomainRow {
@@ -167,23 +166,50 @@ export async function loadDomainForHostPolicy(env: Env, host: string): Promise<H
   return row ?? null;
 }
 
-/** Host 策略缓存：命中和未命中都缓存，避免每个 SPA 请求都读 D1（统一读 CLICK_CONFIG_CACHE_TTL）。
- *  域变更路径（create/update/archive/delete/attach/detach）必须调用 invalidateHostPolicyCache 主动失效。 */
+/** Host 策略缓存：
+ *  - 命中域快照持久写入 KV（无短 TTL，避免稳态每 3–5 分钟到期回写），域变更路径调用 invalidateHostPolicyCache 主动失效。
+ *  - 未命中（未知 Host）写入空串负缓存并保留 1h TTL，防止扫描流量常驻 KV。
+ *  - 同 isolate 内加有界内存缓存（300s TTL，上限 256 条），减少跨请求 KV 读。 */
 const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
+const HOST_POLICY_MEMO_TTL_MS = 300_000;
+const HOST_POLICY_MEMO_MAX = 256;
+const HOST_POLICY_NEGATIVE_KV_TTL_SEC = 3600;
+type HostPolicyMemoEntry = { row: HostTrackingDomainRow | null; exp: number };
+const hostPolicyMemo = new WeakMap<object, Map<string, HostPolicyMemoEntry>>();
 type HostPolicyCache = {
-  get(key: string): Promise<string | null>;
+  get(key: string, opts?: unknown): Promise<string | null>;
   put(key: string, value: string, opts?: unknown): Promise<void>;
   delete(key: string): Promise<void>;
 };
 
-/** 主动失效单个 host 的 Host 策略缓存（写库成功后调用）。失败不抛——TTL(60s) 兜底收敛；
- *  记录 console.warn（event + hostname）供排查。 */
+function getHostPolicyMemo(cache: object): Map<string, HostPolicyMemoEntry> {
+  let map = hostPolicyMemo.get(cache);
+  if (!map) {
+    map = new Map();
+    hostPolicyMemo.set(cache, map);
+  }
+  return map;
+}
+
+function setHostPolicyMemo(cache: object, key: string, row: HostTrackingDomainRow | null): void {
+  const map = getHostPolicyMemo(cache);
+  if (map.size >= HOST_POLICY_MEMO_MAX && !map.has(key)) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, { row, exp: Date.now() + HOST_POLICY_MEMO_TTL_MS });
+}
+
+/** 主动失效单个 host 的 Host 策略缓存（写库成功后调用，同步清除本 isolate 内存缓存与 KV 快照）。 */
 export async function invalidateHostPolicyCache(env: Env, host: string): Promise<void> {
   if (!host) return;
   const cache = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null;
-  if (!cache || typeof cache.delete !== "function") return;
+  if (!cache) return;
+  const key = hostPolicyCacheKey(host);
+  hostPolicyMemo.get(cache)?.delete(key);
+  if (typeof cache.delete !== "function") return;
   try {
-    await cache.delete(hostPolicyCacheKey(host));
+    await cache.delete(key);
   } catch {
     console.warn({ event: "hostpolicy_cache_invalidate_failed", hostname: host });
   }
@@ -197,17 +223,28 @@ export async function loadHostPolicyCached(
 ): Promise<HostTrackingDomainRow | null> {
   const key = hostPolicyCacheKey(host);
   if (cache) {
+    const memo = hostPolicyMemo.get(cache)?.get(key);
+    if (memo && memo.exp > Date.now()) return memo.row;
     try {
-      const hit = await cache.get(key);
-      if (hit !== null && hit !== undefined) return hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
+      const hit = await cache.get(key, { cacheTtl: 300 });
+      if (hit !== null && hit !== undefined) {
+        const parsed = hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
+        setHostPolicyMemo(cache, key, parsed);
+        return parsed;
+      }
     } catch {
       /* 缓存故障不影响读取正确性：退化为 D1。 */
     }
   }
   const row = await loader(env, host);
   if (cache) {
+    setHostPolicyMemo(cache, key, row);
     try {
-      await cache.put(key, row ? JSON.stringify(row) : "", { expirationTtl: liveConfigCacheTtlSeconds(env) });
+      if (row) {
+        await cache.put(key, JSON.stringify(row));
+      } else {
+        await cache.put(key, "", { expirationTtl: HOST_POLICY_NEGATIVE_KV_TTL_SEC });
+      }
     } catch {
       /* 缓存写失败不影响本次请求。 */
     }

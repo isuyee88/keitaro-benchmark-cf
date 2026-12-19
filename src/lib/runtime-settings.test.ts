@@ -6,6 +6,7 @@ import { normalizeConversionStatus } from "./settings";
 import {
   asnInList,
   buildRuntimeSettings,
+  compactRuntimeSettingsForKv,
   defaultRuntimeSettings,
   ipMatchesList,
   isConfiguredBot,
@@ -134,7 +135,7 @@ describe("runtime settings 读取层", () => {
     const s = defaultRuntimeSettings();
     await putRuntimeSettings(env, s);
     expect(runtimeSettingsKey(env as any)).toBe("settings:runtime:v1:test");
-    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", JSON.stringify(s));
+    expect(put).toHaveBeenCalledWith("settings:runtime:v1:test", JSON.stringify(compactRuntimeSettingsForKv(s)));
   });
 
   it("round-trips configured conversion types, transitions and capacity effects through runtime KV", async () => {
@@ -165,6 +166,41 @@ describe("runtime settings 读取层", () => {
     await expect(putRuntimeSettings(env, defaultRuntimeSettings())).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("compactRuntimeSettingsForKv strips disabled uaRules and UI-only metadata", () => {
+    const built = buildRuntimeSettings([
+      {
+        key: "bots",
+        value: JSON.stringify({
+          uaRules: [
+            {
+              id: "r1",
+              pattern: "Googlebot/",
+              match: "contains",
+              enabled: true,
+              category: "search-engine",
+              source: "arcjet",
+              comment: "UI-only comment",
+            },
+            {
+              id: "r2",
+              pattern: "DisabledBot/",
+              match: "contains",
+              enabled: false,
+              category: "other",
+              source: "arcjet",
+              comment: "Should be stripped",
+            },
+          ],
+        }),
+      },
+    ]);
+    const compact = compactRuntimeSettingsForKv(built);
+    expect(compact.bots.uaRules).toEqual([
+      { id: "r1", pattern: "Googlebot/", match: "contains", enabled: true, category: "", source: "", comment: "" },
+    ]);
+    expect(built.bots.uaRules).toHaveLength(2);
   });
 
   it("refreshRuntimeSettings 从 D1 重建并写穿", async () => {

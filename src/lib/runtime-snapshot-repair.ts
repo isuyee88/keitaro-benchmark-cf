@@ -6,7 +6,7 @@ import { buildCampaignConfig, buildCampaignTombstone } from "./campaign-config";
 import { buildSourceConfig } from "./source-config";
 import { buildLandingHtml } from "./landing-config";
 import { syncCampaignFlows } from "./flow-config";
-import { buildRuntimeSettings, runtimeSettingsKey } from "./runtime-settings";
+import { buildRuntimeSettings, compactRuntimeSettingsForKv, runtimeSettingsKey } from "./runtime-settings";
 
 const KINDS = [
   "offers",
@@ -204,7 +204,7 @@ async function repairSettings(env: Env): Promise<boolean> {
   let settings = await load();
   let repaired = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const expected = JSON.stringify(settings);
+    const expected = JSON.stringify(compactRuntimeSettingsForKv(settings));
     if (matchesSnapshot(await readKvStrict(env, key), expected)) {
       if (pending) await deleteKvStrict(env, pendingKey);
       return repaired;

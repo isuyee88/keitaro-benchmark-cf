@@ -156,9 +156,30 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
   }
 }
 
+/** 运行时 KV 快照瘦身：剥离未启用的 Bot UA 规则与后台 UI 专用元数据（comment/source/category），
+ *  完整规则仍保留在 D1 app_settings 供管理页读取。降低冷启动 JSON.parse() CPU 与 isolate 堆内存。 */
+export function compactRuntimeSettingsForKv(settings: RuntimeSettings): RuntimeSettings {
+  const uaRules = settings.bots.uaRules;
+  if (!Array.isArray(uaRules) || uaRules.length === 0) return settings;
+  const compactRules = uaRules
+    .filter((rule) => rule.enabled === true)
+    .map(({ id, pattern, match, enabled }) => ({ id, pattern, match, enabled, category: "", source: "", comment: "" }));
+  return {
+    ...settings,
+    bots: {
+      ...settings.bots,
+      uaRules: compactRules,
+    },
+  };
+}
+
 /** D1 remains committed on publication failure; bounded Cron reconciliation repairs stale as well as missing snapshots. */
 export async function putRuntimeSettings(env: Env, settings: RuntimeSettings): Promise<void> {
-  const ok = await writeKvText(env.DOMAIN_CONFIG_CACHE, runtimeSettingsKey(env), JSON.stringify(settings));
+  const ok = await writeKvText(
+    env.DOMAIN_CONFIG_CACHE,
+    runtimeSettingsKey(env),
+    JSON.stringify(compactRuntimeSettingsForKv(settings)),
+  );
   if (!ok) {
     console.warn("[settings] runtime settings cache write failed");
   }
