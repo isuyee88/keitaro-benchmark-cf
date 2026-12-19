@@ -92,18 +92,7 @@ function FlowNumericCell({
   );
 }
 
-function FlowActionsCell({
-  f,
-  busy,
-  progressionFlowId,
-  clonePending,
-  archivePending,
-  onToggleProgression,
-  onOpenEdit,
-  onClone,
-  onDetach,
-  onArchive,
-}: {
+interface FlowActionsCellProps {
   f: Record<string, unknown>;
   busy: boolean;
   progressionFlowId: string | null;
@@ -114,69 +103,78 @@ function FlowActionsCell({
   onClone: (flow: Record<string, unknown>) => void;
   onDetach: (flowId: string, flowName: string) => void;
   onArchive: (flowId: string, flowName: string) => void;
+}
+
+function FlowMoreMenu({
+  f,
+  id,
+  name,
+  busy,
+  clonePending,
+  archivePending,
+  tr,
+  onClone,
+  onDetach,
+  onArchive,
+}: Pick<FlowActionsCellProps, "f" | "busy" | "clonePending" | "archivePending" | "onClone" | "onDetach" | "onArchive"> & {
+  id: string;
+  name: string;
+  tr: CampaignFlowsLabelResolver;
 }) {
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <ActionIcon
+          variant="subtle"
+          size="sm"
+          aria-label={tr("campaignFlows.action.moreAria", "More actions for {{name}}", { name })}
+          data-testid={`campaign-flow-more-${f.id}`}
+        >
+          ⋯
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item data-testid={`campaign-flow-clone-${f.id}`} disabled={clonePending} onClick={() => onClone(f)}>
+          {tr("campaignFlows.action.clone", "Clone")}
+        </Menu.Item>
+        <Menu.Divider />
+        <Menu.Item color="red" data-testid={`campaign-flow-detach-${f.id}`} disabled={busy} onClick={() => onDetach(id, name)}>
+          {tr("campaignFlows.action.detach", "Detach")}
+        </Menu.Item>
+        <Menu.Item color="red" data-testid={`campaign-flow-archive-${f.id}`} disabled={archivePending} onClick={() => onArchive(id, name)}>
+          {tr("campaignFlows.action.archive", "Archive")}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function FlowActionsCell(props: FlowActionsCellProps) {
   const { t } = useTranslation();
   const tr: CampaignFlowsLabelResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});
-  const id = String(f.id);
-  const name = String(f.name ?? f.id);
+  const id = String(props.f.id);
+  const name = String(props.f.name ?? props.f.id);
   return (
     <Group gap={4} justify="flex-end" wrap="nowrap">
       <Button
         variant="subtle"
         size="compact-xs"
         aria-label={tr("campaignFlows.action.progressionAria", "Progression for {{name}}", { name })}
-        aria-expanded={progressionFlowId === id}
-        data-testid={`campaign-flow-progression-${f.id}`}
-        onClick={() => onToggleProgression(id)}
+        aria-expanded={props.progressionFlowId === id}
+        data-testid={`campaign-flow-progression-${props.f.id}`}
+        onClick={() => props.onToggleProgression(id)}
       >
         {tr("campaignFlows.action.progression", "LP/Offer")}
       </Button>
       <Button
         variant="subtle"
         size="compact-xs"
-        data-testid={`campaign-flow-edit-${f.id}`}
-        onClick={() => onOpenEdit(id)}
+        data-testid={`campaign-flow-edit-${props.f.id}`}
+        onClick={() => props.onOpenEdit(id)}
       >
         {tr("campaignFlows.action.edit", "Edit")}
       </Button>
-      <Menu position="bottom-end" withinPortal>
-        <Menu.Target>
-          <ActionIcon
-            variant="subtle"
-            size="sm"
-            aria-label={tr("campaignFlows.action.moreAria", "More actions for {{name}}", { name })}
-            data-testid={`campaign-flow-more-${f.id}`}
-          >
-            ⋯
-          </ActionIcon>
-        </Menu.Target>
-        <Menu.Dropdown>
-          <Menu.Item
-            data-testid={`campaign-flow-clone-${f.id}`}
-            disabled={clonePending}
-            onClick={() => onClone(f)}
-          >
-            {tr("campaignFlows.action.clone", "Clone")}
-          </Menu.Item>
-          <Menu.Divider />
-          <Menu.Item
-            color="red"
-            data-testid={`campaign-flow-detach-${f.id}`}
-            disabled={busy}
-            onClick={() => onDetach(id, name)}
-          >
-            {tr("campaignFlows.action.detach", "Detach")}
-          </Menu.Item>
-          <Menu.Item
-            color="red"
-            data-testid={`campaign-flow-archive-${f.id}`}
-            disabled={archivePending}
-            onClick={() => onArchive(id, name)}
-          >
-            {tr("campaignFlows.action.archive", "Archive")}
-          </Menu.Item>
-        </Menu.Dropdown>
-      </Menu>
+      <FlowMoreMenu {...props} id={id} name={name} tr={tr} />
     </Group>
   );
 }

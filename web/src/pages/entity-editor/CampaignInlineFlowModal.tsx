@@ -334,33 +334,39 @@ function resolveApplyBlockReason(
   return null;
 }
 
+function InlineFlowModalFooter(p: {
+  applyBlockReason: string | null;
+  applyDisabled: boolean;
+  creation: ReturnType<typeof useFlowCreation>;
+  flowCloseBlocked: boolean;
+  newFlowRulesError: string;
+  onRequestClose: () => void;
+  onCreateFlow: () => void;
+}) {
+  return (
+    <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tc-border)] px-6 py-4">
+      <div className="min-w-0 flex-1">
+        {!p.creation.isPending && !p.creation.locked && p.applyBlockReason && (
+          <p role="status" data-testid="create-flow-block-reason" className="truncate text-xs text-[var(--tc-danger)]" title={p.applyBlockReason}>
+            {p.applyBlockReason}
+          </p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button type="button" variant="default" disabled={p.flowCloseBlocked} onClick={p.onRequestClose}>Cancel</Button>
+        <Button variant="action-primary" type="button" disabled={p.applyDisabled} onClick={() => { if (!p.newFlowRulesError) p.onCreateFlow(); }}>
+          {p.creation.isPending ? "Applying…" : "Apply"}
+        </Button>
+      </div>
+    </footer>
+  );
+}
+
 export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
-  const {
-    campaignId,
-    flowForm,
-    flowTab,
-    setFlowTab,
-    newFlowType,
-    newFlowMode,
-    newLandingPool,
-    newOfferPool,
-    newFilterCount,
-    monitoringDrafts,
-    newFlowRulesError,
-    creation,
-    flowCloseBlocked,
-    inlineFlowLayer,
-    inlineFlowDialogRef,
-    onRequestClose,
-    onCreateFlow,
-  } = props;
-  const schemaError = flowSchemaFormError(newFlowMode, { ...flowForm, campaign_id: campaignId }, window.location.href, {
-    landingPool: newLandingPool,
-    offerPool: newOfferPool,
-  });
+  const { campaignId, flowForm, flowTab, setFlowTab, newFlowType, newFlowMode, newLandingPool, newOfferPool, newFilterCount, monitoringDrafts, newFlowRulesError, creation, flowCloseBlocked, inlineFlowLayer, inlineFlowDialogRef, onRequestClose, onCreateFlow } = props;
+  const schemaError = flowSchemaFormError(newFlowMode, { ...flowForm, campaign_id: campaignId }, window.location.href, { landingPool: newLandingPool, offerPool: newOfferPool });
   const applyBlockReason = resolveApplyBlockReason(flowForm.name, newFlowRulesError, schemaError);
   const applyDisabled = creation.isPending || creation.locked || Boolean(applyBlockReason);
-
   return (
     <EntityModal
       open
@@ -377,43 +383,17 @@ export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
       overlayTestId="create-flow-overlay"
     >
       <InlineFlowModalHeader flowCloseBlocked={flowCloseBlocked} onRequestClose={onRequestClose} />
-      <InlineFlowTabBar
-        flowTab={flowTab}
-        setFlowTab={setFlowTab}
-        showFilters={newFlowType.showFilters}
-        newFilterCount={newFilterCount}
-        monitoringCount={monitoringDrafts.length}
-      />
+      <InlineFlowTabBar flowTab={flowTab} setFlowTab={setFlowTab} showFilters={newFlowType.showFilters} newFilterCount={newFilterCount} monitoringCount={monitoringDrafts.length} />
       <InlineFlowModalBody {...props} />
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-        <div className="min-w-0 flex-1">
-          {!creation.isPending && !creation.locked && applyBlockReason && (
-            <p
-              role="status"
-              data-testid="create-flow-block-reason"
-              className="truncate text-xs text-[var(--tc-danger)]"
-              title={applyBlockReason}
-            >
-              {applyBlockReason}
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button type="button" variant="default" disabled={flowCloseBlocked} onClick={onRequestClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="action-primary"
-            type="button"
-            disabled={applyDisabled}
-            onClick={() => {
-              if (!newFlowRulesError) onCreateFlow();
-            }}
-          >
-            {creation.isPending ? "Applying…" : "Apply"}
-          </Button>
-        </div>
-      </footer>
+      <InlineFlowModalFooter
+        applyBlockReason={applyBlockReason}
+        applyDisabled={applyDisabled}
+        creation={creation}
+        flowCloseBlocked={flowCloseBlocked}
+        newFlowRulesError={newFlowRulesError}
+        onRequestClose={onRequestClose}
+        onCreateFlow={onCreateFlow}
+      />
     </EntityModal>
   );
 }
