@@ -96,6 +96,8 @@ export function LogsToolbar({
   onOpenClean,
 }: LogsToolbarProps) {
   const { t } = useTranslation();
+  const activeFilterCount =
+    (search.trim() ? 1 : 0) + (tab === "System" ? (category ? 1 : 0) + (action ? 1 : 0) + (level ? 1 : 0) : 0);
 
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -122,6 +124,18 @@ export function LogsToolbar({
           availableCategories={availableCategories}
           onUpdateUrl={onUpdateUrl}
         />
+      )}
+      {activeFilterCount > 0 && (
+        <Button
+          type="button"
+          variant="subtle"
+          size="sm"
+          data-testid="logs-filters-clear"
+          onClick={() => onUpdateUrl({ q: "", category: "", action: "", level: "" }, { replace: true })}
+        >
+          {t("maintenance.logs.clearFilters", { defaultValue: "Clear" })}{" "}
+          <span className="tabular-nums">({activeFilterCount})</span>
+        </Button>
       )}
       <Button variant="default" size="sm" className="ml-auto" onClick={onReload} disabled={!hasActiveQuery}>
         {t("maintenance.logs.reload", { defaultValue: "Reload" })}
