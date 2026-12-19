@@ -15,6 +15,14 @@ function resolveTieredOrigin(env: Env, cacheBase?: string): string | null {
   const candidate = (cacheBase || env.TRACKER_ORIGIN || "").replace(/\/$/, "").trim();
   if (!candidate || candidate.includes("livecfg.internal")) return null;
   if (!/^https:\/\//i.test(candidate)) return null;
+  try {
+    const host = new URL(candidate).hostname.toLowerCase();
+    if (host.endsWith(".example") || host.endsWith(".test") || host.endsWith(".invalid") || host === "localhost") {
+      return null;
+    }
+  } catch {
+    return null;
+  }
   return candidate;
 }
 

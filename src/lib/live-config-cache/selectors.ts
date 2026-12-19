@@ -121,7 +121,9 @@ export async function readVersionEdgeCached(env: Env): Promise<string | null> {
   try {
     const edgeTtl = selectorEdgeCacheTtlSeconds(env);
     const raw =
-      edgeTtl > 0 ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl }) : await cache.get(liveConfigVersionKey);
+      edgeTtl > 0
+        ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl })
+        : await cache.get(liveConfigVersionKey);
     return raw && raw.trim() ? raw.trim() : null;
   } catch {
     return null;
