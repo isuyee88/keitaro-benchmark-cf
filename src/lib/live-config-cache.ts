@@ -39,7 +39,8 @@ export {
   readVersionForInvalidation,
 } from "./live-config-cache/selectors";
 
-export { readLiveClickConfigCached, readLiveClickConfigSnapshot } from "./live-config-cache/config-reader";
+export { readLiveClickConfigCached } from "./live-config-cache/config-reader";
+export { readLiveClickConfigSnapshot } from "./live-config-cache/snapshot-reader";
 
 export { loadLandingHtml, readLandingHtmlCached } from "./live-config-cache/landing-reader";
 

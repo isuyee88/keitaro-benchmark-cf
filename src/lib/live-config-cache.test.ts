@@ -308,9 +308,9 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
     const kvWrite = kv.putMock.mock.calls.find(([key]) => key === liveConfigCacheKey("vA", "12c"));
     expect(kvWrite).toBeDefined();
     expect(kvWrite?.[2]).toEqual({ expirationTtl: 86400 });
-    // 无 version 的 latest 快照必须保持基础 config TTL（不可被内容 KV 读取 cacheTtl 拉长到 24h）。
+    // latest 快照同样按长 TTL 写入，避免 5 分钟即 404 导致冷机房多绕权威链。
     const latestWrite = kv.putMock.mock.calls.find(([key]) => key === liveConfigLatestKey("12c"));
-    expect(latestWrite?.[2]).toEqual({ expirationTtl: 300 });
+    expect(latestWrite?.[2]).toEqual({ expirationTtl: 86400 });
   });
 });
 
