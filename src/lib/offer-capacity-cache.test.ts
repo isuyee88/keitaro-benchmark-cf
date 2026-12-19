@@ -170,12 +170,12 @@ describe("#perf 容量判定边缘缓存", () => {
     expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "999999999" } as any)).toBe(86_400_000);
     expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "-1" } as any)).toBe(300_000);
     // #1746 PR 2.2b: 独立 OFFER_CAPACITY_CACHE_TTL_SEC（5..300s）可覆盖长 CLICK_CONFIG_CACHE_TTL
-    expect(
-      capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "3600", OFFER_CAPACITY_CACHE_TTL_SEC: "30" } as any),
-    ).toBe(30_000);
-    expect(
-      capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "3600", OFFER_CAPACITY_CACHE_TTL_SEC: "999" } as any),
-    ).toBe(30_000);
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "3600", OFFER_CAPACITY_CACHE_TTL_SEC: "30" } as any)).toBe(
+      30_000,
+    );
+    expect(capacityCacheTtlMs({ CLICK_CONFIG_CACHE_TTL: "3600", OFFER_CAPACITY_CACHE_TTL_SEC: "999" } as any)).toBe(
+      30_000,
+    );
     expect(capacityCacheKey("v1", "7")).toBe("livecfg:v2:v1:cap:7");
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "true" } as any)).toBe(true);
     expect(capacityCacheEnabled({ CLICK_CAP_CACHE: "0" } as any)).toBe(false);

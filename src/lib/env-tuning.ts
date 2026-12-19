@@ -232,9 +232,7 @@ export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIG
 // 结论：现有 CAPACITY_HIGH_WATERMARK_TTL_SEC 已是「容量条目快速失效」的等价机制，不重复造；如需更敏锐只需调小它。
 
 /** 11b. Offer 容量缓存独立 TTL（秒，允许 5..300）；未设时返回 null 由调用方回退 CLICK_CONFIG_CACHE_TTL。 */
-export function offerCapacityCacheTtlSeconds(
-  env?: Partial<Pick<Env, "OFFER_CAPACITY_CACHE_TTL_SEC">>,
-): number | null {
+export function offerCapacityCacheTtlSeconds(env?: Partial<Pick<Env, "OFFER_CAPACITY_CACHE_TTL_SEC">>): number | null {
   const raw = env?.OFFER_CAPACITY_CACHE_TTL_SEC;
   if (raw === undefined || raw === null || String(raw).trim() === "") return null;
   return parseEnvInt(raw, 30, 5, 300);
