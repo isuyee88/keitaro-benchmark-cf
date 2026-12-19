@@ -19,6 +19,11 @@ export function adminClaimsOf(c: Context): AdminClaims | null {
   return (value as AdminClaims | undefined) ?? null;
 }
 
+/** #1746 E-3：特权管理员判定一律 fail-closed，缺 role 时绝不默认提权为 administrator。 */
+export function isAdministratorClaims(claims: AdminClaims | null | undefined): boolean {
+  return claims?.role === "administrator";
+}
+
 /** #665 P4：诊断端点按管理员身份（sub + 回退 IP）分 key 限流，避免单一全局 key 互相挤占。 */
 export function adminRateLimitKey(c: Context, scope: string): string {
   const sub = adminClaimsOf(c)?.sub?.trim();

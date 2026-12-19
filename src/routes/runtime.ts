@@ -2,7 +2,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { adminClaimsOf, requireAdmin } from "../lib/auth";
+import { adminClaimsOf, isAdministratorClaims, requireAdmin } from "../lib/auth";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { readGeoProfileOptions } from "../lib/geo-profiles";
 
@@ -45,7 +45,12 @@ adminBootstrap.get("/", async (c) => {
   return c.json({
     ok: true,
     me: claims
-      ? { ok: true, sub: claims.sub, role: claims.role ?? "administrator", permissions: claims.permissions }
+      ? {
+          ok: true,
+          sub: claims.sub,
+          role: isAdministratorClaims(claims) ? "administrator" : (claims.role ?? null),
+          permissions: claims.permissions,
+        }
       : null,
     currency: settings.main.currency,
     timezone: settings.main.reportTimezone,

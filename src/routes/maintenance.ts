@@ -7,7 +7,7 @@
 import { Hono, type Context } from "hono";
 
 import type { Env } from "../types";
-import { adminClaimsOf } from "../lib/auth";
+import { adminClaimsOf, isAdministratorClaims } from "../lib/auth";
 import { backfillConversionDimensions } from "../lib/conversion-dimensions-backfill";
 import { clickAeDataset, clickAeTable } from "../lib/ae-dataset";
 import { queryReport } from "../lib/report";
@@ -171,10 +171,10 @@ maintenance.post("/retention/purge", async (c) => {
 
 type MaintenanceContext = Context<{ Bindings: Env }>;
 
-/** #1185：物理清理只允许 administrator（维护写成员/只读成员一律拒绝；旧 token 无 role 视为 administrator）。 */
+/** #1185 / #1746 E-3：物理清理只允许显式 administrator（缺 role 一律 fail-closed 拒绝）。 */
 function retentionPurgeAdminClaims(c: MaintenanceContext) {
   const claims = adminClaimsOf(c);
-  return claims && (claims.role ?? "administrator") === "administrator" ? claims : null;
+  return isAdministratorClaims(claims) ? claims : null;
 }
 
 function forbiddenAdmin(c: MaintenanceContext) {

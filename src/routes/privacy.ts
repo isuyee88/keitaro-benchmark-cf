@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import type { Env } from "../types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
-import { adminClaimsOf } from "../lib/auth";
+import { adminClaimsOf, isAdministratorClaims } from "../lib/auth";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 
@@ -63,10 +63,8 @@ function safeParseJson(raw: unknown): unknown {
 
 function requireAdministrator(c: Context<{ Bindings: Env }>): string | null {
   const claims = adminClaimsOf(c);
-  if (!claims) return null;
-  const role = claims.role ?? "administrator";
-  if (role !== "administrator") return null;
-  return claims.sub || "administrator";
+  if (!isAdministratorClaims(claims)) return null;
+  return claims!.sub || "administrator";
 }
 
 interface ErasureCounts {

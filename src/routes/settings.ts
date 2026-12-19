@@ -19,7 +19,7 @@ import {
 import { importUaRules } from "../../shared/bot-ua";
 import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit, AUDIT_VIEW_LIMIT, toAuditView } from "../lib/settings-audit";
-import { adminClaimsOf, bearerToken } from "../lib/auth";
+import { adminClaimsOf, bearerToken, isAdministratorClaims } from "../lib/auth";
 import { verifyJwt } from "../lib/jwt";
 import { canAccess, parsePermissions, type Role } from "../lib/users";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
@@ -72,9 +72,10 @@ settings.get("/", async (c) => {
   try {
     const rows = await readRows(c.env);
     const claims = adminClaimsOf(c);
-    const role: Role = claims?.role ?? "administrator";
+    const isAdmin = isAdministratorClaims(claims);
+    const role: Role = isAdmin ? "administrator" : "member";
     const permissions = parsePermissions(JSON.stringify(claims?.permissions ?? {}));
-    const canRevealKey = role === "administrator" || canAccess(role, permissions, "settings", "write");
+    const canRevealKey = isAdmin || (claims !== null && canAccess(role, permissions, "settings", "write"));
     const rawKey = c.env.POSTBACK_KEY ?? "";
     const hasKey = rawKey.length > 0;
     await logMaskedKeyAccess(c.env, claims, role, canRevealKey);
