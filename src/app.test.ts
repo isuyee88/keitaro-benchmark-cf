@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { app } from "../src/app";
+import { describe, it, expect, vi } from "vitest";
+import { app, isLikelyProbeNotFoundPath } from "../src/app";
 
 // M1 单元测试：health 路由（纯 Hono app.request，不落真实 DB）。
 // 注意：测试环境没有 c.env.DB binding → 返回 degraded(unbound) 且 200；DB 绑定存在但探测失败 → 503。
@@ -92,5 +92,59 @@ describe("D1 usage attribution (opt-in)", () => {
     expect(res.headers.get("server-timing") ?? "").toContain("db;desc=");
     const body = (await res.json()) as Record<string, string>;
     expect(body["db"]).toBe("1.0.0");
+  });
+});
+
+describe("Probe fast-404 & SPA CSP cache", () => {
+  it("isLikelyProbeNotFoundPath 拦截扫描探针但放行合法 SPA 深链与静态根文件", () => {
+    expect(isLikelyProbeNotFoundPath("/wp-login.php")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.env")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.git/config")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/@id/react")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/README.md")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/package.json")).toBe(true);
+
+    expect(isLikelyProbeNotFoundPath("/campaigns/61")).toBe(false);
+    expect(isLikelyProbeNotFoundPath("/robots.txt")).toBe(false);
+    expect(isLikelyProbeNotFoundPath("/manifest.json")).toBe(false);
+    expect(isLikelyProbeNotFoundPath("/favicon.ico")).toBe(false);
+    expect(isLikelyProbeNotFoundPath("/assets/index.js")).toBe(false);
+  });
+
+  it("扫描探针路径直接 404，不触发 ASSETS.fetch", async () => {
+    const assetsFetch = vi.fn(
+      async () =>
+        new Response('<html><div id="root"></div></html>', {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+    const env = { DB: null as never, ENVIRONMENT: "test", ASSETS: { fetch: assetsFetch } as never };
+
+    const probe = await app.request("/wp-login.php", {}, env);
+    expect(probe.status).toBe(404);
+    expect(assetsFetch).not.toHaveBeenCalled();
+
+    const spa = await app.request("/campaigns/61", {}, env);
+    expect(spa.status).toBe(200);
+    expect(assetsFetch).toHaveBeenCalledOnce();
+  });
+
+  it("相同内联脚本的 SPA 响应复用 CSP 哈希缓存，仅计算一次 SHA-256", async () => {
+    const html =
+      '<!doctype html><html><head><script>window.__BOOT__="csp-cache-test-v1";</script></head><body><div id="root"></div></body></html>';
+    const assetsFetch = vi.fn(async () => new Response(html, { headers: { "content-type": "text/html" } }));
+    const env = { DB: null as never, ENVIRONMENT: "test", ASSETS: { fetch: assetsFetch } as never };
+    const digestSpy = vi.spyOn(crypto.subtle, "digest");
+    try {
+      const r1 = await app.request("/dashboard", {}, env);
+      const r2 = await app.request("/reports", {}, env);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+      expect(r1.headers.get("Content-Security-Policy")).toContain("sha256-");
+      expect(r2.headers.get("Content-Security-Policy")).toBe(r1.headers.get("Content-Security-Policy"));
+      expect(digestSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      digestSpy.mockRestore();
+    }
   });
 });

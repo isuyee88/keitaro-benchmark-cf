@@ -6,7 +6,7 @@
 import type { Env } from "../../types";
 import { compileBundleFromLiveConfig } from "../click-kernel-canary";
 import { publishClickKernelBundle } from "../click-kernel-store";
-import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds } from "../env-tuning";
+import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds, contentKvCacheTtlSeconds } from "../env-tuning";
 import { loadLiveClickConfig } from "../live-click-config";
 import { writeL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
 import { bumpEpochRevision, clearMemosOnBump, memoSet } from "./memo-state";
@@ -131,23 +131,26 @@ export async function prewarmCampaignConfig(
     memoSet(memoKey, config);
     const ttlSeconds = liveConfigCacheTtlSeconds(env);
     const kvTtlSeconds = contentWriteTtlSeconds(env);
-    await cache.put(kvKey, JSON.stringify(config), { expirationTtl: kvTtlSeconds });
     const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
     const apiUrl = epochScopedApiUrl(version, token, campaignId, cacheBase);
-    await writeApiJson(apiUrl, config, ttlSeconds);
+    const bundleEpoch = token ? `${version}:${token}` : version;
+    const writeTasks: Promise<unknown>[] = [
+      cache.put(kvKey, JSON.stringify(config), { expirationTtl: kvTtlSeconds }),
+      writeApiJson(apiUrl, config, ttlSeconds),
+      publishClickKernelBundle(cache, compileBundleFromLiveConfig(campaignId, bundleEpoch, config), kvTtlSeconds).catch(
+        () => false,
+      ),
+    ];
     // 本 colo 的 L1 快照同步换成新代次配置：保存方 colo 立即零陈旧；其余 colo 由点击侧后台重验纠正。
     if (configL1SnapshotEnabled(env)) {
       const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
-      await writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env));
-      // latest 快照 key 不含 version/epoch：保持基础 config TTL（不可套用 contentWriteTtlSeconds）。
-      await cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds });
+      writeTasks.push(
+        writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
+        // latest 快照 key 不含 version/epoch：保持基础 config TTL（不可套用 contentWriteTtlSeconds）。
+        cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds }),
+      );
     }
-    const bundleEpoch = token ? `${version}:${token}` : version;
-    await publishClickKernelBundle(
-      cache,
-      compileBundleFromLiveConfig(campaignId, bundleEpoch, config),
-      kvTtlSeconds,
-    ).catch(() => false);
+    await Promise.all(writeTasks);
     return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */
@@ -155,21 +158,45 @@ export async function prewarmCampaignConfig(
   }
 }
 
+export interface PrewarmCampaignLiveConfigOptions {
+  /** 已在批处理外层读好的全局 version，避免 N 次重复读 KV。 */
+  version?: string;
+  /** 若当前 version:epoch 对应的 KV 内容键已存在则直接跳过（0 D1 读、0 bundle 编译、0 KV 写）。 */
+  skipIfKvPresent?: boolean;
+}
+
 /**
  * 预热单个 Campaign 的 live config（保存路径与 Cron 定时预热共用）：
- * 读权威选择器（version + 当前代次）→ 从 D1 primary 读最新配置 → 写 KV + Cache API + L1 快照。
+ * 读权威选择器（version + 当前代次）→ 从 D1 primary 读最新配置 → 并行写 KV + Cache API + L1 快照。
  * **不**改代次、不触发失效。返回三态，调用方据此计数（永不抛错）。
  *
  * @param env - Worker environment bindings.
  * @param campaignId - Campaign identifier.
- * @returns Three-state {@link PrewarmOutcome}.
+ * @param opts - Optional pre-fetched version and skip-if-present guard.
+ * @returns Three-state {@link PrewarmOutcome} (`"written" | "unavailable" | "failed"`).
  */
-export async function prewarmCampaignLiveConfig(env: Env, campaignId: string): Promise<PrewarmOutcome> {
+export async function prewarmCampaignLiveConfig(
+  env: Env,
+  campaignId: string,
+  opts: PrewarmCampaignLiveConfigOptions = {},
+): Promise<PrewarmOutcome> {
   if (!campaignId || !env.DB) return "unavailable";
-  const version = await readVersionForInvalidation(env);
+  const version = opts.version ?? (await readVersionForInvalidation(env));
   if (!version) return "unavailable";
   const epoch = await readCampaignEpoch(env, campaignId);
   if (epoch.status !== "known") return "unavailable";
+  if (opts.skipIfKvPresent) {
+    const cache = kv(env);
+    if (cache && typeof cache.get === "function") {
+      const { kvKey } = epochScopedNames(version, epoch.token, campaignId);
+      try {
+        const existing = await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) });
+        if (existing !== null) return "unavailable";
+      } catch {
+        // KV 读失败时继续走回源补写，不静默丢预热
+      }
+    }
+  }
   return prewarmCampaignConfig(env, version, epoch.token, campaignId);
 }
 
