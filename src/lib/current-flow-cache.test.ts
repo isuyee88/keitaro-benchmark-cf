@@ -8,6 +8,7 @@ const mockEpoch =
 vi.mock("./live-config-cache", () => ({
   readLiveConfigVersion: (env: unknown) => mockCfg(env),
   readCampaignEpoch: (env: unknown, campaignId: string) => mockEpoch(env, campaignId),
+  liveConfigCacheTtlSeconds: () => 300,
 }));
 
 import { loadCurrentFlowCached } from "./landing-delivery-runtime";

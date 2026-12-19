@@ -104,8 +104,9 @@ export async function loadDeliverySideEffectControlsCached(
     }
     const fresh = await loadDeliverySideEffectControls(env.DB, campaignId);
     if (fresh.status !== "partial") {
+      const ttl = liveConfigCacheTtlSeconds(env);
       try {
-        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: liveConfigCacheTtlSeconds(env) });
+        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: ttl });
       } catch {
         // KV 写失败不阻断返回
       }
@@ -175,8 +176,9 @@ export async function loadCurrentFlowCached(env: Env, version: FlowDeliveryVersi
       }
       const fresh = await currentFlow(env.DB, version);
       if (fresh !== null) {
+        const ttl = liveConfigCacheTtlSeconds(env);
         try {
-          await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: liveConfigCacheTtlSeconds(env) });
+          await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: ttl });
         } catch {
           // KV 写失败不阻断返回
         }
