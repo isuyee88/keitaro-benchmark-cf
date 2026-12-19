@@ -9,7 +9,7 @@ import type { Ct3TokenPayload, Env } from "../types";
 import { createCt3 } from "../lib/ct3";
 import { liveConfigCacheTtlSeconds } from "../lib/live-config-cache";
 import { getRuntimeTunablesDebug, preloadRuntimeTunables } from "../lib/runtime-tunables";
-import { flowMatches, resolveClickCost, resolvePrivacyCollectionAllowed } from "../lib/click-route-helpers";
+import { resolveClickCost, resolvePrivacyCollectionAllowed } from "../lib/click-route-helpers";
 import {
   clickPhaseSegments,
   collectClickMark,
@@ -31,7 +31,6 @@ export {
   collectClickSpan,
   d7ZeroSignal,
   executeClick,
-  flowMatches,
   resetFlowCapExhaustedMemo,
   resolveClickCost,
   resolvePrivacyCollectionAllowed,
