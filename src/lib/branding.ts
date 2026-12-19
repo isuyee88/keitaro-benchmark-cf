@@ -4,6 +4,8 @@
 // 值以 JSON（mime + base64）保存，损坏或超限一律视为未配置（fail-open 到默认品牌）。
 // 安全：按魔数识别类型（PNG/ICO/SVG），拒绝伪装成图片的 HTML；SVG 以 CSP sandbox + nosniff 提供。
 
+import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
+
 export const BRANDING_KINDS = ["logo", "favicon"] as const;
 export type BrandingKind = (typeof BRANDING_KINDS)[number];
 
@@ -138,37 +140,35 @@ export function parseAsset(raw: string | null | undefined): BrandingAsset | null
   }
 }
 
-/** Isolate 级品牌资产短 TTL 缓存（含 null 负缓存）：消除未上传 logo/favicon 时每次 SPA HTML 触发 2 次必 miss KV 读。 */
+/** Isolate 级品牌资产短 TTL 缓存（含 null 负缓存），统一复用 TieredCache（LRU + Singleflight + 写栅栏）。 */
 const BRANDING_MEMO_TTL_MS = 300_000;
 const BRANDING_KV_CACHE_TTL_SECONDS = 300;
-const brandingMemo = new WeakMap<object, Map<BrandingKind, { asset: BrandingAsset | null; expMs: number }>>();
+const brandingL0 = new WeakMap<object, TieredCache<BrandingKind, BrandingAsset | null>>();
 
-function memoSet(kv: KVNamespace, kind: BrandingKind, asset: BrandingAsset | null): void {
-  let bucket = brandingMemo.get(kv as object);
-  if (!bucket) {
-    bucket = new Map();
-    brandingMemo.set(kv as object, bucket);
+function getBrandingCache(kv: KVNamespace): TieredCache<BrandingKind, BrandingAsset | null> {
+  let store = brandingL0.get(kv as object);
+  if (!store) {
+    store = new TieredCache({ ttlMs: BRANDING_MEMO_TTL_MS, maxEntries: CACHE_L0_MAX_ENTRIES });
+    brandingL0.set(kv as object, store);
   }
-  bucket.set(kind, { asset, expMs: Date.now() + BRANDING_MEMO_TTL_MS });
+  return store;
 }
 
 export function invalidateBrandingMemo(kv: KVNamespace | undefined, kind?: BrandingKind): void {
   if (!kv) return;
-  const bucket = brandingMemo.get(kv as object);
-  if (!bucket) return;
-  if (kind) bucket.delete(kind);
-  else bucket.clear();
+  const store = brandingL0.get(kv as object);
+  if (!store) return;
+  if (kind) store.invalidate(kind);
+  else store.invalidateAll();
 }
 
 export async function readAsset(kv: KVNamespace | undefined, kind: BrandingKind): Promise<BrandingAsset | null> {
   if (!kv) return null;
-  const cached = brandingMemo.get(kv as object)?.get(kind);
-  if (cached && cached.expMs > Date.now()) return cached.asset;
   try {
-    const raw = await kv.get(brandingKey(kind), { cacheTtl: BRANDING_KV_CACHE_TTL_SECONDS });
-    const asset = parseAsset(raw);
-    memoSet(kv, kind, asset);
-    return asset;
+    return await getBrandingCache(kv).get(kind, async () => {
+      const raw = await kv.get(brandingKey(kind), { cacheTtl: BRANDING_KV_CACHE_TTL_SECONDS });
+      return parseAsset(raw);
+    });
   } catch {
     return null;
   }
@@ -189,7 +189,7 @@ export async function writeAsset(
     updatedAt: new Date().toISOString(),
   };
   await kv.put(brandingKey(kind), JSON.stringify(asset));
-  memoSet(kv, kind, asset);
+  getBrandingCache(kv).set(kind, asset);
   return asset;
 }
 

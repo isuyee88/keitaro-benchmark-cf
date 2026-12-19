@@ -10,6 +10,7 @@ import type { Context } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "./landing-alias";
+import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
 
 export interface HostTrackingDomainRow {
   hostname: string;
@@ -169,44 +170,33 @@ export async function loadDomainForHostPolicy(env: Env, host: string): Promise<H
 /** Host 策略缓存：
  *  - 命中域快照持久写入 KV（无短 TTL，避免稳态每 3–5 分钟到期回写），域变更路径调用 invalidateHostPolicyCache 主动失效。
  *  - 未命中（未知 Host）写入空串负缓存并保留 1h TTL，防止扫描流量常驻 KV。
- *  - 同 isolate 内加有界内存缓存（300s TTL，上限 256 条），减少跨请求 KV 读。 */
+ *  - 同 isolate 内统一复用 TieredCache（300s TTL，LRU 上限 256，自带 Singleflight 与写栅栏）。 */
 const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
 const HOST_POLICY_MEMO_TTL_MS = 300_000;
-const HOST_POLICY_MEMO_MAX = 256;
 const HOST_POLICY_NEGATIVE_KV_TTL_SEC = 3600;
-type HostPolicyMemoEntry = { row: HostTrackingDomainRow | null; exp: number };
-const hostPolicyMemo = new WeakMap<object, Map<string, HostPolicyMemoEntry>>();
+const hostPolicyL0 = new WeakMap<object, TieredCache<string, HostTrackingDomainRow | null>>();
 type HostPolicyCache = {
   get(key: string, opts?: unknown): Promise<string | null>;
   put(key: string, value: string, opts?: unknown): Promise<void>;
   delete(key: string): Promise<void>;
 };
 
-function getHostPolicyMemo(cache: object): Map<string, HostPolicyMemoEntry> {
-  let map = hostPolicyMemo.get(cache);
-  if (!map) {
-    map = new Map();
-    hostPolicyMemo.set(cache, map);
+function getHostPolicyCache(cache: object): TieredCache<string, HostTrackingDomainRow | null> {
+  let store = hostPolicyL0.get(cache);
+  if (!store) {
+    store = new TieredCache({ ttlMs: HOST_POLICY_MEMO_TTL_MS, maxEntries: CACHE_L0_MAX_ENTRIES });
+    hostPolicyL0.set(cache, store);
   }
-  return map;
+  return store;
 }
 
-function setHostPolicyMemo(cache: object, key: string, row: HostTrackingDomainRow | null): void {
-  const map = getHostPolicyMemo(cache);
-  if (map.size >= HOST_POLICY_MEMO_MAX && !map.has(key)) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
-  map.set(key, { row, exp: Date.now() + HOST_POLICY_MEMO_TTL_MS });
-}
-
-/** 主动失效单个 host 的 Host 策略缓存（写库成功后调用，同步清除本 isolate 内存缓存与 KV 快照）。 */
+/** 主动失效单个 host 的 Host 策略缓存（写库成功后调用，同步清除本 isolate 缓存与 KV 快照）。 */
 export async function invalidateHostPolicyCache(env: Env, host: string): Promise<void> {
   if (!host) return;
   const cache = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null;
   if (!cache) return;
   const key = hostPolicyCacheKey(host);
-  hostPolicyMemo.get(cache)?.delete(key);
+  hostPolicyL0.get(cache)?.invalidate(key);
   if (typeof cache.delete !== "function") return;
   try {
     await cache.delete(key);
@@ -221,24 +211,18 @@ export async function loadHostPolicyCached(
   loader: HostPolicyLoader = loadDomainForHostPolicy,
   cache: HostPolicyCache | null = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null,
 ): Promise<HostTrackingDomainRow | null> {
+  if (!cache) return loader(env, host);
   const key = hostPolicyCacheKey(host);
-  if (cache) {
-    const memo = hostPolicyMemo.get(cache)?.get(key);
-    if (memo && memo.exp > Date.now()) return memo.row;
+  return getHostPolicyCache(cache).get(key, async () => {
     try {
       const hit = await cache.get(key, { cacheTtl: 300 });
       if (hit !== null && hit !== undefined) {
-        const parsed = hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
-        setHostPolicyMemo(cache, key, parsed);
-        return parsed;
+        return hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
       }
     } catch {
       /* 缓存故障不影响读取正确性：退化为 D1。 */
     }
-  }
-  const row = await loader(env, host);
-  if (cache) {
-    setHostPolicyMemo(cache, key, row);
+    const row = await loader(env, host);
     try {
       if (row) {
         await cache.put(key, JSON.stringify(row));
@@ -248,8 +232,8 @@ export async function loadHostPolicyCached(
     } catch {
       /* 缓存写失败不影响本次请求。 */
     }
-  }
-  return row;
+    return row;
+  });
 }
 
 function hostOf(url: string, header?: string | null): string {
