@@ -10,11 +10,11 @@
  * 应用：直接 UPDATE flow_offer_pool.weight —— 既有的 flow_campaign_publications 触发器会自动
  * bump generation，使线上 live-config 路由重读，无需额外失效缓存。
  */
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从此处 import。
 import { batchInsertAdminLogs } from "./admin-logs";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
-import { executeSql, queryAll, queryOne } from "../infra/db";
+import { executeBatch, prepareStmt, queryAll, queryOne } from "../infra/db";
 import { queryReport } from "./report";
 import { computeMabOfferWeights } from "./mab-weights";
 
@@ -157,25 +157,45 @@ export async function applyCampaignMabPlan(
   plan: MabStats,
   options?: ApplyMabOptions,
 ): Promise<ApplyMabResult> {
-  let applied = 0;
   let flows = 0;
   let offers = 0;
-  const changes: MabWeightChange[] = [];
+  const pending: Array<{
+    stmt: D1PreparedStatement;
+    flowId: string;
+    offerId: string;
+    before: number;
+    after: number;
+  }> = [];
   for (const flow of plan.byFlow) {
     if (!flow.offers.length) continue;
     offers += flow.offers.length;
     flows += 1;
     for (const offer of flow.offers) {
       const weight = Math.max(0, Math.min(100, Math.round(offer.recommendedWeight)));
-      const res = await executeSql(db, "UPDATE flow_offer_pool SET weight = ? WHERE flow_id = ? AND offer_id = ?", [
-        weight,
-        Number(flow.flowId),
-        Number(offer.offerId),
-      ]);
-      if (Number(res?.changes ?? 0) > 0) {
-        applied += 1;
-        changes.push({ flowId: flow.flowId, offerId: offer.offerId, before: offer.currentWeight, after: weight });
-      }
+      pending.push({
+        stmt: prepareStmt(db, "UPDATE flow_offer_pool SET weight = ? WHERE flow_id = ? AND offer_id = ?", [
+          weight,
+          Number(flow.flowId),
+          Number(offer.offerId),
+        ]),
+        flowId: flow.flowId,
+        offerId: offer.offerId,
+        before: offer.currentWeight,
+        after: weight,
+      });
+    }
+  }
+  const results = await executeBatch(
+    db,
+    pending.map((item) => item.stmt),
+  );
+  let applied = 0;
+  const changes: MabWeightChange[] = [];
+  for (let i = 0; i < pending.length; i += 1) {
+    if (Number(results[i]?.meta?.changes ?? 0) > 0) {
+      applied += 1;
+      const item = pending[i];
+      changes.push({ flowId: item.flowId, offerId: item.offerId, before: item.before, after: item.after });
     }
   }
   if (applied > 0 && options?.campaignId) {
@@ -244,18 +264,31 @@ export async function revertCampaignMabPlan(
     return { ok: false, error: "no mab_apply snapshot found", reverted: 0, changes: [] };
   }
 
+  const pending = snapshot.map((item) => {
+    const targetWeight = Math.max(0, Math.min(100, Math.round(item.before)));
+    return {
+      stmt: prepareStmt(db, "UPDATE flow_offer_pool SET weight = ? WHERE flow_id = ? AND offer_id = ?", [
+        targetWeight,
+        Number(item.flowId),
+        Number(item.offerId),
+      ]),
+      flowId: item.flowId,
+      offerId: item.offerId,
+      before: item.after,
+      after: targetWeight,
+    };
+  });
+  const results = await executeBatch(
+    db,
+    pending.map((item) => item.stmt),
+  );
   let reverted = 0;
   const changes: MabWeightChange[] = [];
-  for (const item of snapshot) {
-    const targetWeight = Math.max(0, Math.min(100, Math.round(item.before)));
-    const res = await executeSql(db, "UPDATE flow_offer_pool SET weight = ? WHERE flow_id = ? AND offer_id = ?", [
-      targetWeight,
-      Number(item.flowId),
-      Number(item.offerId),
-    ]);
-    if (Number(res?.changes ?? 0) > 0) {
+  for (let i = 0; i < pending.length; i += 1) {
+    if (Number(results[i]?.meta?.changes ?? 0) > 0) {
       reverted += 1;
-      changes.push({ flowId: item.flowId, offerId: item.offerId, before: item.after, after: targetWeight });
+      const item = pending[i];
+      changes.push({ flowId: item.flowId, offerId: item.offerId, before: item.before, after: item.after });
     }
   }
 

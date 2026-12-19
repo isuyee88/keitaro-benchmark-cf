@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
 import { loadCampaignMabStats, applyCampaignMabPlan, revertCampaignMabPlan, MabStats } from "./campaign-mab";
+import { computeMabOfferWeights } from "./mab-weights";
 
 describe("Campaign MAB 动态调权", () => {
   let db: Awaited<ReturnType<typeof createTestD1>>;
@@ -170,5 +171,37 @@ describe("Campaign MAB 动态调权", () => {
     expect(revMeta.actor).toBe("ops-revert@example.com");
     expect(revMeta.sourceAuditId).toBe(rev.sourceAuditId);
     expect(revMeta.reverted).toBe(2);
+  });
+
+  it("#1746 PR 2.2a: computeMabOfferWeights 0 点击保留原权重、>100 Offer 总和严格为 100", () => {
+    const zeroClicks = computeMabOfferWeights([
+      { offerId: "1", clicks: 0, revenue: 0, currentWeight: 70 },
+      { offerId: "2", clicks: 0, revenue: 0, currentWeight: 30 },
+    ]);
+    expect(zeroClicks.map((r) => r.recommendedWeight)).toEqual([70, 30]);
+
+    const manyOffers = Array.from({ length: 120 }, (_, i) => ({
+      offerId: String(i + 1),
+      clicks: 10,
+      revenue: i === 0 ? 5 : 0.1,
+      currentWeight: 1,
+    }));
+    const manyWeights = computeMabOfferWeights(manyOffers);
+    expect(manyWeights).toHaveLength(120);
+    expect(manyWeights.reduce((sum, r) => sum + r.recommendedWeight, 0)).toBe(100);
+    expect(manyWeights.every((r) => r.recommendedWeight >= 0)).toBe(true);
+  });
+
+  it("#1746 PR 2.2a: applyCampaignMabPlan 通过 db.batch 原子提交全部权重更新", async () => {
+    const batchSpy = vi.spyOn(db, "batch");
+    const envAnalytics = analyticsWithAe([
+      { offerId: "1", clicks: 100 },
+      { offerId: "2", clicks: 100 },
+    ]);
+    const stats = await loadCampaignMabStats(db, envAnalytics as never, "1");
+    const res = await applyCampaignMabPlan(db, stats as unknown as MabStats);
+    expect(res.applied).toBe(2);
+    expect(batchSpy).toHaveBeenCalledTimes(1);
+    expect(batchSpy.mock.calls[0][0]).toHaveLength(2);
   });
 });
