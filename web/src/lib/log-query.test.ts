@@ -179,7 +179,7 @@ describe("log query URLs", () => {
     expect(readLogQuery(new URLSearchParams(), "clicks")).toEqual({
       dateRange: { kind: "preset", key: "24h" },
       filters: [],
-      pageSize: 50,
+      pageSize: 25,
       search: "",
     });
     expect(readLogQuery(new URLSearchParams("size=25"), "clicks").pageSize).toBe(25);
@@ -190,7 +190,7 @@ describe("log query URLs", () => {
     expect(readLogQuery(new URLSearchParams(), "conversions")).toEqual({
       dateRange: { kind: "preset", key: "7d" },
       filters: [],
-      pageSize: 50,
+      pageSize: 25,
       search: "",
     });
     expect(readLogQuery(new URLSearchParams("range=3d"), "conversions").dateRange).toEqual({
@@ -235,7 +235,7 @@ describe("#1538 unified log search state", () => {
     expect(readLogQuery(new URLSearchParams("q=tid-42"), "clicks")).toEqual({
       dateRange: { kind: "preset", key: "24h" },
       filters: [],
-      pageSize: 50,
+      pageSize: 25,
       search: "tid-42",
     });
     const edge = "x".repeat(MAX_LOG_SEARCH_LENGTH);

@@ -337,7 +337,11 @@ function ConversionLogView({
         return <StatusBadge state={badgeState} label={logCellText(column.key, text)} />;
       }
       return (
-        <LogTextCell text={text} display={logCellText(column.key, text)} copyable={isCopyableLogColumn(column.key)} />
+        <LogTextCell
+          text={text}
+          display={logCellText(column.key, text)}
+          copyable={column.key !== visibleColumns[0]?.key && isCopyableLogColumn(column.key)}
+        />
       );
     },
   }));
