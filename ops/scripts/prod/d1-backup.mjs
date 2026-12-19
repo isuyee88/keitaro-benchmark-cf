@@ -115,7 +115,7 @@ export async function runBackup({
     "--timeout-ms",
   );
   const keys = buildBackupKeys({ prefix, database, date });
-  const run = makeWranglerRunner({ cwd, env, exec, timeoutMs });
+  const run = makeWranglerRunner({ cwd, env, exec, timeoutMs, log });
 
   let ensuredBucket = null;
   if (parsed.ensureBucket || parsed.ensureBucketOnly) {
