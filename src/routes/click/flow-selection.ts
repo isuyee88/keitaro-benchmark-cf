@@ -12,7 +12,8 @@ import { flowRuntimeUnavailable, type OfferRecord } from "../../lib/click-legacy
 import { pickRandom, pickWeighted, visitorShardName } from "../../lib/click-flow-select";
 import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../../lib/click-kernel-canary";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../../lib/flow-click-counts";
-import { matchesNormalizedFlow, type FlowRecentVisits } from "../../lib/flow-filter-runtime";
+import { matchesNormalizedFlow } from "../../lib/flow-filter-match";
+import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
 import { parseFlowFilters } from "../../../shared/flow-filters";
 import { bindingTtlSeconds, visitorCookie } from "../../lib/visitor-binding";
 import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";

@@ -3,7 +3,7 @@ import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { clickPhaseSegments, collectClickMark } from "./click";
 import { normalizeClickInput } from "../lib/click-input";
-import { matchesNormalizedFlow } from "../lib/flow-filter-runtime";
+import { matchesNormalizedFlow } from "../lib/flow-filter-match";
 import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";

@@ -7,12 +7,8 @@ import {
   serializeFlowFilters,
 } from "../../shared/flow-filters";
 import { normalizeClickInput } from "./click-input";
-import {
-  evaluateFlowFilters,
-  flowRegexEnabled,
-  matchesNormalizedFlow,
-  resetFlowFilterUnavailableWarnCacheForTest,
-} from "./flow-filter-runtime";
+import { evaluateFlowFilters, flowRegexEnabled } from "./flow-filter-runtime";
+import { matchesNormalizedFlow, resetFlowFilterUnavailableWarnCacheForTest } from "./flow-filter-match";
 import { FLOW_FILTER_TELEMETRY_INDEX } from "./flow-filter-telemetry";
 import type { FlowConfig } from "./flow-config";
 
