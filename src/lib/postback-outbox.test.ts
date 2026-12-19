@@ -753,4 +753,30 @@ describe("drain resolves deferred postback macros from click context", () => {
       db.close();
     }
   });
+
+  it("#1746 PR 2.6a: budget-deferred rows advance available_at and record budget_deferred", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      const baseNow = Date.parse("2026-11-08T00:01:00.000Z");
+      const first = await drainPostbackOutbox(db, { now: () => baseNow, budgetMs: 0 });
+      expect(first).toMatchObject({ attempted: 1, deferred: 1, delivered: 0 });
+      const row = (await db
+        .prepare("SELECT state, attempts, last_error, available_at FROM postback_outbox")
+        .first()) as { state: string; attempts: number; last_error: string; available_at: string };
+      expect(row).toMatchObject({
+        state: "pending",
+        attempts: 0,
+        last_error: "budget_deferred",
+        available_at: new Date(baseNow + 30_000).toISOString(),
+      });
+      const immediate = await drainPostbackOutbox(db, { now: () => baseNow + 1_000, budgetMs: 5_000 });
+      expect(immediate.attempted).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
 });
