@@ -1,5 +1,5 @@
 // cache-hitrate-query.ts —— #933 生产级持久化命中率聚合（跨 isolate/colo，读 CACHE_AE）。
-// 列布局（对齐 AE SQL）：CACHE_AE datapoint 的 indexes=[__cache, layer]、doubles=[at]、blobs=[outcome, cohort]
+// 列布局（对齐 AE SQL）：CACHE_AE datapoint 的 indexes=[__cache]、doubles=[at]、blobs=[outcome, cohort, layer]
 //   → SQL index1="__cache"（命名空间隔离）、blob1=outcome（hit/miss/bypass）、timestamp=摄取时刻。
 // 只读聚合，失败即降级返回 null，绝不阻断管理端读取。
 import type { Env } from "../types";

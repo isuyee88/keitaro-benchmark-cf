@@ -8,11 +8,12 @@ import {
 } from "./cache-telemetry-ae";
 
 describe("cache-telemetry-ae", () => {
-  it("编码成可过滤的 AE point（indexes=[__cache, layer], doubles=[at], blobs=[outcome, cohort]）", () => {
+  it("编码成合规单 index 的 AE point（indexes=[__cache], doubles=[at], blobs=[outcome, cohort, layer]）", () => {
     const point = encodeCacheOutcomePoint({ layer: "offer-capacity", outcome: "hit", cohort: "memo", at: 12345 });
-    expect(point.indexes).toEqual([CACHE_TELEMETRY_INDEX, "offer-capacity"]);
+    expect(point.indexes).toEqual([CACHE_TELEMETRY_INDEX]);
+    expect(point.indexes).toHaveLength(1);
     expect(point.doubles).toEqual([12345]);
-    expect(point.blobs).toEqual(["hit", "memo"]);
+    expect(point.blobs).toEqual(["hit", "memo", "offer-capacity"]);
   });
 
   it("writeCacheOutcomePoint 在 dataset 存在时非阻塞写点", () => {
@@ -38,7 +39,8 @@ describe("cache-telemetry-ae", () => {
     ).not.toThrow();
   });
 
-  it("writeDataPoint 抛错时静默吞掉，绝不向热路径抛出（防 503）", () => {
+  it("writeDataPoint 抛错时记录结构化告警且绝不向热路径抛出（防 503）", () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const throwing = {
       writeDataPoint: () => {
         throw new Error("dataset not provisioned");
@@ -47,6 +49,9 @@ describe("cache-telemetry-ae", () => {
     expect(() =>
       writeCacheOutcomePoint(throwing as any, { layer: "offer-capacity", outcome: "hit", cohort: "memo", at: 0 }),
     ).not.toThrow();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0][0]).toContain("cache_telemetry_ae_write_failed");
+    warnSpy.mockRestore();
   });
 
   it("cacheOutcomeBrief 供日志快速阅读", () => {
