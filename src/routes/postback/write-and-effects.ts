@@ -136,8 +136,6 @@ export async function persistPostbackAndScheduleEffects(
       requests,
       runtime.conversionTypes,
     );
-    await scheduleCapacityWriteback(c, env, rec, inserted, changes);
-
     if (transitionRejected) {
       return responders.rejectWith200(
         400,
@@ -152,6 +150,8 @@ export async function persistPostbackAndScheduleEffects(
         campaignEntity,
       );
     }
+
+    await scheduleCapacityWriteback(c, env, rec, inserted, changes);
 
     await logInboundAccepted(responders, rec, rawConversionId, clickPayload, authEntity, destinationUrls, {
       inserted,

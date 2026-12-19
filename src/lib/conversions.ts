@@ -149,6 +149,7 @@ export function conversionInsertStatement(
   db: D1Database,
   rec: ConversionRecord,
   conversionTypes: ConversionType[] = [],
+  writeToken: string = crypto.randomUUID(),
 ): D1PreparedStatement {
   const scoped = scopedRecord(rec);
   const conflict = attributionConflict(scoped);
@@ -192,7 +193,7 @@ export function conversionInsertStatement(
       offerCapacityEffect(mappedStatus === "approved" ? "approved" : conversion_type, conversionTypes) === "increase"
         ? 1
         : 0,
-      crypto.randomUUID(),
+      writeToken,
       scoped.accountCurrency ?? null,
       scoped.revenueAccount ?? null,
       scoped.payoutAccount ?? null,
@@ -215,11 +216,12 @@ export interface ConversionOutboxRequest {
   entityId?: string;
 }
 
-/** Gate the whole target set on the conversion write, not on the preceding target's changes(). */
+/** Gate the whole target set on this batch's conversion write token, never on cross-statement changes(). */
 function conversionOutboxStatement(
   db: D1Database,
   conversionId: string,
   requests: ConversionOutboxRequest[],
+  writeToken: string,
 ): D1PreparedStatement {
   return prepareStmt(
     db,
@@ -231,9 +233,9 @@ function conversionOutboxStatement(
       json_extract(target.value, '$.entityId'), 'pending',
       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     FROM conversions c CROSS JOIN json_each(?) target
-    WHERE c.conversion_id = ? AND changes() = 1
+    WHERE c.conversion_id = ? AND c.audit_write_token = ?
     ON CONFLICT(conversion_id, target_index) DO NOTHING`,
-    [MAX_POSTBACK_TARGETS, JSON.stringify(requests), conversionId],
+    [MAX_POSTBACK_TARGETS, JSON.stringify(requests), conversionId, writeToken],
   );
 }
 
@@ -295,6 +297,7 @@ export async function insertConversion(
 export async function offerCapacityCounterStatements(
   db: D1Database,
   rec: ConversionRecord,
+  writeToken?: string,
 ): Promise<D1PreparedStatement[] | null> {
   if (!rec.offerId) return null;
   // 读 Offer 时区以计算转化所在民事日；Offer 不存在则跳过（对账兜底，不伪造计数）。
@@ -312,14 +315,20 @@ export async function offerCapacityCounterStatements(
   const buildDayKey = offerCapacityDay(timezone, Date.now()).localDate;
   const today = dayKey === buildDayKey ? 1 : 0;
   const updatedAt = new Date(createdAtMs).toISOString();
-  // 注意：本语句紧跟转化写入（outbox 之后），changes() 反映转化写入的真实改动行数。
+  // 通过本批唯一 audit_write_token 精准判定转化写入，避免前序 outbox 冲突重置 SQLite changes() 导致漏计。
+  const totalsGuard = writeToken ? "c.audit_write_token = ?" : "changes() > 0";
+  const totalsGuardBindings = writeToken ? [writeToken] : [];
+  const switchGuard = writeToken
+    ? "EXISTS (SELECT 1 FROM conversions c WHERE c.conversion_id = ? AND c.audit_write_token = ? AND c.outbound_version = 0 AND c.capacity_counted = 1)"
+    : "changes() > 0";
+  const switchGuardBindings = writeToken ? [rec.conversionId, writeToken] : [];
   // 语句 1：总计数 +1；同一民事日顺带 O(1) 累加 day_used（不触发聚合）。
   const totals = prepareStmt(
     db,
     `INSERT INTO offer_capacity_counters (offer_id, total_used, day_key, day_used, updated_at)
       SELECT c.offer_id, 1, ?, 1, ?
       FROM conversions c
-      WHERE c.conversion_id = ? AND c.offer_id IS NOT NULL AND changes() > 0
+      WHERE c.conversion_id = ? AND c.offer_id IS NOT NULL AND ${totalsGuard}
         AND c.outbound_version = 0 AND c.capacity_counted = 1
       ON CONFLICT(offer_id) DO UPDATE SET
         total_used = offer_capacity_counters.total_used + 1,
@@ -329,7 +338,7 @@ export async function offerCapacityCounterStatements(
         updated_at = CASE WHEN offer_capacity_counters.day_key = excluded.day_key
                           THEN excluded.updated_at
                           ELSE offer_capacity_counters.updated_at END`,
-    [dayKey, updatedAt, rec.conversionId],
+    [dayKey, updatedAt, rec.conversionId, ...totalsGuardBindings],
   );
   // 语句 2：仅跨日切换时重算当日桶（执行边界比较已提交行；未来日不得挤占今天桶）。
   const switchDay = prepareStmt(
@@ -340,7 +349,7 @@ export async function offerCapacityCounterStatements(
                        WHERE c2.offer_id = ? AND c2.capacity_counted = 1
                          AND c2.created_at >= ? AND c2.created_at < ?),
            updated_at = ?
-       WHERE offer_id = ? AND changes() > 0 AND (
+       WHERE offer_id = ? AND ${switchGuard} AND (
          (? = 1 AND (day_key IS NULL OR (day_key <> ? AND ? >= day_key)))
          OR (? = 0 AND ? > ? AND (day_key IS NULL OR (day_key <> ? AND day_key <> ? AND ? >= day_key)))
        )`,
@@ -351,6 +360,7 @@ export async function offerCapacityCounterStatements(
       window.until,
       updatedAt,
       rec.offerId,
+      ...switchGuardBindings,
       today,
       dayKey,
       dayKey,
@@ -388,10 +398,13 @@ async function pushShippedConversionStatements(
   scoped: ConversionRecord,
   statements: D1PreparedStatement[],
   outboxRequests: ConversionOutboxRequest[],
+  writeToken: string,
 ): Promise<void> {
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
+  if (outboxRequests.length) {
+    statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests, writeToken));
+  }
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
+  const capacityCounters = await offerCapacityCounterStatements(db, scoped, writeToken);
   if (capacityCounters) statements.push(...capacityCounters);
   statements.push(conversionContextJobStatement(db, scoped.conversionId));
 }
@@ -404,8 +417,9 @@ export async function writeConversion(
   conversionTypes: ConversionType[] = [],
 ): Promise<WriteResult> {
   const scoped = scopedRecord(rec);
-  const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes)];
-  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
+  const writeToken = crypto.randomUUID();
+  const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes, writeToken)];
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken);
   statements.push(attributionUpsertStatement(db, scoped), persistedStatement(db, scoped));
   const committed = await commitConversionStatements(db, statements);
   return {
@@ -441,6 +455,7 @@ function postbackConversionUpsertStatement(
   db: D1Database,
   rec: ConversionRecord,
   conversionTypes: ConversionType[],
+  writeToken: string = crypto.randomUUID(),
 ): D1PreparedStatement {
   const conflict = attributionConflict(rec);
   const normalized = normalizeStatus(rec.status);
@@ -548,7 +563,7 @@ function postbackConversionUpsertStatement(
       createdAt,
       capacityEffect === "increase" ? 1 : 0,
       rec.clickDatetime ?? null,
-      crypto.randomUUID(),
+      writeToken,
       rec.accountCurrency ?? null,
       rec.revenueAccount ?? null,
       rec.payoutAccount ?? null,
@@ -596,8 +611,11 @@ export async function writePostbackConversion(
   conversionTypes: ConversionType[] = [],
 ): Promise<PostbackWriteResult> {
   const scoped = scopedRecord(rec);
-  const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, scoped, conversionTypes)];
-  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
+  const writeToken = crypto.randomUUID();
+  const statements: D1PreparedStatement[] = [
+    postbackConversionUpsertStatement(db, scoped, conversionTypes, writeToken),
+  ];
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken);
   const acceptedStatus = conversionTypes.some((type) => type.id === scoped.status)
     ? scoped.status!
     : normalizeStatus(scoped.status).conversion_type;
