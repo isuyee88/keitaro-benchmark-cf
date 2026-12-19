@@ -3,7 +3,7 @@
  * Toolbar quick-filter controls (date range trigger + desktop Mantine Select filters) for click and conversion logs.
  */
 import { useState } from "react";
-import { UnstyledButton } from "@mantine/core";
+import { Button, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { FilterRule } from "../../../shared/table-filters";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
@@ -164,6 +164,20 @@ export default function LogQuickFilterBar({
         )}
       </div>
       <DesktopQuickSelects scope={scope} filters={filters} dateRange={dateRange} onApply={onApply} />
+      {filters.length > 0 && (
+        <Button
+          type="button"
+          variant="subtle"
+          size="compact-xs"
+          color="gray"
+          className="shrink-0"
+          data-testid="quick-filter-clear"
+          aria-label={t("logs.quick.clearAria", { defaultValue: "Clear active filters" })}
+          onClick={() => onApply([], dateRange)}
+        >
+          {t("logs.quick.clear", { count: filters.length, defaultValue: `Clear (${filters.length})` })}
+        </Button>
+      )}
     </div>
   );
 }
