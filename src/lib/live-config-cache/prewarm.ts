@@ -9,6 +9,7 @@ import { publishClickKernelBundle } from "../click-kernel-store";
 import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds, contentKvCacheTtlSeconds } from "../env-tuning";
 import { loadLiveClickConfig } from "../live-click-config";
 import { writeL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
+import { purgeLiveConfigServeUrl } from "../livecfg-serve-token";
 import { bumpEpochRevision, clearMemosOnBump, memoSet } from "./memo-state";
 import { readCampaignEpoch, readVersionForInvalidation } from "./selectors";
 import { contentWriteTtlSeconds, liveConfigCacheTtlSeconds, writeApiJson } from "./ttl-and-codecs";
@@ -151,6 +152,7 @@ export async function prewarmCampaignConfig(
       );
     }
     await Promise.all(writeTasks);
+    void purgeLiveConfigServeUrl(env, campaignId).catch(() => false);
     return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */

@@ -7,13 +7,15 @@ import type { Env } from "../types";
 // mock 掉外部依赖：只测端点自身（token 校验 + 返回 JSON + 缓存头）。
 vi.mock("../lib/live-config-cache", () => ({
   readLiveClickConfigCached: vi.fn(),
+  readLiveClickConfigSnapshot: vi.fn(),
 }));
-import { readLiveClickConfigCached } from "../lib/live-config-cache";
+import { readLiveClickConfigCached, readLiveClickConfigSnapshot } from "../lib/live-config-cache";
 
 const SECRET = "test-livecfg-secret-0123456789";
 
 beforeEach(() => {
   vi.mocked(readLiveClickConfigCached).mockReset();
+  vi.mocked(readLiveClickConfigSnapshot).mockReset();
 });
 
 function env(): Env {
@@ -43,6 +45,20 @@ describe("livecfg-serve CDN 投递端点", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("s-maxage=86400");
     expect(await res.json()).toEqual({ flows: [], campaignConfig: null });
+  });
+
+  it("合法 token + format=snapshot 返回带 version/token 的快照信封", async () => {
+    vi.mocked(readLiveClickConfigSnapshot).mockResolvedValue({
+      version: "v1",
+      token: "ep1",
+      config: { flows: [], campaignConfig: null },
+    } as never);
+    const t = await liveConfigServeToken(SECRET, "143");
+    const res = await app.request(`https://tracker.test/__livecfg/serve/143?t=${t}&format=snapshot`, {}, env());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("s-maxage=86400");
+    expect(res.headers.get("x-livecfg-format")).toBe("snapshot");
+    expect(await res.json()).toEqual({ version: "v1", token: "ep1", config: { flows: [], campaignConfig: null } });
   });
 
   it("非法 campaignId → 400", async () => {
