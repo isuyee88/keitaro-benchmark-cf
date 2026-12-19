@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseLandingRoutingRules, pickWeightedVariant, landingRoutingRulesSchema } from "../../shared/landing-routing";
-import { deliverLandingByAlias, type LandingAliasRow } from "./landing-alias";
+import { deliverLandingByAlias, simulateLandingByAlias, type LandingAliasRow } from "./landing-alias";
 import { landingSchema } from "./entities";
 import type { Env } from "../types";
 
@@ -166,5 +166,50 @@ describe("deliverLandingByAlias 动态规则与 A/B 交付", () => {
     const res = await deliverLandingByAlias({} as Env, baseRow, req, 0.5);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("<h1>Default Page</h1>");
+  });
+
+  it("simulateLandingByAlias 复用实际选路结果，跳过全 weight=0 规则 (#1194)", () => {
+    const zeroWeightRow: LandingAliasRow = {
+      ...baseRow,
+      routing_rules: JSON.stringify([
+        {
+          id: "r-zero",
+          name: "Zero Weight Rule",
+          enabled: true,
+          filters: "",
+          variants: [{ id: "vz", name: "Disabled", weight: 0, type: "local", html: "<h1>Never</h1>" }],
+        },
+        {
+          id: "r-live",
+          name: "Active Fallback Rule",
+          enabled: true,
+          filters: "",
+          variants: [{ id: "vl", name: "Live", weight: 100, type: "local", html: "<h1>Live</h1>" }],
+        },
+      ]),
+    };
+
+    const req = new Request("https://diy.isuyee.com/promo", { headers: { "cf-ipcountry": "US" } });
+    const sim = simulateLandingByAlias(zeroWeightRow, req, 0.2);
+    expect(sim.matchedRuleName).toBe("Active Fallback Rule");
+    expect(sim.variantName).toBe("Live");
+    expect(sim.htmlPreview).toBe("<h1>Live</h1>");
+
+    const onlyZeroRow: LandingAliasRow = {
+      ...baseRow,
+      routing_rules: JSON.stringify([
+        {
+          id: "r-zero",
+          name: "Zero Weight Rule",
+          enabled: true,
+          filters: "",
+          variants: [{ id: "vz", name: "Disabled", weight: 0, type: "local", html: "<h1>Never</h1>" }],
+        },
+      ]),
+    };
+    const simDefault = simulateLandingByAlias(onlyZeroRow, req, 0.2);
+    expect(simDefault.matchedRuleName).toBeNull();
+    expect(simDefault.variantName).toBe("default");
+    expect(simDefault.htmlPreview).toBe("<h1>Default Page</h1>");
   });
 });

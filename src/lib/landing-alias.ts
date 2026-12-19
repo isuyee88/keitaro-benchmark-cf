@@ -180,13 +180,14 @@ function resolveVariantOverride(
   rand?: number,
 ): {
   effective: LandingAliasRow;
+  matchedRuleName: string | null;
   variantName: string;
   offerIdOverride?: string | null;
   hideRefererOverride?: boolean;
 } {
-  if (!row.routing_rules || !request) return { effective: row, variantName: "default" };
+  if (!row.routing_rules || !request) return { effective: row, matchedRuleName: null, variantName: "default" };
   const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
-  if (!rules.length) return { effective: row, variantName: "default" };
+  if (!rules.length) return { effective: row, matchedRuleName: null, variantName: "default" };
   const normalized = buildNormalizedAliasInput(request);
   const seed = `${request.headers.get("cf-connecting-ip") ?? ""}|${request.headers.get("user-agent") ?? ""}|${row.id}`;
   const unitRand = rand ?? fnv1aUnitHash(seed);
@@ -204,12 +205,13 @@ function resolveVariantOverride(
         action_type: chosen.action_type,
         action_payload: chosen.action_payload,
       },
+      matchedRuleName: rule.name,
       variantName: chosen.name || chosen.id,
       offerIdOverride: chosen.offer_id,
       hideRefererOverride: chosen.hide_referer,
     };
   }
-  return { effective: row, variantName: "default" };
+  return { effective: row, matchedRuleName: null, variantName: "default" };
 }
 
 async function fetchPreloadHtml(url: string): Promise<string | null> {
@@ -241,26 +243,7 @@ export function simulateLandingByAlias(
   actionType: string | null;
   htmlPreview: string | null;
 } {
-  const { effective, variantName } = resolveVariantOverride(row, request, rand);
-  let matchedRuleName: string | null = null;
-  if (row.routing_rules) {
-    const rules = parseLandingRoutingRules(row.routing_rules).filter((r) => r.enabled);
-    const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
-    const countryFallback = request.headers.get("cf-ipcountry") ?? undefined;
-    const normalized = normalizeClickInput({
-      url: new URL(request.url),
-      headers: request.headers,
-      cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
-    });
-    for (const rule of rules) {
-      if (rule.filters) {
-        const parsed = parseFlowFilters(rule.filters);
-        if (!parsed.ok || evaluateFlowFilters(parsed.config, normalized).state !== "match") continue;
-      }
-      matchedRuleName = rule.name;
-      break;
-    }
-  }
+  const { effective, matchedRuleName, variantName } = resolveVariantOverride(row, request, rand);
   return {
     matchedRuleName,
     variantName,
