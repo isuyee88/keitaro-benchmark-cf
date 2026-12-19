@@ -10,6 +10,7 @@ import LandingEditorWorkspace, { type LandingWorkspaceTab } from "../../componen
 import LandingSimulatorDrawer from "../../components/LandingSimulatorDrawer";
 import type { EntityName } from "../../lib/entities";
 import { entityHelpTopic } from "../../lib/help";
+import { safeErrorMessage } from "../../lib/safe-error";
 import {
   countRoutingRules,
   detectInitialLandingContentMode,
@@ -162,7 +163,7 @@ export function LandingEditorSection(props: LandingEditorSectionProps) {
         <LandingEditorHeader {...props} />
         {Boolean(err) && !qIsError && (
           <p role="alert" data-testid="entity-form-error" className="text-sm text-[var(--tc-neg)]">
-            {(err as Error).message}
+            {safeErrorMessage(err)}
           </p>
         )}
         {editorValidationError && (

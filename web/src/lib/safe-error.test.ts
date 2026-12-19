@@ -2,6 +2,8 @@
  * @module web/src/lib/safe-error.test
  * Unit tests for #1644 P1 safe user-facing error copy formatting.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
 import { safeErrorMessage } from "./safe-error";
@@ -27,5 +29,19 @@ describe("safeErrorMessage (#1644 P1)", () => {
     expect(safeErrorMessage(new TypeError("fetch failed"), "Could not save")).toBe("Could not save");
     expect(safeErrorMessage(new Error("Boom\n  at handler (worker.ts:12:4)"), "Failed")).toBe("Failed");
     expect(safeErrorMessage(null, "Fallback")).toBe("Fallback");
+  });
+
+  it("ensures all 4 entity editors render safeErrorMessage instead of raw (err as Error).message", () => {
+    const editors = [
+      "CampaignEditorSection.tsx",
+      "FullpageEditorSection.tsx",
+      "LandingEditorSection.tsx",
+      "StandardEditorSection.tsx",
+    ];
+    for (const file of editors) {
+      const src = readFileSync(resolve(__dirname, "../pages/entity-editor", file), "utf8");
+      expect(src).toContain("safeErrorMessage(err)");
+      expect(src).not.toContain("(err as Error).message");
+    }
   });
 });
