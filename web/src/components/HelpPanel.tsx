@@ -10,8 +10,7 @@ import { HELP_MENU, HELP_TOPICS, type HelpTopic } from "../lib/help";
 
 import TcDetailDrawer from "./TcDetailDrawer";
 
-/** #474：帮助主题 → 既有导航标签键（复用 shell.nav / ui 键，避免重复文案）。
- * 正文段落仍由 lib/help.ts 提供（不在本包写集），本包只收口菜单标签与弹层标题。 */
+/** #474：帮助主�?�?既有导航标签键（复用 shell.nav / ui 键，避免重复文案）�? * 正文段落仍由 lib/help.ts 提供（不在本包写集），本包只收口菜单标签与弹层标题�?*/
 const HELP_TOPIC_LABEL_KEYS: Record<HelpTopic, string> = {
   campaigns: "shell.nav.Campaigns",
   offers: "shell.nav.Offers",
@@ -37,7 +36,7 @@ const HELP_TOPIC_LABEL_KEYS: Record<HelpTopic, string> = {
 };
 
 interface HelpApi {
-  /** 打开帮助主题；returnFocus 为关闭后应还焦的元素（缺省取调用时的 activeElement）。 */
+  /** 打开帮助主题；returnFocus 为关闭后应还焦的元素（缺省取调用时的 activeElement）�?*/
   open: (topic: HelpTopic, returnFocus?: HTMLElement | null) => void;
   close: () => void;
 }
@@ -60,9 +59,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ topic: HelpTopic; returnFocus: HTMLElement | null } | null>(null);
   const close = useCallback(() => setState(null), []);
   const open = useCallback((topic: HelpTopic, returnFocus?: HTMLElement | null) => {
-    // 顶栏帮助菜单项在打开详情时会被卸载：调用方显式传入仍挂载的触发器；
-    // 其余入口（列表/设置帮助按钮）缺省记录调用时焦点元素，与 dialog-layer 行为一致。
-    const fallback = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // 顶栏帮助菜单项在打开详情时会被卸载：调用方显式传入仍挂载的触发器�?    // 其余入口（列�?设置帮助按钮）缺省记录调用时焦点元素，与 dialog-layer 行为一致�?    const fallback = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setState({ topic, returnFocus: returnFocus ?? fallback });
   }, []);
   return (
@@ -86,8 +83,7 @@ function HelpPanel({
   const { t } = useTranslation();
   const title = t(HELP_TOPIC_LABEL_KEYS[topic], { defaultValue: content.title });
   // #611：弹层卸载（Esc 或关闭按钮）后把焦点还给仍挂载的帮助触发器；
-  // 若调用方 opener 已卸载/不可连接则退回 dialog-layer 的默认行为（不抢焦点）。
-  useEffect(() => {
+  // 若调用方 opener 已卸�?不可连接则退�?dialog-layer 的默认行为（不抢焦点）�?  useEffect(() => {
     return () => {
       if (returnFocus?.isConnected) requestAnimationFrame(() => returnFocus.focus());
     };
@@ -103,8 +99,7 @@ function HelpPanel({
   );
 }
 
-/** Header 帮助菜单入口：点击打开对应站内帮助主题。
- *  triggerRef 指向顶栏帮助按钮：详情关闭后回到它（菜单项本身会随菜单卸载）。 */
+/** Header 帮助菜单入口：点击打开对应站内帮助主题�? *  triggerRef 指向顶栏帮助按钮：详情关闭后回到它（菜单项本身会随菜单卸载）�?*/
 export function HelpMenu({
   onClose,
   triggerRef,
