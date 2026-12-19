@@ -18,6 +18,7 @@ import type { EntityName } from "../../lib/entities";
 import type { FlowCountState, FlowFilterDraftCount } from "../../lib/flow-display";
 import type { useFlowMonitoringTasks } from "../../lib/flow-monitoring";
 import { entityHelpTopic } from "../../lib/help";
+import { safeErrorMessage } from "../../lib/safe-error";
 import type { useFlowCreation } from "../../lib/use-flow-creation";
 import { EditorTabButton, SingleLeaveBlocker } from "./EditorSharedUi";
 import { entityClicksLogUrl } from "./constants";
@@ -202,7 +203,7 @@ function FullpageFormAlerts({
     <>
       {Boolean(err) && (
         <p role="alert" data-testid="entity-form-error" className="mb-3 text-sm text-[var(--tc-neg)]">
-          {(err as Error).message}
+          {safeErrorMessage(err)}
         </p>
       )}
       {editorValidationError && (

@@ -15,6 +15,7 @@ import { DialogDepth } from "../../lib/dialog-layer";
 import type { EntityName } from "../../lib/entities";
 import type { FlowCountState } from "../../lib/flow-display";
 import { entityHelpTopic } from "../../lib/help";
+import { safeErrorMessage } from "../../lib/safe-error";
 import type { useFlowCreation } from "../../lib/use-flow-creation";
 import { EditorFooter, EditorTabButton, SingleLeaveBlocker } from "./EditorSharedUi";
 import { PAGE_EDITOR_ENTITIES, entityClicksLogUrl } from "./constants";
@@ -135,7 +136,7 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
       )}
       {Boolean(err) && (
         <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
-          {(err as Error).message}
+          {safeErrorMessage(err)}
         </p>
       )}
       {rulesError && (
