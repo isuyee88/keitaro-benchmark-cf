@@ -5,6 +5,7 @@
  */
 
 export {
+  CAPI_CURSOR_KEY,
   CAPI_DEFAULT_DISPATCH_LIMIT,
   CAPI_DEFAULT_WINDOW_HOURS,
   CAPI_MAX_ATTEMPTS,
@@ -24,9 +25,13 @@ export {
   platformCursor,
   readCapiConfig,
   readCapiCurrency,
+  readCapiPlatformCursor,
   saveCapiConfig,
+  saveCapiPlatformCursor,
 } from "./capi/config";
 export {
+  isPermanentPayloadError,
+  isRetryableCapiStatus,
   parseProviderError,
   runCapiAutoDispatch,
   runCapiDispatch,
@@ -42,7 +47,7 @@ export {
   tiktokEventPayload,
   unixSeconds,
 } from "./capi/payloads";
-export { createD1CapiStore, loadConversionsForDispatch, recentCapiLogs } from "./capi/store";
+export { createD1CapiStore, loadConversionsForDispatch, recentCapiLogs, resolveCapiMoney } from "./capi/store";
 export {
   CAPI_PLATFORMS,
   type CapiAttempt,

@@ -51,6 +51,8 @@ export interface CapiConversionEventInput {
   sourceId?: string | null;
   status?: string | null;
   revenue?: number | null;
+  /** ISO-4217 currency matching `revenue` (per-row `account_currency` or `currency`). */
+  currency?: string | null;
   createdAt: string;
   /** Sanitized `sub_ids_json` alias map. */
   subIds?: Record<string, string | number>;
@@ -90,6 +92,8 @@ export interface DispatchOptions {
   limit?: number;
   /** Test injection: restrict query to specific conversion IDs (`<= 200`). */
   conversionIds?: string[];
+  /** Advance cursor on permanent payload 4xx (400/404/422) to isolate head-of-line poison rows. */
+  isolatePermanent4xx?: boolean;
   /** Clock source override. */
   now?: () => number;
   /** Fetch implementation override. */
@@ -104,6 +108,8 @@ export interface DispatchSummary {
   attempted: boolean;
   sent: number;
   delivered: boolean;
+  /** True when a permanent payload 4xx was dead-lettered and the cursor advanced past it. */
+  deadLetter?: boolean;
   status: number | null;
   error?: string;
   latencyMs: number;

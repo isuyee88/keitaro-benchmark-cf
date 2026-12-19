@@ -65,9 +65,10 @@ export async function facebookEventPayload(
   const data = await Promise.all(
     events.map(async (event) => {
       const base = baseEvent(event, eventName);
+      const eventCurrency = event.currency?.trim().toUpperCase() || currency;
       const customData: Record<string, unknown> = {
         value: base.value,
-        currency,
+        currency: eventCurrency,
         content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
         click_id: event.clickId,
       };
@@ -108,9 +109,10 @@ export async function tiktokEventPayload(
   const data = await Promise.all(
     events.map(async (event) => {
       const base = baseEvent(event, eventName);
+      const eventCurrency = event.currency?.trim().toUpperCase() || currency;
       const properties: Record<string, unknown> = {
         value: base.value,
-        currency,
+        currency: eventCurrency,
         content_id: event.offerId ?? undefined,
         content_type: "product",
         order_id: event.conversionId,
@@ -147,6 +149,7 @@ export function googleEventPayload(
   const firstClickId = events[0]?.clickId || "server";
   const mapped = events.map((event) => {
     const base = baseEvent(event, eventName);
+    const eventCurrency = event.currency?.trim().toUpperCase() || currency;
     const cleaned = sanitizeSubIds(event.subIds);
     return {
       name: base.event,
@@ -154,7 +157,7 @@ export function googleEventPayload(
         transaction_id: base.event_id,
         event_id: base.event_id,
         value: base.value,
-        currency,
+        currency: eventCurrency,
         click_id: event.clickId,
         ...(event.campaignId ? { campaign_id: event.campaignId } : {}),
         ...(event.offerId ? { offer_id: event.offerId } : {}),

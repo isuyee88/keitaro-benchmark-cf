@@ -23,6 +23,11 @@ import {
   sendTestEvent,
   tiktokEventPayload,
   DEFAULT_CAPI_CONFIG,
+  isPermanentPayloadError,
+  isRetryableCapiStatus,
+  readCapiPlatformCursor,
+  resolveCapiMoney,
+  saveCapiPlatformCursor,
   type CapiConfig,
   type CapiConversionEventInput,
   type CapiStore,
@@ -689,5 +694,151 @@ describe("runCapiAutoDispatch（cron 自动投递接线，#1188 F8-P1）", async
     // 只有 facebook 被投递；tiktok 未启用 → 不在结果。
     expect(summaries.map((s) => s.platform)).toEqual(["facebook"]);
     expect(summaries[0].delivered).toBe(true);
+  });
+});
+
+describe("#1746 PR 1.2: CAPI 行级币种、重试分类、队头隔离与独立游标", () => {
+  it("resolveCapiMoney 与 payload  builder 优先使用行级币种配对", async () => {
+    expect(
+      resolveCapiMoney({ revenue: 100, currency: "EUR", revenue_account: 108.5, account_currency: "USD" }, "GBP"),
+    ).toEqual({ value: 108.5, currency: "USD" });
+    expect(
+      resolveCapiMoney({ revenue: 100, currency: "EUR", revenue_account: null, account_currency: null }, "USD"),
+    ).toEqual({ value: 100, currency: "EUR" });
+    expect(
+      resolveCapiMoney({ revenue: 50, currency: null, revenue_account: null, account_currency: null }, "GBP"),
+    ).toEqual({ value: 50, currency: "GBP" });
+
+    const fb = await facebookEventPayload([conversion({ revenue: 88, currency: "EUR" })], "Purchase", "USD");
+    const fbCustom = (fb.raw as { data: Array<{ custom_data: { value: number; currency: string } }> }).data[0]
+      .custom_data;
+    expect(fbCustom.value).toBe(88);
+    expect(fbCustom.currency).toBe("EUR");
+  });
+
+  it("loadConversionsForDispatch 保留 account_currency/currency 避免跨币种错配", async () => {
+    const db = await createTestD1();
+    await db
+      .prepare(
+        `INSERT INTO conversions (conversion_id, click_id, campaign_id, offer_id, status, revenue, currency, revenue_account, account_currency, created_at)
+         VALUES (?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?)`,
+      )
+      .bind("conv-fx-1", "click-fx-1", "11", "21", 100, "EUR", 110, "GBP", "2026-11-30T01:00:00.000Z")
+      .run();
+
+    const events = await loadConversionsForDispatch(db, "2026-01-01T00:00:00.000Z", 10);
+    expect(events).toHaveLength(1);
+    expect(events[0].revenue).toBe(110);
+    expect(events[0].currency).toBe("GBP");
+  });
+
+  it("isRetryableCapiStatus 覆盖 408/425/429/5xx；sendCapiBatch 对 429 重试且对 400 不重试", async () => {
+    expect(isRetryableCapiStatus(null)).toBe(true);
+    expect(isRetryableCapiStatus(408)).toBe(true);
+    expect(isRetryableCapiStatus(425)).toBe(true);
+    expect(isRetryableCapiStatus(429)).toBe(true);
+    expect(isRetryableCapiStatus(503)).toBe(true);
+    expect(isRetryableCapiStatus(400)).toBe(false);
+    expect(isRetryableCapiStatus(401)).toBe(false);
+    expect(isPermanentPayloadError(400)).toBe(true);
+    expect(isPermanentPayloadError(404)).toBe(true);
+    expect(isPermanentPayloadError(422)).toBe(true);
+    expect(isPermanentPayloadError(401)).toBe(false);
+    expect(isPermanentPayloadError(403)).toBe(false);
+
+    const fetch429 = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("rate limited", { status: 429 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    const attempt429 = await sendCapiBatch(
+      "facebook",
+      "https://graph.facebook.com/v23.0/1/events",
+      "t",
+      { data: [] },
+      ["e1"],
+      fetch429 as unknown as typeof fetch,
+    );
+    expect(attempt429.ok).toBe(true);
+    expect(attempt429.attempts).toBe(2);
+
+    const fetch400 = vi.fn().mockResolvedValue(new Response("bad payload", { status: 400 }));
+    const attempt400 = await sendCapiBatch(
+      "facebook",
+      "https://graph.facebook.com/v23.0/1/events",
+      "t",
+      { data: [] },
+      ["e1"],
+      fetch400 as unknown as typeof fetch,
+    );
+    expect(attempt400.ok).toBe(false);
+    expect(attempt400.attempts).toBe(1);
+  });
+
+  it("isolatePermanent4xx 隔离永久 400/422 毒丸行但冻结 401/403 鉴权失败", async () => {
+    const advance: string[] = [];
+    const logs: Array<{ error?: string }> = [];
+    const store: CapiStore = {
+      loadConversions: vi.fn().mockResolvedValue([conversion({ conversionId: "poison-1" })]),
+      log: vi.fn().mockImplementation(async (entry: { error?: string }) => logs.push(entry)),
+      advanceCursor: vi.fn().mockImplementation(async (_p: string, cursor: string) => advance.push(cursor)),
+    };
+
+    const s422 = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      {
+        isolatePermanent4xx: true,
+        fetchImpl: vi.fn().mockResolvedValue(new Response("bad", { status: 422 })) as unknown as typeof fetch,
+      },
+      store,
+    );
+    expect(s422.delivered).toBe(false);
+    expect(s422.deadLetter).toBe(true);
+    expect(advance).toHaveLength(1);
+    expect(logs[0].error).toContain("[dead-letter]");
+
+    const s401 = await runCapiDispatch(
+      TOKEN_ENV,
+      "facebook",
+      enabledConfig(),
+      "USD",
+      {
+        isolatePermanent4xx: true,
+        fetchImpl: vi.fn().mockResolvedValue(new Response("unauth", { status: 401 })) as unknown as typeof fetch,
+      },
+      store,
+    );
+    expect(s401.delivered).toBe(false);
+    expect(s401.deadLetter).toBeUndefined();
+    expect(advance).toHaveLength(1);
+  });
+
+  it("独立 capi:cursor:<platform> 并发更新互不覆盖且只进不退", async () => {
+    const db = await createTestD1();
+    await saveCapiConfig(db, enabledConfig("facebook", "pixel-fb"));
+
+    await Promise.all([
+      saveCapiPlatformCursor(db, "facebook", "2026-11-30T03:00:00.000Z", "fb-2"),
+      saveCapiPlatformCursor(db, "tiktok", "2026-11-30T04:00:00.000Z", "tt-1"),
+    ]);
+    // 尝试回退 facebook 游标 → 必须被 SQL WHERE 守卫拒绝
+    await saveCapiPlatformCursor(db, "facebook", "2026-11-30T01:00:00.000Z", "fb-1");
+
+    expect(await readCapiPlatformCursor(db, "facebook")).toEqual({
+      cursor: "2026-11-30T03:00:00.000Z",
+      cursorId: "fb-2",
+    });
+    expect(await readCapiPlatformCursor(db, "tiktok")).toEqual({
+      cursor: "2026-11-30T04:00:00.000Z",
+      cursorId: "tt-1",
+    });
+
+    const merged = await readCapiConfig(db);
+    expect(merged.facebook.cursor).toBe("2026-11-30T03:00:00.000Z");
+    expect(merged.facebook.cursorId).toBe("fb-2");
+    expect(merged.tiktok.cursor).toBe("2026-11-30T04:00:00.000Z");
+    expect(merged.tiktok.cursorId).toBe("tt-1");
   });
 });

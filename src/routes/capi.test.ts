@@ -193,8 +193,8 @@ describe("POST /api/admin/integrations/capi/dispatch", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as any;
     expect(body.summaries[0]).toMatchObject({ platform: "facebook", conversions: 1, delivered: true });
-    const stored = await DB.prepare("SELECT value FROM app_settings WHERE key = 'capi'").first();
-    expect(JSON.parse(stored.value).facebook.cursor).toBe("2026-11-30T01:00:00.000Z");
+    const stored = await DB.prepare("SELECT value FROM app_settings WHERE key = 'capi:cursor:facebook'").first();
+    expect(JSON.parse(stored.value).cursor).toBe("2026-11-30T01:00:00.000Z");
   });
 
   it("全部平台未配置 → 409", async () => {
