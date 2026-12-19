@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
-import { loadCampaignMabStats, applyCampaignMabPlan, MabStats } from "./campaign-mab";
+import { loadCampaignMabStats, applyCampaignMabPlan, revertCampaignMabPlan, MabStats } from "./campaign-mab";
 
 describe("Campaign MAB 动态调权", () => {
   let db: Awaited<ReturnType<typeof createTestD1>>;
@@ -126,5 +126,49 @@ describe("Campaign MAB 动态调权", () => {
     expect(meta.actor).toBe("ops-admin@example.com");
     expect(meta.applied).toBe(2);
     expect(meta.changes).toEqual(result.changes);
+  });
+
+  it("#1190 F6: revert 基于最近 mab_apply 审计快照恢复权重并写入 mab_revert 审计", async () => {
+    const missing = await revertCampaignMabPlan(db, "1", "ops-admin@example.com");
+    expect(missing.ok).toBe(false);
+    expect(missing.reverted).toBe(0);
+
+    await db.raw.exec(`
+      INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at) VALUES
+        ('c1','k1','1','1','approved',4,'${new Date().toISOString()}');
+    `);
+    const envAnalytics = analyticsWithAe([
+      { offerId: "1", clicks: 100 },
+      { offerId: "2", clicks: 100 },
+    ]);
+    const stats = await loadCampaignMabStats(db, envAnalytics as never, "1");
+    await applyCampaignMabPlan(db, stats as unknown as MabStats, { campaignId: "1", actor: "ops-admin@example.com" });
+
+    const rev = await revertCampaignMabPlan(db, "1", "ops-revert@example.com");
+    expect(rev.ok).toBe(true);
+    expect(rev.reverted).toBe(2);
+    expect(rev.sourceAuditId).toBeGreaterThan(0);
+
+    const w1 = (await db.raw.prepare("SELECT weight FROM flow_offer_pool WHERE flow_id=1 AND offer_id=1").get()) as {
+      weight: number;
+    };
+    const w2 = (await db.raw.prepare("SELECT weight FROM flow_offer_pool WHERE flow_id=1 AND offer_id=2").get()) as {
+      weight: number;
+    };
+    expect(w1.weight).toBe(50);
+    expect(w2.weight).toBe(50);
+
+    const revertLog = (await db.raw
+      .prepare("SELECT action, metadata FROM admin_logs WHERE action='mab_revert'")
+      .get()) as { action: string; metadata: string } | null;
+    expect(revertLog?.action).toBe("mab_revert");
+    const revMeta = JSON.parse(revertLog?.metadata ?? "{}") as {
+      actor: string;
+      sourceAuditId: number;
+      reverted: number;
+    };
+    expect(revMeta.actor).toBe("ops-revert@example.com");
+    expect(revMeta.sourceAuditId).toBe(rev.sourceAuditId);
+    expect(revMeta.reverted).toBe(2);
   });
 });

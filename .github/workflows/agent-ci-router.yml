@@ -40,7 +40,9 @@ concurrency:
 
 jobs:
   # 阶段 1：统一解析参数、PR 标签与 dispatch 载荷（使用 .node-version = 24）
+  # CI-B3：labeled 事件仅在添加 agent:* / ci:* 控制标签时触发，避免无关标签重复跑完整 CI 路由。
   resolve:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || startsWith(github.event.label.name, 'agent:') || startsWith(github.event.label.name, 'ci:')
     runs-on: ubuntu-latest
     outputs:
       target_agent: ${{ steps.policy.outputs.target_agent }}
