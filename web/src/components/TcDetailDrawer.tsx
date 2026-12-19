@@ -86,10 +86,14 @@ export function DrawerLayer({ children, onClose }: { children: ReactNode; onClos
 export default function TcDetailDrawer({
   title,
   onClose,
+  footer,
+  size = DETAIL_DRAWER_SIZE,
   children,
 }: {
   title: string;
   onClose: () => void;
+  footer?: ReactNode;
+  size?: string | number;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -99,7 +103,7 @@ export default function TcDetailDrawer({
       opened
       onClose={onClose}
       position="right"
-      size={DETAIL_DRAWER_SIZE}
+      size={size}
       title={title}
       zIndex={layerZIndex(depth)}
       // 只有最外层 dialog 锁背景滚动；嵌套详情抽屉由外层 Modal/Drawer 负责。
@@ -127,6 +131,20 @@ export default function TcDetailDrawer({
         >
           {children}
         </Box>
+        {footer ? (
+          <Box
+            data-testid="detail-drawer-footer"
+            px={{ base: "md", sm: "lg" }}
+            py="sm"
+            style={{
+              flexShrink: 0,
+              borderTop: "1px solid var(--tc-border)",
+              background: "var(--tc-surface)",
+            }}
+          >
+            {footer}
+          </Box>
+        ) : null}
       </DrawerLayer>
     </Drawer>
   );
