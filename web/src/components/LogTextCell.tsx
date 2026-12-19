@@ -4,11 +4,31 @@
  * expose the full value on hover (`title`); the detail drawer remains the full-value view.
  */
 
+import { useEffect, useRef, useState } from "react";
+import { ActionIcon } from "@mantine/core";
+
 /** Values longer than this expose their full text through `title`; short labels stay clean. */
 export const LOG_TEXT_CELL_TITLE_MIN_LENGTH = 24;
 
 /** Shared cell class: 280px cap + single-line ellipsis, matching the ClickLog long-text contract. */
 export const LOG_TEXT_CELL_CLASS = "block max-w-[280px] truncate";
+
+/** Column keys that represent copy-worthy identifiers (click/conversion/external/sub IDs). */
+const COPYABLE_LOG_KEYS = new Set([
+  "clickId",
+  "conversionId",
+  "subId",
+  "externalId",
+  "tid",
+  "sub_id",
+  "click_id",
+  "external_id",
+]);
+
+/** Returns true when a log column key should expose a one-click copy action. */
+export function isCopyableLogColumn(columnKey: string): boolean {
+  return COPYABLE_LOG_KEYS.has(columnKey);
+}
 
 /** Props for {@link LogTextCell}. */
 export interface LogTextCellProps {
@@ -16,18 +36,63 @@ export interface LogTextCellProps {
   text: string;
   /** Display-layer localized text; defaults to `text`. */
   display?: string;
+  /** When true, exposes a subtle hover/focus copy button that copies raw `text`. */
+  copyable?: boolean;
 }
 
-/** Renders a single-line, hover-expandable log cell. */
-export default function LogTextCell({ text, display }: LogTextCellProps) {
+/** Renders a single-line, hover-expandable log cell with optional one-click copy for IDs. */
+export default function LogTextCell({ text, display, copyable = false }: LogTextCellProps) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
   // Never surface raw/redacted values through the hover tooltip when a display value is supplied.
   const titleText = display ?? text;
+  const canCopy = copyable && Boolean(text) && text !== "—";
+  if (!canCopy) {
+    return (
+      <span
+        className={LOG_TEXT_CELL_CLASS}
+        title={titleText.length > LOG_TEXT_CELL_TITLE_MIN_LENGTH ? titleText : undefined}
+      >
+        {titleText}
+      </span>
+    );
+  }
+
+  const handleCopy = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+
   return (
-    <span
-      className={LOG_TEXT_CELL_CLASS}
-      title={titleText.length > LOG_TEXT_CELL_TITLE_MIN_LENGTH ? titleText : undefined}
-    >
-      {display ?? text}
+    <span className="group inline-flex max-w-[280px] items-center gap-1">
+      <span
+        className="min-w-0 truncate font-mono"
+        title={titleText.length > LOG_TEXT_CELL_TITLE_MIN_LENGTH ? titleText : undefined}
+      >
+        {titleText}
+      </span>
+      <ActionIcon
+        type="button"
+        variant="subtle"
+        size="xs"
+        aria-label={copied ? "Copied" : `Copy ${titleText}`}
+        data-testid="log-cell-copy"
+        className="shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+        onClick={handleCopy}
+      >
+        <span className="text-[11px] leading-none">{copied ? "✓" : "⧉"}</span>
+      </ActionIcon>
     </span>
   );
 }

@@ -43,7 +43,7 @@ describe("Issue #1641 log long-text cells", () => {
 
   it("ConversionLog: non-entity cells use the shared truncating cell and keep entity/missing/detail rendering", () => {
     const source = read("../pages/ConversionLog.tsx");
-    expect(source).toContain('import LogTextCell from "../components/LogTextCell"');
+    expect(source).toMatch(/import LogTextCell[\s,].*from "\.\.\/components\/LogTextCell"/);
     expect(source).toContain("<LogTextCell");
     expect(source).toContain("display={logCellText(column.key");
     expect(source).toContain("<EntityRefLink");
@@ -57,7 +57,7 @@ describe("Issue #1641 log long-text cells", () => {
 
   it("ClickLog: plain cells share the same primitive while entity and dimension cells keep their titles", () => {
     const source = read("../pages/ClickLog.tsx");
-    expect(source).toContain('import LogTextCell from "../components/LogTextCell"');
+    expect(source).toMatch(/import LogTextCell[\s,].*from "\.\.\/components\/LogTextCell"/);
     expect(source).toContain("<LogTextCell");
     expect(source).toContain("dimensionKindForColumn");
     expect(source).toContain("<DimensionValue");
