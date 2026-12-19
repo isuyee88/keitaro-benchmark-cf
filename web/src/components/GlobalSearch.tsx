@@ -100,7 +100,7 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
 
   return (
     <>
-      <Tooltip label={`${t("shell.search.open")} (${shortcutHint})`} withArrow>
+      <Tooltip withinPortal label={`${t("shell.search.open")} (${shortcutHint})`} withArrow>
         <ActionIcon
           type="button"
           variant="subtle"
