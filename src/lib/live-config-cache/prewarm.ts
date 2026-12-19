@@ -172,3 +172,40 @@ export async function prewarmCampaignLiveConfig(env: Env, campaignId: string): P
   if (epoch.status !== "known") return "unavailable";
   return prewarmCampaignConfig(env, version, epoch.token, campaignId);
 }
+
+/** KV 键：Cron 预热游标（#1187 F5），仅在活跃 Campaign 超过单轮上限时写入，避免尾部 Campaign 永久饿死。 */
+export const prewarmCursorKey = "livecfg:prewarm:cursor";
+
+const PREWARM_CURSOR_TTL_SECONDS = 86_400;
+
+/** 读取上一轮 Cron 预热留下的末尾 Campaign id 游标（best-effort，缺失或异常返回 null）。 */
+export async function readPrewarmCursor(env: Env): Promise<string | null> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return null;
+  try {
+    const raw = await cache.get(prewarmCursorKey);
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 写入或清理 Cron 预热游标（best-effort，永不抛错）。 */
+export async function writePrewarmCursor(env: Env, cursor: string | null): Promise<void> {
+  const cache = kv(env);
+  if (!cache) return;
+  try {
+    if (cursor && cursor.trim().length > 0) {
+      if (typeof cache.put === "function") {
+        await cache.put(prewarmCursorKey, cursor.trim(), { expirationTtl: PREWARM_CURSOR_TTL_SECONDS });
+      }
+      return;
+    }
+    if (typeof cache.delete === "function") {
+      await cache.delete(prewarmCursorKey);
+    }
+  } catch {
+    /* 游标写删失败不影响本轮预热结果 */
+  }
+}
