@@ -12,6 +12,7 @@
  */
 import type { D1Database } from "@cloudflare/workers-types";
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从此处 import。
+import { batchInsertAdminLogs } from "./admin-logs";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
 import { executeSql, queryAll } from "../infra/db";
 import { queryReport } from "./report";
@@ -132,16 +133,34 @@ export async function loadCampaignMabStats(
   };
 }
 
+export interface MabWeightChange {
+  flowId: string;
+  offerId: string;
+  before: number;
+  after: number;
+}
+
+export interface ApplyMabOptions {
+  campaignId?: string;
+  actor?: string;
+}
+
 export interface ApplyMabResult {
   flows: number;
   offers: number;
   applied: number;
+  changes: MabWeightChange[];
 }
 
-export async function applyCampaignMabPlan(db: D1Database, plan: MabStats): Promise<ApplyMabResult> {
+export async function applyCampaignMabPlan(
+  db: D1Database,
+  plan: MabStats,
+  options?: ApplyMabOptions,
+): Promise<ApplyMabResult> {
   let applied = 0;
   let flows = 0;
   let offers = 0;
+  const changes: MabWeightChange[] = [];
   for (const flow of plan.byFlow) {
     if (!flow.offers.length) continue;
     offers += flow.offers.length;
@@ -153,8 +172,29 @@ export async function applyCampaignMabPlan(db: D1Database, plan: MabStats): Prom
         Number(flow.flowId),
         Number(offer.offerId),
       ]);
-      if (Number(res?.changes ?? 0) > 0) applied += 1;
+      if (Number(res?.changes ?? 0) > 0) {
+        applied += 1;
+        changes.push({ flowId: flow.flowId, offerId: offer.offerId, before: offer.currentWeight, after: weight });
+      }
     }
   }
-  return { flows, offers, applied };
+  if (applied > 0 && options?.campaignId) {
+    await batchInsertAdminLogs(db, [
+      {
+        category: "audit",
+        entityType: "campaign",
+        entityId: options.campaignId,
+        action: "mab_apply",
+        metadata: JSON.stringify({
+          actor: options.actor?.trim() || "unknown",
+          lookbackDays: MAB_LOOKBACK_DAYS,
+          flows,
+          offers,
+          applied,
+          changes,
+        }),
+      },
+    ]);
+  }
+  return { flows, offers, applied, changes };
 }

@@ -5,6 +5,7 @@
 import type { Context, Hono } from "hono";
 import type { Env } from "../../types";
 import { queryOne } from "../../infra/db";
+import { adminClaimsOf } from "../../lib/auth";
 import { serializeEntityRow } from "../../lib/entities";
 import { invalidateConfigForEntity } from "../../lib/live-config-cache";
 import { applyCampaignMabPlan, loadCampaignMabStats } from "../../lib/campaign-mab";
@@ -27,9 +28,10 @@ async function handleApplyMabWeights(c: Context<{ Bindings: Env }>) {
   if (!c.env.DB || !c.env.ANALYTICS_SQL)
     return c.json({ ok: false, status: 503, error: "database or analytics binding unavailable" }, 503);
   const id = c.req.param("id") ?? "";
+  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
   try {
     const stats = await loadCampaignMabStats(c.env.DB, c.env.ANALYTICS_SQL, id);
-    const result = await applyCampaignMabPlan(c.env.DB, stats);
+    const result = await applyCampaignMabPlan(c.env.DB, stats, { campaignId: id, actor });
     return c.json({ ok: true, ...result });
   } catch (e: unknown) {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab apply failed" }, 502);

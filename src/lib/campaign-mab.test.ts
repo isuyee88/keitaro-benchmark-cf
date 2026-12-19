@@ -85,4 +85,46 @@ describe("Campaign MAB 动态调权", () => {
     expect(after).not.toBeNull();
     expect((before?.generation ?? 0) - (after?.generation ?? 0)).toBeLessThan(0); // generation 递增
   });
+
+  it("#1190 F6: apply 写入 admin_logs 审计快照（含 actor 与 before/after 权重）", async () => {
+    await db.raw.exec(`
+      INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, status, revenue, created_at) VALUES
+        ('c1','k1','1','1','approved',4,'${new Date().toISOString()}');
+    `);
+    const envAnalytics = analyticsWithAe([
+      { offerId: "1", clicks: 100 },
+      { offerId: "2", clicks: 100 },
+    ]);
+
+    const stats = await loadCampaignMabStats(db, envAnalytics as never, "1");
+    const result = await applyCampaignMabPlan(db, stats as unknown as MabStats, {
+      campaignId: "1",
+      actor: "ops-admin@example.com",
+    });
+    expect(result.applied).toBe(2);
+    expect(result.changes).toHaveLength(2);
+    expect(result.changes.every((c) => c.before === 50)).toBe(true);
+
+    const audit = (await db.raw
+      .prepare("SELECT category, entity_type, entity_id, action, metadata FROM admin_logs WHERE action='mab_apply'")
+      .get()) as {
+      category: string;
+      entity_type: string;
+      entity_id: string;
+      action: string;
+      metadata: string;
+    } | null;
+    expect(audit).not.toBeNull();
+    expect(audit?.category).toBe("audit");
+    expect(audit?.entity_type).toBe("campaign");
+    expect(audit?.entity_id).toBe("1");
+    const meta = JSON.parse(audit?.metadata ?? "{}") as {
+      actor: string;
+      applied: number;
+      changes: Array<{ flowId: string; offerId: string; before: number; after: number }>;
+    };
+    expect(meta.actor).toBe("ops-admin@example.com");
+    expect(meta.applied).toBe(2);
+    expect(meta.changes).toEqual(result.changes);
+  });
 });
