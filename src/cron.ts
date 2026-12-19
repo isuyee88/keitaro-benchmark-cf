@@ -46,16 +46,22 @@ export const ROLLUP_LOOKBACK_HOURS = 3;
 export const CRON_TASK_TIMEOUT_MS = 20_000;
 
 export async function runWithTimeout<T>(
-  task: Promise<T>,
+  task: Promise<T> | ((signal: AbortSignal) => Promise<T>),
   timeoutMs = CRON_TASK_TIMEOUT_MS,
   label = "cron-task",
 ): Promise<T> {
+  const controller = new AbortController();
+  const promise = typeof task === "function" ? task(controller.signal) : task;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      task,
+      promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+        timer = setTimeout(() => {
+          const err = new Error(`${label} timed out after ${timeoutMs}ms`);
+          controller.abort(err);
+          reject(err);
+        }, timeoutMs);
       }),
     ]);
   } finally {
@@ -543,7 +549,11 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     );
     const failedHours = hasFailedHours ? await failedRollupHours(env.DB, { limit: 6, sinceISO }).catch(() => []) : [];
     const hours = mergeRollupHours(recentCompleteHours(nowMs, rollupLookbackHours(env)), failedHours);
-    const results = await runWithTimeout(runRollup(env, hours), cronTaskTimeoutMs(env), "rollup");
+    const results = await runWithTimeout(
+      (signal) => runRollup(env, hours, { signal }),
+      cronTaskTimeoutMs(env),
+      "rollup",
+    );
     const failed = results.filter((r) => !r.ok);
     // #1034 Rollup 新鲜度 SLO 水位线检查：若最新成功小时滞后超过 ROLLUP_FRESHNESS_SLO_HOURS，记入 admin_logs 告警。
     try {

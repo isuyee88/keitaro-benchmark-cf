@@ -150,6 +150,11 @@ async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
   }
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  throw signal.reason instanceof Error ? signal.reason : new Error("rollup aborted");
+}
+
 const MAX_ROLLUP_QUERIES = 31;
 const MIN_ROLLUP_WINDOW_MS = 1000;
 /** Split overflowing windows, then merge complete tuples before publishing any hour rows. */
@@ -157,13 +162,16 @@ async function completeHourRows(
   env: Pick<Env, "ANALYTICS_SQL"> & Partial<Pick<Env, "ENVIRONMENT">>,
   from: string,
   to: string,
+  signal?: AbortSignal,
 ): Promise<RollupRow[]> {
   let queries = 0;
   const merged = new Map<string, RollupRow>();
   const visit = async (start: number, end: number): Promise<void> => {
+    throwIfAborted(signal);
     if (++queries > MAX_ROLLUP_QUERIES) throw new Error("rollup incomplete: query budget exhausted");
     const q = rollupQuery(new Date(start).toISOString(), new Date(end).toISOString(), clickAeDataset(env.ENVIRONMENT));
     const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
+    throwIfAborted(signal);
     if (!Array.isArray(res?.data)) throw new Error("rollup incomplete: missing Analytics SQL data");
     if (res.data.length >= 10000) {
       if (end - start <= MIN_ROLLUP_WINDOW_MS) throw new Error("rollup incomplete: saturated minimum time window");
@@ -189,15 +197,18 @@ async function completeHourRows(
 export async function rollupHour(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hourISO: string,
+  opts: { signal?: AbortSignal } = {},
 ): Promise<RollupResult> {
+  throwIfAborted(opts.signal);
   if (!isHourISO(hourISO)) throw new Error(`rollup hour must be整点 ISO, got ${hourISO}`);
   const { from, to } = hourRange(hourISO);
   const now = new Date().toISOString();
   try {
     const [rows, existingRaw] = await Promise.all([
-      completeHourRows(env, from, to),
+      completeHourRows(env, from, to, opts.signal),
       queryAll<Record<string, unknown>>(env.DB, EXISTING_HOUR_SQL, [hourISO]),
     ]);
+    throwIfAborted(opts.signal);
     const existingByKey = new Map<string, RollupRow>();
     for (const row of mapRollupRows(existingRaw)) {
       existingByKey.set(rollupTupleKey(row), row);
@@ -237,16 +248,19 @@ export async function rollupHour(
   }
 }
 
-/** 按小时列表顺序汇总；单个小时失败不阻断后续小时（返回结果里带 ok=false）。 */
+/** 按小时列表顺序汇总；单个小时失败不阻断后续小时（返回结果里带 ok=false）；signal 取消时立即中止。 */
 export async function runRollup(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hours: string[],
+  opts: { signal?: AbortSignal } = {},
 ): Promise<RollupResult[]> {
   const out: RollupResult[] = [];
   for (const h of hours) {
+    throwIfAborted(opts.signal);
     try {
-      out.push(await rollupHour(env, h));
+      out.push(await rollupHour(env, h, opts));
     } catch (e: any) {
+      if (opts.signal?.aborted) throw e;
       out.push({ hour: h, rows: 0, ok: false, error: String(e?.message || e).slice(0, 500) });
     }
   }
