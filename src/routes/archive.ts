@@ -63,8 +63,8 @@ async function purgeExpiredAll(env: Env, days: number): Promise<number> {
     const def = getEntity(name)!;
     const expired = await queryAll<Record<string, unknown>>(
       env.DB,
-      `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ?`,
-      [cutoff],
+      `SELECT * FROM ${def.table} WHERE archived_at IS NOT NULL AND archived_at < ? ORDER BY archived_at ASC, id ASC LIMIT ?`,
+      [cutoff, SELF_HEAL_LIMIT],
     );
     // 逐行条件删除：SELECT 与 DELETE 之间若被并发 restore，changes=0，不碰刚恢复对象的缓存。
     for (const row of expired) {
@@ -147,13 +147,14 @@ function parsePagination(rawLimit: string | undefined, rawOffset: string | undef
 }
 
 async function readArchiveCounts(db: D1Database): Promise<Record<string, number>> {
-  const counts: Record<string, number> = {};
-  for (const n of ENTITY_NAMES) {
-    const cq = countArchived(getEntity(n)!);
-    const row = await queryOne<{ n: number }>(db, cq.sql);
-    counts[n] = Number(row?.n ?? 0);
-  }
-  return counts;
+  const entries = await Promise.all(
+    ENTITY_NAMES.map(async (n) => {
+      const cq = countArchived(getEntity(n)!);
+      const row = await queryOne<{ n: number }>(db, cq.sql);
+      return [n, Number(row?.n ?? 0)] as const;
+    }),
+  );
+  return Object.fromEntries(entries);
 }
 
 async function selfHealArchivedCampaigns(env: Env): Promise<void> {
@@ -193,6 +194,19 @@ archive.get("/counts", async (c) => {
   return c.json({ ok: true, retentionDays: days, counts });
 });
 
+archive.post("/purge-expired", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const days = await retentionDays(c.env);
+  let purged = 0;
+  // null = System 设置读取/解析失败：跳过自动清理（fail-closed，避免误删）。
+  if (days !== null) {
+    purged = await purgeExpiredAll(c.env, days);
+  }
+  if (purged > 0) await bumpLiveConfigVersion(c.env, { caller: "archive", reason: "retention_purge" });
+  await selfHealArchivedCampaigns(c.env);
+  return c.json({ ok: true, retentionDays: days, purged });
+});
+
 archive.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const name = parseEntity(c.req.query("entity") ?? "offers");
@@ -200,31 +214,18 @@ archive.get("/", async (c) => {
 
   const parsedPage = parsePagination(c.req.query("limit"), c.req.query("offset"));
   if (!parsedPage.ok) return c.json({ ok: false, status: 400, error: parsedPage.error }, 400);
-  const skipPurge = c.req.query("skip_purge") === "1";
-
-  const days = await retentionDays(c.env);
-  let purged = 0;
-  if (!skipPurge) {
-    // null = System 设置读取/解析失败：跳过自动清理（fail-closed，避免误删）。
-    if (days !== null) {
-      try {
-        purged = await purgeExpiredAll(c.env, days);
-      } catch {
-        /* 清理失败不影响读取；下次打开再试 */
-      }
-    }
-    if (purged > 0) await bumpLiveConfigVersion(c.env, { caller: "archive", reason: "retention_purge" });
-    await selfHealArchivedCampaigns(c.env);
-  }
 
   const q = listArchived(getEntity(name)!, parsedPage.pagination);
-  const rows = await queryAll<Record<string, unknown>>(c.env.DB, q.sql, q.params);
-  const counts = await readArchiveCounts(c.env.DB);
+  const [days, rows, counts] = await Promise.all([
+    retentionDays(c.env),
+    queryAll<Record<string, unknown>>(c.env.DB, q.sql, q.params),
+    readArchiveCounts(c.env.DB),
+  ]);
   return c.json({
     ok: true,
     entity: name,
     retentionDays: days,
-    purged,
+    purged: 0,
     counts,
     total: counts[name] ?? 0,
     limit: parsedPage.pagination?.limit ?? null,
