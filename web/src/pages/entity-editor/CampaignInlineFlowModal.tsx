@@ -339,11 +339,9 @@ export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
   return (
     <EntityModal
       open
+      variant="drawer"
       onClose={onRequestClose}
-      size={800}
-      centered={false}
-      yOffset="0.5rem"
-      xOffset="0.5rem"
+      size="min(860px, calc(100vw - 1rem))"
       transitionProps={{ duration: 0 }}
       zIndex={inlineFlowLayer.zIndex}
       dialogDepth={inlineFlowLayer.depth}
