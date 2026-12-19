@@ -8,12 +8,54 @@ import { Button, NativeSelect, UnstyledButton } from "@mantine/core";
 import FilterDialog from "../components/FilterDialog";
 import PageHeader from "../components/PageHeader";
 import { Icon } from "../components/icons";
-import { GROUPING_DIMS, reportFiltersToRules, reportRulesToFilters, type GroupingDim } from "../lib/report";
+import {
+  GROUPING_DIMS,
+  reportFiltersToRules,
+  reportRulesToFilters,
+  type GroupingDim,
+  type ReportFilters,
+} from "../lib/report";
 import { ReportChipsBar } from "./create-report/ReportChipsBar";
 import { ReportResultsSection } from "./create-report/ReportResultsSection";
 import { ReportSavedPanel } from "./create-report/ReportSavedPanel";
 import { dimLabel, isRumCompatibleDim } from "./create-report/types";
 import { useCreateReportState } from "./create-report/useCreateReportState";
+
+function ActiveFiltersSummary({
+  filters,
+  applied,
+  t,
+  onClear,
+}: {
+  filters: ReportFilters;
+  applied: boolean;
+  t: ReturnType<typeof useCreateReportState>["t"];
+  onClear: () => void;
+}) {
+  const entries = Object.entries(filters);
+  if (entries.length === 0) return null;
+  return (
+    <div className="inline-flex min-w-0 flex-wrap items-center gap-2">
+      <span
+        className="min-w-0 break-all text-xs text-[var(--tc-muted)]"
+        data-testid="create-report-filters-summary"
+        data-filter-state={applied ? "applied" : "draft"}
+      >
+        {t("report.create.filtersPrefix")} {entries.map(([k, v]) => `${dimLabel(k as GroupingDim, t)}=${v}`).join(", ")}
+      </span>
+      <Button
+        type="button"
+        variant="subtle"
+        size="compact-xs"
+        data-testid="create-report-filters-clear"
+        onClick={onClear}
+        title={t("report.chip.clear", { defaultValue: "Clear" })}
+      >
+        {t("report.chip.clear", { defaultValue: "Clear" })}
+      </Button>
+    </div>
+  );
+}
 
 /**
  * Create Report page (`/reports/create`).
@@ -21,6 +63,7 @@ import { useCreateReportState } from "./create-report/useCreateReportState";
 export default function CreateReport() {
   const s = useCreateReportState();
   const { t } = s;
+  const activeFilterCount = Object.keys(s.filters).length;
 
   return (
     <section>
@@ -72,18 +115,7 @@ export default function CreateReport() {
         <Link to="/reports/conversions" className="tc-link inline-flex items-center gap-1">
           <Icon name="external" width={14} height={14} /> {t("report.create.conversionsLog")}
         </Link>
-        {Object.keys(s.filters).length > 0 && (
-          <span
-            className="min-w-0 break-all text-xs text-[var(--tc-muted)]"
-            data-testid="create-report-filters-summary"
-            data-filter-state={s.activeApplied ? "applied" : "draft"}
-          >
-            {t("report.create.filtersPrefix")}{" "}
-            {Object.entries(s.filters)
-              .map(([k, v]) => `${dimLabel(k as GroupingDim, t)}=${v}`)
-              .join(", ")}
-          </span>
-        )}
+        <ActiveFiltersSummary filters={s.filters} applied={Boolean(s.activeApplied)} t={t} onClear={s.resetFilters} />
       </div>
 
       <div className="mt-[14px] flex flex-wrap items-center gap-2">
@@ -118,12 +150,18 @@ export default function CreateReport() {
         })}
         <Button
           type="button"
-          variant="default"
+          variant={activeFilterCount > 0 ? "light" : "default"}
           size="sm"
+          data-testid="create-report-filters-btn"
           onClick={() => s.setFiltersOpen(true)}
           title={t("report.create.filtersTitle")}
         >
           {t("report.create.filters")}
+          {activeFilterCount > 0 && (
+            <span className="ml-1 tabular-nums" data-testid="create-report-filters-count">
+              ({activeFilterCount})
+            </span>
+          )}
         </Button>
         <div className="tc-seg" role="group" aria-label="Time basis" data-testid="create-report-time-basis">
           <UnstyledButton
