@@ -464,11 +464,12 @@ describe("#499 D08 Archive 保留期边界", () => {
     await call("DELETE", `/api/admin/offers/${row.id}`);
     DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
 
-    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const res = await call("POST", "/api/admin/archive/purge-expired");
     const body = (await res.json()) as any;
     expect(body.retentionDays).toBe(60);
     expect(body.purged).toBe(1);
-    expect(body.rows).toHaveLength(0);
+    const list = (await (await call("GET", "/api/admin/archive?entity=offers")).json()) as any;
+    expect(list.rows).toHaveLength(0);
   });
 
   for (const raw of [
@@ -502,12 +503,13 @@ describe("#499 D08 Archive 保留期边界", () => {
       .prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)")
       .run(JSON.stringify({ archiveRetentionDays: 1, reportDisplay: "bogus" }));
 
-    const res = await call("GET", "/api/admin/archive?entity=offers");
+    const res = await call("POST", "/api/admin/archive/purge-expired");
     const body = (await res.json()) as any;
     // runtime 用已保存的合法保留天数 1（与 GET /settings 显示默认 60 不一致，属负控取证）。
     expect(body.retentionDays).toBe(1);
     expect(body.purged).toBe(1);
-    expect(body.rows).toHaveLength(0);
+    const list = (await (await call("GET", "/api/admin/archive?entity=offers")).json()) as any;
+    expect(list.rows).toHaveLength(0);
   });
 
   it("GET /api/admin/archive/retention-preview 返回各表过期行数与保留天数且只读不删除", async () => {
