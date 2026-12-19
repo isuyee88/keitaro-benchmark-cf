@@ -14,7 +14,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从此处 import。
 import { batchInsertAdminLogs } from "./admin-logs";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
-import { executeSql, queryAll } from "../infra/db";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import { queryReport } from "./report";
 import { computeMabOfferWeights } from "./mab-weights";
 
@@ -197,4 +197,83 @@ export async function applyCampaignMabPlan(
     ]);
   }
   return { flows, offers, applied, changes };
+}
+
+export interface RevertMabResult {
+  ok: boolean;
+  error?: string;
+  sourceAuditId?: number;
+  reverted: number;
+  changes: MabWeightChange[];
+}
+
+function parseMabAuditChanges(raw: string | null): MabWeightChange[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as { changes?: unknown };
+    if (!Array.isArray(parsed.changes)) return [];
+    return parsed.changes.filter(
+      (c): c is MabWeightChange =>
+        Boolean(c) &&
+        typeof c === "object" &&
+        typeof (c as MabWeightChange).flowId === "string" &&
+        typeof (c as MabWeightChange).offerId === "string" &&
+        typeof (c as MabWeightChange).before === "number" &&
+        Number.isFinite((c as MabWeightChange).before),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Reverts a campaign's flow_offer_pool weights to the `before` snapshot from its latest `mab_apply` audit log. */
+export async function revertCampaignMabPlan(
+  db: D1Database,
+  campaignId: string,
+  actor?: string,
+): Promise<RevertMabResult> {
+  const latest = await queryOne<{ id: number; metadata: string | null }>(
+    db,
+    `SELECT id, metadata FROM admin_logs
+     WHERE category = 'audit' AND entity_type = 'campaign' AND entity_id = ? AND action = 'mab_apply'
+     ORDER BY id DESC LIMIT 1`,
+    [campaignId],
+  );
+  const snapshot = parseMabAuditChanges(latest?.metadata ?? null);
+  if (!latest || !snapshot.length) {
+    return { ok: false, error: "no mab_apply snapshot found", reverted: 0, changes: [] };
+  }
+
+  let reverted = 0;
+  const changes: MabWeightChange[] = [];
+  for (const item of snapshot) {
+    const targetWeight = Math.max(0, Math.min(100, Math.round(item.before)));
+    const res = await executeSql(db, "UPDATE flow_offer_pool SET weight = ? WHERE flow_id = ? AND offer_id = ?", [
+      targetWeight,
+      Number(item.flowId),
+      Number(item.offerId),
+    ]);
+    if (Number(res?.changes ?? 0) > 0) {
+      reverted += 1;
+      changes.push({ flowId: item.flowId, offerId: item.offerId, before: item.after, after: targetWeight });
+    }
+  }
+
+  if (reverted > 0) {
+    await batchInsertAdminLogs(db, [
+      {
+        category: "audit",
+        entityType: "campaign",
+        entityId: campaignId,
+        action: "mab_revert",
+        metadata: JSON.stringify({
+          actor: actor?.trim() || "unknown",
+          sourceAuditId: latest.id,
+          reverted,
+          changes,
+        }),
+      },
+    ]);
+  }
+  return { ok: true, sourceAuditId: latest.id, reverted, changes };
 }

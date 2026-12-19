@@ -8,7 +8,7 @@ import { queryOne } from "../../infra/db";
 import { adminClaimsOf } from "../../lib/auth";
 import { serializeEntityRow } from "../../lib/entities";
 import { invalidateConfigForEntity } from "../../lib/live-config-cache";
-import { applyCampaignMabPlan, loadCampaignMabStats } from "../../lib/campaign-mab";
+import { applyCampaignMabPlan, loadCampaignMabStats, revertCampaignMabPlan } from "../../lib/campaign-mab";
 import { listCampaignOffers, replaceCampaignOffers } from "../../lib/campaign-offer-pool";
 import { updateEntityObject } from "./entity-update";
 import { readObject, syncOfferCache } from "./shared";
@@ -35,6 +35,19 @@ async function handleApplyMabWeights(c: Context<{ Bindings: Env }>) {
     return c.json({ ok: true, ...result });
   } catch (e: unknown) {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab apply failed" }, 502);
+  }
+}
+
+async function handleRevertMabWeights(c: Context<{ Bindings: Env }>) {
+  if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+  const id = c.req.param("id") ?? "";
+  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
+  try {
+    const result = await revertCampaignMabPlan(c.env.DB, id, actor);
+    if (!result.ok) return c.json({ ok: false, status: 404, error: result.error ?? "snapshot not found" }, 404);
+    return c.json({ ok: true, ...result });
+  } catch (e: unknown) {
+    return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab revert failed" }, 502);
   }
 }
 
@@ -135,6 +148,7 @@ async function handleReplaceCampaignOffers(c: Context<{ Bindings: Env }>) {
 export function registerCampaignRoutes(r: Hono<{ Bindings: Env }>): void {
   r.get("/:id/mab-weights", handleGetMabWeights);
   r.post("/:id/mab-weights", handleApplyMabWeights);
+  r.post("/:id/mab-weights/revert", handleRevertMabWeights);
   r.post("/:id/blacklist-rule", handleAddBlacklistRule);
   r.get("/:id/offers", handleListCampaignOffers);
   r.put("/:id/offers", handleReplaceCampaignOffers);
