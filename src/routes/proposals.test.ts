@@ -89,6 +89,8 @@ describe("Optimizer engine P0 & sync_jobs registry (#984/#985/#987)", () => {
     expect(jobsRes.status).toBe(200);
     const jobsBody = (await jobsRes.json()) as { jobs: Array<{ id: string }> };
     expect(jobsBody.jobs.some((j) => j.id === "asn-ip-reputation")).toBe(true);
+    const countRow = DB.raw.prepare("SELECT COUNT(*) AS n FROM sync_jobs").get() as { n: number };
+    expect(countRow.n).toBe(0);
   });
 
   it("POST /api/admin/proposals/:id/apply executes approved proposal, updates status to executed, and writes admin_logs (#1190 P1-m)", async () => {

@@ -150,16 +150,26 @@ describe("归档生命周期", () => {
     expect(keptBody.purged).toBe(0);
     expect(keptBody.rows).toHaveLength(1);
 
-    // 超过 30 天的归档行在下次打开时清理。
+    // GET /api/admin/archive 为纯只读，不会自动清理过期行；需显式 POST /purge-expired。
     DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
     DB.raw
       .prepare("UPDATE app_settings SET value = ? WHERE key = 'system'")
       .run(JSON.stringify({ archiveRetentionDays: 30 }));
-    const res = await call("GET", "/api/admin/archive?entity=offers");
-    const body = (await res.json()) as any;
-    expect(body.retentionDays).toBe(30);
-    expect(body.purged).toBe(1);
-    expect(body.rows).toHaveLength(0);
+    const readonlyRes = await call("GET", "/api/admin/archive?entity=offers");
+    const readonlyBody = (await readonlyRes.json()) as any;
+    expect(readonlyBody.retentionDays).toBe(30);
+    expect(readonlyBody.purged).toBe(0);
+    expect(readonlyBody.rows).toHaveLength(1);
+
+    const purgeRes = await call("POST", "/api/admin/archive/purge-expired");
+    const purgeBody = (await purgeRes.json()) as any;
+    expect(purgeRes.status).toBe(200);
+    expect(purgeBody.retentionDays).toBe(30);
+    expect(purgeBody.purged).toBe(1);
+
+    const afterRes = await call("GET", "/api/admin/archive?entity=offers");
+    const afterBody = (await afterRes.json()) as any;
+    expect(afterBody.rows).toHaveLength(0);
   });
 
   // #32：结构非法（null/数组/缺字段）与解析失败同样 fail-closed；
@@ -171,20 +181,25 @@ describe("归档生命周期", () => {
       DB.raw.prepare("UPDATE offers SET archived_at = ? WHERE id = ?").run("2020-01-01T00:00:00.000Z", row.id);
       DB.raw.prepare("INSERT INTO app_settings (key, value) VALUES ('system', ?)").run(raw);
 
-      const res = await call("GET", "/api/admin/archive?entity=offers");
+      const res = await call("POST", "/api/admin/archive/purge-expired");
       const body = (await res.json()) as any;
       expect(body.retentionDays).toBeNull();
       expect(body.purged).toBe(0);
-      expect(body.rows).toHaveLength(1);
+      const list = await call("GET", "/api/admin/archive?entity=offers");
+      expect(((await list.json()) as any).rows).toHaveLength(1);
     });
   }
 
-  it("Archive GET 自愈补写 campaign 墓碑", async () => {
+  it("Archive POST /purge-expired 自愈补写 campaign 墓碑", async () => {
     const campaign = await create("campaigns", { name: "C" });
     await call("DELETE", `/api/admin/campaigns/${campaign.id}`);
     KV.__store.delete(`campaign:${campaign.id}`);
 
-    await archived("campaigns");
+    const readonlyList = await archived("campaigns");
+    expect(readonlyList).toHaveLength(1);
+    expect(KV.__store.has(`campaign:${campaign.id}`)).toBe(false);
+
+    await call("POST", "/api/admin/archive/purge-expired");
     expect(JSON.parse(KV.__store.get(`campaign:${campaign.id}`)).state).toBe("archived");
   });
 
@@ -196,7 +211,7 @@ describe("归档生命周期", () => {
     KV.__store.delete(`campaign:${active.id}`);
     KV.__store.delete(`campaign:${archivedOne.id}`);
 
-    await archived("campaigns");
+    await call("POST", "/api/admin/archive/purge-expired");
     expect(KV.__store.has(`campaign:${active.id}`)).toBe(false);
     expect(JSON.parse(KV.__store.get(`campaign:${archivedOne.id}`)).state).toBe("archived");
   });
