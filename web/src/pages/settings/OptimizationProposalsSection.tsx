@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, Table } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../lib/api";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { decideProposal, type ProposalDecisionResult } from "../../lib/proposal-flow";
 
 interface ProposalItem {
@@ -132,7 +133,7 @@ function useProposalActions() {
     },
     onError: (e) => {
       setNotice(null);
-      setError(e.message);
+      setError(safeErrorMessage(e, t("settings.proposals.scanFailed", { defaultValue: "Failed to scan zones." })));
     },
   });
   const decide = useMutation<ProposalDecisionResult, Error, { id: string; decision: "approved" | "rejected" }>({
@@ -160,7 +161,9 @@ function useProposalActions() {
     },
     onError: (e) => {
       setNotice(null);
-      setError(e.message);
+      setError(
+        safeErrorMessage(e, t("settings.proposals.actionFailed", { defaultValue: "Failed to update proposal." })),
+      );
     },
   });
   return { notice, error, scan, decide };
