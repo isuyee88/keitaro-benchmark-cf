@@ -12,6 +12,7 @@ import Modal from "../../components/Modal";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { createApiKey, fetchApiKeys, revokeApiKey, type ApiKey } from "../../lib/users";
 import { formatDateTime } from "../../lib/display-format";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { useCreatedKey, type CreatedKeyState } from "./use-created-key";
 
 /** 用户 API keys 管理弹窗。 */
@@ -213,7 +214,7 @@ function CreateKeyForm({
       onError(null);
       onCreated(out.raw);
     },
-    onError: (e) => onError((e as Error).message),
+    onError: (e) => onError(safeErrorMessage(e)),
   });
   // layout effect：busy 与 mutation pending 同帧对齐，避免关闭守卫在响应返回后残留一帧。
   useLayoutEffect(() => {

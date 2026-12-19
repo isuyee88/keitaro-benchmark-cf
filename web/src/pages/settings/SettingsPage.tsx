@@ -10,6 +10,7 @@ import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/setting
 import { setDisplayCurrency, setDisplayMoneyDecimals } from "../../lib/display-currency";
 import { setDisplayTimezone } from "../../lib/display-timezone";
 import { formatSettingsError, settingsRetryOptions } from "../../lib/settings-retry";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { initialSettingsFeedback, settingsSaveSettled, settingsSaveStarted } from "../../lib/settings-feedback";
 import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
@@ -139,7 +140,7 @@ export default function SettingsPage() {
       setFeedback((current) => settingsSaveSettled(current, section, key, null));
       return { ok: true, error: null };
     } catch (e) {
-      const message = (e as Error).message;
+      const message = safeErrorMessage(e);
       setFeedback((current) => settingsSaveSettled(current, section, key, message));
       return { ok: false, error: message };
     }

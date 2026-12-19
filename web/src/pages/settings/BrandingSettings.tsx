@@ -17,6 +17,7 @@ import {
   uploadBranding,
 } from "../../lib/branding-admin";
 import { formatDateTime } from "../../lib/display-format";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { useDisplayTimezone } from "../../lib/display-timezone";
 import { SettingsRow, SettingsShell } from "./SettingsShell";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -59,7 +60,7 @@ export default function BrandingSettings() {
       setError(null);
       await invalidate();
     },
-    onError: (e, vars) => setError({ kind: vars.kind, message: (e as Error).message }),
+    onError: (e, vars) => setError({ kind: vars.kind, message: safeErrorMessage(e) }),
   });
 
   const remove = useMutation({
@@ -68,7 +69,7 @@ export default function BrandingSettings() {
       setError(null);
       await invalidate();
     },
-    onError: (e, kind) => setError({ kind, message: (e as Error).message }),
+    onError: (e, kind) => setError({ kind, message: safeErrorMessage(e) }),
   });
 
   const onPick = (kind: BrandingKind, file: File | undefined) => {

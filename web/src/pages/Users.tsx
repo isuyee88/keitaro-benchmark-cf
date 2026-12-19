@@ -14,6 +14,7 @@ import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import PageHeader from "../components/PageHeader";
 import { DialogDepth, closeIntent } from "../lib/dialog-layer";
+import { safeErrorMessage } from "../lib/safe-error";
 import { useMe } from "../lib/use-me";
 import { normalizePermissions, permissionMapEqual, togglePermission } from "../lib/user-permissions";
 import {
@@ -82,7 +83,7 @@ export default function Users() {
     onError: (e) => {
       setArchivingId(null);
       setPendingArchive(null);
-      setError((e as Error).message);
+      setError(safeErrorMessage(e));
     },
   });
 
@@ -517,7 +518,7 @@ function EditorModal({
     try {
       await onSave({ username: username.trim(), ...(password ? { password } : {}), role, permissions });
     } catch (e: unknown) {
-      setFormError((e as Error).message);
+      setFormError(safeErrorMessage(e));
     } finally {
       setSubmitting(false);
     }
