@@ -6,6 +6,7 @@ import type { TFunction } from "i18next";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StackedSelect from "../../components/StackedSelect";
 import { apiFetch } from "../../lib/api";
+import { safeErrorMessage } from "../../lib/safe-error";
 import {
   ALARM_SCOPE_ALL,
   ALARM_SCOPE_TYPES,
@@ -324,7 +325,7 @@ function useAlarmRulesState() {
     },
     onError: (e) => {
       setNotice(null);
-      setError(e.message);
+      setError(safeErrorMessage(e, t("settings.alarms.saveFailed", { defaultValue: "Failed to save alarm rule." })));
     },
   });
   const remove = useMutation<unknown, Error, string>({
@@ -338,7 +339,9 @@ function useAlarmRulesState() {
     onError: (e) => {
       setPendingDeleteId(null);
       setNotice(null);
-      setError(e.message);
+      setError(
+        safeErrorMessage(e, t("settings.alarms.deleteFailed", { defaultValue: "Failed to delete alarm rule." })),
+      );
     },
   });
   return { error, notice, pendingDeleteId, setPendingDeleteId, query, save, remove };
