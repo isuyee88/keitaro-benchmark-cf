@@ -10,6 +10,7 @@ import type { Ct3TokenPayload, Env } from "../../types";
 import type { CampaignConfig } from "../../lib/campaign-config";
 import { loadDeliverySideEffectControlsCached } from "../../lib/landing-delivery-runtime";
 import { extractClickRequestContextWithPrivacy, resolveIpHashSecret } from "../../lib/click-request-context";
+import { isPrefetchRequest, prefetchIgnoredResponse } from "../../lib/prefetch-guard";
 import { resolvePrivacyCollectionAllowed } from "../../lib/click-route-helpers";
 import { newUnifiedClickId } from "../../../shared/click-id";
 import { stableNetworkSignals } from "../../lib/click-id-signals";
@@ -195,6 +196,9 @@ async function prepareValidatedClickEntry(
   const cfgPhase = await loadEntryConfigPhase(state, entryPayload, logSystem);
   if (!cfgPhase.ok) return { ok: false as const, response: cfgPhase.response };
   const { entryPayload: resolvedPayload, live, entryTokenOffer, entryCampaignCfg, entryFlows, runtime } = cfgPhase;
+  if (runtime.main.ignorePrefetch && isPrefetchRequest(header)) {
+    return { ok: false as const, response: prefetchIgnoredResponse() };
+  }
   const invalidEntry = validateEntryFlowAndCampaign(state, resolvedPayload, entryCampaignCfg, entryFlows, logSystem);
   if (invalidEntry) return { ok: false as const, response: invalidEntry };
 
