@@ -8,6 +8,7 @@ import type { Context } from "hono";
 
 import { safeEqual } from "../../lib/auth";
 import { globalKeyMode, resolveNetworkByPostbackKey, sha256Hex } from "../../lib/network-postback-key";
+import { isIpAllowedByCidrs, parseAllowedCidrs, verifyPostbackHmac } from "../../lib/postback-security";
 import type { Env } from "../../types";
 import type { PostbackEntityRef, PostbackResponders } from "./types";
 
@@ -96,6 +97,36 @@ export async function authenticatePostbackRequest(
         key_hash: keyHash,
       }),
     };
+  }
+
+  const allowedCidrs = parseAllowedCidrs(env.POSTBACK_ALLOWED_CIDRS);
+  if (allowedCidrs.length > 0 && !isIpAllowedByCidrs(sourceIp, allowedCidrs)) {
+    return {
+      ok: false,
+      response: await responders.rejectWith200(
+        403,
+        "postback ip not allowed",
+        "Source IP is not in the postback allowlist.",
+      ),
+    };
+  }
+
+  const hmacSecret = env.POSTBACK_HMAC_SECRET?.trim();
+  if (hmacSecret) {
+    const presentedSig =
+      c.req.header("x-postback-signature") ||
+      requestUrl.searchParams.get("sig") ||
+      requestUrl.searchParams.get("signature");
+    if (!(await verifyPostbackHmac(hmacSecret, requestUrl, presentedSig))) {
+      return {
+        ok: false,
+        response: await responders.rejectWith200(
+          401,
+          "invalid postback signature",
+          "Invalid or missing postback HMAC signature.",
+        ),
+      };
+    }
   }
 
   if (!auth) {

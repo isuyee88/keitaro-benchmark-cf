@@ -190,6 +190,10 @@ export interface Env {
   POSTBACK_KEY: string;
   // #666 A2：全局 POSTBACK_KEY 灰度开关 allow（默认）|warn（放行并告警）|deny（拒绝）；每 Network 密钥不受影响。
   POSTBACK_GLOBAL_KEY_MODE?: string;
+  /** #1188 F11：可选入站 postback IP/CIDR 白名单（逗号或换行分隔，缺省不启用）。 */
+  POSTBACK_ALLOWED_CIDRS?: string;
+  /** #1188 F11：可选入站 postback HMAC-SHA256 验签密钥（缺省不启用；支持 x-postback-signature 或 ?sig=）。 */
+  POSTBACK_HMAC_SECRET?: string;
   /** #1188 P0-1：缺 status / 未训练 status 的处理模式。
    * 缺省 ignore（Keitaro 语义：忽略请求 + admin_logs 记日志，不写 approved sale）；
    * warn = 同样不入账，但额外打结构化告警（灰度观测）；allow = 旧行为（缺 status → sale），一键回滚。 */
