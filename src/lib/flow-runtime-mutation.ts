@@ -68,19 +68,6 @@ async function campaignGeneration(db: D1Database, campaignId: string): Promise<s
 
 async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: string): Promise<boolean> {
   if (!env.DOMAIN_CONFIG_CACHE) return false;
-  const token = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const until = new Date(Date.now() + 60_000).toISOString();
-  const lease = await queryOne(
-    env.DB,
-    `UPDATE flow_runtime_mutations SET publish_token = ?, publish_until = ?
-    WHERE id = ? AND publication_state = 'pending' AND (publish_until IS NULL OR publish_until <= ?)
-      AND NOT EXISTS (SELECT 1 FROM flow_runtime_mutations AS busy
-        WHERE busy.campaign_id = ? AND busy.publish_until > ?)
-    RETURNING id`,
-    [token, until, ownerId, now, campaignId, now],
-  );
-  if (!lease) return false;
   const requeue = async () => {
     // A late writer may have overwritten a newer publisher after its own lease expired.
     // Incrementing the generation prevents that newer publisher's delayed ACK from clearing this repair.
@@ -99,6 +86,7 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
       [campaignId],
     );
     const before = await campaignGeneration(env.DB, campaignId);
+    // Delegate campaign-level lease & snapshot serialization to publishCampaignFlows via syncCampaignFlows (SSOT).
     if (!(await syncCampaignFlows(env.DOMAIN_CONFIG_CACHE, env.DB, campaignId))) {
       await requeue();
       return false;
@@ -115,9 +103,8 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
     const marked = await executeSql(
       env.DB,
       `UPDATE flow_runtime_mutations SET publication_state = 'published', published_at = ?
-      WHERE (${captured.map(() => "(id = ? AND publication_generation = ?)").join(" OR ")}) AND publication_state = 'pending'
-        AND EXISTS (SELECT 1 FROM flow_runtime_mutations AS owner WHERE owner.id = ? AND owner.publish_token = ? AND owner.publish_until > ?)`,
-      [finishedAt, ...captured.flatMap((row) => [row.id, row.publication_generation]), ownerId, token, finishedAt],
+      WHERE (${captured.map(() => "(id = ? AND publication_generation = ?)").join(" OR ")}) AND publication_state = 'pending'`,
+      [finishedAt, ...captured.flatMap((row) => [row.id, row.publication_generation])],
     );
     if (marked.changes > 0 && (await receipt(env.DB, ownerId))?.publication_state === "published") return true;
     await requeue();
@@ -129,17 +116,6 @@ async function publishCampaign(env: RuntimeEnv, campaignId: string, ownerId: str
       /* The durable receipt still records the applied action. */
     }
     return false;
-  } finally {
-    // Never let bookkeeping failure hide a D1 action that has already committed.
-    try {
-      await executeSql(
-        env.DB,
-        "UPDATE flow_runtime_mutations SET publish_token = NULL, publish_until = NULL WHERE id = ? AND publish_token = ?",
-        [ownerId, token],
-      );
-    } catch {
-      /* Expiry permits a later Cron attempt. */
-    }
   }
 }
 
