@@ -83,7 +83,7 @@ describe("CTA visitor binding current authority", () => {
     expect(await binding(choice)).toEqual({ landingId: "L1", offerId: "O2" });
     const row = await f.db.prepare("SELECT binding_generation FROM campaigns WHERE id=1").first();
     expect(f.db.withSession).toHaveBeenCalledWith("first-primary");
-    expect(f.namespace.idFromName).toHaveBeenCalledWith("1");
+    expect(f.namespace.idFromName).toHaveBeenCalledWith("1|unknown");
     expect(f.stub.selectVisitorBundle).toHaveBeenCalledWith({
       ...choice,
       visitorKey: f.browser.visitorKey,
@@ -95,6 +95,18 @@ describe("CTA visitor binding current authority", () => {
     expect(f.cache.get).not.toHaveBeenCalled();
     expect(f.write).not.toHaveBeenCalled();
     expect(f.prepare).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses visitorShardName with request.cf.colo and env.UNIQUE_SCOPE (#1746 PR 1.3)", async () => {
+    const f = await fixture();
+    const bind = await helper();
+    const reqWithColo = f.request();
+    Object.defineProperty(reqWithColo, "cf", { value: { colo: "HKG" } });
+    await bind(reqWithColo, f.env, capability);
+    expect(f.namespace.idFromName).toHaveBeenLastCalledWith("1|HKG");
+
+    await bind(reqWithColo, { ...f.env, UNIQUE_SCOPE: "global" }, capability);
+    expect(f.namespace.idFromName).toHaveBeenLastCalledWith("1");
   });
 
   it("rereads the changed policy epoch and seconds TTL instead of keeping entry configuration", async () => {
