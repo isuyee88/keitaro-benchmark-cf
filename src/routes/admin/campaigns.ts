@@ -45,7 +45,7 @@ async function handleRevertMabWeights(c: Context<{ Bindings: Env }>) {
   try {
     const result = await revertCampaignMabPlan(c.env.DB, id, actor);
     if (!result.ok) return c.json({ ok: false, status: 404, error: result.error ?? "snapshot not found" }, 404);
-    return c.json({ ok: true, ...result });
+    return c.json(result);
   } catch (e: unknown) {
     return c.json({ ok: false, status: 502, error: e instanceof Error ? e.message : "mab revert failed" }, 502);
   }
