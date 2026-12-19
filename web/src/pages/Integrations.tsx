@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, TextInput, UnstyledButton } from "@mantine/core";
 
 import PageHeader from "../components/PageHeader";
+import IntegrationsFilterBar, { type IntegrationCardFilter } from "./integrations/IntegrationsFilterBar";
 import { queryKeys } from "../lib/query-keys";
 import {
   dispatchCapiPlatform,
@@ -215,7 +216,12 @@ export default function Integrations() {
       };
     });
 
-  const enabledCount = [serverConfig.facebook, serverConfig.tiktok].filter((c) => c.enabled).length;
+  const [cardFilter, setCardFilter] = useState<IntegrationCardFilter>("all");
+  const enabledCount = [serverConfig.google, serverConfig.facebook, serverConfig.tiktok].filter(
+    (c) => c.enabled,
+  ).length;
+  const capiCount = CARDS.filter((c) => c.kind === "capi").length;
+  const visibleCards = cardFilter === "all" ? CARDS : CARDS.filter((c) => c.kind === cardFilter);
 
   return (
     <section data-testid="integrations-page">
@@ -245,8 +251,17 @@ export default function Integrations() {
         </div>
       )}
 
+      <IntegrationsFilterBar
+        filter={cardFilter}
+        totalCount={CARDS.length}
+        capiCount={capiCount}
+        staticCount={CARDS.length - capiCount}
+        enabledCount={enabledCount}
+        onFilterChange={setCardFilter}
+      />
+
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        {CARDS.map((card) =>
+        {visibleCards.map((card) =>
           card.kind === "static" ? (
             <Link
               key={card.slug}
