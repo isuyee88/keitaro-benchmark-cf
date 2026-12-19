@@ -8,12 +8,21 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { z } from "zod";
 
 import type { Env } from "../../types";
-import { executeSql, queryOne } from "../../infra/db";
+import { executeSql, queryAll, queryOne } from "../../infra/db";
 import { mainSettingsSchema } from "../settings";
-import type { CapiConfig, CapiPlatform, CapiPlatformConfig, CapiSecretEnv } from "./types";
+import {
+  CAPI_PLATFORMS,
+  type CapiConfig,
+  type CapiPlatform,
+  type CapiPlatformConfig,
+  type CapiSecretEnv,
+} from "./types";
 
 /** `app_settings` key under which CAPI configuration JSON is stored. */
 export const CAPI_SETTINGS_KEY = "capi";
+
+/** Per-platform independent cursor key in `app_settings` to avoid concurrent RMW clobbering. */
+export const CAPI_CURSOR_KEY = (platform: CapiPlatform): string => `capi:cursor:${platform}`;
 
 /** Default Meta Graph API version when `FB_CAPI_API_VERSION` is unset. */
 export const FB_DEFAULT_API_VERSION = "v23.0";
@@ -104,18 +113,98 @@ export function parsePlatformInput(input: unknown): CapiPlatformConfig {
   return capiPlatformSchema.strict().parse(input);
 }
 
-/** Reads the persisted CAPI configuration from D1 `app_settings`, falling back to `DEFAULT_CAPI_CONFIG`. */
-export async function readCapiConfig(db: D1Database): Promise<CapiConfig> {
-  const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", [
-    CAPI_SETTINGS_KEY,
-  ]);
-  if (!row) return { ...DEFAULT_CAPI_CONFIG };
+function isNewerCursor(
+  nextAt: string,
+  nextId: string | undefined,
+  curAt: string | undefined,
+  curId: string | undefined,
+): boolean {
+  if (!curAt) return true;
+  if (nextAt > curAt) return true;
+  return nextAt === curAt && (nextId ?? "") > (curId ?? "");
+}
+
+function parseCursorRow(value: string): { cursor: string; cursorId?: string } | null {
   try {
-    const parsed = capiConfigSchema.safeParse(JSON.parse(row.value));
-    return parsed.success ? parsed.data : { ...DEFAULT_CAPI_CONFIG };
+    const parsed = JSON.parse(value) as { cursor?: unknown; cursorId?: unknown };
+    if (typeof parsed.cursor !== "string" || parsed.cursor.length === 0) return null;
+    return {
+      cursor: parsed.cursor,
+      ...(typeof parsed.cursorId === "string" && parsed.cursorId.length > 0 ? { cursorId: parsed.cursorId } : {}),
+    };
   } catch {
-    return { ...DEFAULT_CAPI_CONFIG };
+    return null;
   }
+}
+
+/** Reads the persisted CAPI configuration from D1 `app_settings`, merging newer `capi:cursor:<platform>` rows. */
+export async function readCapiConfig(db: D1Database): Promise<CapiConfig> {
+  const keys = [CAPI_SETTINGS_KEY, ...CAPI_PLATFORMS.map((p) => CAPI_CURSOR_KEY(p))];
+  const rows = await queryAll<{ key: string; value: string }>(
+    db,
+    `SELECT key, value FROM app_settings WHERE key IN (${keys.map(() => "?").join(",")})`,
+    keys,
+  );
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const rawConfig = byKey.get(CAPI_SETTINGS_KEY);
+  let config: CapiConfig = {
+    schemaVersion: 1,
+    facebook: { ...DEFAULT_PLATFORM_CONFIG },
+    tiktok: { ...DEFAULT_PLATFORM_CONFIG },
+    google: { ...DEFAULT_PLATFORM_CONFIG, eventName: "purchase" },
+  };
+  if (rawConfig) {
+    try {
+      const parsed = capiConfigSchema.safeParse(JSON.parse(rawConfig));
+      if (parsed.success) config = parsed.data;
+    } catch {
+      // fall back to default config
+    }
+  }
+  for (const platform of CAPI_PLATFORMS) {
+    const rawCursor = byKey.get(CAPI_CURSOR_KEY(platform));
+    if (!rawCursor) continue;
+    const c = parseCursorRow(rawCursor);
+    if (c && isNewerCursor(c.cursor, c.cursorId, config[platform].cursor, config[platform].cursorId)) {
+      config[platform].cursor = c.cursor;
+      if (c.cursorId !== undefined) config[platform].cursorId = c.cursorId;
+      else delete config[platform].cursorId;
+    }
+  }
+  return config;
+}
+
+/** Reads the independent per-platform cursor row (`capi:cursor:<platform>`). */
+export async function readCapiPlatformCursor(
+  db: D1Database,
+  platform: CapiPlatform,
+): Promise<{ cursor: string; cursorId?: string } | null> {
+  const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", [
+    CAPI_CURSOR_KEY(platform),
+  ]);
+  return row ? parseCursorRow(row.value) : null;
+}
+
+/** Atomically advances the independent per-platform cursor row (`capi:cursor:<platform>`). */
+export async function saveCapiPlatformCursor(
+  db: D1Database,
+  platform: CapiPlatform,
+  createdAt: string,
+  conversionId?: string,
+): Promise<void> {
+  const nextId = conversionId ?? "";
+  const payload = JSON.stringify({ cursor: createdAt, cursorId: nextId });
+  await executeSql(
+    db,
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       WHERE COALESCE(json_extract(app_settings.value, '$.cursor'), '') < ?
+          OR (json_extract(app_settings.value, '$.cursor') = ?
+              AND COALESCE(json_extract(app_settings.value, '$.cursorId'), '') < ?)`,
+    [CAPI_CURSOR_KEY(platform), payload, createdAt, createdAt, nextId],
+  );
 }
 
 /** Persists the CAPI configuration to D1 `app_settings`. */

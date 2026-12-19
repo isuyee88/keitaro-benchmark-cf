@@ -106,7 +106,17 @@ export function parseProviderError(body: string): string {
   return body.slice(0, 200);
 }
 
-/** Sends a single CAPI event batch to `platform` with bounded retries on network/5xx errors. */
+/** Returns `true` for transient transport/rate-limit/5xx responses worth retrying with jittered backoff. */
+export function isRetryableCapiStatus(status: number | null): boolean {
+  return status === null || status === 408 || status === 425 || status === 429 || status >= 500;
+}
+
+/** Returns `true` for permanent payload 4xx rejections (excludes auth 401/403 and retryable 408/425/429). */
+export function isPermanentPayloadError(status: number | null): boolean {
+  return status === 400 || status === 404 || status === 422;
+}
+
+/** Sends a single CAPI event batch to `platform` with bounded Full Jitter retries on 408/425/429/5xx/network errors. */
 export async function sendCapiBatch(
   platform: CapiPlatform,
   url: string,
@@ -120,8 +130,12 @@ export async function sendCapiBatch(
   for (let attempt = 1; attempt <= CAPI_MAX_ATTEMPTS; attempt++) {
     attempts = attempt;
     last = await sendOnce(platform, url, token, payload, fetchImpl);
-    if (last.status !== null && last.status < 500) break;
-    if (attempt < CAPI_MAX_ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+    if (!isRetryableCapiStatus(last.status)) break;
+    if (attempt < CAPI_MAX_ATTEMPTS) {
+      const capMs = Math.min(2_000, 200 * 2 ** (attempt - 1));
+      const delayMs = Math.floor(Math.random() * capMs);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
   const ok = last.status !== null && last.status >= 200 && last.status < 300;
   return { platform, status: last.status, error: last.error, latencyMs: last.latencyMs, attempts, eventIds, ok };
@@ -174,14 +188,15 @@ export async function runCapiDispatch(
     payload.eventIds,
     options.fetchImpl ?? fetch,
   );
+  const shouldIsolate = Boolean(!attempt.ok && options.isolatePermanent4xx && isPermanentPayloadError(attempt.status));
   await store.log({
     status: attempt.status,
-    error: attempt.error,
+    error: shouldIsolate ? `[dead-letter] ${attempt.error ?? "permanent-4xx"}` : attempt.error,
     latencyMs: attempt.latencyMs,
     attempts: attempt.attempts,
     eventIds: attempt.eventIds,
   });
-  if (attempt.ok) {
+  if (attempt.ok || shouldIsolate) {
     const newest = newestEventCursor(events);
     await store.advanceCursor(platform, newest.createdAt, newest.conversionId);
   }
@@ -192,6 +207,7 @@ export async function runCapiDispatch(
     attempted: true,
     sent: events.length,
     delivered: attempt.ok,
+    ...(shouldIsolate ? { deadLetter: true } : {}),
     status: attempt.status,
     error: attempt.error,
     latencyMs: attempt.latencyMs,
@@ -247,7 +263,7 @@ export async function runCapiAutoDispatch(env: Env, options: CapiAutoDispatchOpt
         platform,
         config,
         currency,
-        { now: options.now, limit: options.limit, fetchImpl: options.fetchImpl },
+        { now: options.now, limit: options.limit, fetchImpl: options.fetchImpl, isolatePermanent4xx: true },
         store,
       ),
     );
