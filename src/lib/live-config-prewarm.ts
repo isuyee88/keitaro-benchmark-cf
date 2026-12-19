@@ -14,7 +14,7 @@
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
 import { configPrewarmActiveWindowHours, configPrewarmEnabled, configPrewarmMaxCampaigns } from "./env-tuning";
-import { prewarmCampaignLiveConfig } from "./live-config-cache";
+import { prewarmCampaignLiveConfig, readPrewarmCursor, writePrewarmCursor } from "./live-config-cache";
 
 export interface PrewarmResult {
   /** 本轮扫描到的 active Campaign 数（受 max 限制）。 */
@@ -27,14 +27,23 @@ export interface PrewarmResult {
   skipped: number;
 }
 
-/** 读取本轮要预热的 active Campaign id 列表（按 id 升序，结果稳定便于排查）。 */
-async function listActiveCampaignIds(env: Env, max: number): Promise<string[]> {
+function normalizeCursorParam(afterId: string | null): number | string | null {
+  if (!afterId) return null;
+  const trimmed = afterId.trim();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? Number(trimmed) : trimmed;
+}
+
+/** 读取本轮要预热的 active Campaign id 列表（按 id 升序，支持游标轮转防尾部饿死）。 */
+async function listActiveCampaignIds(env: Env, max: number, afterId: string | null = null): Promise<string[]> {
   if (!env.DB) return [];
-  const rows = await queryAll<{ id: string | number }>(
-    env.DB,
-    "SELECT id FROM campaigns WHERE state = 'active' AND archived_at IS NULL ORDER BY id LIMIT ?",
-    [max],
-  );
+  const cursor = normalizeCursorParam(afterId);
+  const sql =
+    cursor !== null
+      ? "SELECT id FROM campaigns WHERE state = 'active' AND archived_at IS NULL AND id > ? ORDER BY id LIMIT ?"
+      : "SELECT id FROM campaigns WHERE state = 'active' AND archived_at IS NULL ORDER BY id LIMIT ?";
+  const params = cursor !== null ? [cursor, max] : [max];
+  const rows = await queryAll<{ id: string | number }>(env.DB, sql, params);
   return rows.map((r) => String(r.id)).filter((id) => id.length > 0);
 }
 
@@ -47,15 +56,21 @@ async function listWindowedActiveCampaignIds(
   max: number,
   windowHours: number,
   nowMs: number,
+  afterId: string | null = null,
 ): Promise<string[]> {
   if (!env.DB) return [];
   const cutoffIso = new Date(nowMs - windowHours * 3_600_000).toISOString();
+  const cursor = normalizeCursorParam(afterId);
+  const cursorClause = cursor !== null ? "AND c.id > ?" : "";
+  const params =
+    cursor !== null ? [cursor, cutoffIso, cutoffIso, cutoffIso, max] : [cutoffIso, cutoffIso, cutoffIso, max];
   const rows = await queryAll<{ id: string | number }>(
     env.DB,
     `SELECT c.id
      FROM campaigns c
      WHERE c.state = 'active'
        AND c.archived_at IS NULL
+       ${cursorClause}
        AND (
          c.updated_at >= ?
          OR EXISTS (
@@ -71,9 +86,40 @@ async function listWindowedActiveCampaignIds(
        )
      ORDER BY c.id
      LIMIT ?`,
-    [cutoffIso, cutoffIso, cutoffIso, max],
+    params,
   );
   return rows.map((r) => String(r.id)).filter((id) => id.length > 0);
+}
+
+async function queryCampaignBatch(
+  env: Env,
+  max: number,
+  windowHours: number,
+  nowMs: number,
+  afterId: string | null,
+): Promise<string[]> {
+  if (windowHours <= 0) return listActiveCampaignIds(env, max, afterId);
+  try {
+    return await listWindowedActiveCampaignIds(env, max, windowHours, nowMs, afterId);
+  } catch {
+    return listActiveCampaignIds(env, max, afterId);
+  }
+}
+
+async function fetchPrewarmBatchWithRotation(
+  env: Env,
+  max: number,
+  windowHours: number,
+  nowMs: number,
+  afterId: string | null,
+): Promise<{ ids: string[]; nextCursor: string | null }> {
+  let ids = await queryCampaignBatch(env, max, windowHours, nowMs, afterId);
+  if (ids.length === 0 && afterId !== null) {
+    // 游标已越过末尾，立即回绕到头部，不浪费本轮 Cron 周期
+    ids = await queryCampaignBatch(env, max, windowHours, nowMs, null);
+  }
+  const nextCursor = ids.length >= max ? (ids[ids.length - 1] ?? null) : null;
+  return { ids, nextCursor };
 }
 
 /**
@@ -89,19 +135,18 @@ export async function prewarmActiveCampaignConfigs(
   const max = opts.maxCampaigns ?? configPrewarmMaxCampaigns(env);
   const windowHours = opts.activeWindowHours ?? configPrewarmActiveWindowHours(env);
   const nowMs = opts.nowMs ?? Date.now();
+  const afterId = await readPrewarmCursor(env);
   let ids: string[];
+  let nextCursor: string | null;
   try {
-    if (windowHours > 0) {
-      try {
-        ids = await listWindowedActiveCampaignIds(env, max, windowHours, nowMs);
-      } catch {
-        ids = await listActiveCampaignIds(env, max);
-      }
-    } else {
-      ids = await listActiveCampaignIds(env, max);
-    }
+    ({ ids, nextCursor } = await fetchPrewarmBatchWithRotation(env, max, windowHours, nowMs, afterId));
   } catch {
     return result;
+  }
+  if (nextCursor !== null) {
+    await writePrewarmCursor(env, nextCursor);
+  } else if (afterId !== null) {
+    await writePrewarmCursor(env, null);
   }
   result.attempted = ids.length;
   for (const campaignId of ids) {

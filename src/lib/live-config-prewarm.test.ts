@@ -17,7 +17,7 @@ vi.mock("./live-click-config", () => ({
 }));
 
 const { prewarmActiveCampaignConfigs } = await import("./live-config-prewarm");
-const { resetLiveConfigCacheMemos, liveConfigVersionKey } = await import("./live-config-cache");
+const { resetLiveConfigCacheMemos, liveConfigVersionKey, prewarmCursorKey } = await import("./live-config-cache");
 const { l1SnapshotUrl } = await import("./live-config-l1");
 
 const cfg = () => ({
@@ -177,5 +177,44 @@ describe("prewarmActiveCampaignConfigs", () => {
       failed: 0,
       skipped: 0,
     });
+  });
+
+  it("#1187 F5 游标轮转：满批写游标，下一轮从 id > cursor 继续并在尾部清空游标", async () => {
+    const kv = memKv({ [liveConfigVersionKey]: "vA" });
+    const env = {
+      DB: {},
+      DOMAIN_CONFIG_CACHE: kv.cache,
+      CONFIG_PREWARM_MAX_CAMPAIGNS: "2",
+      CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "0",
+    } as unknown as Env;
+
+    // 第一轮满批（2/2）：应记录末尾 id=20 到游标键
+    queryAllMock.mockResolvedValueOnce([{ id: 10 }, { id: 20 }]);
+    expect(await prewarmActiveCampaignConfigs(env)).toEqual({ attempted: 2, warmed: 2, failed: 0, skipped: 0 });
+    expect(kv.store.get(prewarmCursorKey)).toBe("20");
+
+    // 第二轮从 id > 20 继续，只返回 1 条（未满批）→ 清空游标
+    queryAllMock.mockResolvedValueOnce([{ id: 30 }]);
+    expect(await prewarmActiveCampaignConfigs(env)).toEqual({ attempted: 1, warmed: 1, failed: 0, skipped: 0 });
+    expect(queryAllMock.mock.calls[1][1]).toContain("AND id > ?");
+    expect(queryAllMock.mock.calls[1][2]).toEqual([20, 2]);
+    expect(kv.store.has(prewarmCursorKey)).toBe(false);
+  });
+
+  it("#1187 F5 游标回绕：游标越界返回空时立即从头部回绕预热不浪费周期", async () => {
+    const kv = memKv({ [liveConfigVersionKey]: "vA", [prewarmCursorKey]: "99" });
+    const env = {
+      DB: {},
+      DOMAIN_CONFIG_CACHE: kv.cache,
+      CONFIG_PREWARM_MAX_CAMPAIGNS: "2",
+      CONFIG_PREWARM_ACTIVE_WINDOW_HOURS: "0",
+    } as unknown as Env;
+
+    queryAllMock.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 1 }]);
+    expect(await prewarmActiveCampaignConfigs(env)).toEqual({ attempted: 1, warmed: 1, failed: 0, skipped: 0 });
+    expect(queryAllMock).toHaveBeenCalledTimes(2);
+    expect(queryAllMock.mock.calls[0][2]).toEqual([99, 2]);
+    expect(queryAllMock.mock.calls[1][2]).toEqual([2]);
+    expect(kv.store.has(prewarmCursorKey)).toBe(false);
   });
 });

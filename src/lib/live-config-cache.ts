@@ -42,7 +42,13 @@ export { readLiveClickConfigCached } from "./live-config-cache/config-reader";
 
 export { loadLandingHtml, readLandingHtmlCached } from "./live-config-cache/landing-reader";
 
-export { bumpLiveConfigVersion, prewarmCampaignLiveConfig } from "./live-config-cache/prewarm";
+export {
+  bumpLiveConfigVersion,
+  prewarmCampaignLiveConfig,
+  prewarmCursorKey,
+  readPrewarmCursor,
+  writePrewarmCursor,
+} from "./live-config-cache/prewarm";
 
 export {
   invalidateConfigForEntities,
