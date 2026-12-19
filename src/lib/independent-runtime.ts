@@ -365,7 +365,8 @@ export async function prepareIndependentEntry(
     ]);
     const landings = version.landingPool.filter((row) => landingIds.has(row.landingId) && row.weight > 0);
     const offers = version.offerPool.filter((row) => offerIds.has(row.offerId) && row.weight > 0);
-    let landingId = pickWeightedItem(landings, (row) => row.landingId, `${input.root.clickId}:landing`)?.landingId || "";
+    let landingId =
+      pickWeightedItem(landings, (row) => row.landingId, `${input.root.clickId}:landing`)?.landingId || "";
     let selectedOfferId = needsOffer
       ? pickWeightedItem(offers, (row) => row.offerId, `${input.root.clickId}:offer`)?.offerId || ""
       : "";

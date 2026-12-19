@@ -52,7 +52,11 @@ describe("click-flow-select", () => {
   it("pickWeightedByHash returns null for empty or all-zero weight pools instead of NaN fallthrough", () => {
     expect(pickWeightedByHash([], 42)).toBeNull();
     expect(pickWeightedByHash([{ weight: 0 }, { weight: 0 }], 42)).toBeNull();
-    expect(pickWeightedByHash([{ id: "a", weight: -1 }, { id: "b", weight: 0 }], 7)).toBeNull();
+    const nonPositive = [
+      { id: "a", weight: -1 },
+      { id: "b", weight: 0 },
+    ];
+    expect(pickWeightedByHash(nonPositive, 7)).toBeNull();
     const items = [
       { id: "a", weight: 0 },
       { id: "b", weight: 3 },
