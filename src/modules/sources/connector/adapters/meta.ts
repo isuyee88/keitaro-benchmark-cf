@@ -10,7 +10,7 @@
  *   https://developers.facebook.com/docs/marketing-api/insights/
  * - 鉴权：`Authorization: Bearer <access_token>`（不把 token 放查询串）；缺省 `META_ACCESS_TOKEN`。
  *   `authMode=oauth` 时 401 或 Graph error.code 190/102 用
- *   `GET /oauth/access_token?grant_type=fb_exchange_token&client_id=...&client_secret=...&fb_exchange_token=...`
+ *   `POST /oauth/access_token`（`application/x-www-form-urlencoded` body 携带 grant_type / client_id / client_secret / fb_exchange_token，避免凭证出现在 URL 查询串与日志中）
  *   单次换取长期 token 后重试（app id/secret 取 META_APP_ID / META_APP_SECRET）。
  * - 币种：行级 `account_currency` 优先于配置 currency。
  * - 转换数：优先行内 `conversions`；否则按 actions 中第一个匹配 purchase → lead → complete_registration →
@@ -101,7 +101,7 @@ async function exchangeMetaToken(
   const appId = ctx.resolveSecret(cfg.usernameRef || "META_APP_ID");
   const appSecret = ctx.resolveSecret(cfg.passwordRef || "META_APP_SECRET");
   if (!appId || !appSecret) throw new Error("meta oauth refresh requires app id and app secret");
-  const query = buildQuery({
+  const body = buildQuery({
     grant_type: "fb_exchange_token",
     client_id: appId,
     client_secret: appSecret,
@@ -110,8 +110,15 @@ async function exchangeMetaToken(
   const res = await requestWithRetry(
     ctx,
     () => ({
-      url: `${session.base}/oauth/access_token?${query}`,
-      init: { method: "GET", headers: { accept: "application/json" } },
+      url: `${session.base}/oauth/access_token`,
+      init: {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body,
+      },
     }),
     { label: "meta auth" },
   );
