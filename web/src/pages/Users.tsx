@@ -28,6 +28,7 @@ import {
 } from "../lib/users";
 import ApiKeysModal from "./users/ApiKeysModal";
 import ResetPasswordModal from "./users/ResetPasswordModal";
+import UsersFilterBar, { filterUserRows, type UserRoleFilter } from "./users/UsersFilterBar";
 
 type EditorState = { user: User | null } | null;
 type ApiKeyModalState = { user: User } | null;
@@ -58,6 +59,8 @@ export default function Users() {
   const [pendingArchive, setPendingArchive] = useState<User | null>(null);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<UserRoleFilter>("");
 
   // F-INT-05：编辑器有未保存变更时，路由离开（浏览器后退/程序化导航）需确认；页面关闭由编辑器 beforeunload 兜底。
   const blocker = useBlocker(
@@ -90,6 +93,7 @@ export default function Users() {
   for (const user of users.data?.users ?? []) {
     rows.push({ kind: "user", user });
   }
+  const visibleRows = filterUserRows(rows, searchQuery, roleFilter);
 
   const closeEditor = () => {
     setEditor(null);
@@ -178,9 +182,22 @@ export default function Users() {
         </p>
       )}
 
+      <UsersFilterBar
+        query={searchQuery}
+        roleFilter={roleFilter}
+        shownCount={visibleRows.length}
+        totalCount={rows.length}
+        onQueryChange={setSearchQuery}
+        onRoleFilterChange={setRoleFilter}
+        onClear={() => {
+          setSearchQuery("");
+          setRoleFilter("");
+        }}
+      />
+
       <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="users-table">
         <TcDataTable<TableRow>
-          rows={rows}
+          rows={visibleRows}
           getKey={(row) => (row.kind === "environment-admin" ? "environment-admin" : String(row.user.id))}
           emptyText={t("common.noData", { defaultValue: "No data" })}
           resizableColumns
