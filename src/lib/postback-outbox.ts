@@ -1,8 +1,9 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import { executeSql, queryOne } from "../infra/db";
+import { chunkedInQuery, executeSql, queryOne } from "../infra/db";
 import type { PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { deliverOutboxRow, DEFAULT_TIMEOUT_MS } from "./postback-outbox-execute";
+import type { MacroContextFallback } from "./postback-outbox-macros";
 
 export interface OutboxRow {
   id: number;
@@ -21,6 +22,8 @@ export interface DrainPostbackOutboxOptions {
   now?: () => number;
   timeoutMs?: number;
   maxItems?: number;
+  /** D1 点击上下文缺失时的兜底宏解析器（生产接线 = AE 点击事件，见 click-macro-context-ae.ts）。 */
+  macroContextFallback?: MacroContextFallback;
   /** Opportunistic request work must not claim unrelated conversions. */
   conversionId?: string;
   /** 批量受限范围（最多一片 200 个）：只领取这些 conversion 的待投递/租约过期任务。 */
@@ -222,6 +225,51 @@ function summarizeDrainResults(results: PostbackResult[]): DrainPostbackOutboxRe
   };
 }
 
+async function loadConversionIdentities(
+  db: D1Database,
+  conversionIds: string[],
+): Promise<
+  Map<
+    string,
+    {
+      clickId: string | null;
+      status: string | null;
+      revenue: number | null;
+      payout: number | null;
+      currency: string | null;
+    }
+  >
+> {
+  const unique = [...new Set(conversionIds.filter(Boolean))];
+  if (unique.length === 0) return new Map();
+  const rows = await chunkedInQuery<{
+    conversion_id: string;
+    click_id: string | null;
+    status: string | null;
+    revenue: number | null;
+    payout: number | null;
+    currency: string | null;
+  }>(
+    db,
+    (placeholders) =>
+      `SELECT conversion_id, click_id, status, revenue, payout, currency
+         FROM conversions WHERE conversion_id IN (${placeholders})`,
+    unique,
+  );
+  return new Map(
+    rows.map((row) => [
+      row.conversion_id,
+      {
+        clickId: row.click_id ?? null,
+        status: row.status ?? null,
+        revenue: row.revenue == null ? null : Number(row.revenue),
+        payout: row.payout == null ? null : Number(row.payout),
+        currency: row.currency ?? null,
+      },
+    ]),
+  );
+}
+
 export async function drainPostbackOutbox(
   db: D1Database,
   options: DrainPostbackOutboxOptions = {},
@@ -249,16 +297,50 @@ export async function drainPostbackOutbox(
     claimed.push(row);
   }
 
-  const results = await Promise.all(
+  const deliveryResults = await Promise.all(
     claimed.map((row): Promise<PostbackResult> =>
       deliverOutboxRow(db, row, {
         timeoutMs,
         deadline,
         now,
         deterministic: options.now !== undefined,
+        macroContextFallback: options.macroContextFallback,
       }),
     ),
   );
+  if (claimed.length === 0) return summarizeDrainResults([]);
+  let identities = new Map<
+    string,
+    {
+      clickId: string | null;
+      status: string | null;
+      revenue: number | null;
+      payout: number | null;
+      currency: string | null;
+    }
+  >();
+  try {
+    identities = await loadConversionIdentities(
+      db,
+      claimed.map((row) => row.conversion_id),
+    );
+  } catch {
+    /* Delivery already settled; identity lookup only enriches audit logs. */
+  }
+  const results = deliveryResults.map((result, index) => {
+    const row = claimed[index];
+    const identity = identities.get(row.conversion_id);
+    return {
+      ...result,
+      conversionId: row.conversion_id,
+      targetIndex: row.target_index,
+      clickId: identity?.clickId ?? null,
+      conversionStatus: identity?.status ?? null,
+      revenue: identity?.revenue ?? null,
+      payout: identity?.payout ?? null,
+      currency: identity?.currency ?? null,
+    };
+  });
 
   return summarizeDrainResults(results);
 }

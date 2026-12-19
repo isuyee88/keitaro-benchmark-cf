@@ -146,6 +146,11 @@
     "CLICK_KERNEL_MODE": "canary",
     "CLICK_KERNEL_CANARY_CAMPAIGNS": "59",
     "CLICK_KERNEL_BLOCKED_OFFERS": "",
+    // 回传兼容：生产联盟回传常不带 status 或 tid（2026-12-10 起 70 条真实转化因 missing_status 被忽略）。
+    // 开启 allow + optional_tid 让缺失 status 按默认 sale 入账、缺失 tid 按 clickId+status 派生；
+    // 全部联盟 URL 补齐 &status= 后可在 Workers 控制台改回 ignore（无需重发）。
+    "POSTBACK_STATUS_MODE": "allow",
+    "POSTBACK_OPTIONAL_TID": "true",
   },
   // Cloudflare Flagship (`cf-track`) 秒级开关/灰度/A/B Test 绑定（env.FLAGS），不可达时自动降级到上面 vars。
   "flagship": [
@@ -227,6 +232,7 @@
     { "tag": "v3-click-context", "new_sqlite_classes": ["ClickContextShard"] },
     { "tag": "v4-global-unique", "new_sqlite_classes": ["GlobalUniqueShard"] },
   ],
+  "r2_buckets": [{ "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media" }],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },
@@ -244,6 +250,18 @@
       "name": "ADMIN_RATE_LIMITER",
       "namespace_id": "1002",
       "simple": { "limit": 10, "period": 60 },
+    },
+    {
+      // #1195 /api/rum 低流量限流：宽松阈值，防打爆；客户端另有节流+合并。
+      "name": "RUM_RATE_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 600, "period": 60 },
+    },
+    {
+      // #1607 /api/admin/* 写面限流（POST/PUT/PATCH/DELETE）：按管理员身份分桶，防失控脚本刷写 D1/KV。
+      "name": "ADMIN_WRITE_RATE_LIMITER",
+      "namespace_id": "1004",
+      "simple": { "limit": 600, "period": 60 },
     },
   ],
   // 顶层不设 ENVIRONMENT（#100）：不带 --var 的裸部署（如僵尸 Workers Builds 自动构建）上线时
@@ -305,6 +323,7 @@
         "database_id": "c3ce21fc-e04f-4e53-aac8-dd9246593b8b",
       },
     ],
+    "r2_buckets": [{ "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media-preview" }],
     "kv_namespaces": [
       { "binding": "DOMAIN_CONFIG_CACHE", "id": "972ab29ad0e2450d9c5ce83b7758a02e" },
       { "binding": "LANDING_PAGE_CACHE", "id": "47f0f096d0ac4b0081c8db5c0f188305" },
@@ -353,6 +372,12 @@
         // #1195 /api/rum 低流量限流：宽松阈值，防打爆；客户端另有节流+合并。
         "name": "RUM_RATE_LIMITER",
         "namespace_id": "1003",
+        "simple": { "limit": 600, "period": 60 },
+      },
+      {
+        // #1607 /api/admin/* 写面限流（POST/PUT/PATCH/DELETE）：按管理员身份分桶，防失控脚本刷写 D1/KV。
+        "name": "ADMIN_WRITE_RATE_LIMITER",
+        "namespace_id": "1004",
         "simple": { "limit": 600, "period": 60 },
       },
     ],

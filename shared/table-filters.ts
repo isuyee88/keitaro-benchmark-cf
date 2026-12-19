@@ -1,7 +1,12 @@
+/**
+ * @module shared/table-filters
+ * Entity table filter operators, rule schemas, and per-entity filter field catalogs.
+ */
 import { CLICK_FIELDS, CLICK_NETWORK_FILTERS, CLICK_CONTEXT_FILTERS, CLICK_FIELD_LABELS } from "./click-field-registry";
 import { CONVERSION_VISITOR_FIELDS } from "./conversion-visitor-fields";
 /** Shared browser/API filter contract. Only captured fields can be applied. */
 export type FilterScope = "clicks" | "conversions" | "report";
+/** Supported comparison operators for entity table filters. */
 export type FilterOperator =
   | "EQUALS"
   | "NOT_EQUALS"
@@ -15,11 +20,13 @@ export type FilterOperator =
   | "LESS_OR_EQUAL"
   | "IS_SET"
   | "IS_NOT_SET";
+/** Single structured filter rule applied to an entity list query. */
 export interface FilterRule {
   field: string;
   operator: FilterOperator;
   values: string[];
 }
+/** Metadata describing a filterable column on an entity list. */
 export interface FilterField {
   key: string;
   label: string;
@@ -28,8 +35,11 @@ export interface FilterField {
   options?: { value: string; label: string }[];
   operators: readonly FilterOperator[];
 }
+/** Maximum number of filter rules allowed per table query. */
 export const MAX_FILTER_RULES = 20;
+/** Maximum number of scalar values allowed in a single filter rule. */
 export const MAX_FILTER_VALUES = 64;
+/** Maximum number of list values allowed in an `in` / `not_in` filter rule. */
 export const MAX_FILTER_LIST_VALUES = 20;
 const MEMBERSHIP: readonly FilterOperator[] = [
   "EQUALS",
@@ -85,6 +95,7 @@ const CLICK_DIMENSIONS = [
   field("os", "OS"),
   field("browser", "Browser"),
 ];
+/** Per-entity catalog of filterable fields and supported operators. */
 export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
   clicks: [
     ...ENTITIES,
@@ -154,7 +165,12 @@ export const FILTER_FIELDS: Record<FilterScope, readonly FilterField[]> = {
     bool("isUnique", "Unique"),
     bool("attributed", "Attributed"),
   ],
-  report: [...ENTITIES.filter((f) => f.key !== "affiliateNetworkId"), ...CLICK_DIMENSIONS].map((f) => ({
+  report: [
+    ...ENTITIES.filter((f) => f.key !== "affiliateNetworkId"),
+    ...CLICK_DIMENSIONS,
+    field("rumHost", "RUM Host"),
+    field("rumPath", "RUM Path"),
+  ].map((f) => ({
     ...f,
     // #170：报表维度支持等值/非等值与集合（IN/NOT IN）；contains 与聚合 HAVING 另设计。
     operators: ["EQUALS", "NOT_EQUALS", "IN_LIST", "NOT_IN_LIST"],

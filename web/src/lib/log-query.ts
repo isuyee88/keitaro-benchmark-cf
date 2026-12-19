@@ -9,11 +9,20 @@ export interface LogQuerySelection {
   dateRange: DateRangeValue;
   filters: FilterRule[];
   pageSize: number;
+  /** Server-side maintenance ID search (`q`); it is part of the shared URL query state. */
+  search: string;
   error?: string;
 }
 
 export const MAX_LOG_PAGE_INDEX = 1000;
+/** Mirrors `src/lib/log-search.ts` (the worker rejects longer `q` values with HTTP 400). */
+export const MAX_LOG_SEARCH_LENGTH = 64;
 const MAX_CURSOR_FRAGMENT_LENGTH = 1_400_000; // 1,000 cursors with a bounded timestamp and 128-code-unit click ID.
+
+/** Both log scopes keep their documented default observation window in one place. */
+export function defaultRangeForScope(scope: FilterScope): DateRangeValue & { kind: "preset" } {
+  return { kind: "preset", key: scope === "conversions" ? "7d" : "24h" };
+}
 
 export interface LogCursor {
   before: string;
@@ -182,14 +191,26 @@ export function logRangeBounds(value: DateRangeValue, snapshot: number): { since
   };
 }
 
+export const DEFAULT_LOG_PAGE_SIZE = 50;
+export const LOG_PAGE_SIZES = [25, 50, 100] as const;
+
 export function readLogQuery(params: URLSearchParams, scope: FilterScope): LogQuerySelection {
-  const defaultRange = scope === "conversions" ? "7d" : "24h";
-  const fallback: LogQuerySelection = { dateRange: { kind: "preset", key: defaultRange }, filters: [], pageSize: 25 };
+  const fallback: LogQuerySelection = {
+    dateRange: defaultRangeForScope(scope),
+    filters: [],
+    pageSize: DEFAULT_LOG_PAGE_SIZE,
+    search: "",
+  };
   try {
     const filters = parseFilterRules(params.get("filters") ?? undefined, scope);
+    // Match the worker contract (one trimmed value, max 64 code units) instead of silently
+    // sending a search the API will reject.
+    if (params.getAll("q").length > 1) throw new Error("Invalid log search");
+    const search = (params.get("q") ?? "").trim();
+    if (search.length > MAX_LOG_SEARCH_LENGTH) throw new Error("Invalid log search");
     const size = params.get("size");
-    const pageSize = size === null ? 25 : Number(size);
-    if (![25, 100].includes(pageSize)) throw new Error("Invalid log page size");
+    const pageSize = size === null ? DEFAULT_LOG_PAGE_SIZE : Number(size);
+    if (!(LOG_PAGE_SIZES as readonly number[]).includes(pageSize)) throw new Error("Invalid log page size");
     const since = params.get("since");
     const until = params.get("until");
     let dateRange: DateRangeValue;
@@ -202,11 +223,11 @@ export function readLogQuery(params: URLSearchParams, scope: FilterScope): LogQu
         range: { sinceIso: new Date(start).toISOString(), untilIso: new Date(end).toISOString() },
       };
     } else {
-      const key = presetRange(params.get("range") ?? defaultRange);
+      const key = presetRange(params.get("range") ?? defaultRangeForScope(scope).key);
       if (!key) throw new Error("Invalid log date preset");
       dateRange = { kind: "preset", key };
     }
-    return { dateRange, filters, pageSize };
+    return { dateRange, filters, pageSize, search };
   } catch (error) {
     // Do not silently drop malformed filters and accidentally query a broader population.
     return { ...fallback, error: error instanceof Error ? error.message : "Invalid log query" };
@@ -215,7 +236,7 @@ export function readLogQuery(params: URLSearchParams, scope: FilterScope): LogQu
 
 export function writeLogQuery(current: URLSearchParams, selection: LogQuerySelection): URLSearchParams {
   const next = resetLogObservation(current);
-  for (const key of ["range", "since", "until", "filters", "size"]) next.delete(key);
+  for (const key of ["range", "since", "until", "filters", "size", "q"]) next.delete(key);
   if (selection.dateRange.kind === "custom") {
     next.set("since", selection.dateRange.range.sinceIso);
     next.set("until", selection.dateRange.range.untilIso);
@@ -223,6 +244,8 @@ export function writeLogQuery(current: URLSearchParams, selection: LogQuerySelec
     next.set("range", selection.dateRange.key);
   }
   if (selection.filters.length) next.set("filters", JSON.stringify(selection.filters));
-  if (selection.pageSize !== 25) next.set("size", String(selection.pageSize));
+  if (selection.pageSize !== DEFAULT_LOG_PAGE_SIZE) next.set("size", String(selection.pageSize));
+  const search = selection.search.trim().slice(0, MAX_LOG_SEARCH_LENGTH);
+  if (search) next.set("q", search);
   return next;
 }

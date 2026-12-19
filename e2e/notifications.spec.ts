@@ -33,13 +33,19 @@ const ITEMS = [
   },
 ];
 
-async function openShellWithNotifications(page: Page, items: unknown[] = ITEMS, status = 200): Promise<void> {
+async function openShellWithNotifications(
+  page: Page,
+  items: unknown[] = ITEMS,
+  status = 200,
+  gate?: Promise<void>,
+): Promise<void> {
   await mockDashboardApi(page);
   await mockSettingsApi(page);
   await mockBrandingApi(page);
   await mockEntityApi(page);
-  await page.route("**/api/admin/notifications*", (route) =>
-    route.fulfill({
+  await page.route("**/api/admin/notifications*", async (route) => {
+    if (gate) await gate;
+    return route.fulfill({
       status,
       contentType: "application/json",
       body: JSON.stringify(
@@ -47,10 +53,10 @@ async function openShellWithNotifications(page: Page, items: unknown[] = ITEMS, 
           ? { ok: true, generatedAt: "2026-01-01T04:00:00.000Z", limit: 20, items }
           : { ok: false, status, error: "unauthorized" },
       ),
-    }),
-  );
+    });
+  });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 }
 
 test.describe("#541 通知中心", () => {
@@ -64,7 +70,9 @@ test.describe("#541 通知中心", () => {
     await expect(trigger).toHaveAccessibleName("通知（3 条未读）");
 
     await trigger.click();
-    await expect(page.getByRole("menuitem")).toHaveCount(3);
+    // 3 条通知各含 1 个主条目 + 1 个静音菜单项；静音动作也纳入 menuitem 键盘循环。
+    await expect(page.getByRole("menuitem")).toHaveCount(6);
+    await expect(page.getByTestId("notification-mute-domain:1")).toHaveAttribute("role", "menuitem");
     await expect(page.getByTestId("notification-domain")).toBeVisible();
     await expect(page.getByTestId("notification-rollup")).toBeVisible();
     await expect(page.getByTestId("notification-postback")).toBeVisible();
@@ -104,7 +112,7 @@ test.describe("#541 通知中心", () => {
     await expect(empty).toBeVisible();
     await expect(empty).toHaveText("通知暂不可用");
     await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
   });
 
   test("键盘：ArrowDown 打开聚焦首项、Arrow 循环、Esc 归还触发器", async ({ page }) => {
@@ -123,6 +131,51 @@ test.describe("#541 通知中心", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(trigger).toBeFocused();
+  });
+
+  test("键盘可到达并触发静音，静音后焦点留在菜单内且条目移除", async ({ page }) => {
+    await openShellWithNotifications(page);
+    const trigger = page.getByRole("button", { name: /^通知/ });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    const items = page.getByRole("menuitem");
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    const mute = page.getByTestId("notification-mute-domain:1");
+    await expect(mute).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("notification-domain")).toHaveCount(0);
+    await expect(page.getByTestId("notification-mute-domain:1")).toHaveCount(0);
+    await expect(page.getByRole("menuitem")).toHaveCount(4);
+    // 静音项卸载后焦点交给相邻条目（不丢到 body）。
+    await expect(page.getByTestId("notification-rollup")).toBeFocused();
+  });
+
+  test("加载中打开、数据到达不抢已主动移走的焦点", async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await openShellWithNotifications(page, ITEMS, 200, gate);
+    const trigger = page.getByRole("button", { name: /^通知/ });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("status")).toContainText("加载中");
+    // 用户主动把焦点移到主题切换按钮（菜单仍开着）。
+    await page.getByTestId("theme-toggle").focus();
+    release();
+    await expect(page.getByRole("menuitem").first()).toBeVisible();
+    await expect(page.getByTestId("theme-toggle")).toBeFocused();
+  });
+
+  test("加载中打开、焦点仍在触发器时数据到达自动聚焦首项", async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await openShellWithNotifications(page, ITEMS, 200, gate);
+    const trigger = page.getByRole("button", { name: /^通知/ });
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("status")).toContainText("加载中");
+    release();
+    await expect(page.getByRole("menuitem").first()).toBeFocused();
   });
 
   test("窄屏 375px：菜单与条目不溢出视口", async ({ page }) => {

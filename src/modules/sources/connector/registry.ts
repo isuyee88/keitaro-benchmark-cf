@@ -4,7 +4,12 @@
  */
 import { readKvJson, writeKvJson, type KvLike } from "../../../infra/cache";
 import { createActiveRevenueConnector } from "./adapters/activerevenue";
+import { createMetaConnector } from "./adapters/meta";
+import { createMgidConnector } from "./adapters/mgid";
+import { createOutbrainConnector } from "./adapters/outbrain";
 import { createPropellerAdsConnector } from "./adapters/propellerads";
+import { createTaboolaConnector } from "./adapters/taboola";
+import { createTikTokConnector } from "./adapters/tiktok";
 import { createTrillionConnector } from "./adapters/trillion";
 import {
   TRAFFIC_SOURCE_CONNECTOR_KINDS,
@@ -19,6 +24,11 @@ const CONNECTORS: Record<TrafficSourceConnectorKind, TrafficSourceConnector> = {
   trillion: createTrillionConnector(),
   activerevenue: createActiveRevenueConnector(),
   propellerads: createPropellerAdsConnector(),
+  taboola: createTaboolaConnector(),
+  outbrain: createOutbrainConnector(),
+  mgid: createMgidConnector(),
+  meta: createMetaConnector(),
+  tiktok: createTikTokConnector(),
 };
 
 export function isTrafficSourceConnectorKind(value: unknown): value is TrafficSourceConnectorKind {

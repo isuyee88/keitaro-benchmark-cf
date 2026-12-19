@@ -1,0 +1,51 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cf-dynamic-workflows-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+  },
+  "vars": {
+    "CLOUDFLARE_ACCOUNT_ID": "d1215a30b84b673ef0367010b0e78c10",
+    "CI_ORIGIN_ROUTER_URL": "https://ci-origin-router.suyee88.workers.dev",
+  },
+  "services": [
+    {
+      "binding": "CI_ORIGIN_ROUTER",
+      "service": "ci-origin-router",
+      "entrypoint": "WorkflowBridge",
+    },
+  ],
+  "worker_loaders": [
+    {
+      "binding": "LOADER",
+    },
+  ],
+  "workflows": [
+    {
+      "name": "dynamic-workflow",
+      "binding": "WORKFLOWS",
+      "class_name": "DynamicWorkflow",
+      "limits": {
+        "steps": 25000,
+      },
+    },
+    {
+      "name": "managed-template-workflow",
+      "binding": "TEMPLATE_WORKFLOW",
+      "class_name": "ManagedTemplateWorkflow",
+      "limits": {
+        "steps": 25000,
+      },
+    },
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "WORKFLOW_SCRIPTS_KV",
+      "id": "7d673d4f6c5f4a3c869af8690e4d2b39",
+    },
+  ],
+}

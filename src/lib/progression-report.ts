@@ -78,43 +78,70 @@ function numeric(value: unknown): number | null {
   return Number.isFinite(number) && number >= 0 && number <= Number.MAX_SAFE_INTEGER ? number : null;
 }
 
+/** AE 信封形状：对象、data 恰 1 行、rows===1、statistics 与首行均对象。 */
+function validAggregateEnvelope(
+  value: unknown,
+): value is Record<string, unknown> & { data: unknown[]; statistics: Record<string, unknown> } {
+  return (
+    record(value) &&
+    Array.isArray(value.data) &&
+    value.data.length === 1 &&
+    value.rows === 1 &&
+    record(value.statistics) &&
+    record(value.data[0])
+  );
+}
+
+/** 统计字段读取：elapsed/rows_read/bytes_read 全须 numeric。 */
+function readProgressionStatistics(
+  stats: Record<string, unknown>,
+): { elapsed_ms: number; rows_read: number; bytes_read: number } | null {
+  const elapsed = numeric(stats.elapsed_ms);
+  const rows = numeric(stats.rows_read);
+  const bytes = numeric(stats.bytes_read);
+  if (elapsed === null || rows === null || bytes === null) return null;
+  return { elapsed_ms: elapsed, rows_read: rows, bytes_read: bytes };
+}
+
+/** 行级计数读取：events 与三子计数；零 events 时 SQL-null SUM 归一为 0。 */
+function readProgressionSums(row: Record<string, unknown>): {
+  events: number;
+  lpViews: number;
+  lpClicks: number;
+  offerVisits: number;
+} | null {
+  const events = numeric(row.events);
+  const sum = (key: string) => (events === 0 && row[key] === null ? 0 : numeric(row[key]));
+  const lpViews = sum("lpViews");
+  const lpClicks = sum("lpClicks");
+  const offerVisits = sum("offerVisits");
+  if (events === null || lpViews === null || lpClicks === null || offerVisits === null) return null;
+  return { events, lpViews, lpClicks, offerVisits };
+}
+
+/** 聚合一致性：events 对账、clicks≤visits、零事件零子计、零 visits 零 clicks、CTR 有限。 */
+function aggregateConsistent(s: { events: number; lpViews: number; lpClicks: number; offerVisits: number }): boolean {
+  const tolerance = Math.max(1e-8, s.events * Number.EPSILON * 8);
+  if (Math.abs(s.events - s.lpViews - s.offerVisits) > tolerance) return false;
+  if (s.lpClicks - s.offerVisits > tolerance) return false;
+  if (s.events === 0 && (s.lpViews !== 0 || s.lpClicks !== 0 || s.offerVisits !== 0)) return false;
+  if (s.offerVisits === 0 && s.lpClicks !== 0) return false;
+  return !(s.lpViews > 0 && !Number.isFinite((100 * s.lpClicks) / s.lpViews));
+}
+
 /** Validate COUNT before normalizing SQL-null SUMs; missing/malformed is never0. */
 export function decodeProgressionAggregate(
   value: unknown,
 ): { aggregate: ProgressionAggregate; statistics: ProgressionStatistics } | null {
-  if (
-    !record(value) ||
-    !Array.isArray(value.data) ||
-    value.data.length !== 1 ||
-    value.rows !== 1 ||
-    !record(value.statistics) ||
-    !record(value.data[0])
-  )
-    return null;
-  const stats = value.statistics;
-  const elapsed = numeric(stats.elapsed_ms),
-    rows = numeric(stats.rows_read),
-    bytes = numeric(stats.bytes_read);
-  if (elapsed === null || rows === null || bytes === null) return null;
-  const row = value.data[0];
-  const events = numeric(row.events);
-  const sum = (key: string) => (events === 0 && row[key] === null ? 0 : numeric(row[key]));
-  const lpViews = sum("lpViews"),
-    lpClicks = sum("lpClicks"),
-    offerVisits = sum("offerVisits");
-  if (events === null || lpViews === null || lpClicks === null || offerVisits === null) return null;
-  const tolerance = Math.max(1e-8, events * Number.EPSILON * 8);
-  if (
-    Math.abs(events - lpViews - offerVisits) > tolerance ||
-    lpClicks - offerVisits > tolerance ||
-    (events === 0 && (lpViews !== 0 || lpClicks !== 0 || offerVisits !== 0)) ||
-    (offerVisits === 0 && lpClicks !== 0) ||
-    (lpViews > 0 && !Number.isFinite((100 * lpClicks) / lpViews))
-  )
-    return null;
+  if (!validAggregateEnvelope(value)) return null;
+  const statistics = readProgressionStatistics(value.statistics);
+  if (!statistics) return null;
+  const row = value.data[0] as Record<string, unknown>;
+  const sums = readProgressionSums(row);
+  if (!sums || !aggregateConsistent(sums)) return null;
   return {
-    aggregate: { events, lpViews, lpClicks, offerVisits },
-    statistics: { elapsed_ms: elapsed, rows_read: rows, bytes_read: bytes },
+    aggregate: { events: sums.events, lpViews: sums.lpViews, lpClicks: sums.lpClicks, offerVisits: sums.offerVisits },
+    statistics,
   };
 }
 

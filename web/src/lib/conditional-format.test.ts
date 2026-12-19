@@ -202,11 +202,12 @@ describe("对比度断言（accent 三主色系 × light/dark，#59）", () => {
     }
   });
 
-  it("dark 组值对 dark-hc surface（继承 dark 组）≥3:1 / link ≥4.5:1", () => {
+  it("dark-hc 档对 HC_SURFACE 达标（blue 用 darkHc 覆盖，其余继承 dark 组）", () => {
     for (const key of ["blue", "green", "violet"] as const) {
       const v = ACCENT_VALUES[key].dark;
-      expect(contrastRatio(v.accent, HC_SURFACE)).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(v.link, HC_SURFACE)).toBeGreaterThanOrEqual(4.5);
+      const hc = ACCENT_VALUES[key].darkHc;
+      expect(contrastRatio(hc?.accent ?? v.accent, HC_SURFACE), `${key} dark-hc accent`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(hc?.link ?? v.link, HC_SURFACE), `${key} dark-hc link`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(v.focusRing, HC_SURFACE)).toBeGreaterThanOrEqual(3);
     }
   });

@@ -1,8 +1,9 @@
-// cost-ledger.ts —— #135 成本回写账本存储（migration 0054）。
+// cost-ledger.ts —— #135 成本回写账本存储（migration 0054；#1193 F11 起 cpv 写 migration 0088 的 v2 表）。
 // 幂等键 = basis_fingerprint（costWritebackFingerprint），PRIMARY KEY 即 UNIQUE：
 // 同 scope 同口径重复写入天然被去重（INSERT OR IGNORE → inserted=false，不重复累加）。
 // 与 cost-writeback.ts / admin_logs.entity_id 严格同一指纹契约，不建第二套。
 // entity_id 仅为文档化/检索用的 scope 复合标识，不参与幂等。
+// #1193 F11：0054 的 CHECK 仅允许 cpc/cpm/cpa/fixed，cpv 写 v2 表；读路径 UNION 两表，旧数据零迁移。
 import type { D1Database } from "@cloudflare/workers-types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
 import type { CostWritebackResolution } from "./cost-writeback";
@@ -82,6 +83,13 @@ export function toCostLedgerRow(resolution: CostWritebackResolution, opts: { ski
   };
 }
 
+const COST_LEDGER_TABLE = "cost_writeback_ledger";
+const COST_LEDGER_V2_TABLE = "cost_writeback_ledger_v2";
+/** 0054 的 CHECK 无法容纳的模型（目前仅 cpv）写 v2 账本表；其余写 0054 原表。 */
+export function costLedgerTableForModel(model: string): string {
+  return model === "cpv" ? COST_LEDGER_V2_TABLE : COST_LEDGER_TABLE;
+}
+
 function serializedNow(): string {
   return new Date().toISOString();
 }
@@ -124,9 +132,10 @@ function rowFromRecord(r: Record<string, unknown>): CostLedgerRow {
 
 /** 幂等写入：PRIMARY KEY(basis_fingerprint) 冲突 → inserted=false（不重复累加）。 */
 export async function insertCostLedgerRow(db: D1Database, row: CostLedgerRow): Promise<{ inserted: boolean }> {
+  const table = costLedgerTableForModel(row.basisModel);
   const res = await executeSql(
     db,
-    `INSERT OR IGNORE INTO cost_writeback_ledger
+    `INSERT OR IGNORE INTO ${table}
         (basis_fingerprint, entity_type, entity_id, period_from, period_until, operator, source,
          basis_model, basis_static_cost, basis_cost_auto, skip_bot_cost, filters_json,
          clicks_count, total_original, total_corrected, excluded_bots_count, explicit_applied_count,
@@ -159,12 +168,14 @@ export async function insertCostLedgerRow(db: D1Database, row: CostLedgerRow): P
 }
 
 export async function getCostLedgerByFingerprint(db: D1Database, fingerprint: string): Promise<CostLedgerRow | null> {
-  const r = await queryOne<Record<string, unknown>>(
-    db,
-    "SELECT * FROM cost_writeback_ledger WHERE basis_fingerprint = ?",
-    [fingerprint],
-  );
-  return r ? rowFromRecord(r) : null;
+  // #1193 F11：指纹唯一（含模型口径），先查 0054 原表，未命中再查 v2（cpv 行只可能在 v2）。
+  for (const table of [COST_LEDGER_TABLE, COST_LEDGER_V2_TABLE]) {
+    const r = await queryOne<Record<string, unknown>>(db, `SELECT * FROM ${table} WHERE basis_fingerprint = ?`, [
+      fingerprint,
+    ]);
+    if (r) return rowFromRecord(r);
+  }
+  return null;
 }
 
 export async function listCostLedgers(
@@ -183,7 +194,10 @@ export async function listCostLedgers(
     params.push(opts.until);
   }
   const limit = opts.limit && Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 1000) : 50;
-  const sql = `SELECT * FROM cost_writeback_ledger${where.length ? " WHERE " + where.join(" AND ") : ""}
+  // #1193 F11：两表 UNION 后统一按时间倒序；同指纹不会同时存在于两表（按模型分流），
+  // 即便未来出现重复，overlay 的「每 key 首次出现即采用」仍保证不重复累加。
+  const ledgerRows = `SELECT * FROM ${COST_LEDGER_TABLE} UNION ALL SELECT * FROM ${COST_LEDGER_V2_TABLE}`;
+  const sql = `SELECT * FROM (${ledgerRows})${where.length ? " WHERE " + where.join(" AND ") : ""}
     ORDER BY created_at DESC
     LIMIT ${limit}`;
   const rows = await queryAll<Record<string, unknown>>(db, sql, params);

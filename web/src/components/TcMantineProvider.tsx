@@ -9,6 +9,7 @@ import "@mantine/notifications/styles.layer.css";
 import "@mantine/spotlight/styles.layer.css";
 import "mantine-datatable/styles.layer.css";
 import { MANTINE_THEME } from "../lib/mantine-theme";
+import { Z_INDEX } from "../lib/dialog-layer";
 
 type TcThemeState = {
   scheme: "light" | "dark";
@@ -47,25 +48,31 @@ const tcVariablesResolver: CSSVariablesResolver = () => ({
     "--mantine-color-body": "var(--tc-surface)",
     "--mantine-color-text": "var(--tc-text)",
     "--mantine-color-dimmed": "var(--tc-text-muted)",
+    // #1543：Mantine 输入占位默认 gray-5（light on surface 仅 ~2.07:1），映射到 AA 弱文字 token。
+    "--mantine-color-placeholder": "var(--tc-text-muted)",
     "--mantine-color-anchor": "var(--tc-link)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
     "--mantine-primary-color-filled": "var(--tc-accent)",
+    "--mantine-color-red-outline": "var(--tc-neg)",
+    "--mantine-color-red-text": "var(--tc-neg)",
   },
   light: {
     "--mantine-color-body": "var(--tc-surface)",
     "--mantine-color-text": "var(--tc-text)",
+    "--mantine-color-placeholder": "var(--tc-text-muted)",
     "--mantine-color-default": "var(--tc-surface)",
     "--mantine-color-default-hover": "var(--tc-active)",
     "--mantine-color-default-color": "var(--tc-text)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
   },
   dark: {
     "--mantine-color-body": "var(--tc-surface)",
     "--mantine-color-text": "var(--tc-text)",
+    "--mantine-color-placeholder": "var(--tc-text-muted)",
     "--mantine-color-default": "var(--tc-surface-muted)",
     "--mantine-color-default-hover": "var(--tc-active)",
     "--mantine-color-default-color": "var(--tc-text)",
-    "--mantine-color-default-border": "var(--tc-border)",
+    "--mantine-color-default-border": "var(--tc-border-strong)",
   },
 });
 
@@ -89,7 +96,7 @@ export default function TcMantineProvider({ children }: { children: ReactNode })
       theme={{ ...MANTINE_THEME, primaryColor: MANTINE_PRIMARY_BY_ACCENT[state.accent] }}
     >
       <ModalsProvider>
-        <Notifications position="top-right" zIndex={400} />
+        <Notifications position="top-right" zIndex={Z_INDEX.toast} />
         {children}
       </ModalsProvider>
     </MantineProvider>

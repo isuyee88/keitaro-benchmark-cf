@@ -9,7 +9,7 @@ import {
   type S2SLogRow,
   type S2SView,
 } from "../../shared/postback-log";
-import { redactOutboundPostbackUrl } from "./outbound-url";
+import { sanitizeLoggedUrl } from "./outbound-url";
 import { s2sAttemptReason, s2sQueueReason, type S2SReasonError } from "./log-reasons";
 
 // #628：S2S 日志翻页时复用有界（30s / 128 条）summary 缓存，仅在无游标（首屏/显式刷新）或缓存未命中时重算 GROUP BY。
@@ -134,6 +134,7 @@ interface StoredRow {
   metadata?: string | null;
   attempts?: number;
   conversion_id?: string;
+  click_id?: string | null;
   available_at?: string;
   delivered_at?: string | null;
   updated_at?: string;
@@ -151,7 +152,24 @@ function safeError(error: string | null, status: number | null): S2SLogRow["erro
   if (error === "network error") return "network_error";
   return error ? "delivery_error" : null;
 }
-function safeMetadata(raw: string | null | undefined): { attempts: number | null; queueState: string | null } {
+function safeOptionalString(value: unknown, maxLength = 512): string | null {
+  return typeof value === "string" && value.length > 0 && value.length <= maxLength ? value : null;
+}
+
+function safeOptionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function safeMetadata(raw: string | null | undefined): {
+  attempts: number | null;
+  queueState: string | null;
+  conversionId: string | null;
+  clickId: string | null;
+  retryable: boolean | null;
+  terminal: boolean | null;
+  failureReason: string | null;
+  nextAttemptAt: string | null;
+} {
   let parsed: Record<string, unknown> = {};
   try {
     const value: unknown = JSON.parse(raw ?? "{}");
@@ -169,14 +187,26 @@ function safeMetadata(raw: string | null | undefined): { attempts: number | null
       ["delivered", "failed", "deferred", "lease_lost"].includes(parsed.queueState)
         ? parsed.queueState
         : null,
+    conversionId: safeOptionalString(parsed.conversion_id ?? parsed.conversionId),
+    clickId: safeOptionalString(parsed.click_id ?? parsed.clickId),
+    retryable: safeOptionalBoolean(parsed.retryable),
+    terminal: safeOptionalBoolean(parsed.terminal),
+    failureReason: safeOptionalString(parsed.failure_reason ?? parsed.failureReason, 128),
+    nextAttemptAt: safeOptionalString(parsed.next_attempt_at ?? parsed.nextAttemptAt, 64),
   };
 }
 
 /** Task/attempt 两套只读行源（SQL 子查询；含 display_state 投影）。 */
 function postbackSource(view: S2SView): string {
   return view === "queue"
-    ? `(SELECT id, created_at, entity_type, entity_id, method, url, last_status AS status, last_error AS error, attempts, conversion_id, available_at, delivered_at, updated_at,
-       CASE WHEN state = 'pending' AND attempts = 0 THEN 'waiting' WHEN state = 'pending' THEN 'retry_pending' ELSE state END AS display_state FROM postback_outbox)`
+    ? `(SELECT o.id, o.created_at, o.entity_type, o.entity_id, o.method, o.url,
+       o.last_status AS status, o.last_error AS error, o.attempts, o.conversion_id,
+       c.click_id AS click_id, o.available_at, o.delivered_at, o.updated_at,
+       CASE WHEN o.state = 'pending' AND o.attempts = 0 THEN 'waiting'
+            WHEN o.state = 'pending' THEN 'retry_pending'
+            ELSE o.state END AS display_state
+       FROM postback_outbox AS o
+       LEFT JOIN conversions AS c ON c.conversion_id = o.conversion_id)`
     : `(SELECT id, created_at, entity_type, entity_id, method, url, status, error, metadata, latency_ms,
        CASE WHEN status >= 200 AND status < 300 AND (error IS NULL OR error = '') THEN 'succeeded' ELSE 'failed' END AS display_state
        FROM admin_logs WHERE category = 'postback' AND action = 'outbound_fetch')`;
@@ -218,13 +248,17 @@ function rowProjector(view: S2SView): (row: StoredRow) => S2SLogRow {
     const error = safeError(row.error, row.status);
     const reason =
       view === "queue" ? s2sQueueReason(row.error, row.display_state) : s2sAttemptReason(error, row.display_state);
+    const meta = safeMetadata(row.metadata);
+    const queueRetryable =
+      row.display_state === "waiting" || row.display_state === "retry_pending" || row.display_state === "in_flight";
+    const queueTerminal = row.display_state === "failed";
     return {
       id: row.id,
       createdAt: row.created_at,
       entityType: row.entity_type,
       entityId: row.entity_id,
       method: row.method,
-      destination: redactOutboundPostbackUrl(row.url),
+      destination: sanitizeLoggedUrl(row.url),
       status: row.status,
       error,
       state: row.display_state,
@@ -233,12 +267,34 @@ function rowProjector(view: S2SView): (row: StoredRow) => S2SLogRow {
         ? {
             attempts: row.attempts ?? 0,
             queueState: null,
-            conversionId: row.conversion_id,
+            conversionId: row.conversion_id ?? null,
+            clickId: row.click_id ?? null,
+            retryable: queueRetryable,
+            terminal: queueTerminal,
+            failureReason: null,
+            nextAttemptAt: null,
             availableAt: row.available_at,
             deliveredAt: row.delivered_at,
             updatedAt: row.updated_at,
           }
-        : { ...safeMetadata(row.metadata), latencyMs: row.latency_ms ?? null }),
+        : {
+            ...meta,
+            retryable:
+              meta.retryable ??
+              (meta.queueState === "deferred"
+                ? true
+                : meta.queueState === "failed" || meta.queueState === "delivered"
+                  ? false
+                  : null),
+            terminal:
+              meta.terminal ??
+              (meta.queueState === "failed"
+                ? true
+                : meta.queueState === "deferred" || meta.queueState === "delivered"
+                  ? false
+                  : null),
+            latencyMs: row.latency_ms ?? null,
+          }),
     };
   };
 }

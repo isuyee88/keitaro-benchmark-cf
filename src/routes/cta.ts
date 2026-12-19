@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { handleCtaBeacon } from "../lib/cta-beacon";
 import type { Env } from "../types";
 import {
   verifyCtaToken,
@@ -12,8 +13,22 @@ import { prepareIndependentContinuation, type IndependentTargetBinding } from ".
 import type { DeferTask } from "../lib/outbound-subid";
 import { prepareDeliveryContinuation, prepareLandingBridge } from "../lib/landing-delivery-runtime";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
-import { parseAllowedHosts, renderHostedMiddlewareResponse } from "../lib/redirection-middleware";
-import { queryAll } from "../infra/db";
+import {
+  evaluateMiddlewareRouting,
+  parseAllowedHosts,
+  renderHostedMiddlewareResponse,
+  renderMiddlewareVariantResponse,
+} from "../lib/redirection-middleware";
+import { normalizeClickInput } from "../lib/click-input";
+import { computeVisitorCode } from "../lib/click-flow-select";
+import type { MiddlewareRoutingRule } from "../../shared/middleware-routing";
+import {
+  assembleBuiltInModularLandingHtml,
+  assembleModularLandingHtml,
+  fetchTemplateSkeleton,
+} from "../lib/landing-template-assembler";
+import { validateMiddlewareTarget } from "../lib/redirection-middleware";
+import { queryAll, queryOne } from "../infra/db";
 import { readThroughKvJson } from "../infra/cache";
 
 type Capability = CtaTokenPayload | CtaDeliveryTokenPayload;
@@ -47,6 +62,9 @@ async function authenticate(token: string, env: Env, audience: string): Promise<
 
 export function createCtaRouter(options: CtaRouterOptions = {}) {
   const route = protectedRouter();
+  // Phase 1.4: 着陆页直跳模式下的轻量异步打点端点（navigator.sendBeacon 默认 text/plain 或 application/json）
+  route.post("/beacon", handleCtaBeacon);
+
   route.get("/:token", async (c) => {
     const audience = new URL(c.req.url).origin;
     const token = c.req.param("token");
@@ -165,19 +183,144 @@ async function loadRegisteredTargetHosts(env: Env): Promise<string[]> {
  * - 若未配置：默认自动以 D1 中已登记 active Offer / Landing 域名作为隐式白名单（防开放重定向跳板），
  *   仅在无 DB 的单元测试环境下回落纯粹的 https 协议守卫。
  */
+
+async function loadMiddlewareRoutingConfig(env: Env): Promise<{
+  allowedHosts: string[];
+  rules: MiddlewareRoutingRule[];
+}> {
+  let allowedHosts: string[] = [];
+  let rules: MiddlewareRoutingRule[] = [];
+  try {
+    const rt = await loadRuntimeSettings(env);
+    allowedHosts = parseAllowedHosts(rt.main.middlewareAllowedHosts ?? "");
+    rules = rt.main.middlewareRoutingRules ?? [];
+  } catch {
+    /* 设置不可读时回落默认保护 */
+  }
+  if (!allowedHosts.length && env.DB) {
+    allowedHosts = await loadRegisteredTargetHosts(env).catch(() => []);
+  }
+  return { allowedHosts, rules };
+}
+
+function recordMiddlewareAbHit(
+  c: { env: Env; executionCtx?: { waitUntil?: (p: Promise<unknown>) => void } },
+  matched: NonNullable<ReturnType<typeof evaluateMiddlewareRouting>>,
+  normalized: ReturnType<typeof normalizeClickInput>,
+): void {
+  const clickAe = c.env.CLICK_AE;
+  if (!clickAe) return;
+  let waitUntil: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const ctx = c.executionCtx;
+    if (ctx?.waitUntil) {
+      waitUntil = ctx.waitUntil.bind(ctx);
+    }
+  } catch {
+    /* Hono Context without ExecutionContext in unit tests */
+  }
+  const country = normalized.values.country?.state === "available" ? normalized.values.country.value : "";
+  const writePromise = Promise.resolve().then(() => {
+    clickAe.writeDataPoint({
+      blobs: ["middleware_ab", matched.rule.id, matched.variant.id, matched.variant.mode, country],
+      doubles: [Date.now(), 1],
+      indexes: [matched.rule.id],
+    });
+  });
+  if (waitUntil) {
+    waitUntil(writePromise);
+  }
+}
+
+async function resolveMiddlewareMatchedVariant(
+  c: {
+    req: {
+      url: string;
+      raw: Request;
+      query: (name: string) => string | undefined;
+      header: (name: string) => string | undefined;
+    };
+    env: Env;
+    executionCtx?: { waitUntil?: (p: Promise<unknown>) => void };
+  },
+  rules: MiddlewareRoutingRule[],
+) {
+  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
+  const countryFallback = c.req.header("cf-ipcountry") ?? undefined;
+  const normalized = normalizeClickInput({
+    url: new URL(c.req.url),
+    headers: c.req.raw.headers,
+    cf: cf ?? (countryFallback ? { country: countryFallback } : undefined),
+  });
+  const clickId = c.req.query("click_id") || c.req.query("subid") || "";
+  const seed =
+    clickId || (await computeVisitorCode(c.req.header("cf-connecting-ip") ?? "", c.req.header("user-agent") ?? ""));
+  const matched = evaluateMiddlewareRouting(rules, normalized, seed);
+  if (matched) {
+    recordMiddlewareAbHit(c, matched, normalized);
+  }
+  return matched;
+}
+
+interface CachedLandingTemplate {
+  html: string | null;
+  template_url: string | null;
+  modular_content_json: string | null;
+}
+
+async function resolveMiddlewareLandingHtml(
+  env: Env,
+  landingId: string,
+  checkedTargetUrl: string,
+): Promise<string | null> {
+  const load = async (): Promise<CachedLandingTemplate | null> => {
+    if (!env.DB) return null;
+    return queryOne<CachedLandingTemplate>(
+      env.DB,
+      "SELECT html, template_url, modular_content_json FROM landings WHERE id = ? AND archived_at IS NULL",
+      [landingId],
+    );
+  };
+  const row = env.LANDING_PAGE_CACHE
+    ? await readThroughKvJson<CachedLandingTemplate | null>(
+        env.LANDING_PAGE_CACHE,
+        `middleware:landing:${landingId}:v1`,
+        300,
+        load,
+      ).catch(load)
+    : await load();
+  if (!row) return null;
+
+  if (row.template_url) {
+    const skeleton = await fetchTemplateSkeleton(row.template_url);
+    if (skeleton) {
+      return assembleModularLandingHtml(skeleton, row.modular_content_json, checkedTargetUrl);
+    }
+  }
+  if (row.modular_content_json) {
+    const builtIn = await assembleBuiltInModularLandingHtml(row.modular_content_json, checkedTargetUrl);
+    if (builtIn) return builtIn;
+  }
+  return row.html ?? null;
+}
+
 export function createHostedMiddlewareRouter() {
   const route = protectedRouter();
   route.get("/", async (c) => {
     const target = c.req.query("url");
-    let allowedHosts: string[] = [];
-    try {
-      const rt = await loadRuntimeSettings(c.env);
-      allowedHosts = parseAllowedHosts(rt.main.middlewareAllowedHosts ?? "");
-    } catch {
-      /* 设置不可读时回落默认保护 */
-    }
-    if (!allowedHosts.length && c.env.DB) {
-      allowedHosts = await loadRegisteredTargetHosts(c.env).catch(() => []);
+    const { allowedHosts, rules } = await loadMiddlewareRoutingConfig(c.env);
+    if (rules.length > 0) {
+      const matched = await resolveMiddlewareMatchedVariant(c, rules);
+      if (matched) {
+        let resolvedLandingHtml: string | null = null;
+        if (matched.variant.mode === "landing_page" && !matched.variant.html && matched.variant.landingId) {
+          const checked = validateMiddlewareTarget(target, allowedHosts);
+          if (checked.ok) {
+            resolvedLandingHtml = await resolveMiddlewareLandingHtml(c.env, matched.variant.landingId, checked.url);
+          }
+        }
+        return renderMiddlewareVariantResponse(matched.variant, target, allowedHosts, resolvedLandingHtml);
+      }
     }
     return renderHostedMiddlewareResponse(target, allowedHosts);
   });

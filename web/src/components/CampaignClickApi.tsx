@@ -1,3 +1,4 @@
+import { ActionIcon, Button, Textarea, TextInput } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -7,12 +8,14 @@ import {
   type CampaignClickApiStatus,
 } from "../lib/campaign-click-api";
 import { Icon } from "./icons";
+import ConfirmDialog from "./ConfirmDialog";
 
 const statusKey = (campaignId: string) => ["campaign-click-api", campaignId] as const;
 
 export default function CampaignClickApi({ campaignId }: { campaignId: string | null }) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<CampaignClickApiAction | null>(null);
+  const [confirmAction, setConfirmAction] = useState<CampaignClickApiAction | null>(null);
   const [newToken, setNewToken] = useState("");
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
@@ -100,9 +103,9 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
       {!campaignId ? (
         <div className="space-y-3">
           <p className="text-sm text-[var(--tc-muted)]">Save this Campaign before enabling Click API.</p>
-          <button type="button" className="tc-btn tc-btn-primary" disabled>
+          <Button type="button" disabled>
             Generate token
-          </button>
+          </Button>
         </div>
       ) : (
         <>
@@ -112,40 +115,42 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
               : "Generate a credential to enable the JSON click endpoint. The credential is shown only once."}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            <Button
               type="button"
-              className="tc-btn tc-btn-primary"
               disabled={actionsDisabled || busy}
-              onClick={() => void runAction("rotate")}
+              onClick={() => {
+                if (status?.has_token) setConfirmAction("rotate");
+                else void runAction("rotate");
+              }}
             >
               {pending === "rotate" ? "Generating…" : status?.has_token ? "Rotate token" : "Generate token"}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               disabled={actionsDisabled || !status?.enabled}
-              onClick={() => void runAction("disable")}
+              onClick={() => setConfirmAction("disable")}
             >
               Disable Click API
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="tc-btn"
+              variant="default"
               disabled={actionsDisabled || !status?.has_token}
-              onClick={() => void runAction("revoke")}
+              onClick={() => setConfirmAction("revoke")}
             >
               Revoke token
-            </button>
-            <button
-              type="button"
-              className="tc-btn"
+            </Button>
+            <ActionIcon
+              variant="default"
+              size="lg"
               aria-label="Refresh Click API status"
               title="Refresh Click API status"
               disabled={busy || query.isFetching}
               onClick={() => void refresh()}
             >
               <Icon name="refresh" width={16} height={16} />
-            </button>
+            </ActionIcon>
           </div>
           {unavailable && (
             <p role="alert" className="text-sm text-[var(--tc-neg)]">
@@ -163,17 +168,22 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
                 This credential is shown only once. Copy it before leaving this page.
               </p>
               <div className="flex min-w-0 items-center gap-2">
-                <input
+                <TextInput
                   readOnly
                   aria-label="New Click API token"
-                  className="tc-input min-w-0 flex-1 font-mono text-xs"
+                  className="min-w-0 flex-1"
+                  classNames={{ input: "font-mono text-xs" }}
                   value={newToken}
                   onFocus={(event) => event.currentTarget.select()}
                 />
-                <button type="button" className="tc-btn" onClick={() => void copy("token", newToken)}>
-                  <Icon name="copy" width={16} height={16} />
+                <Button
+                  type="button"
+                  variant="default"
+                  leftSection={<Icon name="copy" width={16} height={16} />}
+                  onClick={() => void copy("token", newToken)}
+                >
                   {copied === "token" ? "Copied" : "Copy token"}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -181,28 +191,32 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
             <label className="block space-y-1 text-xs text-[var(--tc-muted)]">
               <span>Click API endpoint</span>
               <span className="flex min-w-0 items-center gap-2">
-                <input readOnly className="tc-input min-w-0 flex-1 font-mono text-xs" value={endpoint} />
-                <button
+                <TextInput
+                  readOnly
+                  aria-label="Click API endpoint"
+                  className="min-w-0 flex-1"
+                  classNames={{ input: "font-mono text-xs" }}
+                  value={endpoint}
+                />
+                <Button
                   type="button"
-                  className="tc-btn"
+                  variant="default"
+                  leftSection={<Icon name="copy" width={16} height={16} />}
                   disabled={status?.enabled !== true}
                   onClick={() => void copy("endpoint", endpoint)}
                 >
-                  <Icon name="copy" width={16} height={16} />
                   {copied === "endpoint" ? "Copied" : "Copy API endpoint"}
-                </button>
+                </Button>
               </span>
             </label>
-            <label className="block space-y-1 text-xs text-[var(--tc-muted)]">
-              <span>Request example</span>
-              <textarea
-                readOnly
-                aria-label="Click API request example"
-                rows={2}
-                className="tc-input h-auto w-full py-2 font-mono text-xs"
-                value={`curl -H 'Authorization: Bearer <CAMPAIGN_API_TOKEN>' '${endpoint}'`}
-              />
-            </label>
+            <Textarea
+              readOnly
+              label="Request example"
+              aria-label="Click API request example"
+              rows={2}
+              classNames={{ input: "font-mono text-xs" }}
+              value={`curl -H 'Authorization: Bearer <CAMPAIGN_API_TOKEN>' '${endpoint}'`}
+            />
           </div>
         </>
       )}
@@ -211,6 +225,33 @@ export default function CampaignClickApi({ campaignId }: { campaignId: string | 
           {error}
         </p>
       )}
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={
+          confirmAction === "rotate"
+            ? "Rotate Click API token"
+            : confirmAction === "disable"
+              ? "Disable Click API"
+              : "Revoke Click API token"
+        }
+        message={
+          confirmAction === "rotate"
+            ? "Rotating replaces the current Click API token immediately. External callers using the old token will fail."
+            : confirmAction === "disable"
+              ? "Disable Click API for this campaign? Incoming Click API requests will be rejected."
+              : "Revoke the Click API token? External integrations using this credential will immediately stop working."
+        }
+        confirmLabel={confirmAction === "rotate" ? "Rotate" : confirmAction === "disable" ? "Disable" : "Revoke"}
+        tone="danger"
+        busy={pending !== null}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (!confirmAction) return;
+          const action = confirmAction;
+          setConfirmAction(null);
+          void runAction(action);
+        }}
+      />
     </section>
   );
 }

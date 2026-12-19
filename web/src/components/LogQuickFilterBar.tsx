@@ -1,12 +1,17 @@
-// 日志页工具栏快捷过滤区（DateRange Presets/日历直出 + 桌面端 Mantine 9 Select 3 维快捷筛选），与 FilterDialog 共享 filters / dateRange 状态。
-// #1148：Campaign/Offer 改为远程搜索（服务端 q=），替换 listAllEntities 全量目录拉取。
+/**
+ * @module web/src/components/LogQuickFilterBar
+ * Toolbar quick-filter controls (date range trigger + desktop Mantine Select filters) for click and conversion logs.
+ */
 import { useState } from "react";
-import { Select } from "@mantine/core";
+import { Button, UnstyledButton } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import type { FilterRule } from "../../../shared/table-filters";
 import { useRemoteEntityOptions } from "../lib/use-remote-entity-options";
-import { RANGES } from "../lib/report";
+import { isoToDateTimeLocal } from "../lib/calendar";
+import { rangeLabel } from "../lib/report";
 import DateRange, { type DateRangeValue } from "./DateRange";
 import { Icon } from "./icons";
+import StackedSelect from "./StackedSelect";
 
 const QUICK_COUNTRIES = ["US", "GB", "CA", "DE", "FR", "AU", "BR", "IN", "JP", "SG", "NL", "ID", "TH", "VN"] as const;
 
@@ -20,11 +25,22 @@ function currentEqualsValue(filters: FilterRule[], field: string): string | null
   return match?.values[0] ?? null;
 }
 
-function dateButtonLabel(value: DateRangeValue): string {
+function dateButtonLabel(value: DateRangeValue, fallbackLabel: string): string {
   if (value.kind === "custom") {
-    return `${value.range.sinceIso.slice(0, 10)} → ${value.range.untilIso.slice(0, 10)}`;
+    const since = isoToDateTimeLocal(value.range.sinceIso).slice(0, 10);
+    const until = isoToDateTimeLocal(value.range.untilIso).slice(0, 10);
+    return `${since} → ${until}`;
   }
-  return RANGES.find((r) => r.key === value.key)?.label ?? "Last 24 hours";
+  return rangeLabel(value.key, fallbackLabel);
+}
+
+function thirdQuickData(scope: "clicks" | "conversions", t: ReturnType<typeof useTranslation>["t"]) {
+  return scope === "clicks"
+    ? QUICK_COUNTRIES.map((code) => ({ value: code, label: code }))
+    : [
+        { value: "approved", label: t("logs.quick.approved", { defaultValue: "approved" }) },
+        { value: "rejected", label: t("logs.quick.rejected", { defaultValue: "rejected" }) },
+      ];
 }
 
 function DesktopQuickSelects({
@@ -38,29 +54,23 @@ function DesktopQuickSelects({
   dateRange: DateRangeValue;
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
 }) {
+  const { t } = useTranslation();
   const campaigns = useRemoteEntityOptions("campaigns", currentEqualsValue(filters, "campaignId"));
   const offers = useRemoteEntityOptions("offers", currentEqualsValue(filters, "offerId"));
 
   const thirdField = scope === "clicks" ? "country" : "status";
-  const thirdData =
-    scope === "clicks"
-      ? QUICK_COUNTRIES.map((code) => ({ value: code, label: code }))
-      : [
-          { value: "approved", label: "approved" },
-          { value: "rejected", label: "rejected" },
-        ];
+  const thirdData = thirdQuickData(scope, t);
 
   return (
-    <div className="hidden items-center gap-2 md:flex">
-      <Select
-        size="xs"
-        w={160}
+    <div className="hidden min-w-0 flex-1 items-center gap-2 lg:flex">
+      <StackedSelect
+        size="sm"
+        className="tc-quick-select"
         clearable
         searchable
-        aria-label="Quick filter campaign"
+        aria-label={t("logs.quick.campaignAria", { defaultValue: "Quick filter campaign" })}
         data-testid="quick-filter-campaign"
-        placeholder="All Campaigns"
-        comboboxProps={{ zIndex: 350 }}
+        placeholder={t("logs.quick.allCampaigns", { defaultValue: "All Campaigns" })}
         data={campaigns.options}
         searchValue={campaigns.search}
         onSearchChange={campaigns.setSearch}
@@ -69,15 +79,14 @@ function DesktopQuickSelects({
         value={currentEqualsValue(filters, "campaignId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "campaignId", val), dateRange)}
       />
-      <Select
-        size="xs"
-        w={160}
+      <StackedSelect
+        size="sm"
+        className="tc-quick-select"
         clearable
         searchable
-        aria-label="Quick filter offer"
+        aria-label={t("logs.quick.offerAria", { defaultValue: "Quick filter offer" })}
         data-testid="quick-filter-offer"
-        placeholder="All Offers"
-        comboboxProps={{ zIndex: 350 }}
+        placeholder={t("logs.quick.allOffers", { defaultValue: "All Offers" })}
         data={offers.options}
         searchValue={offers.search}
         onSearchChange={offers.setSearch}
@@ -86,15 +95,22 @@ function DesktopQuickSelects({
         value={currentEqualsValue(filters, "offerId")}
         onChange={(val) => onApply(upsertEqualsFilter(filters, "offerId", val), dateRange)}
       />
-      <Select
-        size="xs"
-        w={130}
+      <StackedSelect
+        size="sm"
+        className="tc-quick-select tc-quick-select-sm"
         clearable
         searchable={scope === "clicks"}
-        aria-label={scope === "clicks" ? "Quick filter country" : "Quick filter status"}
+        aria-label={
+          scope === "clicks"
+            ? t("logs.quick.countryAria", { defaultValue: "Quick filter country" })
+            : t("logs.quick.statusAria", { defaultValue: "Quick filter status" })
+        }
         data-testid={scope === "clicks" ? "quick-filter-country" : "quick-filter-status"}
-        placeholder={scope === "clicks" ? "All Countries" : "All Statuses"}
-        comboboxProps={{ zIndex: 350 }}
+        placeholder={
+          scope === "clicks"
+            ? t("logs.quick.allCountries", { defaultValue: "All Countries" })
+            : t("logs.quick.allStatuses", { defaultValue: "All Statuses" })
+        }
         data={thirdData}
         value={currentEqualsValue(filters, thirdField)}
         onChange={(val) => onApply(upsertEqualsFilter(filters, thirdField, val), dateRange)}
@@ -103,6 +119,9 @@ function DesktopQuickSelects({
   );
 }
 
+/**
+ * Renders the quick date-range selector and 3-dimension quick filter bar for ClickLog / ConversionLog.
+ */
 export default function LogQuickFilterBar({
   scope,
   filters,
@@ -114,26 +133,30 @@ export default function LogQuickFilterBar({
   dateRange: DateRangeValue;
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
 }) {
+  const { t } = useTranslation();
   const [dateOpen, setDateOpen] = useState(false);
-  const triggerText = dateButtonLabel(dateRange);
+  const fallback = rangeLabel("24h", "Last 24 hours");
+  const triggerText = dateButtonLabel(dateRange, fallback);
+  const dateRangeLabel = t("common.dateRange", { defaultValue: "Date range" });
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="tc-log-quick-root flex min-w-0 flex-wrap items-center gap-2">
       <div className="relative">
-        <button
+        <UnstyledButton
           type="button"
           data-testid="log-quick-date"
-          aria-label={`Date range: ${triggerText}`}
+          aria-label={t("logs.quick.dateAria", { text: triggerText, defaultValue: `Date range: ${triggerText}` })}
+          title={triggerText}
           aria-expanded={dateOpen}
-          className="tc-select flex h-[34px] max-w-[200px] items-center justify-between gap-2 px-2.5 text-left text-xs sm:text-sm"
+          className="tc-select tc-log-date-btn flex items-center justify-between gap-2 text-left"
           onClick={() => setDateOpen((v) => !v)}
         >
           <span className="truncate">{triggerText}</span>
           <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-text-muted)]" />
-        </button>
+        </UnstyledButton>
         {dateOpen && (
           <DateRange
-            ariaLabel="Date range"
+            ariaLabel={dateRangeLabel}
             value={dateRange}
             onChange={(next) => onApply(filters, next)}
             onClose={() => setDateOpen(false)}
@@ -141,6 +164,20 @@ export default function LogQuickFilterBar({
         )}
       </div>
       <DesktopQuickSelects scope={scope} filters={filters} dateRange={dateRange} onApply={onApply} />
+      {filters.length > 0 && (
+        <Button
+          type="button"
+          variant="subtle"
+          size="compact-xs"
+          color="gray"
+          className="shrink-0"
+          data-testid="quick-filter-clear"
+          aria-label={t("logs.quick.clearAria", { defaultValue: "Clear active filters" })}
+          onClick={() => onApply([], dateRange)}
+        >
+          {t("logs.quick.clear", { count: filters.length, defaultValue: `Clear (${filters.length})` })}
+        </Button>
+      )}
     </div>
   );
 }

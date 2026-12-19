@@ -20,10 +20,11 @@ import {
 
 const makeRows = (count: number) =>
   toImportRows(
-    Array.from({ length: count }, (_, i) => [`conversion-${i + 1}`, `click-${i + 1}`]),
+    Array.from({ length: count }, (_, i) => [`conversion-${i + 1}`, `click-${i + 1}`, "10"]),
     {
       conversionId: 0,
       clickId: 1,
+      revenue: 2,
     },
   );
 
@@ -199,11 +200,11 @@ describe("#616 conversion-import resume", () => {
   it("buildPending keeps every row for a real import and only locally-valid rows for dry-run", () => {
     const rows = toImportRows(
       [
-        ["c1", "k1"],
-        ["", "k2"],
-        ["c3", "k3"],
+        ["k1", "10"],
+        ["", "10"],
+        ["k3", "10"],
       ],
-      { conversionId: 0, clickId: 1 },
+      { clickId: 0, revenue: 1 },
     );
     expect(buildPending(rows, false).map((p) => p.fileRow)).toEqual([1, 2, 3]);
     expect(buildPending(rows, true).map((p) => p.fileRow)).toEqual([1, 3]);
@@ -563,52 +564,44 @@ describe("#616 conversion-import resume", () => {
     }
   });
 
-  it.each([
-    ["blank conversionId", ""],
-    ["over-long conversionId", "x".repeat(129)],
-  ])(
-    "real server emits an empty conversionId error; first chunk stays confirmed and tail still imports (%s)",
-    async (_label, badId) => {
-      const { db, send } = await makeImportDb();
-      try {
-        // 201 行：文件第 19 行（索引 18）为空/超长 conversionId；共享校验规范化为 ""。
-        const data = Array.from({ length: 201 }, (_, i) => [`b-${i + 1}`, `click-${i + 1}`]);
-        data[18][0] = badId;
-        const rows = toImportRows(data, { conversionId: 0, clickId: 1 });
-        let run = createImportRun({
-          rows,
-          dryRun: false,
-          fileName: "blank.csv",
-          fingerprint: "fp-blank",
-          generation: 1,
-        });
-        const sentFirst: string[] = [];
-        const track: (rows: ImportInput[]) => Promise<any> = async (chunk) => {
-          sentFirst.push(chunk[0].conversionId);
-          return send(chunk);
-        };
-        run = await advanceRun(run, { send: track });
-        // 首片已确认（199 插入 + 1 失败，错误源行为文件第 19 行）；尾片照常发送。
-        expect(run.chunks[0]).toMatchObject({ kind: "confirmed" });
-        expect((run.chunks[0] as any).tally).toMatchObject({ inserted: 199, failed: 1 });
-        expect(run.confirmedErrors).toEqual([
-          expect.objectContaining({ row: 19, conversionId: "", field: "conversionId" }),
-        ]);
-        expect(summarizeRun(run)).toMatchObject({
-          confirmedInserted: 200,
-          confirmedFailed: 1,
-          confirmedSkipped: 0,
-          unknownRows: 0,
-          unsentRows: 0,
-          completed: true,
-        });
-        expect(sentFirst).toEqual(["b-1", "b-201"]); // 尾片继续
-        // 错误 CSV 含该行（空 conversionId 由服务器规范化而来，且 row 还原到全文件行号 19）。
-        expect(errorsToCsv(run.confirmedErrors)).toContain(`\n19,,conversionId,`);
-        expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get().n).toBe(200);
-      } finally {
-        db.close();
-      }
-    },
-  );
+  it("missing revenue row fails validation while conversion ID is optional; first chunk stays confirmed and tail still imports", async () => {
+    const { db, send } = await makeImportDb();
+    try {
+      // 201 行：文件第 19 行（索引 18）缺少 revenue；Conversion ID 仍可用于稳定幂等键。
+      const data = Array.from({ length: 201 }, (_, i) => [`b-${i + 1}`, `click-${i + 1}`, i === 18 ? "" : "10"]);
+      const rows = toImportRows(data, { conversionId: 0, clickId: 1, revenue: 2 });
+      let run = createImportRun({
+        rows,
+        dryRun: false,
+        fileName: "blank.csv",
+        fingerprint: "fp-blank",
+        generation: 1,
+      });
+      const sentFirst: string[] = [];
+      const track: (rows: ImportInput[]) => Promise<any> = async (chunk) => {
+        sentFirst.push(chunk[0].conversionId);
+        return send(chunk);
+      };
+      run = await advanceRun(run, { send: track });
+      // 首片已确认（199 插入 + 1 失败，错误源行为文件第 19 行）；尾片照常发送。
+      expect(run.chunks[0]).toMatchObject({ kind: "confirmed" });
+      expect((run.chunks[0] as any).tally).toMatchObject({ inserted: 199, failed: 1 });
+      expect(run.confirmedErrors).toEqual([
+        expect.objectContaining({ row: 19, conversionId: "b-19", field: "revenue" }),
+      ]);
+      expect(summarizeRun(run)).toMatchObject({
+        confirmedInserted: 200,
+        confirmedFailed: 1,
+        confirmedSkipped: 0,
+        unknownRows: 0,
+        unsentRows: 0,
+        completed: true,
+      });
+      expect(sentFirst).toEqual(["b-1", "b-201"]); // 尾片继续
+      expect(errorsToCsv(run.confirmedErrors)).toContain(`\n19,b-19,revenue,revenue is required`);
+      expect(db.raw.prepare("SELECT COUNT(*) AS n FROM conversions").get().n).toBe(200);
+    } finally {
+      db.close();
+    }
+  });
 });

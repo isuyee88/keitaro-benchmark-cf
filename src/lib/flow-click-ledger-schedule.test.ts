@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runFlowClickLedger } from "./flow-click-ledger-schedule";
 import { readFlowClickHistory } from "./flow-click-ledger";
 import { createTestD1 } from "./testing/sqlite-d1";
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 const nowMs = Date.parse("2026-11-10T01:07:00.000Z");
 const createdAt = "2026-11-09T17:15:00.000Z";

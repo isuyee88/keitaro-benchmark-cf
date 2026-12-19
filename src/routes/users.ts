@@ -50,6 +50,15 @@ const updateSchema = z
   })
   .refine((value) => Object.keys(value).length > 0, { message: "no fields to update" });
 
+const resetPasswordSchema = z
+  .object({
+    password: z.string().min(8).max(200),
+    confirmPassword: z.string().min(8).max(200),
+  })
+  .refine((value) => value.password === value.confirmPassword, {
+    message: "passwords do not match",
+  });
+
 /** 权限对象白名单校验：未知对象直接 400（不静默丢弃）；动作仅 read/write。 */
 function sanitizePermissions(raw: Record<string, unknown> | undefined): string {
   if (!raw) return "{}";
@@ -318,6 +327,35 @@ users.put("/:id", async (c) => {
   const savedRow = await applyUserUpdate(c.env.DB, id, body, permissionResult.permissions, passwordHash, revoke);
   const actor = (await currentUsername(c)) ?? "unknown";
   if (savedRow) await writeAuditLogs(c, buildUserUpdateAudit(existing, savedRow, body, actor, id));
+  return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
+});
+
+users.post("/:id/password", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const id = parseUserId(c);
+  if (!id) return c.json({ ok: false, status: 400, error: "bad id" }, 400);
+  const existing = await loadEditableUser(c.env.DB, id);
+  if (!existing) return c.json({ ok: false, status: 404, error: "user not found" }, 404);
+
+  const parsed = resetPasswordSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json({ ok: false, status: 400, error: "invalid password payload", issues: parsed.error.issues }, 400);
+
+  const passwordHash = await hashPassword(parsed.data.password);
+  const savedRow = await applyUserUpdate(c.env.DB, id, {}, undefined, passwordHash, true);
+  const actor = (await currentUsername(c)) ?? "unknown";
+  await writeAuditLogs(c, [
+    {
+      category: "user",
+      entityType: "user",
+      entityId: String(id),
+      action: "user.password_reset",
+      method: "POST",
+      url: `/api/admin/users/${id}/password`,
+      status: 200,
+      metadata: JSON.stringify({ actor, targetUserId: id, targetUsername: existing.username }),
+    },
+  ]);
   return c.json({ ok: true, user: savedRow ? publicUser(savedRow) : null });
 });
 

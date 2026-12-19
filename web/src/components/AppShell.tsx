@@ -1,12 +1,28 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+/**
+ * @module web/src/components/AppShell
+ * 应用主框架：顶部导航栏、侧边栏导航树、主题切换、全局搜索与 Maintenance 弹层入口。
+ */
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { UnstyledButton } from "@mantine/core";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { pageTitleFor } from "../lib/page-title";
+import { groupListId, isGroupActive, isLinkActive } from "../lib/app-nav-active";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { assetSrc, useBranding } from "../lib/branding";
 import { fetchHealth } from "../lib/health";
 import { clearToken } from "../lib/auth";
+import { clearDashboardSessionCache } from "../lib/dashboard-cache";
 import { clearSessionExpiry } from "../lib/session-expiry";
 import { HeaderMenu } from "./HeaderMenu";
 import {
@@ -26,7 +42,6 @@ import { createPrefetchHandlers, prefetchRouteData, preloadRouteChunk } from "..
 // 全局搜索、帮助菜单、内联 fallback Modal 从首屏 entry 下沉：仅在用户实际需要时加载，腾出入口包体预算。
 const GlobalSearch = lazy(() => import("./GlobalSearch"));
 const HelpMenu = lazy(() => import("./HelpPanel").then((m) => ({ default: m.HelpMenu })));
-const Modal = lazy(() => import("./Modal"));
 
 // 弹层按需加载：入口 chunk 已贴近 120 kB 硬门限，弹层只在点击 Maintenance/Reports 动作时打开。
 const PostbackModal = lazy(() => import("./PostbackModal"));
@@ -35,7 +50,7 @@ const BlackWhiteListsModal = lazy(() => import("./BlackWhiteListsModal"));
 const SimulateTrafficModal = lazy(() => import("./SimulateTrafficModal"));
 const NotificationMenu = lazy(() => import("./NotificationMenu"));
 
-type ActionName = "blacklist" | "postback" | "status" | "simulate" | "delete";
+type ActionName = "blacklist" | "postback" | "status" | "simulate";
 
 interface Leaf {
   kind: "link";
@@ -49,7 +64,9 @@ interface Group {
   label: string;
   icon: IconName;
   children: Array<
-    { label: string; to: string } | { label: string; action: ActionName } | { label: string; disabled: true }
+    | { label: string; to: string }
+    | { label: string; action: ActionName }
+    | { label: string; disabled: true; descriptionKey: string }
   >;
 }
 
@@ -90,7 +107,7 @@ const NAV: TopLevel[] = [
       { label: "Privacy", to: "/settings/privacy" },
       { label: "Branding", to: "/settings/branding" },
       { label: "Appearance", to: "/settings/appearance" },
-      { label: "Postback URL", action: "postback" },
+      { label: "Postback URL", to: "/settings/postback" },
       { label: "Custom metrics", to: "/settings/custom-metrics" },
       { label: "Conversion types", to: "/settings/conversion-types" },
       { label: "Geo DBs", to: "/settings/geo-dbs" },
@@ -103,29 +120,17 @@ const NAV: TopLevel[] = [
     icon: "maintenance",
     children: [
       { label: "Geo profiles", to: "/maintenance/geo-profiles" },
-      { label: "Status", action: "status" },
+      { label: "Status", to: "/maintenance/status" },
       { label: "Logs", to: "/maintenance/logs" },
       { label: "Archive", to: "/maintenance/archive" },
       { label: "Import conversions", to: "/maintenance/import" },
       { label: "Simulate traffic", action: "simulate" },
-      { label: "Delete statistics", action: "delete" },
+      // F-SHELL-03：删除统计没有后端删除端点，保留「有意禁用」入口 + 说明，不再用只含 OK 的死胡同弹层。
+      { label: "Delete statistics", disabled: true, descriptionKey: "shell.action.delete.description" },
     ],
   },
   { kind: "link", label: "Integrations", to: "/integrations", icon: "integrations" },
 ];
-
-// #474：动作名 → 既有导航标签键（标题跟随语言）。四个动作弹层由各自惰性组件渲染，
-// shell 内联 fallback Modal 目前只覆盖 delete；标题/说明/按钮均走 i18n，不残留英文常量。
-const ACTION_TITLE_KEYS: Record<ActionName, string> = {
-  blacklist: "shell.nav.Click filtering lists",
-  postback: "shell.nav.Postback URL",
-  status: "shell.nav.Status",
-  simulate: "shell.nav.Simulate traffic",
-  delete: "shell.nav.Delete statistics",
-};
-const ACTION_DESCRIPTION_KEYS: Partial<Record<ActionName, string>> = {
-  delete: "shell.action.delete.description",
-};
 
 // `label` is the stable English source key, not the rendered text.
 function titleRoutes(labelFor: (label: string) => string) {
@@ -141,13 +146,11 @@ function titleRoutes(labelFor: (label: string) => string) {
   return [...fromNav, { label: `${labelFor("Trends")} · ${labelFor("Reports")}`, to: "/reports/trends" }];
 }
 
-function isGroupActive(group: Group, pathname: string): boolean {
-  return group.children.some((c) => "to" in c && pathname.startsWith(c.to));
-}
-
 function HealthBadge() {
+  const { t } = useTranslation();
   const { data, error, isLoading } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
   const label = error ? "unreachable" : isLoading ? "checking" : (data?.status ?? "unknown");
+  const display = t(`shell.health.${label}`, { defaultValue: label });
   const tone = error
     ? "bg-[var(--tc-danger)]"
     : isLoading
@@ -159,7 +162,7 @@ function HealthBadge() {
   return (
     <span className="inline-flex items-center gap-2 text-xs text-[var(--tc-muted)]">
       <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
-      <span data-testid="health-status">{label}</span>
+      <span data-testid="health-status">{display}</span>
     </span>
   );
 }
@@ -205,15 +208,14 @@ function DeployIdentity() {
       ) : (
         <div data-testid="deploy-identity-fallback">
           <p className="text-xs text-[var(--tc-text)]" data-testid="deploy-product-version">
-            {data.version} · {data.environment ?? "unknown"}
+            {data.version} · {data.environment ?? t("common.unknown", { defaultValue: "unknown" })}
           </p>
           <p className="mt-0.5 text-xs text-[var(--tc-text-muted)]" data-testid="deploy-no-metadata">
             {t("shell.identity.noMetadata", { defaultValue: "（无部署元数据）" })}
           </p>
         </div>
       )}
-      <button
-        type="button"
+      <UnstyledButton
         role="menuitem"
         aria-label={copyLabel}
         aria-disabled={!cf}
@@ -224,7 +226,7 @@ function DeployIdentity() {
         }`}
       >
         {copyLabel}
-      </button>
+      </UnstyledButton>
     </div>
   );
 }
@@ -261,32 +263,59 @@ function ThemeToggle() {
 
   const nextMode = mode === "auto" ? "light" : resolved === "light" ? "dark" : "auto";
   return (
-    <button
-      type="button"
+    <UnstyledButton
       data-testid="theme-toggle"
       aria-label={t("shell.theme.change", { resolved: modeLabel(resolved), mode: modeLabel(mode) })}
       title={t("shell.theme.next", { mode: modeLabel(mode), next: modeLabel(nextMode) })}
       onClick={() => setThemeMode(nextMode)}
-      className="grid h-10 w-10 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
+      className="grid h-11 w-11 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
     >
       <Icon name={mode === "auto" ? "monitor" : resolved === "light" ? "sun" : "moon"} width={20} height={20} />
-    </button>
+    </UnstyledButton>
   );
 }
 
+function findActiveGroupLabel(pathname: string): string | null {
+  for (const node of NAV) {
+    if (node.kind === "group" && isGroupActive(node, pathname)) return node.label;
+  }
+  return null;
+}
+
+/** 应用全局外壳布局组件。 */
 export default function AppShell() {
   const { t } = useTranslation();
   const labels = useCallback((label: string) => t(`shell.nav.${label}`, { defaultValue: label }), [t]);
   const branding = useBranding();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const [isDesktop, setIsDesktop] = useState(() => (typeof window === "undefined" ? true : window.innerWidth >= 768));
   // 报表金额币种来自 Settings → Main；由报表/列表页的 useDisplayCurrency() 懒加载，entry 不引入。
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 768,
   );
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const sidebarRef = useRef<HTMLElement>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null);
+  // 桌面侧栏是常驻导航，不吃移动端焦点陷阱/滚动锁；只有窄屏打开时才进入模态闭环。
+  const mobileOpen = !isDesktop && sidebarOpen;
+  const [openGroup, setOpenGroup] = useState<string | null>(() => findActiveGroupLabel(pathname));
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    const activeGroup = findActiveGroupLabel(pathname);
+    if (activeGroup && openGroup !== activeGroup) {
+      setOpenGroup(activeGroup);
+    }
+  }
   const [action, setAction] = useState<ActionName | null>(null);
-  const actionDescriptionKey = action ? ACTION_DESCRIPTION_KEYS[action] : undefined;
+
+  // 浏览器前进/后退（popstate）时关闭移动侧栏；其余导航由链接/顶栏点击与路由变化联动关闭。
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onPopState = () => setSidebarOpen(false);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [mobileOpen]);
 
   useEffect(() => {
     document.title = pageTitleFor(pathname, titleRoutes(labels));
@@ -298,10 +327,99 @@ export default function AppShell() {
     }
   };
 
+  // 移动侧栏模态闭环（F-SHELL-01 / F-CROSS-12）：焦点入栏、Tab 循环、Esc 关闭还焦、body 滚动锁。
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const aside = sidebarRef.current;
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    const previousPaddingRight = body.style.paddingRight;
+    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
+    // 锁住底层页面滚动；保留滚动条宽度避免布局跳动。
+    body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) body.style.paddingRight = `${scrollbarWidth}px`;
+
+    const focusables = () => {
+      const root = sidebarRef.current;
+      if (!root) return [] as HTMLElement[];
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+        ),
+      ).filter((el) => el.tabIndex >= 0);
+    };
+    const focusFirst = () => {
+      const first = focusables()[0];
+      if (first) first.focus();
+      else aside?.focus();
+    };
+    // 打开后焦点移入侧栏首个可交互项（含禁用但仍可聚焦的说明项）。
+    focusFirst();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSidebarOpen(false);
+        sidebarToggleRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const root = sidebarRef.current;
+      if (!root) return;
+      const items = focusables();
+      if (items.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (!(active instanceof Node) || !root.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      body.style.overflow = previousOverflow;
+      body.style.paddingRight = previousPaddingRight;
+    };
+  }, [mobileOpen]);
+
+  const closeMobileOverlay = () => {
+    setSidebarOpen(false);
+    sidebarToggleRef.current?.focus();
+  };
+
+  // 点击侧栏以外的顶栏导航/通知/账户等控件时先收侧栏（避免导航后侧栏仍遮住新页面）；
+  // 侧栏内点击、切换按钮与遮罩各自处理，不在此重复关闭。
+  const handleShellClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!mobileOpen) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest("#app-sidebar")) return;
+    if (target.closest('button[aria-controls="app-sidebar"]')) return;
+    if (target.closest('[data-testid="sidebar-overlay"]')) return;
+    setSidebarOpen(false);
+  };
+
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (e: MediaQueryListEvent) => setSidebarOpen(e.matches);
+    const mq = window.matchMedia("(min-width: 48em)");
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsDesktop(e.matches);
+      setSidebarOpen(e.matches);
+    };
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
@@ -323,29 +441,34 @@ export default function AppShell() {
     [navigate, labels],
   );
   const logout = () => {
+    clearDashboardSessionCache();
     clearToken();
     clearSessionExpiry();
     navigate("/login", { replace: true });
   };
 
   return (
-    <div className="min-h-screen bg-[var(--tc-surface)] text-[var(--tc-text)]">
+    <div
+      className="min-h-screen overflow-x-clip bg-[var(--tc-surface)] text-[var(--tc-text)]"
+      onClickCapture={handleShellClickCapture}
+    >
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-[60] focus:rounded-md focus:bg-[var(--tc-surface)] focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-[var(--tc-text)] focus:shadow-lg"
       >
         {t("shell.skip.title", { defaultValue: "Skip to main content" })}
       </a>
-      <header className="fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
-        <button
-          type="button"
+      <header className="tc-topbar fixed inset-x-0 top-0 z-40 flex h-[44px] items-center bg-[var(--tc-topbar)] text-[var(--tc-text-invert)]">
+        <UnstyledButton
+          ref={sidebarToggleRef}
           aria-label={t("shell.sidebar.toggle")}
           aria-expanded={sidebarOpen}
+          aria-controls="app-sidebar"
           onClick={() => setSidebarOpen((v) => !v)}
           className="grid h-11 w-11 shrink-0 place-items-center rounded text-[var(--tc-topbar-text)] hover:bg-white/10"
         >
           <Icon name="menu" />
-        </button>
+        </UnstyledButton>
         <NavLink
           to="/"
           className="ml-2 flex min-w-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0"
@@ -383,14 +506,13 @@ export default function AppShell() {
             {(close) => (
               <div className="py-1">
                 <div className="px-3 py-2">
-                  <p className="font-medium">admin</p>
+                  <p className="font-medium">{t("shell.account.user", { defaultValue: "admin" })}</p>
                   <div className="mt-1">
                     <HealthBadge />
                   </div>
                   <DeployIdentity />
                 </div>
-                <button
-                  type="button"
+                <UnstyledButton
                   role="menuitem"
                   onClick={() => {
                     close();
@@ -400,23 +522,28 @@ export default function AppShell() {
                 >
                   <Icon name="logout" width={18} height={18} />
                   {t("shell.logout")}
-                </button>
+                </UnstyledButton>
               </div>
             )}
           </HeaderMenu>
         </div>
       </header>
 
-      {sidebarOpen && (
-        <button
-          type="button"
-          aria-label={t("shell.sidebar.close")}
-          onClick={() => setSidebarOpen(false)}
+      {mobileOpen && (
+        <div
+          aria-hidden="true"
+          data-testid="sidebar-overlay"
+          onClick={closeMobileOverlay}
           className="fixed inset-0 top-[44px] z-20 bg-black/30 md:hidden"
         />
       )}
 
       <aside
+        id="app-sidebar"
+        ref={sidebarRef}
+        tabIndex={-1}
+        role={mobileOpen ? "dialog" : undefined}
+        aria-modal={mobileOpen ? true : undefined}
         aria-label={t("shell.sidebar.label")}
         data-testid="app-sidebar"
         inert={!sidebarOpen}
@@ -430,36 +557,42 @@ export default function AppShell() {
             {NAV.map((node) =>
               node.kind === "link" ? (
                 <li key={node.label}>
-                  <NavLink
-                    to={node.to}
-                    end={node.to === "/"}
-                    onClick={closeMobileSidebar}
-                    {...createPrefetchHandlers(
-                      () => prefetchRouteData(node.to),
-                      () => preloadRouteChunk(node.to),
-                    )}
-                    className={({ isActive }) =>
-                      [
-                        "flex h-10 items-center gap-2 rounded-md px-3 text-sm",
-                        isActive
-                          ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
-                          : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
-                      ].join(" ")
-                    }
-                  >
-                    <Icon name={node.icon} width={24} height={24} className="shrink-0" />
-                    <span className="truncate">{labels(node.label)}</span>
-                  </NavLink>
+                  {(() => {
+                    // 顶层链接用段边界 + Trends 旧深链（/reports/trends）归一到 Trends 入口；
+                    // NavLink 的前缀匹配无法表达该别名，因此这里手算 active 与 aria-current。
+                    const active = isLinkActive(node, pathname);
+                    return (
+                      <Link
+                        to={node.to}
+                        onClick={closeMobileSidebar}
+                        aria-current={active ? "page" : undefined}
+                        data-active={active ? "true" : undefined}
+                        {...createPrefetchHandlers(
+                          () => prefetchRouteData(node.to),
+                          () => preloadRouteChunk(node.to),
+                        )}
+                        className={[
+                          "flex h-11 items-center gap-2 rounded-md px-3 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
+                          active
+                            ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
+                            : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
+                        ].join(" ")}
+                      >
+                        <Icon name={node.icon} width={24} height={24} className="shrink-0" />
+                        <span className="truncate">{labels(node.label)}</span>
+                      </Link>
+                    );
+                  })()}
                 </li>
               ) : (
                 <li key={node.label}>
-                  <button
-                    type="button"
+                  <UnstyledButton
                     data-testid={`app-nav-${node.icon}`}
-                    aria-expanded={Boolean(expanded[node.label])}
-                    onClick={() => setExpanded((s) => ({ ...s, [node.label]: !s[node.label] }))}
+                    aria-expanded={openGroup === node.label}
+                    aria-controls={groupListId(node.icon)}
+                    onClick={() => setOpenGroup((cur) => (cur === node.label ? null : node.label))}
                     className={[
-                      "flex h-10 w-full items-center gap-2 rounded-md px-3 text-left text-sm",
+                      "flex h-11 w-full items-center gap-2 rounded-md px-3 text-left text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                       isGroupActive(node, pathname)
                         ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                         : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -471,11 +604,11 @@ export default function AppShell() {
                       name="chevron"
                       width={16}
                       height={16}
-                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${expanded[node.label] ? "rotate-90" : ""}`}
+                      className={`shrink-0 text-[var(--tc-muted)] transition-transform ${openGroup === node.label ? "rotate-90" : ""}`}
                     />
-                  </button>
-                  {expanded[node.label] && (
-                    <ul className="py-0.5">
+                  </UnstyledButton>
+                  {openGroup === node.label && (
+                    <ul id={groupListId(node.icon)} className="py-0.5">
                       {node.children.map((child) => (
                         <li key={child.label}>
                           {"to" in child ? (
@@ -488,7 +621,7 @@ export default function AppShell() {
                               )}
                               className={({ isActive }) =>
                                 [
-                                  "flex h-10 items-center rounded-md pl-10 pr-2 text-sm",
+                                  "flex h-11 items-center rounded-md pl-10 pr-2 text-sm md:h-10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]",
                                   isActive
                                     ? "bg-[var(--tc-active)] font-medium text-[var(--tc-text)]"
                                     : "text-[var(--tc-text)] hover:bg-[var(--tc-active)]",
@@ -498,15 +631,26 @@ export default function AppShell() {
                               {labels(child.label)}
                             </NavLink>
                           ) : "disabled" in child ? (
-                            <span
-                              aria-disabled="true"
-                              className="flex h-10 cursor-not-allowed items-center pl-10 pr-2 text-sm text-[var(--tc-text-faint)]"
-                            >
-                              {labels(child.label)}
+                            <span className="flex h-10 items-center">
+                              <span
+                                tabIndex={0}
+                                aria-disabled="true"
+                                aria-describedby={`app-nav-disabled-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                title={t(child.descriptionKey)}
+                                data-testid={`app-nav-item-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                className="flex h-11 w-full cursor-not-allowed items-center rounded-md pl-10 pr-2 text-sm text-[var(--tc-text-faint)] md:h-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--tc-focus-ring)]"
+                              >
+                                {labels(child.label)}
+                              </span>
+                              <span
+                                id={`app-nav-disabled-${child.label.replace(/\s+/g, "-").toLowerCase()}`}
+                                className="sr-only"
+                              >
+                                {t(child.descriptionKey)}
+                              </span>
                             </span>
                           ) : (
-                            <button
-                              type="button"
+                            <UnstyledButton
                               data-testid={`app-nav-action-${child.action}`}
                               onClick={() => {
                                 setAction(child.action);
@@ -517,7 +661,7 @@ export default function AppShell() {
                               className="flex min-h-[44px] w-full items-center rounded-md pl-10 pr-2 text-left text-sm text-[var(--tc-text)] hover:bg-[var(--tc-active)] md:min-h-[40px]"
                             >
                               {labels(child.label)}
-                            </button>
+                            </UnstyledButton>
                           )}
                         </li>
                       ))}
@@ -533,8 +677,9 @@ export default function AppShell() {
       <main
         id="main-content"
         tabIndex={-1}
+        inert={mobileOpen}
         className={[
-          "min-h-screen bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
+          "min-h-screen min-w-0 bg-[var(--tc-bg)] px-4 pb-8 pt-[60px] transition-[margin] focus:outline-none",
           sidebarOpen ? "md:ml-[240px]" : "md:ml-0",
         ].join(" ")}
       >
@@ -555,22 +700,6 @@ export default function AppShell() {
         {action === "blacklist" && <BlackWhiteListsModal onClose={() => setAction(null)} />}
         {action === "simulate" && <SimulateTrafficModal onClose={() => setAction(null)} />}
       </Suspense>
-      {action && action !== "postback" && action !== "status" && action !== "blacklist" && action !== "simulate" && (
-        <Suspense fallback={null}>
-          <Modal title={t(ACTION_TITLE_KEYS[action])} onClose={() => setAction(null)}>
-            {actionDescriptionKey ? <p className="text-sm text-[var(--tc-muted)]">{t(actionDescriptionKey)}</p> : null}
-            <div className="mt-6 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setAction(null)}
-                className="h-[36.8px] rounded-md bg-[var(--tc-success)] px-4 text-sm font-medium text-[var(--tc-on-success)] hover:brightness-95"
-              >
-                {t("shell.action.ok")}
-              </button>
-            </div>
-          </Modal>
-        </Suspense>
-      )}
     </div>
   );
 }

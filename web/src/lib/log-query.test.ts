@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { rangeBounds } from "../components/DateRange";
 import {
+  defaultRangeForScope,
+  MAX_LOG_SEARCH_LENGTH,
   parseClickCursor,
   parseConversionCursor,
   logRangeBounds,
@@ -56,6 +58,7 @@ describe("log query URLs", () => {
         dateRange: { kind: "preset", key: "3d" },
         filters: [],
         pageSize: 100,
+        search: "",
       },
     );
     expect(next.has("page")).toBe(false);
@@ -148,6 +151,7 @@ describe("log query URLs", () => {
       },
       filters: [{ field: "country", operator: "EQUALS" as const, values: ["US"] }],
       pageSize: 100,
+      search: "",
     };
     const params = writeLogQuery(new URLSearchParams("other=kept&range=3d"), value);
     expect(params.get("other")).toBe("kept");
@@ -175,18 +179,75 @@ describe("log query URLs", () => {
     expect(readLogQuery(new URLSearchParams(), "clicks")).toEqual({
       dateRange: { kind: "preset", key: "24h" },
       filters: [],
-      pageSize: 25,
+      pageSize: 50,
+      search: "",
     });
+    expect(readLogQuery(new URLSearchParams("size=25"), "clicks").pageSize).toBe(25);
+    expect(readLogQuery(new URLSearchParams("size=50"), "clicks").pageSize).toBe(50);
+    expect(readLogQuery(new URLSearchParams("size=100"), "clicks").pageSize).toBe(100);
   });
   it("uses a seven-day default only for conversion logs", () => {
     expect(readLogQuery(new URLSearchParams(), "conversions")).toEqual({
       dateRange: { kind: "preset", key: "7d" },
       filters: [],
-      pageSize: 25,
+      pageSize: 50,
+      search: "",
     });
     expect(readLogQuery(new URLSearchParams("range=3d"), "conversions").dateRange).toEqual({
       kind: "preset",
       key: "3d",
     });
+  });
+});
+
+describe("#1538 unified log search state", () => {
+  it("round-trips the search alongside filters, date and size and clears observation state", () => {
+    const value = {
+      dateRange: { kind: "preset" as const, key: "3d" as const },
+      filters: [{ field: "country", operator: "EQUALS" as const, values: ["US"] }],
+      pageSize: 100,
+      search: "  tid-42  ",
+    };
+    const params = writeLogQuery(
+      new URLSearchParams("snapshot=old&context_snapshot=old&page=2&cursors=old&sort=cost&cols=clickId&q=old"),
+      value,
+    );
+    expect(params.get("q")).toBe("tid-42");
+    expect(params.has("page")).toBe(false);
+    expect(params.has("cursors")).toBe(false);
+    expect(params.has("snapshot")).toBe(false);
+    expect(params.has("context_snapshot")).toBe(false);
+    expect(params.get("sort")).toBe("cost");
+    expect(params.get("cols")).toBe("clickId");
+    expect(readLogQuery(params, "clicks")).toEqual({ ...value, search: "tid-42" });
+  });
+  it("drops an empty search but keeps unrelated query parameters", () => {
+    const params = writeLogQuery(new URLSearchParams("other=kept&q=tid-42"), {
+      dateRange: { kind: "preset", key: "7d" },
+      filters: [],
+      pageSize: 25,
+      search: "   ",
+    });
+    expect(params.has("q")).toBe(false);
+    expect(params.get("other")).toBe("kept");
+  });
+  it("accepts a single bounded search value and fails closed for ambiguous or oversized URLs", () => {
+    expect(readLogQuery(new URLSearchParams("q=tid-42"), "clicks")).toEqual({
+      dateRange: { kind: "preset", key: "24h" },
+      filters: [],
+      pageSize: 50,
+      search: "tid-42",
+    });
+    const edge = "x".repeat(MAX_LOG_SEARCH_LENGTH);
+    expect(readLogQuery(new URLSearchParams({ q: edge }), "conversions").search).toBe(edge);
+    for (const query of ["q=first&q=second", `q=${"x".repeat(MAX_LOG_SEARCH_LENGTH + 1)}`]) {
+      expect(readLogQuery(new URLSearchParams(query), "clicks").error).toBeTruthy();
+    }
+  });
+  it("keeps the click/conversion default windows from one shared helper", () => {
+    expect(defaultRangeForScope("clicks")).toEqual({ kind: "preset", key: "24h" });
+    expect(defaultRangeForScope("conversions")).toEqual({ kind: "preset", key: "7d" });
+    expect(readLogQuery(new URLSearchParams(), "clicks").dateRange).toEqual(defaultRangeForScope("clicks"));
+    expect(readLogQuery(new URLSearchParams(), "conversions").dateRange).toEqual(defaultRangeForScope("conversions"));
   });
 });

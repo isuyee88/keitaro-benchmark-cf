@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cellValueCompare, sortedRowsBy, type GridColumn } from "../components/ReportGrid";
+import { cellValueCompare, sortedPageRows, sortedRowsBy, type GridColumn } from "../components/ReportGrid";
 
 interface Row {
   id: number;
@@ -32,9 +32,11 @@ describe("ReportGrid column sorting helpers (#1148)", () => {
     expect(cellValueCompare("banana", "apple")).toBeGreaterThan(0);
   });
 
-  it("sorts ascending by numeric value with nulls sinking", () => {
-    const sorted = sortedRowsBy(rows, { key: "value", dir: "asc" }, columns);
-    expect(sorted.map((r) => r.name)).toEqual(["c", "b", "a"]);
+  it("sorts ascending and descending by numeric value with nulls always sinking last", () => {
+    const asc = sortedRowsBy(rows, { key: "value", dir: "asc" }, columns);
+    expect(asc.map((r) => r.name)).toEqual(["c", "b", "a"]);
+    const desc = sortedRowsBy(rows, { key: "value", dir: "desc" }, columns);
+    expect(desc.map((r) => r.name)).toEqual(["b", "c", "a"]);
   });
 
   it("sorts descending by string value", () => {
@@ -46,5 +48,18 @@ describe("ReportGrid column sorting helpers (#1148)", () => {
     expect(sortedRowsBy(rows, null, columns)).toBe(rows);
     const noSort: GridColumn<Row>[] = [{ key: "id", label: "ID", render: (r) => String(r.id) }];
     expect(sortedRowsBy(rows, { key: "id", dir: "asc" }, noSort)).toBe(rows);
+  });
+
+  it("sorts the full row set before slicing the requested page (#1537)", () => {
+    const moreRows: Row[] = [
+      { id: 1, name: "e", value: 5 },
+      { id: 2, name: "d", value: 4 },
+      { id: 3, name: "c", value: 3 },
+      { id: 4, name: "b", value: 2 },
+      { id: 5, name: "a", value: 1 },
+    ];
+    const sort = { key: "value", dir: "asc" as const };
+    expect(sortedPageRows(moreRows, sort, columns, 1, 2).map((row) => row.name)).toEqual(["c", "d"]);
+    expect(sortedPageRows(moreRows, sort, columns, 2, 2).map((row) => row.name)).toEqual(["e"]);
   });
 });

@@ -400,3 +400,69 @@ test.describe("#612 Flow 内嵌 Esc 抽检", () => {
     await expect(leaveConfirm(page)).toHaveCount(0);
   });
 });
+
+test.describe("#1540 刷新/关标签 beforeunload 与 Create Flow 后退保护", () => {
+  const beforeUnloadPrevented = (page: Page) =>
+    page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  const createDialogOf = (page: Page) => page.getByRole("dialog", { name: "Create Flow", exact: true });
+  const discardDialogOf = (page: Page) => page.getByRole("dialog", { name: "放弃 Flow 草稿？", exact: true });
+
+  test("编辑表单脏时刷新/关标签受 beforeunload 保护；保存成功后静默且监听移除", async ({ page }) => {
+    await mockEditorApi(page);
+    await openNewOffer(page);
+    expect(await beforeUnloadPrevented(page)).toBe(false);
+    await page.getByTestId("field-offers-name").fill("Draft Name");
+    await expect.poll(() => beforeUnloadPrevented(page)).toBe(true);
+    await page.getByTestId("field-offers-url").fill("https://example.com/x");
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page).toHaveURL(/\/offers$/);
+    expect(await beforeUnloadPrevented(page)).toBe(false);
+  });
+
+  test("Create Flow 草稿脏时 beforeunload 生效；放弃草稿后静默", async ({ page }) => {
+    await mockEditorApi(page, {
+      campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "", default_source_id: "" }],
+    });
+    await page.goto("/campaigns/1");
+    await expect(page.getByTestId("campaign-editor")).toBeVisible();
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+    expect(await beforeUnloadPrevented(page)).toBe(false);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await expect(createDialog).toBeVisible();
+    // 仅打开未填草稿：不算未保存内容。
+    expect(await beforeUnloadPrevented(page)).toBe(false);
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft before unload");
+    await expect.poll(() => beforeUnloadPrevented(page)).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(createDialog).toBeHidden();
+    await expect.poll(() => beforeUnloadPrevented(page)).toBe(false);
+  });
+
+  test("Create Flow 草稿脏时浏览器后退被拦截；取消后留在 Campaign 且草稿保留", async ({ page }) => {
+    await mockEditorApi(page, {
+      campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "", default_source_id: "" }],
+    });
+    await page.goto("/campaigns");
+    await expect(page.getByTestId("object-list-campaigns")).toBeVisible();
+    await page.locator('a.tc-campaign-name[href="/campaigns/1"]').click();
+    await expect(page).toHaveURL(/\/campaigns\/1$/);
+    await expect(page.getByTestId("campaign-editor")).toBeVisible();
+    const createDialog = createDialogOf(page);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft before back");
+    await page.evaluate(() => history.back());
+    const leave = await expectLeaveConfirm(page);
+    await expect(page).toHaveURL(/\/campaigns\/1$/);
+    await leave.getByTestId("confirm-cancel").click();
+    await expect(leave).toBeHidden();
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft before back");
+  });
+});

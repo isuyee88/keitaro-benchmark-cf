@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mockSettingsApi } from "./helpers";
+import { mockSettingsApi, seedLocale } from "./helpers";
 
 type Row = Record<string, unknown> & { id: string; name: string };
 
 async function fixture(page: Page) {
+  await seedLocale(page);
   const unexpected: string[] = [];
   const store: Record<string, Row[]> = {
     offers: [{ id: "o1", name: "Original offer", url: "https://offer.example.test", status: "active" }],
@@ -44,6 +45,12 @@ async function fixture(page: Page) {
       return route.fulfill({ json: { ok: true, rows: [], has_more: false, next_before: null } });
     if (path === "/api/report/over" || path === "/api/report/networks")
       return route.fulfill({ json: { ok: true, rows: [] } });
+    if (path === "/api/rum") return route.fulfill({ json: { ok: true } });
+    // #1546 起 Source/Network 编辑器会加载 Cost Auto-Sync Connector 配置；缺桩会让保存被阻断。
+    if (/^\/api\/admin\/sources\/[^/]+\/cost-connector$/.test(path))
+      return route.fulfill({ json: { ok: true, connector: null } });
+    if (/^\/api\/admin\/networks\/[^/]+\/connector$/.test(path))
+      return route.fulfill({ json: { ok: true, connector: null } });
     const entity = path.match(
       /^\/api\/admin\/(offers|sources|networks|campaigns|groups|domains|landings|flows)(?:\/([^/]+))?$/,
     );
@@ -86,7 +93,9 @@ async function openFilter(page: Page, field: string) {
 }
 
 async function returnToLog(page: Page, path: "clicks" | "conversions") {
-  await page.getByTestId("app-nav-reports").click();
+  // Reports 分组在日志页默认展开；从实体页返回时仍可能保持展开，无条件点击会把它折叠。
+  const reports = page.getByTestId("app-nav-reports");
+  if ((await reports.getAttribute("aria-expanded")) !== "true") await reports.click();
   await page.getByTestId("app-sidebar").locator(`a[href="/reports/${path}"]`).click();
 }
 
@@ -147,8 +156,9 @@ test("#209 new Source appears in a previously loaded conversion filter without r
   await page.getByTestId("app-sidebar").locator('a[href="/sources"]').click();
   await page.getByTestId("object-create").click();
   await page.getByLabel("Name", { exact: true }).fill("New filter source");
-  await page.getByTestId("entity-modal").getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByTestId("entity-modal")).toHaveCount(0);
+  // MantineEntityList 的新建入口是整页编辑器（`/sources/new`），不再使用 entity-modal。
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/sources$/);
   expect(state.store.sources).toHaveLength(2);
   await returnToLog(page, "conversions");
   const reopened = await openFilter(page, "sourceId");

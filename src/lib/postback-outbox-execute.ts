@@ -5,17 +5,10 @@
 
 import type { D1Database } from "@cloudflare/workers-types";
 import { executeSql, queryOne } from "../infra/db";
-import {
-  sendPostbackRequests,
-  hasDeferredPostbackMacro,
-  resolvePostbackDeferredMacros,
-  findUnknownPostbackMacros,
-  type PostbackMacroContext,
-  type PostbackRequest,
-  type PostbackResult,
-} from "./postback-outbound";
+import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import type { OutboxRow } from "./postback-outbox";
+import { resolveMacroTarget, type MacroContextFallback } from "./postback-outbox-macros";
 
 export const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 8;
@@ -28,48 +21,8 @@ export interface OutboxDeliveryDeps {
   now: () => number;
   /** true = 调用方注入确定性时钟（options.now），SQL 时间戳改用 JS 时钟避免口径混用。 */
   deterministic: boolean;
-}
-
-function safeJsonObject(value: string | null | undefined): Record<string, unknown> {
-  if (!value) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-function safeSubIds(value: string | null | undefined): string[] | null {
-  if (!value) return null;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) && parsed.length === 10 && parsed.every((v) => typeof v === "string")
-      ? (parsed as string[])
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 投递时从 conversion_click_context 读取点击上下文（externalId 在 client_json，subIds 在 sub_ids_json）。
- * 无上下文行返回 null（调用方对含延迟宏的任务应延后，等待上下文 job 物化）。 */
-async function conversionMacroContext(db: D1Database, conversionId: string): Promise<PostbackMacroContext | null> {
-  const row = await queryOne<{ clientJson: string | null; subIdsJson: string | null }>(
-    db,
-    "SELECT x.client_json AS clientJson, x.sub_ids_json AS subIdsJson" +
-      " FROM conversions c" +
-      " LEFT JOIN conversion_click_context x ON x.campaign_id = c.campaign_id AND x.click_id = c.click_id" +
-      " WHERE c.conversion_id = ?",
-    [conversionId],
-  );
-  if (!row || (row.clientJson == null && row.subIdsJson == null)) return null;
-  const client = safeJsonObject(row.clientJson);
-  const subIds = safeSubIds(row.subIdsJson);
-  const ctx: PostbackMacroContext = {};
-  if (typeof client.externalId === "string" && client.externalId.length > 0) ctx.externalId = client.externalId;
-  if (subIds && subIds.some((v) => v.length > 0)) ctx.subIds = subIds;
-  return ctx;
+  /** D1 点击上下文缺失时的兜底宏解析器（生产接线 = AE 点击事件）。 */
+  macroContextFallback?: MacroContextFallback;
 }
 
 /** 延迟宏无法立即解析：尝试次数内延后（等上下文），超过则终态失败并留审计原因。 */
@@ -113,6 +66,9 @@ async function deferMacroUnresolved(
     entityId: row.entity_id ?? undefined,
     error: reason,
     queueState: update.changes === 1 ? (terminal ? "failed" : "deferred") : "lease_lost",
+    retryable: !terminal,
+    terminal,
+    ...(terminal ? { failureReason: "macro_unresolved" } : { nextAttemptAt: availableAt }),
   };
 }
 
@@ -138,6 +94,9 @@ async function failNetworkReference(db: D1Database, row: OutboxRow): Promise<Pos
     entityId: row.entity_id ?? undefined,
     error: "callback_reference_not_outbound",
     queueState: update.changes === 1 ? "failed" : "lease_lost",
+    retryable: false,
+    terminal: true,
+    failureReason: "callback_reference_not_outbound",
   };
 }
 
@@ -157,6 +116,8 @@ async function deferBudgetExhausted(db: D1Database, row: OutboxRow): Promise<Pos
     attempts: row.attempts - 1,
     error: "Background delivery budget exhausted",
     queueState: update.changes === 1 ? "deferred" : "lease_lost",
+    retryable: update.changes === 1,
+    terminal: false,
   };
 }
 
@@ -196,6 +157,8 @@ async function guardNewerDelivery(
       attempts: row.attempts - 1,
       error: "newer_version_in_flight",
       queueState: update.changes === 1 ? "deferred" : "lease_lost",
+      retryable: update.changes === 1,
+      terminal: false,
     };
   }
   const update = await executeSql(
@@ -215,34 +178,10 @@ async function guardNewerDelivery(
     entityId: row.entity_id ?? undefined,
     error: "superseded_by_newer_version",
     queueState: update.changes === 1 ? "failed" : "lease_lost",
+    retryable: false,
+    terminal: true,
+    failureReason: "superseded_by_newer_version",
   };
-}
-
-type MacroResolution =
-  | { kind: "send"; sendUrl: string }
-  | { kind: "defer"; reason: "conversion_context_unavailable" | "postback_macro_unresolved" };
-
-/** 投递前解析延迟宏 {external_id}/{sub_id_1..10}：上下文缺失/未解析 → 延后重试，
- * 决不把字面量宏发往对端；非延迟宏但上下文已存在时仅告警未知宏。 */
-async function resolveMacroTarget(db: D1Database, row: OutboxRow): Promise<MacroResolution> {
-  const macroCtx = await conversionMacroContext(db, row.conversion_id);
-  if (!hasDeferredPostbackMacro(row.url)) {
-    if (macroCtx !== null) {
-      const unknown = findUnknownPostbackMacros(row.url);
-      if (unknown.length > 0)
-        console.warn({
-          event: "postback_unknown_macro",
-          macros: unknown,
-          conversion_id: row.conversion_id,
-          url: row.url,
-        });
-    }
-    return { kind: "send", sendUrl: row.url };
-  }
-  if (macroCtx === null) return { kind: "defer", reason: "conversion_context_unavailable" };
-  const resolved = resolvePostbackDeferredMacros(row.url, macroCtx);
-  if (resolved.unresolved.length > 0) return { kind: "defer", reason: "postback_macro_unresolved" };
-  return { kind: "send", sendUrl: resolved.url };
 }
 
 function isRetryableResult(result: PostbackResult): boolean {
@@ -256,6 +195,19 @@ function isRetryableResult(result: PostbackResult): boolean {
   );
 }
 
+function failureDisposition(
+  result: PostbackResult,
+  attempts: number,
+): { retryableFailure: boolean; terminal: boolean; failureReason?: string } {
+  const retryableFailure = isRetryableResult(result);
+  const terminal = !retryableFailure || attempts >= MAX_ATTEMPTS;
+  return {
+    retryableFailure,
+    terminal,
+    ...(terminal ? { failureReason: retryableFailure ? "max_attempts" : "non_retryable_status" } : {}),
+  };
+}
+
 /** 发送未成功（非 2xx 或无状态）：按 retryable 与 attempts 写 pending(指数退避) 或终态 failed。 */
 async function settleFailure(
   db: D1Database,
@@ -264,7 +216,7 @@ async function settleFailure(
   finishedAtMs: number,
   deps: OutboxDeliveryDeps,
 ): Promise<PostbackResult> {
-  const terminal = !isRetryableResult(result) || row.attempts >= MAX_ATTEMPTS;
+  const { terminal, failureReason } = failureDisposition(result, row.attempts);
   const finishedAt = new Date(finishedAtMs).toISOString();
   const nextAttempt = new Date(finishedAtMs + retryDelayMs(row.attempts)).toISOString();
   const update = await executeSql(
@@ -292,6 +244,10 @@ async function settleFailure(
     entityId: row.entity_id ?? undefined,
     attempts: row.attempts,
     queueState: updated ? (terminal ? "failed" : "deferred") : "lease_lost",
+    retryable: updated ? !terminal : false,
+    terminal: updated ? terminal : false,
+    ...(failureReason ? { failureReason } : {}),
+    ...(terminal ? {} : { nextAttemptAt: nextAttempt }),
   };
 }
 
@@ -331,6 +287,8 @@ async function finishSend(
       entityId: row.entity_id ?? undefined,
       attempts: row.attempts,
       queueState: update.changes === 1 ? "delivered" : "lease_lost",
+      retryable: false,
+      terminal: false,
     };
   }
 
@@ -352,7 +310,7 @@ export async function deliverOutboxRow(
   const guard = await guardNewerDelivery(db, row, deps, guardAtMs);
   if (guard) return guard;
 
-  const macro = await resolveMacroTarget(db, row);
+  const macro = await resolveMacroTarget(db, row, deps.macroContextFallback);
   if (macro.kind === "defer") return deferMacroUnresolved(db, row, macro.reason, guardAtMs, deps.deterministic);
   const request: PostbackRequest = {
     url: macro.sendUrl,

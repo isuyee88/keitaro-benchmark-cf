@@ -1,0 +1,141 @@
+/**
+ * Main Hono handler orchestrating inbound postback auth, input parsing, attribution, settlement, and persistence.
+ *
+ * @module routes/postback/handler
+ */
+
+import type { Context } from "hono";
+
+import { sha256Hex } from "../../lib/network-postback-key";
+import { postbackStatusMode } from "../../lib/postback-status";
+import { loadRuntimeSettings } from "../../lib/runtime-settings";
+import type { Env } from "../../types";
+import { resolvePostbackClickAttribution } from "./attribution";
+import { authenticatePostbackRequest } from "./auth";
+import { parsePostbackInput } from "./input";
+import { createPostbackResponders } from "./responses";
+import { settlePostbackConversion } from "./settlement";
+import type { ParsedPostbackInput, PostbackEntityRef, PostbackResponders } from "./types";
+import { persistPostbackAndScheduleEffects } from "./write-and-effects";
+
+async function rejectUnrecognizedStatus(
+  c: Context<{ Bindings: Env }>,
+  env: Env,
+  input: ParsedPostbackInput,
+  rawClickId: string,
+  campaignEntity: PostbackEntityRef | undefined,
+  responders: PostbackResponders,
+): Promise<Response | null> {
+  const statusMode = postbackStatusMode(env.POSTBACK_STATUS_MODE);
+  if (input.normalizedStatus.recognized || statusMode === "allow") return null;
+  const reason = input.normalizedStatus.status === undefined ? "missing_status" : "unsupported_status";
+  await responders.recordInboundLog({
+    action: "ignored",
+    status: 200,
+    error: reason,
+    entityType: campaignEntity?.entityType,
+    entityId: campaignEntity?.entityId,
+    metadataObj: {
+      http_status: 200,
+      logical_status: 202,
+      recorded: false,
+      retryable: false,
+      reason,
+      status_raw: input.normalizedStatus.statusRaw ?? null,
+      mode: statusMode,
+      conversion_id: input.body.conversionId,
+      click_id: rawClickId.slice(0, 256),
+      payout: input.payout,
+      revenue: input.revenue,
+      currency: input.currency,
+    },
+  });
+  if (statusMode === "warn") {
+    console.warn("[postback] ignored untrained status", {
+      reason,
+      statusRaw: input.normalizedStatus.statusRaw ?? null,
+      conversionId: input.body.conversionId,
+    });
+  }
+  return c.json(
+    {
+      ok: true,
+      status: 200,
+      ignored: reason,
+      message:
+        reason === "missing_status"
+          ? "Postback received but ignored because status parameter is missing."
+          : `Postback received but ignored because status '${input.normalizedStatus.statusRaw ?? ""}' is not configured.`,
+    },
+    200,
+  );
+}
+
+async function resolveConversionId(clickId: string, existingTid: string | undefined, status: string | undefined) {
+  if (existingTid) return existingTid;
+  const statusKey = (status ?? "unknown").trim().toLowerCase() || "unknown";
+  const derived = `auto:${clickId}:${statusKey}`;
+  return derived.length <= 128 ? derived : `auto:${(await sha256Hex(`${clickId}:${statusKey}`)).slice(0, 40)}`;
+}
+
+/** Handles `GET`, `POST`, and `HEAD` requests on `/api/postback`. */
+export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const env = c.env;
+  const method = c.req.method;
+  if (method === "HEAD" || method === "OPTIONS") return c.body(null, 200);
+
+  const requestUrl = new URL(c.req.url);
+  const sourceIp =
+    c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const responders = createPostbackResponders(c, method, requestUrl, sourceIp);
+
+  const auth = await authenticatePostbackRequest(c, requestUrl, sourceIp, responders);
+  if (!auth.ok) return auth.response;
+
+  const runtime = await loadRuntimeSettings(env);
+  const parsed = await parsePostbackInput(c, method, requestUrl, runtime, auth.authEntity, responders);
+  if (!parsed.ok) return parsed.response;
+
+  const { body, normalizedStatus } = parsed.data;
+  const rawClickId = body.clickId ?? "";
+  const attributionResult = await resolvePostbackClickAttribution(
+    env,
+    rawClickId,
+    body.conversionId ?? "",
+    auth.authEntity,
+    responders,
+  );
+  if (!attributionResult.ok) return attributionResult.response;
+
+  const { clickPayload } = attributionResult;
+  const campaignEntity = clickPayload.campaignId
+    ? { entityType: "campaign_id", entityId: clickPayload.campaignId }
+    : auth.authEntity;
+
+  const ignoredResponse = await rejectUnrecognizedStatus(c, env, parsed.data, rawClickId, campaignEntity, responders);
+  if (ignoredResponse) return ignoredResponse;
+
+  body.conversionId = await resolveConversionId(clickPayload.clickId, body.conversionId, normalizedStatus.status);
+
+  const settledResult = await settlePostbackConversion(
+    env,
+    parsed.data,
+    clickPayload,
+    auth.authNetworkId,
+    campaignEntity,
+    runtime,
+    responders,
+  );
+  if (!settledResult.ok) return settledResult.response;
+
+  return persistPostbackAndScheduleEffects(
+    c,
+    settledResult.settled,
+    body.conversionId,
+    clickPayload,
+    auth.authEntity,
+    campaignEntity,
+    runtime,
+    responders,
+  );
+}

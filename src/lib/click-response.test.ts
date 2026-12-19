@@ -176,6 +176,44 @@ describe("Offer redirect response", () => {
       },
     );
 
+    it("#1187 F7：REMOTE 上游响应体超过 4KiB 时回落直跳 302，且抓取带超时 signal", async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(`https://final.example/${"a".repeat(5000)}`, { status: 200 }));
+      const response = await createOfferResponseAsync("https://rotator.example/pick", "remote", fetchMock);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://rotator.example/pick");
+      const init = fetchMock.mock.calls[0][1] as { redirect?: string; signal?: AbortSignal };
+      expect(init.redirect).toBe("manual");
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(init.signal?.aborted).toBe(false);
+    });
+
+    it("#1187 F7：CURL 上游响应体超过 512KiB（流式/声明长度）时返回 404，不代理大包", async () => {
+      const oversized = `<html>${"a".repeat(512 * 1024 + 16)}`;
+      const streamed = await createOfferResponseAsync(
+        "https://offer.example/page",
+        "curl",
+        vi.fn().mockResolvedValue(new Response(oversized, { status: 200 })),
+      );
+      expect(streamed.status).toBe(404);
+
+      const declaredTooLarge = {
+        ok: true,
+        headers: {
+          get: (name: string) => (name.toLowerCase() === "content-length" ? String(512 * 1024 + 1) : null),
+        },
+        body: null,
+        text: async () => "ok",
+      } as unknown as Response;
+      const byDeclaredLength = await createOfferResponseAsync(
+        "https://offer.example/page",
+        "curl",
+        vi.fn().mockResolvedValue(declaredTooLarge),
+      );
+      expect(byDeclaredLength.status).toBe(404);
+    });
+
     it("rejects invalid or non-HTTP(S) targets before any server-side fetch", async () => {
       for (const type of ["remote", "curl"] as const) {
         const fetchMock = vi.fn();

@@ -1,4 +1,5 @@
-import { logTimestampUtc } from "./log-timestamp";
+import i18n from "./i18n";
+import { fmtDateTime } from "./report";
 
 /** Shared reference catalog. Availability is supplied by each log's read model. */
 const DIMENSIONS = [
@@ -72,10 +73,44 @@ export function optionalLogColumns<R>(
     }));
 }
 
-/** Date parts use UTC, matching the stored event timestamp; invalid timestamps stay unavailable. */
+/** #1549: UI label for a log column follows the active locale; `fallback` stays the canonical
+ * English source label (also the stable CSV header). Unknown/future columns keep the fallback. */
+export function logColumnLabel(key: string, fallback: string): string {
+  return i18n.t(`log.col.${key}`, { defaultValue: fallback });
+}
+
+/** #1549: localized group heading in the log details dialog. */
+export function logGroupLabel(key: string, fallback: string): string {
+  return i18n.t(`log.group.${key}`, { defaultValue: fallback });
+}
+
+const YES_NO_COLUMNS = new Set(["isBot", "isUnique", "unique", "attributed", "isEuCountry"]);
+
+/**
+ * #1549: display-layer localization for log cell/detail values whose data-layer contract stays
+ * English (unit tests + CSV values). Headers stay canonical English; only rendered text follows UI.
+ */
+export function logCellText(key: string, value: string): string {
+  if (YES_NO_COLUMNS.has(key)) {
+    if (value === "Yes") return i18n.t("common.yes", { defaultValue: "Yes" });
+    if (value === "No") return i18n.t("common.no", { defaultValue: "No" });
+    return value;
+  }
+  if (key === "status" || key === "contextState") {
+    if (value === "Collection disabled (privacy)") {
+      return i18n.t("logs.detail.privacyDisabled", { defaultValue: value });
+    }
+    return i18n.t(`ui.${value}`, { defaultValue: value });
+  }
+  return value;
+}
+
+/** Date parts slice the exact same Settings → Main clock as the primary "Date and time" column.
+ * The default report timezone is UTC, but a non-UTC timezone must never disagree with the full
+ * timestamp at midnight (the `(UTC)` labels were removed for the same reason in #1538). */
 export function logDatePart(timestamp: string, part: "year" | "month" | "day" | "hour"): string {
-  const iso = logTimestampUtc(timestamp);
-  if (!iso) return "—";
+  const formatted = fmtDateTime(timestamp);
+  if (!formatted) return "—";
   const ranges = { year: [0, 4], month: [5, 7], day: [8, 10], hour: [11, 13] } as const;
-  return iso.slice(...ranges[part]);
+  return formatted.slice(...ranges[part]);
 }

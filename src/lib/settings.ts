@@ -13,6 +13,7 @@ import {
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputationSettings } from "../../shared/ip-reputation";
 import { BOT_UA_RULE_LIMIT, BOT_SETTINGS_BYTE_LIMIT, validateUaRules } from "../../shared/bot-ua";
 import { isValidMiddlewareTemplate } from "./redirection-middleware";
+import { middlewareRoutingRulesSchema } from "../../shared/middleware-routing";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 import { cloneBuiltinTemplates } from "./builtin-templates";
@@ -119,6 +120,8 @@ export const mainSettingsSchema = z.object({
     .refine(isValidMiddlewareTemplate, "redirectionMiddlewareUrl must be an HTTPS URL containing {target}"),
   /** 托管中间页 `/lp-go` 可选目标主机白名单（逗号/换行分隔；空=仅校验 https 协议）。 */
   middlewareAllowedHosts: z.string().max(4000).default(""),
+  /** 托管中间页 `/lp-go` 条件过滤与 A/B 权重分发规则（复用 Flow 过滤器）。 */
+  middlewareRoutingRules: middlewareRoutingRulesSchema.default([]),
   aliases: aliasSchema,
 });
 

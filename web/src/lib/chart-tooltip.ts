@@ -1,4 +1,5 @@
 import { fmtMetricMoney, fmtPct } from "./report";
+import { formatNumber } from "./display-format";
 
 /**
  * 同屏成本精度（A07/#498）：Trends 表格与图表 tooltip 共用同一小数位，
@@ -14,16 +15,19 @@ export function finiteChartValue(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+const MS_CHART_METRICS = new Set(["ttbAvg", "ttfbP75", "lcpP75", "inpP75", "fcpP75"]);
+
 /** Chart plots receive normalized values; display only the separately retained source values. */
 export function formatChartTooltipValue(dataKey: unknown, values?: Readonly<Record<string, unknown>>): string {
   if (typeof dataKey !== "string") return "—";
   const value = finiteChartValue(values?.[dataKey]);
   if (value === null) return "—";
   const metric = dataKey.startsWith("prev_") ? dataKey.slice(5) : dataKey;
-  if (metric === "cost") return fmtMetricMoney(value, "cost");
-  if (metric === "revenue") return fmtMetricMoney(value, "revenue");
-  if (metric === "profit") return fmtMetricMoney(value, "profit");
+  if (metric === "cost" || metric === "revenue" || metric === "profit") return fmtMetricMoney(value, metric);
   if (metric === "roi" || metric === "cr") return fmtPct(value);
+  if (metric === "clsP75") return value.toFixed(3);
+  if (MS_CHART_METRICS.has(metric)) return `${formatNumber(Math.round(value))} ms`;
+  if (metric === "rumSamples") return formatNumber(Math.round(value));
   // Sampling can produce fractional count estimates; fmtInt would discard those values.
-  return value.toLocaleString(undefined, { maximumFractionDigits: 20 });
+  return formatNumber(value, { maximumFractionDigits: 20 });
 }

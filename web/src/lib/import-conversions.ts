@@ -1,8 +1,23 @@
 // import-conversions.ts —— Maintenance → Import conversions 前端契约与纯函数。
 // CSV 在浏览器解析 → 映射列 → 本地预校验（必填/金额/币种/重复）→ 分片调用服务端导入。
-import { validateImportRow, type ImportError as LocalIssue } from "../../../shared/import-conversions";
+import {
+  validateImportRow,
+  type ImportError as LocalIssue,
+  type ImportLabelResolver,
+} from "../../../shared/import-conversions";
 import { apiFetch } from "./api";
 import { csvCell } from "./csv";
+
+export type { ImportLabelResolver } from "../../../shared/import-conversions";
+
+function importMessage(
+  t: ImportLabelResolver | undefined,
+  key: string,
+  fallback: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`importConversions.${key}`, fallback, values) : fallback;
+}
 
 export type ImportField =
   | "conversionId"
@@ -30,13 +45,28 @@ export const IMPORT_FIELDS: ImportFieldSpec[] = [
   {
     key: "conversionId",
     label: "Conversion ID",
-    required: true,
     aliases: ["conversionid", "conversion_id", "conversion id", "event id", "eventid", "tid", "transaction_id"],
   },
-  { key: "clickId", label: "Click ID", required: true, aliases: ["clickid", "click_id", "click id", "click"] },
+  {
+    key: "clickId",
+    label: "Click ID (Sub ID)",
+    required: true,
+    aliases: [
+      "clickid",
+      "click_id",
+      "click id",
+      "click",
+      "subid",
+      "sub_id",
+      "sub id",
+      "subid1",
+      "sub_id_1",
+      "sub id 1",
+    ],
+  },
   { key: "status", label: "Status / type", aliases: ["status", "conversion type", "conversion_type", "type"] },
-  { key: "revenue", label: "Revenue", aliases: ["revenue", "sale amount", "amount"] },
-  { key: "payout", label: "Payout", aliases: ["payout"] },
+  { key: "revenue", label: "Revenue", required: true, aliases: ["revenue", "sale amount", "amount"] },
+  { key: "payout", label: "Payout", aliases: ["payout", "commission"] },
   { key: "cost", label: "Cost", aliases: ["cost"] },
   { key: "currency", label: "Currency", aliases: ["currency"] },
   { key: "campaignId", label: "Campaign ID", aliases: ["campaignid", "campaign_id", "campaign"] },
@@ -78,19 +108,24 @@ export function toImportRows(dataRows: string[][], mapping: ImportMapping): Impo
 export type { ImportError as LocalIssue } from "../../../shared/import-conversions";
 
 /** Whole-file validation uses the same row contract as the server. */
-export function validateRows(rows: ImportInput[]): LocalIssue[] {
+export function validateRows(rows: ImportInput[], t?: ImportLabelResolver): LocalIssue[] {
   const issues: LocalIssue[] = [];
   const seen = new Set<string>();
   rows.forEach((raw, i) => {
     const row = i + 1;
-    const parsed = validateImportRow(raw, row);
+    const parsed = validateImportRow(raw, row, t);
     if ("error" in parsed) {
       issues.push(parsed.error);
       return;
     }
     const { conversionId } = parsed.rec;
     if (seen.has(conversionId)) {
-      issues.push({ row, conversionId, field: "conversionId", message: "duplicate conversionId within file" });
+      issues.push({
+        row,
+        conversionId,
+        field: "conversionId",
+        message: importMessage(t, "error.duplicateId", "duplicate conversionId within file"),
+      });
       return;
     }
     seen.add(conversionId);
@@ -131,8 +166,8 @@ export interface PendingRow {
  * 构造待导入行：真实导入保留全部原行（服务端逐行校验/幂等）；dry-run 先剔除
  * 本地必填/金额/重复错误，避免同一文件重复计数（与旧 importAll 行为一致）。
  */
-export function buildPending(rows: ImportInput[], dryRun: boolean): PendingRow[] {
-  const invalid = new Set(dryRun ? validateRows(rows).map((error) => error.row) : []);
+export function buildPending(rows: ImportInput[], dryRun: boolean, t?: ImportLabelResolver): PendingRow[] {
+  const invalid = new Set(dryRun ? validateRows(rows, t).map((error) => error.row) : []);
   return rows.map((row, index) => ({ row, fileRow: index + 1 })).filter(({ fileRow }) => !invalid.has(fileRow));
 }
 
@@ -157,13 +192,14 @@ export async function importAll(
   rows: ImportInput[],
   dryRun: boolean,
   onProgress?: (done: number, total: number) => void,
+  t?: ImportLabelResolver,
 ): Promise<ImportResult> {
   // Validate the complete file before chunking. Invalid/duplicate rows never
   // reach dry-run requests, so the server cannot count or report them twice.
   // Actual imports keep server-side idempotency (duplicates are skipped).
-  const localErrors = dryRun ? validateRows(rows) : [];
+  const localErrors = dryRun ? validateRows(rows, t) : [];
   const invalidRows = new Set(localErrors.map((error) => error.row));
-  const pending = buildPending(rows, dryRun);
+  const pending = buildPending(rows, dryRun, t);
   const out: ImportResult = {
     dryRun,
     total: rows.length,
@@ -239,8 +275,9 @@ export function createImportRun(input: {
   fileName: string;
   fingerprint: string;
   generation: number;
+  t?: ImportLabelResolver;
 }): ImportRunState {
-  const pending = buildPending(input.rows, input.dryRun);
+  const pending = buildPending(input.rows, input.dryRun, input.t);
   const chunkCount = Math.ceil(pending.length / IMPORT_CHUNK);
   return {
     instanceId: crypto.randomUUID(),
@@ -309,6 +346,8 @@ export interface AdvanceRunOptions {
   /** 每次状态推进后回调最新 run（新对象），供 owner 以不可变方式提交到 React state。 */
   onAdvance?: (next: ImportRunState) => void;
   onProgress?: (done: number, total: number) => void;
+  /** 可选本地化 resolver；不传时保持原有英文中断原因（兼容既有调用与单测）。 */
+  t?: ImportLabelResolver;
 }
 
 function isNonNegativeInt(value: number | undefined): boolean {
@@ -409,13 +448,23 @@ export async function advanceRun(run: ImportRunState, opts: AdvanceRunOptions): 
         result = await opts.send(chunkRowsToSend, opts.signal);
       } catch (cause: any) {
         // 请求已发出，服务端可能提交或未提交；保持 unknown，交由显式续传用幂等重放自愈。
-        next = setReason(next, cause?.message || "request failed; result unknown");
+        next = setReason(
+          next,
+          cause?.message || importMessage(opts.t, "interrupted.requestFailed", "request failed; result unknown"),
+        );
         break;
       }
       if (opts.isStale?.()) throw new ImportAbortedError();
       if (!isValidImportReceipt(result, chunkRowsToSend.length)) {
         // 坏回执：counts 缺失/不一致/错误索引与必填字段损坏 → 行可能已丢，不确认，保持 unknown 停止。
-        next = setReason(next, "server returned an invalid or partial receipt; rows remain unconfirmed");
+        next = setReason(
+          next,
+          importMessage(
+            opts.t,
+            "interrupted.invalidReceipt",
+            "server returned an invalid or partial receipt; rows remain unconfirmed",
+          ),
+        );
         break;
       }
       const fileRows = chunkFileRows(next.pending, next.chunkSize, i);

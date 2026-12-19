@@ -1,27 +1,29 @@
-// ExportedReports.tsx —— Reports → Exported reports（F7 #34）。
-// 列出已导出报表（名称/格式/日期/大小），支持重下载与删除；空态有提示。
-// #497：整页双语（report.exported.*）；导出命名/保留策略见 PR 说明。
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import QueryErrorNotice from "../../components/QueryErrorNotice";
+/**
+ * @module web/src/pages/reports/ExportedReports
+ * Reports → Exported reports（F7 #34）：列出已导出报表（名称/格式/日期/大小），支持检索、重下载与删除。
+ */
 import { useCallback, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ActionIcon, Button, TextInput, UnstyledButton } from "@mantine/core";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import ConfirmDialog from "../../components/ConfirmDialog";
-
 import MantinePager from "../../components/MantinePager";
-
+import QueryErrorNotice from "../../components/QueryErrorNotice";
 import { Icon } from "../../components/icons";
 import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 import { deleteExport, fetchExportContent, formatBytes, listExportsPage, type ExportRecord } from "../../lib/exports";
+import { formatDateTime } from "../../lib/display-format";
+import { utcOffsetLabel, useDisplayTimezone } from "../../lib/display-timezone";
 
-function when(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
-
+/**
+ * Reports → Exported reports 页面组件。
+ */
 export default function ExportedReports() {
   const { t } = useTranslation();
+  const displayTimezone = useDisplayTimezone();
+  const zoneLabel = utcOffsetLabel(displayTimezone) ?? displayTimezone;
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const rawPage = Number(params.get("page") ?? 1);
@@ -121,7 +123,12 @@ export default function ExportedReports() {
       title: t("report.exported.colCreatedAt"),
       width: 220,
       sortable: false,
-      render: (row) => when(row.created_at),
+      // #1549 / F-DASH-26: same Settings → Main display timezone as reports/logs; raw ISO in tooltip.
+      render: (row) => (
+        <time dateTime={row.created_at} title={row.created_at} className="whitespace-nowrap">
+          {formatDateTime(row.created_at) || row.created_at}
+        </time>
+      ),
     },
     {
       accessor: "actions",
@@ -131,24 +138,24 @@ export default function ExportedReports() {
       textAlign: "right",
       render: (row) => (
         <>
-          <button
-            type="button"
-            className="tc-link mr-4"
+          <UnstyledButton
+            className="tc-link tc-row-link mr-4"
             data-testid={`exports-download-${row.id}`}
-            disabled={download.isPending}
+            disabled={download.isPending && download.variables?.id === row.id}
             onClick={() => download.mutate(row)}
           >
-            {download.isPending ? t("report.exported.downloading") : t("report.exported.download")}
-          </button>
-          <button
-            type="button"
-            className="tc-link text-[var(--tc-danger-accent)]"
+            {download.isPending && download.variables?.id === row.id
+              ? t("report.exported.downloading")
+              : t("report.exported.download")}
+          </UnstyledButton>
+          <UnstyledButton
+            className="tc-link tc-row-link text-[var(--tc-neg)]"
             data-testid={`exports-delete-${row.id}`}
             disabled={del.isPending}
             onClick={() => setPendingDelete(row)}
           >
             {t("report.exported.delete")}
-          </button>
+          </UnstyledButton>
         </>
       ),
     },
@@ -156,47 +163,64 @@ export default function ExportedReports() {
 
   return (
     <section data-testid="exported-reports">
-      <header className="mb-6">
-        <h1 className="page-title">{t("report.exported.heading")}</h1>
-        <p className="text-sm text-[var(--tc-muted)]">{t("report.exported.description")}</p>
-      </header>
-
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
-          change({ q: draftSearch.trim() || null, page: "1" });
-        }}
-      >
-        <input
-          key={search}
-          name="q"
-          type="search"
-          aria-label={t("report.exported.searchLabel")}
-          maxLength={200}
-          placeholder={t("report.exported.searchPlaceholder")}
-          className="tc-input w-72"
-          defaultValue={search}
-        />
-        <button type="submit" className="tc-btn" disabled={q.isFetching}>
-          {t("report.exported.search")}
-        </button>
-        <button
-          type="button"
-          className="tc-btn ml-auto"
-          disabled={q.isFetching}
-          onClick={() => {
-            if (snapshotId === undefined && page === 1) void q.refetch();
-            else {
-              qc.removeQueries({ queryKey: ["exports", "history", undefined] });
-              change({ snapshot: null, page: "1" });
-            }
+      <header className="mb-3 flex flex-wrap items-center gap-2">
+        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("report.exported.heading")}</h1>
+        <form
+          className="tc-export-form flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const draftSearch = String(new FormData(event.currentTarget).get("q") ?? "");
+            change({ q: draftSearch.trim() || null, page: "1" });
           }}
         >
-          {t("report.exported.refresh")}
-        </button>
-      </form>
+          <TextInput
+            key={search}
+            name="q"
+            type="search"
+            size="sm"
+            aria-label={t("report.exported.searchLabel")}
+            maxLength={200}
+            placeholder={t("report.exported.searchPlaceholder")}
+            className="w-full sm:w-56"
+            defaultValue={search}
+          />
+          <Button type="submit" variant="default" size="sm" disabled={q.isFetching}>
+            {t("report.exported.search")}
+          </Button>
+          <ActionIcon
+            variant="default"
+            size="input-sm"
+            aria-label={t("report.exported.refresh")}
+            title={t("report.exported.refresh")}
+            className="ml-auto"
+            disabled={q.isFetching}
+            onClick={() => {
+              if (snapshotId === undefined && page === 1) void q.refetch();
+              else {
+                qc.removeQueries({ queryKey: ["exports", "history", undefined] });
+                change({ snapshot: null, page: "1" });
+              }
+            }}
+          >
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={
+                q.isFetching
+                  ? "mx-auto animate-spin text-[var(--tc-text-muted)]"
+                  : "mx-auto text-[var(--tc-text-muted)]"
+              }
+            />
+          </ActionIcon>
+        </form>
+      </header>
+      <p className="mb-3 text-xs text-[var(--tc-muted)]" data-testid="exports-timezone-note">
+        {t("report.exported.timezoneNote", {
+          zone: zoneLabel,
+          defaultValue: `Times are shown in ${zoneLabel}.`,
+        })}
+      </p>
 
       <QueryErrorNotice scope="report" error={q.error} fetching={q.isFetching} onRetry={() => q.refetch()} />
 
@@ -211,6 +235,18 @@ export default function ExportedReports() {
           <p className="text-sm text-[var(--tc-text-muted)]">
             {search ? t("report.exported.emptySearch") : t("report.exported.empty")}
           </p>
+          {search ? (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="mt-3"
+              data-testid="exports-clear-search"
+              onClick={() => change({ q: null, page: "1" })}
+            >
+              {t("common.clearSearch", { defaultValue: "Clear search" })}
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div data-testid="exports-table" data-mantine-table="exports">
@@ -249,7 +285,7 @@ export default function ExportedReports() {
       />
 
       {del.error || download.error ? (
-        <p role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
+        <p role="alert" className="mt-4 text-sm text-[var(--tc-neg)]">
           {((del.error || download.error) as Error).message}
         </p>
       ) : null}

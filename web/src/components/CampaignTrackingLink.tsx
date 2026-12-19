@@ -1,7 +1,11 @@
-// CampaignTrackingLink.tsx —— Campaign 详情页顶部的跟踪链接：基础投放地址 + 所选流量来源的参数宏，点击即复制。
-// 来源详情复用 RelationSelect 的 ["entity","sources",id] 查询缓存；未启用的 Campaign 不请求链接、直接提示。
+/**
+ * @module web/src/components/CampaignTrackingLink
+ * Campaign 详情页顶部的跟踪链接：基础投放地址 + 所选流量来源的参数宏，点击即复制。
+ * 来源详情复用 RelationSelect 的查询缓存；未启用的 Campaign 不请求链接、直接提示。
+ */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import i18n from "../lib/i18n";
 import { createTrackingLink, getEntity } from "../lib/entities";
@@ -10,6 +14,7 @@ import { Icon } from "./icons";
 
 const zh = () => i18n.language === "zh-CN";
 
+/** 渲染 Campaign 完整跟踪链接复制按钮及入参映射摘要。 */
 export default function CampaignTrackingLink({
   campaignId,
   active,
@@ -83,14 +88,17 @@ export default function CampaignTrackingLink({
       className="order-last flex w-full min-w-0 items-center gap-2 md:order-none md:w-auto md:flex-1"
     >
       {link ? (
-        <button
+        <Button
           type="button"
+          variant="default"
+          size="xs"
           data-testid="campaign-tracking-link-copy"
           onClick={copy}
           title={zh() ? "点击复制跟踪链接" : "Click to copy the tracking link"}
-          className="tc-btn flex min-w-0 max-w-full items-center gap-2 font-mono text-xs"
+          leftSection={<Icon name="copy" width={14} height={14} className="shrink-0" aria-hidden="true" />}
+          className="min-w-0 max-w-full font-mono"
+          classNames={{ label: "min-w-0 flex items-center gap-2" }}
         >
-          <Icon name="copy" width={14} height={14} className="shrink-0" aria-hidden="true" />
           <span className="truncate" data-testid="campaign-tracking-link-url">
             {link}
           </span>
@@ -105,7 +113,7 @@ export default function CampaignTrackingLink({
                   : "Copy failed"
                 : ""}
           </span>
-        </button>
+        </Button>
       ) : (
         <span data-testid="campaign-tracking-link-status" className="truncate text-xs text-[var(--tc-muted)]">
           {status}

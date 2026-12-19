@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { mockSettingsApi, pickRelation } from "./helpers";
 
 // UI contract fixtures only; real D1/CAS behavior is covered by backend integration tests.
+// #1540/F-TEST-01：编辑保存后停留当前整页编辑器（#1148 E3），且当前 Tab 在 ?tab= 中——URL 断言随之更新。
 type Row = Record<string, unknown>;
 async function draftApi(page: Page, independent = false) {
   const store: Record<string, Row[]> = {
@@ -14,6 +15,9 @@ async function draftApi(page: Page, independent = false) {
         campaign_id: "c1",
         state: "inactive",
         schema_revision: "current-revision",
+        // 真实 GET /flows/:id 带 campaign_count；缺失会让编辑器弹出「无法确认共享影响」确认框，
+        // 后续 Save 只关弹窗不发 PUT（#1540 F-FORM-01 复核时发现并补齐 fixture）。
+        campaign_count: 1,
         landing_offer_mode: independent ? "independent" : "paired",
         schema_rows: independent ? [] : [{ landing_id: "l1", offer_id: "o1", weight: 100, position: 0 }],
         landing_pool: independent ? [{ landing_id: "l1", weight: 35, position: 1 }] : [],
@@ -31,7 +35,7 @@ async function draftApi(page: Page, independent = false) {
     domains: [],
   };
   const writes: Row[] = [];
-  const control = { conflict: false };
+  const control: { conflict: boolean; postGate?: Promise<void>; postStarted?: () => void } = { conflict: false };
   await mockSettingsApi(page);
   await page.route("**/api/**", async (route) => {
     if (new URL(route.request().url()).pathname === "/api/admin/notifications")
@@ -54,6 +58,8 @@ async function draftApi(page: Page, independent = false) {
     if (req.method() === "POST") {
       const body = req.postDataJSON() as Row;
       writes.push(body);
+      control.postStarted?.();
+      if (control.postGate) await control.postGate;
       const row = { ...body, id: "2", schema_rows: body.rows, schema_revision: "created-revision" };
       store[entity].push(row);
       return json(201, { ok: true, row, monitoring_tasks: [] });
@@ -96,7 +102,7 @@ test("#242 standalone independent draft saves and reopens both pools with CAS", 
   );
   await addPools(page);
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     state: "inactive",
     landing_offer_mode: "independent",
@@ -128,7 +134,7 @@ test("independent After Click and active state save and reopen in the shared edi
   await page.getByRole("button", { name: "Main", exact: true }).click();
   await page.getByLabel("Status", { exact: true }).selectOption("active");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     state: "active",
     offer_selection: "after_click",
@@ -144,23 +150,29 @@ test("#242 Campaign inline draft shares the pool editor, cancel never writes and
 }) => {
   const { writes } = await draftApi(page);
   await page.goto("/campaigns/c1");
+  const createDialog = page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("heading", { name: "Create Flow", exact: true }) });
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  let dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Flow name", { exact: true }).fill("Cancelled draft");
-  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
-  await addPools(dialog);
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await createDialog.getByLabel("Flow name", { exact: true }).fill("Cancelled draft");
+  await createDialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await createDialog.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await addPools(createDialog);
+  await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // #1540/F-MODAL-03：脏草稿关闭先确认；确认放弃后不落任何写请求。
+  const discard = page.getByRole("dialog", { name: "放弃 Flow 草稿？", exact: true });
+  await expect(discard).toBeVisible();
+  await discard.getByTestId("confirm-accept").click();
+  await expect(createDialog).toBeHidden();
   expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "Create Flow", exact: true }).click();
-  dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Flow name", { exact: true }).fill("Inline independent");
-  await dialog.getByRole("button", { name: "Schema", exact: true }).click();
-  await expect(dialog.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
-  await dialog.getByLabel("Landing and Offer allocation").selectOption("independent");
-  await addPools(dialog);
-  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await createDialog.getByLabel("Flow name", { exact: true }).fill("Inline independent");
+  await createDialog.getByRole("button", { name: "Schema", exact: true }).click();
+  await expect(createDialog.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
+  await createDialog.getByLabel("Landing and Offer allocation").selectOption("independent");
+  await addPools(createDialog);
+  await createDialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(createDialog).toBeHidden();
   expect(writes[0]).toMatchObject({
     campaign_id: "c1",
     state: "inactive",
@@ -176,6 +188,125 @@ test("#242 Campaign inline draft shares the pool editor, cancel never writes and
   await expect(page.getByLabel("Offer pool 1 weight")).toHaveValue("65");
 });
 
+test.describe("#1540 F-MODAL-03 Create Flow 草稿关闭保护", () => {
+  const createDialogOf = (page: Page) =>
+    page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: "Create Flow", exact: true }) });
+  const discardDialogOf = (page: Page) => page.getByRole("dialog", { name: "放弃 Flow 草稿？", exact: true });
+
+  test("干净打开：Esc / X / Cancel / 遮罩直接关闭，不弹确认", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const open = async () => {
+      await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+      await expect(createDialog).toBeVisible();
+    };
+
+    await open();
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await createDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(createDialog).toBeHidden();
+
+    await open();
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(createDialog).toBeHidden();
+
+    await expect(discardDialogOf(page)).toHaveCount(0);
+    expect(writes).toHaveLength(0);
+  });
+
+  test("脏草稿 Esc 弹确认：取消保留草稿；确认放弃关闭且零写请求", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft Flow");
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(discard).toBeHidden();
+    await expect(createDialog).toBeVisible();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft Flow");
+    // 再次 Esc → 确认放弃 → 模态关闭；未 Apply，零写请求。
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(discard).toBeHidden();
+    await expect(createDialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+
+  test("脏草稿 X / Cancel / 遮罩均走确认（取消保留草稿，确认放弃关闭）", async ({ page }) => {
+    const { writes } = await draftApi(page);
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+
+    // X：取消确认后草稿仍在；Cancel：确认放弃后关闭。
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft X");
+    await createDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft X");
+    await createDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(createDialog).toBeHidden();
+
+    // 遮罩：取消确认后保留草稿；Esc 确认放弃关闭。
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Draft overlay");
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-cancel").click();
+    await expect(createDialog.getByLabel("Flow name", { exact: true })).toHaveValue("Draft overlay");
+    await page.keyboard.press("Escape");
+    await expect(discard).toBeVisible();
+    await discard.getByTestId("confirm-accept").click();
+    await expect(createDialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+
+  test("创建请求进行中（pending/locked）：Esc/遮罩不关闭，X/Cancel 禁用；完成后自动关闭", async ({ page }) => {
+    const { writes, control } = await draftApi(page);
+    let release!: () => void;
+    control.postGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      control.postStarted = resolve;
+    });
+    await page.goto("/campaigns/c1");
+    const createDialog = createDialogOf(page);
+    const discard = discardDialogOf(page);
+    await page.getByRole("button", { name: "Create Flow", exact: true }).click();
+    await createDialog.getByLabel("Flow name", { exact: true }).fill("Pending draft");
+    await createDialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await started;
+    await expect(createDialog.getByRole("button", { name: "Close", exact: true })).toBeDisabled();
+    await expect(createDialog.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
+    // 请求进行中任何关闭入口都不得关闭或弹放弃确认。
+    await page.keyboard.press("Escape");
+    await expect(createDialog).toBeVisible();
+    await page.getByTestId("create-flow-overlay").click({ position: { x: 4, y: 4 } });
+    await expect(createDialog).toBeVisible();
+    await expect(discard).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    release();
+    await expect(createDialog).toBeHidden();
+    await expect.poll(() => writes.length).toBe(1);
+  });
+});
+
 test("#242 stale revision feedback retains unsaved pool changes", async ({ page }) => {
   const { writes, control } = await draftApi(page, true);
   control.conflict = true;
@@ -187,7 +318,7 @@ test("#242 stale revision feedback retains unsaved pool changes", async ({ page 
   await expect(page.getByLabel("Landing pool 1 weight")).toHaveValue("17");
   expect(writes).toHaveLength(1);
   expect(writes[0].schema_revision).toBe("current-revision");
-  await expect(page).toHaveURL(/\/flows\/f1$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
 });
 
 test("#242 incomplete schema blocks saving and explicit reload recovers complete pools", async ({ page }) => {
@@ -247,7 +378,7 @@ test("#242 v2 import/export keeps both pools and destination CAS without source 
   expect(output.flow).not.toHaveProperty("id");
   expect(output.flow).not.toHaveProperty("schema_revision");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0].schema_revision).toBe("current-revision");
   expect(writes[0]).not.toHaveProperty("id");
 });
@@ -273,7 +404,7 @@ test("#242 v1 import keeps paired correlation and explicitly clears independent 
   await expect(page.getByLabel("Landing and Offer allocation")).toHaveValue("paired");
   await expect(page.getByLabel("Row 1 landing")).toHaveValue("Landing one");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     landing_offer_mode: "paired",
     schema_revision: "current-revision",
@@ -290,7 +421,7 @@ test("#242 choosing Direct URL explicitly clears both independent pools", async 
   await page.getByRole("radio", { name: "Direct URL", exact: true }).check();
   await page.getByTestId("flow-direct-url").fill("https://safe.example/path");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page).toHaveURL(/\/flows$/);
+  await expect(page).toHaveURL(/\/flows\/f1(\?[^/]*)?$/);
   expect(writes[0]).toMatchObject({
     landing_offer_mode: "paired",
     landing_pool: [],

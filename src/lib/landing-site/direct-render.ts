@@ -28,6 +28,8 @@ export interface LandingDirectVisitInput {
   search?: string | null;
   /** 解析到的 Offer 元数据；null 时 `{offer_name}` / `{offer_value:*}` 保留字面量。 */
   offer?: OfferLandingMetadata | null;
+  /** 可选 HTML 后处理钩子（用于 Phase 2 Offer 占位符内联与 Phase 1 预连接/UUID 脚本注入）。 */
+  transformHtml?: (html: string) => string;
 }
 
 /** 归一化 Campaign ID：只有 `/c/:id` 能路由的正整数才返回，其余（含 0/负数/小数/前导零）返回 null。 */
@@ -72,6 +74,7 @@ export function renderLandingForDirectVisit(html: string, input: LandingDirectVi
     offerName: input.offer?.offerName,
     offerValues: input.offer?.offerValues,
   }).html;
+  const finalHtml = input.transformHtml ? input.transformHtml(expanded) : expanded;
   const ctaUrl = directVisitCtaPath(input.campaignId, input.search);
-  return rewriteLandingCta(expanded, ctaUrl, null, ctaUrl === null ? { unconfiguredCta: true } : {});
+  return rewriteLandingCta(finalHtml, ctaUrl, null, ctaUrl === null ? { unconfiguredCta: true } : {});
 }

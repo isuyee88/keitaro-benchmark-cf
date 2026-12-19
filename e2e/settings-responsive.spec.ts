@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { mockBrandingApi, mockDashboardApi, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockDashboardApi, mockSettingsApi, seedLocale } from "./helpers";
 
 const settings = [
   { path: "main", pageId: "main-settings", label: "URL path for landings", control: "#settings-landing-path" },
@@ -49,6 +49,7 @@ async function openSettings(page: Page, baseURL: string, section: SettingsSectio
     }
   }
 
+  await seedLocale(page);
   await page.goto(`/settings/${section.path}`);
   const panel = page.getByTestId(`settings-${section.pageId}`);
   const label = panel.getByText(section.label, { exact: true });
@@ -127,7 +128,8 @@ test.describe("Settings mobile layout", () => {
         ]);
         await expectNoHorizontalOverflow(page);
         await page.reload();
-        await expect(control).toHaveValue(savedValue);
+        // System 的 Audit log retention 是带 suffix 的 Mantine NumberInput：回显 value 为 "14 days"。
+        await expect(control).toHaveValue(section.path === "system" ? "14 days" : savedValue);
         await expectWithinMobileWidth(control);
         await expectNoHorizontalOverflow(page);
       }
@@ -149,4 +151,56 @@ test.describe("Settings desktop layout", () => {
       expect(controlColumn.y).toBe(labelBounds.y);
     });
   }
+});
+
+// #1545：Settings 里的共享浮层（TimezoneSelect Combobox / TcDataTable 列菜单）Portal + Esc + 视口收敛。
+test("main settings timezone combobox closes on Escape without leaving the page", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel } = await openSettings(page, baseURL!, settings[0]);
+  const input = panel.getByTestId("settings-report-timezone");
+  await input.click();
+  await expect(input).toHaveAttribute("aria-expanded", "true");
+  const listbox = page.getByRole("listbox", { name: "Timezone options" });
+  await expect(listbox).toBeVisible();
+  await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  await expectWithinMobileWidth(listbox);
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.getByTestId("settings-save")).toBeVisible();
+});
+
+test("geo-dbs column menu renders column toggles, portals over the table and closes with Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockDashboardApi(page);
+  await mockBrandingApi(page);
+  await mockSettingsApi(page);
+  await page.route("**/api/runtime/currency", (r) =>
+    r.fulfill({ json: { currency: "USD", timezone: "Asia/Shanghai" } }),
+  );
+  await page.goto("/settings/geo-dbs");
+  const trigger = page.getByTestId("datatable-columns-toggle");
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const menu = page.getByTestId("datatable-columns-menu");
+  await expect(menu).toBeVisible();
+  const toggles = menu.locator('[data-testid^="column-toggle-"]');
+  await expect(toggles.first()).toBeVisible();
+  expect(await toggles.count()).toBeGreaterThan(2);
+  // Portal：菜单离开 overflow-x-auto 表格容器，避免 375/390 下被裁剪。
+  await expect.poll(() => menu.evaluate((el) => el.closest('[data-testid="geo-dbs-table"]') === null)).toBe(true);
+  const box = await menu.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(391);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(845);
+  // 勾选可真实切换列可见性（F-COMP-01：此前菜单只有 Reset columns）。
+  const first = toggles.first();
+  await expect(first).toBeChecked();
+  await first.click();
+  await expect(first).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
 });

@@ -4,7 +4,7 @@
  * Scans .ts/.tsx files (excluding locales/) for Chinese characters
  */
 import { readFileSync, readdirSync, statSync } from "fs";
-import { join } from "path";
+import { join, relative } from "path";
 
 const EXCLUDE_DIRS = ["node_modules", "dist", ".git", "locales", "tmp"];
 const INCLUDE_EXTS = [".ts", ".tsx", ".js", ".jsx"];
@@ -20,7 +20,7 @@ function* walkFiles(dir, base = dir) {
         yield* walkFiles(fullPath, base);
       }
     } else if (INCLUDE_EXTS.some((ext) => entry.endsWith(ext))) {
-      yield fullPath.replace(`${base}\\`, "").replace(/\\/g, "/");
+      yield relative(base, fullPath).replace(/\\/g, "/");
     }
   }
 }
@@ -58,7 +58,7 @@ function main() {
       const fullPath = join(fullRoot, relFile);
       const matches = scanFile(fullPath);
       if (matches.length > 0) {
-        results.push({ file: join(rootDir, relFile), matches });
+        results.push({ file: join(rootDir, relFile).replace(/\\/g, "/"), matches });
       }
     }
   }

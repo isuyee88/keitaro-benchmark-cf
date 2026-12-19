@@ -1,4 +1,9 @@
+/**
+ * @module web/src/components/OfferSettingsEditor
+ * Structured key/value row editor and malformed-JSON repair view for Offer settings.
+ */
 import { useMemo, useState } from "react";
+import { Button, Textarea, TextInput } from "@mantine/core";
 
 import { offerRowIssues, parseOfferRows, serializeOfferRows, type OfferRowEntry } from "../lib/offer-rows-form";
 
@@ -34,32 +39,41 @@ export function OfferRowsGrid({
             className={issues.length > 0 ? "space-y-1 rounded border border-[var(--tc-neg)] p-2" : "space-y-1"}
           >
             <div className="flex items-center gap-2">
-              <input
+              <TextInput
                 aria-label={`${rowLabel} name ${idx + 1}`}
-                aria-invalid={issueId ? true : undefined}
+                error={Boolean(issueId)}
                 aria-describedby={issueId}
-                className="tc-input w-[40%]"
+                size="xs"
+                className="w-[40%]"
                 placeholder="name"
                 value={row.name}
-                onChange={(e) => onChange(rows.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  onChange(rows.map((r, i) => (i === idx ? { ...r, name: val } : r)));
+                }}
               />
-              <input
+              <TextInput
                 aria-label={`${rowLabel} value ${idx + 1}`}
-                aria-invalid={issueId ? true : undefined}
+                error={Boolean(issueId)}
                 aria-describedby={issueId}
-                className="tc-input min-w-0 flex-1"
+                size="xs"
+                className="min-w-0 flex-1"
                 placeholder="value"
                 value={row.value}
-                onChange={(e) => onChange(rows.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r)))}
+                onChange={(e) => {
+                  const val = e.currentTarget.value;
+                  onChange(rows.map((r, i) => (i === idx ? { ...r, value: val } : r)));
+                }}
               />
-              <button
+              <Button
                 type="button"
+                variant="default"
+                size="xs"
                 aria-label={`Remove ${rowLabel} ${idx + 1}`}
-                className="tc-btn"
                 onClick={() => onChange(rows.filter((_, i) => i !== idx))}
               >
                 Remove
-              </button>
+              </Button>
             </div>
             {issues.length > 0 && (
               <ul id={issueId} role="list" className="space-y-0.5">
@@ -78,14 +92,15 @@ export function OfferRowsGrid({
           </div>
         );
       })}
-      <button
+      <Button
         type="button"
+        variant="default"
+        size="xs"
         aria-label={`Add ${rowLabel} row`}
-        className="tc-btn"
         onClick={() => onChange([...rows, { name: "", value: "" }])}
       >
         Add row
-      </button>
+      </Button>
     </div>
   );
 }
@@ -105,17 +120,19 @@ export function OfferRowsRepair({
       <p role="alert" className="text-sm text-[var(--tc-danger)]">
         {rowLabel} rows could not be read as JSON. Repair the original text below; it has not been cleared.
       </p>
-      <textarea
+      <Textarea
         aria-label={`${rowLabel} rows JSON (repair)`}
-        className="tc-input h-auto w-full py-2 font-mono text-xs"
-        rows={4}
+        autosize
+        minRows={4}
+        styles={{ input: { fontFamily: "monospace", fontSize: "0.75rem" } }}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => onChange(event.currentTarget.value)}
       />
     </div>
   );
 }
 
+/** Props for {@link OfferSettingsEditor}. */
 export interface OfferSettingDto {
   fieldLabel: string;
   rowLabel: string;

@@ -13,6 +13,7 @@ import {
 } from "./lib/env-tuning";
 import { runDomainChecks } from "./lib/domain-check";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
+import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
@@ -23,6 +24,8 @@ import { backfillConversionDimensions } from "./lib/conversion-dimensions-backfi
 import { isReconciliationDue, reconciliationToLogs, runDailyReconciliation } from "./lib/reconciliation";
 import { reconcileCapacityCounters } from "./lib/offer-capacity-count-reconcile";
 import { auditRetentionDryRun } from "./lib/retention";
+import { runPlacementStopLossCron } from "./lib/placement-stop-loss";
+import { prunePlacementTelemetryDedup } from "./lib/placement-telemetry";
 import { runIpDbUpdatesDue } from "./lib/ip-dbs";
 import { runDueConnectorSyncs } from "./lib/connector-scheduler";
 import { prewarmActiveCampaignConfigs } from "./lib/live-config-prewarm";
@@ -33,6 +36,8 @@ import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
 import { runCapiAutoDispatch } from "./lib/capi";
+import { syncCfRumVitals } from "./lib/cf-rum-sync";
+import { runDueNetworkOfferSyncs } from "./cron/network-offer-sync";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -102,7 +107,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
   if (await queueHasLiveWork(env.DB, "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1")) {
     try {
-      const outbox = await drainPostbackOutbox(env.DB);
+      const outbox = await drainPostbackOutbox(env.DB, {
+        macroContextFallback: createAeMacroContextResolver(env),
+      });
       if (outbox.attempted > 0) {
         const logs = postbackResultsToLogs(outbox.results);
         if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
@@ -209,7 +216,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // A2（task-13）每日完整性对账：UTC 04:17 跑一次，只读查询（conversions/outbox/AE vs rollup），
+  // A2（task-13）每日完整性对账：UTC 04:15 跑一次（真实 */5 槽；旧 04:17 永不触发，#1185），只读查询（conversions/outbox/AE vs rollup），
   // 结果落 admin_logs（category=cron, action=reconciliation）+ 结构化日志。对账失败不阻断后续任务，
   // 也不写任何业务数据——告警消费方是运维（admin Logs 页 + Workers Logs 检索 event=reconciliation）。
   const reconciliationDue = isReconciliationDue(nowMs);
@@ -245,7 +252,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // #379 容量计数对账：每日同一 UTC 04:17 槽，重算并自愈物化容量计数器（漂移安全网）。
+  // #379 容量计数对账：每日同一 UTC 04:15 槽，重算并自愈物化容量计数器（漂移安全网）。
   // 写路径已与转化同批次原子累加，此处兜底漏写/状态翻转/回溯修改。失败只记日志，不阻断后续任务。
   if (reconciliationDue) {
     try {
@@ -262,7 +269,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       );
     }
 
-    // D11 保留期只读 dry-run 审计：每日同一 UTC 04:17 槽统计高增长表过期行数（绝不自动 DELETE）。
+    // D11/D5 保留期只读 dry-run 审计：每日同一 UTC 04:15 槽统计高增长表过期行数（绝不自动 DELETE）。
+    // 物理清理只走管理员显式触发的 POST /api/admin/maintenance/retention/purge（默认 off；见 retention.ts），
+    // 本 cron 槽只读、即使 RETENTION_PURGE_MODE=apply 也不得自动删除。
     try {
       const retention = await auditRetentionDryRun(env.DB, { nowMs });
       const summary = {
@@ -393,12 +402,15 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           kv: env.DOMAIN_CONFIG_CACHE,
           listRules: () => listEnabledAlarmRules(env.DB),
           feishuWebhook: env.FEISHU_WEBHOOK_URL ?? null,
-          cost: () =>
+          now: () => nowMs,
+          // #1185 D4 F4：成本按评估目标作用域过滤（campaign→AE index1；offer→AE blob2；account→全账户）。
+          cost: (scope) =>
             loadClickCost(
               env.ANALYTICS_SQL,
               clickAeDataset(env.ENVIRONMENT),
               new Date(nowMs - 86_400_000).toISOString(),
               new Date(nowMs).toISOString(),
+              scope,
             ),
         });
         const fired = await runAlarmEvaluation(runtime, nowMs);
@@ -411,10 +423,22 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
               entityType: "alarm_rule",
               entityId: f.ruleId,
               action: "rule_fired",
-              metadata: JSON.stringify({ metric: f.metric, message: f.message }),
+              metadata: JSON.stringify({
+                metric: f.metric,
+                message: f.message,
+                scopeType: f.scopeType,
+                scopeId: f.scopeId,
+                targetLabel: f.targetLabel,
+              }),
             })),
           );
-          console.log(JSON.stringify({ event: "alarm", cron: controller.cron, fired: fired.map((f) => f.ruleId) }));
+          console.log(
+            JSON.stringify({
+              event: "alarm",
+              cron: controller.cron,
+              fired: fired.map((f) => `${f.ruleId}:${f.scopeType ?? "account"}:${f.scopeId ?? "account"}`),
+            }),
+          );
         }
       }
     } catch (e) {
@@ -425,6 +449,28 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
           error: e instanceof Error ? e.message : String(e),
         }),
       );
+    }
+  }
+
+  // #1554 媒体位（Site ID）三层漏斗自动止损巡检：每 15 分钟执行一次，前置空表门卫避免无流量空扫。
+  if (
+    new Date(nowMs).getUTCMinutes() % 15 === 0 &&
+    (await queueHasLiveWork(env.DB, "SELECT 1 FROM placement_stats WHERE status <> 'blocked' LIMIT 1"))
+  ) {
+    try {
+      const stopLoss = await runWithTimeout(
+        runPlacementStopLossCron(env, nowMs),
+        cronTaskTimeoutMs(env),
+        "placement-stop-loss",
+      );
+      console.log(JSON.stringify({ event: "placement-stop-loss", cron: controller.cron, ...stopLoss }));
+      await runWithTimeout(
+        prunePlacementTelemetryDedup(env.DB, 7 * 86_400_000, nowMs),
+        cronTaskTimeoutMs(env),
+        "placement-dedup-prune",
+      );
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "placement-stop-loss", error: e instanceof Error ? e.message : String(e) }));
     }
   }
 
@@ -523,6 +569,41 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     console.log(
       JSON.stringify({
         event: "domain-check",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+
+  // Phase 4: 联盟 Offer 自动同步（PartnerBoost / Impact），带熔断与飞书告警。
+  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM networks WHERE sync_enabled = 1 AND archived_at IS NULL LIMIT 1")) {
+    try {
+      const netSync = await runWithTimeout(runDueNetworkOfferSyncs(env), cronTaskTimeoutMs(env), "network-offer-sync");
+      if (netSync.attempted > 0) {
+        console.log(JSON.stringify({ event: "network-offer-sync", cron: controller.cron, ...netSync }));
+      }
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "network-offer-sync", error: e instanceof Error ? e.message : String(e) }));
+    }
+  }
+
+  // Cloudflare Web Analytics (RUM) 小时同步：回看最近 N 个完整小时，隔离超时与失败。
+  try {
+    const rumHours = recentCompleteHours(nowMs, rollupLookbackHours(env));
+    const rum = await runWithTimeout(syncCfRumVitals(env, rumHours), cronTaskTimeoutMs(env), "cf-rum-sync");
+    console.log(
+      JSON.stringify({
+        event: "cf-rum-sync",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        hours: rumHours,
+        ...rum,
+      }),
+    );
+  } catch (e) {
+    console.warn(
+      JSON.stringify({
+        event: "cf-rum-sync",
         cron: controller.cron,
         error: e instanceof Error ? e.message : String(e),
       }),

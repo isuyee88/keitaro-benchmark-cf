@@ -105,10 +105,12 @@ async function mockConversions(page: Page, opts: MockOpts = {}) {
     const offer = url.searchParams.get("offer_id");
     const status = url.searchParams.get("status");
     const conversionId = url.searchParams.get("conversion_id");
+    const q = url.searchParams.get("q")?.toLowerCase();
     if (campaign) rows = rows.filter((r) => r.campaignId === campaign);
     if (offer) rows = rows.filter((r) => r.offerId === offer);
     if (status) rows = rows.filter((r) => r.status === status);
     if (conversionId) rows = rows.filter((r) => r.conversionId === conversionId);
+    if (q) rows = rows.filter((r) => r.conversionId.toLowerCase().includes(q));
     const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as Array<{
       field: keyof FixtureRow;
       operator: string;
@@ -172,7 +174,8 @@ test("renders the 10 default columns with Click UUID and visitor context status"
   expect(await headerLabels(page)).toEqual([
     "Transaction ID (tid)",
     "Click UUID",
-    "Campaign",
+    // #1549：en-US 下 `log.col.campaignId` 本地化标签为 "Camp. ID"（点击日志同名列的既有文案）。
+    "Camp. ID",
     "Landing page",
     "Offer",
     "Source",
@@ -274,7 +277,7 @@ test("changing conversion sort on a later cursor page resets pagination", async 
   await expect.poll(() => new URL(page.url()).searchParams.get("page")).toBe("1");
   await expect.poll(() => requests.at(-1)?.searchParams.has("before")).toBe(true);
 
-  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Revenue" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
   await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
   await expect.poll(() => new URL(page.url()).searchParams.has("cursors")).toBe(false);
@@ -295,7 +298,7 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await mockConversions(page, { rows: PAGED_ROWS, requests });
   await page.goto("/reports/conversions");
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
-  await page.getByRole("button", { name: "按 Revenue 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Revenue" }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("revenue");
 
   await page.getByRole("button", { name: /下一页|Next page/ }).click();
@@ -323,6 +326,66 @@ test("sorted conversion pages restore after reload and browser history navigatio
   await expect(secondPageEventId).toBeVisible();
   expect(new URL(page.url()).searchParams.get("sort")).toBe("revenue");
   expect(new URL(page.url()).searchParams.get("page")).toBe("1");
+});
+
+test("#1538 conversion search joins the URL query, resets the cursor page and drives exports", async ({ page }) => {
+  const requests: URL[] = [];
+  await mockConversions(page, { pageSize: 25, rows: PAGED_ROWS, requests });
+  await page.route("**/api/admin/exports**", (route) => route.fulfill({ json: { ok: true, limit: 100, rows: [] } }));
+  await page.addInitScript(() => {
+    const w = window as unknown as { __csvText: string | null };
+    w.__csvText = null;
+    const original = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob: Blob) => {
+      void blob.text().then((text) => {
+        w.__csvText = text;
+      });
+      return original(blob);
+    };
+  });
+  const input = page.getByTestId("conversions-search");
+  const table = page.getByTestId("conversion-table");
+
+  await page.goto("/reports/conversions");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
+  await page.getByRole("button", { name: /下一页|Next page/ }).click();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+
+  await input.fill("cv120");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("cv120");
+  expect(new URL(page.url()).searchParams.has("page")).toBe(false);
+  expect(new URL(page.url()).searchParams.has("cursors")).toBe(false);
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect
+    .poll(() => requests.some((url) => url.searchParams.get("q") === "cv120" && !url.searchParams.has("before")))
+    .toBe(true);
+
+  await page.reload();
+  await expect(input).toHaveValue("cv120");
+  await page.goBack();
+  await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect(input).toHaveValue("");
+  await page.goForward();
+  await expect(page.getByTestId("page-range")).toHaveText("1–1");
+  await expect(input).toHaveValue("cv120");
+
+  await Promise.all([page.waitForEvent("download"), page.getByTestId("export").click()]);
+  await page.waitForFunction(() => (window as unknown as { __csvText: string | null }).__csvText !== null);
+  const csv = await page.evaluate(() => (window as unknown as { __csvText: string | null }).__csvText);
+  const csvRows = parseCsv(csv ?? "");
+  expect(csvRows[0].length).toBeGreaterThan(1);
+  expect(csvRows.slice(1).map((row) => row[0])).toEqual(["cv120"]);
+  const exportRequests = requests.filter((url) => url.searchParams.get("limit") === "200");
+  expect(exportRequests.length).toBeGreaterThan(0);
+  expect(exportRequests.every((url) => url.searchParams.get("q") === "cv120")).toBe(true);
+
+  await input.fill("no-such-conversion");
+  await expect.poll(() => new URL(page.url()).searchParams.get("q")).toBe("no-such-conversion");
+  await expect(table).toContainText("No conversions match the current query");
+  await page.getByTestId("clear-search").click();
+  await expect.poll(() => new URL(page.url()).searchParams.has("q")).toBe(false);
+  await expect(input).toHaveValue("");
+  await expect(table.locator("tbody tr").first()).toBeVisible();
 });
 
 test("malformed context snapshot cursor resets conversions to the first page", async ({ page }) => {
@@ -400,7 +463,8 @@ test("conversion selector includes shared dimensions and persists optional colum
   await search.fill("Sub ID 10");
   await page.getByTestId("col-toggle-subId10").check();
   await search.fill("Flow ID");
-  await page.getByRole("checkbox", { name: "Flow ID", exact: true }).check();
+  // flowId 与 flowEntityId 在 en-US 下都显示为 "Flow ID"；用稳定 testid 精确选中 flowEntityId。
+  await page.getByTestId("col-toggle-flowEntityId").check();
   await page.reload();
   const table = page.getByTestId("conversion-table");
   await expect(table.locator('[data-col-key="subId10"]')).toBeVisible();
@@ -461,7 +525,9 @@ test("CSV header matches visible columns and row count", async ({ page }, testIn
   // #341 CSV 记录分隔符为 CRLF：裸 split("\n") 会在行尾残留 \r，且引号内逗号会被切错。
   // 改用与产品同一套 RFC 4180 解析（parseCsv）对齐，表头与行数都按解析结果断言。
   const parsed = parseCsv(csv ?? "");
-  expect(parsed[0]).toEqual(headers);
+  // #1549：CSV 表头固定使用规范英文源 label（机器消费/服务端导出对齐），屏幕列名按 locale 本地化；
+  // 目前只有 campaignId 在 en-US 下屏幕显示 "Camp. ID"、CSV 保留 "Campaign"。
+  expect(parsed[0]).toEqual(headers.map((label) => (label === "Camp. ID" ? "Campaign" : label)));
   expect(parsed).toHaveLength(ROWS.length + 1);
   expect(errors).toEqual([]);
 });

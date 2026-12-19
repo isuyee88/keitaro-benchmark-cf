@@ -22,6 +22,8 @@ export interface StoredCredentialPayload {
   apiToken?: string;
   username?: string;
   password?: string;
+  /** OAuth 刷新令牌（仅需刷新的适配器使用，如 TikTok；与 access token 分开存储）。 */
+  refreshToken?: string;
 }
 
 export interface CredentialMeta {

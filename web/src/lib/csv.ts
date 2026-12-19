@@ -30,15 +30,52 @@ export function fitCsvToByteLimit<T>(
   return { rows: fitted, csv: build(fitted), trimmed: true };
 }
 
-export function csvExportNote(rowCount: number, limited: boolean): string {
-  if (limited) {
-    return `Exported ${rowCount.toLocaleString()} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
+/** #1549: exported-row counts follow the active UI locale; callers pass `currentFormatLocale()`. */
+export function csvExportNote(rowCount: number, limited: boolean, locale = "en-US"): string {
+  let count: string;
+  try {
+    count = new Intl.NumberFormat(locale).format(rowCount);
+  } catch {
+    count = String(rowCount);
   }
-  return `Exported ${rowCount.toLocaleString()} matching row(s).`;
+  if (limited) {
+    return `Exported ${count} matching rows; an export limit was reached (5,000 rows or 2 MiB). Narrow the date range or filters for a smaller export.`;
+  }
+  return `Exported ${count} matching row(s).`;
 }
 
-/** 解析 CSV 文本（去 BOM，支持引号内逗号/换行、"" 转义、CRLF）；丢弃全空行。 */
-export function parseCsv(text: string): string[][] {
+export type CsvDelimiter = "," | ";" | "\t";
+
+/** 从首条非空行检测分隔符：Excel 粘贴为 Tab，部分地区 CSV 为分号，其余默认逗号。 */
+export function detectCsvDelimiter(text: string): CsvDelimiter {
+  const line = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .find((item) => item.trim() !== "");
+  if (!line) return ",";
+  const counts: Record<CsvDelimiter, number> = { ",": 0, ";": 0, "\t": 0 };
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (quoted && line[i + 1] === '"') {
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && (ch === "," || ch === ";" || ch === "\t")) {
+      counts[ch]++;
+    }
+  }
+  let best: CsvDelimiter = ",";
+  for (const candidate of ["\t", ";", ","] as const) {
+    if (counts[candidate] > counts[best]) best = candidate;
+  }
+  return best;
+}
+
+/** 解析 CSV/TSV 文本（去 BOM，支持引号内分隔符/换行、"" 转义、CRLF）；丢弃全空行。 */
+export function parseCsv(text: string, delimiter: CsvDelimiter = ","): string[][] {
   const src = text.replace(/^\uFEFF/, "");
   const rows: string[][] = [];
   let row: string[] = [];
@@ -60,7 +97,7 @@ export function parseCsv(text: string): string[][] {
       }
     } else if (ch === '"' && cell === "") {
       quoted = true;
-    } else if (ch === ",") {
+    } else if (ch === delimiter) {
       row.push(cell);
       cell = "";
     } else if (ch === "\n") {

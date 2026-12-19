@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockEntityApi, mockSettingsApi } from "./helpers";
 
+// #1549 follow-up：Offer capacity 文案已双语化；本 spec 沿用英文锚点，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 const capacity = {
   offerId: "1",
   enabled: true,
@@ -49,9 +54,9 @@ test("Offer list and editor show live remaining capacity and preserve a saved to
   // #464 起 Capacity 是可选列（默认列要容纳 Group/Country/Aff. Network 且不横溢），
   // 这里走用户真实路径打开它，而不是假设默认开。
   await page.getByTestId("column-picker").click();
-  await page.getByTestId("col-toggle-capacity").check();
+  await page.getByTestId("offers-column-option-capacity").check();
   await page.keyboard.press("Escape");
-  await expect(page.locator('thead th[data-col-key="capacity"]')).toBeVisible();
+  await expect(page.getByTestId("offers-col-header-capacity")).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "Capacity Offer" })).toContainText(
     "Exhausted · Day 0 / 2 left · Total 1 / 3 left",
   );
@@ -59,7 +64,9 @@ test("Offer list and editor show live remaining capacity and preserve a saved to
   await expect(page.getByRole("status", { name: "Offer capacity" })).toContainText("Exhausted");
   await page.getByLabel("Total cap", { exact: true }).fill("4");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  expect(current().total_cap).toBe(4);
+  await expect.poll(() => current().total_cap).toBe(4);
+  // #1148 E3 起编辑保存后停留在编辑器；回列表再重开验证已保存的 total cap 回显。
+  await page.getByTestId("app-sidebar").locator('a[href="/offers"]').click();
   await page.getByRole("link", { name: "Capacity Offer", exact: true }).click();
   await expect(page.getByLabel("Total cap", { exact: true })).toHaveValue("4");
 });
@@ -68,7 +75,7 @@ test("unavailable capacity is visible instead of zero or unlimited", async ({ pa
   await setup(page, true);
   await page.goto("/offers");
   await page.getByTestId("column-picker").click();
-  await page.getByTestId("col-toggle-capacity").check();
+  await page.getByTestId("offers-column-option-capacity").check();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("row").filter({ hasText: "Capacity Offer" })).toContainText("Unavailable");
   await page.getByRole("link", { name: "Capacity Offer", exact: true }).click();

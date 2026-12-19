@@ -3,7 +3,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { executeBatch, prepareStmt } from "../infra/db";
 import type { PostbackResult } from "./postback-outbound";
-import { redactOutboundPostbackUrl } from "./outbound-url";
+import { sanitizeLoggedUrl } from "./outbound-url";
 
 export interface AdminLogEntry {
   category: string; // postback|cron|import|maintenance
@@ -111,10 +111,24 @@ export function postbackResultsToLogs(
     entityId: r.entityId ?? fallbackEntityId,
     action: "outbound_fetch",
     method: r.method,
-    url: redactOutboundPostbackUrl(r.url),
+    url: sanitizeLoggedUrl(r.url),
     status: r.status,
     error: r.error,
     latencyMs: r.latency,
-    metadata: JSON.stringify({ attempts: r.attempts, ...(r.queueState ? { queueState: r.queueState } : {}) }),
+    metadata: JSON.stringify({
+      attempts: r.attempts,
+      ...(r.queueState ? { queueState: r.queueState } : {}),
+      ...(r.conversionId ? { conversion_id: r.conversionId } : {}),
+      ...(r.clickId ? { click_id: r.clickId } : {}),
+      ...(r.conversionStatus ? { conversion_status: r.conversionStatus } : {}),
+      ...(r.revenue != null ? { revenue: r.revenue } : {}),
+      ...(r.payout != null ? { payout: r.payout } : {}),
+      ...(r.currency ? { currency: r.currency } : {}),
+      ...(r.targetIndex != null ? { target_index: r.targetIndex } : {}),
+      ...(r.retryable !== undefined ? { retryable: r.retryable } : {}),
+      ...(r.terminal !== undefined ? { terminal: r.terminal } : {}),
+      ...(r.failureReason ? { failure_reason: r.failureReason } : {}),
+      ...(r.nextAttemptAt ? { next_attempt_at: r.nextAttemptAt } : {}),
+    }),
   }));
 }

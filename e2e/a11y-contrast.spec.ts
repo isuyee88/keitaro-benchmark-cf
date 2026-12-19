@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 import { mockArchiveApi, mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
@@ -20,33 +20,38 @@ function contrastOf(rgbA: string, rgbB: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-// #549 A01 五页对比度验收：light/dark 各 5 页 color-contrast=0 + 代表元素 computed 对比 +
-// Appearance 5 主题档冒烟。axe 规则限定 color-contrast（原票 serious 口径）。
-// 退修：全部页面使用代表性**非空**合成行（实体行/点击行/dashboard recent），
+/** #1543：元素文字色与最近非透明祖先背景的 computed 对比（浮层/透明背景元素用）。 */
+async function computedContrast(locator: Locator): Promise<{ color: string; background: string; ratio: number }> {
+  const cs = await locator.evaluate((el) => {
+    const s = getComputedStyle(el);
+    let background = s.backgroundColor;
+    let node: HTMLElement | null = el as HTMLElement;
+    while ((!background || background === "transparent" || background === "rgba(0, 0, 0, 0)") && node.parentElement) {
+      node = node.parentElement;
+      background = getComputedStyle(node).backgroundColor;
+    }
+    return { color: s.color, background };
+  });
+  return { ...cs, ratio: contrastOf(cs.color, cs.background) };
+}
+
+// #549 A01 五页对比度验收：light/soft/dark/dark-hc 各 5 页 color-contrast=0 + 代表元素 computed 对比 +
+// Appearance 主题档冒烟。axe 规则限定 color-contrast（serious/critical 口径）。
+// 全部页面使用代表性**非空**合成行（实体行/点击行/dashboard recent），
 // 等待实际 row 渲染后再 axe/computed——不用空页绿数代替整票。KPI（A02 已独立验收）不在此重复。
 //
-// ⚠️ 本文件仍有 5 条**真实无障碍缺陷**导致的红（2026-12-10 实测，勿改断言放行；缺陷修好后
-// 这些红应自然转绿，并删除本条注记）：
-// 1) Dashboard light/soft color-contrast、Recent Clicks 的 soft axe 复核：
-//    web/src/components/DashboardChart.tsx:219 图例文字用系列线色当**文本色**（13px normal 需 4.5:1）。
-//    light #f5f5f5 底实测：clicks 3.71 / uniques 4.31 / conversions 3.51 / cost 1.64 /
-//    revenue 3.31 / profit 2.47 / roi 2.62；soft #ececef 底 3.43/3.98/3.25/1.52/3.06/2.28/2.43。
-//    修法：图例文字改 `var(--tc-text)`，保留色块（aria-hidden 方块）继续标识系列色。
-// 2) soft /settings/main color-contrast：--tc-muted #6d7174 在 soft --tc-bg #ececef 上仅 4.17:1
-//    （web/src/styles.css:12 与 106-121：soft 档未覆盖 --tc-muted）；修法：soft 块补
-//    `--tc-muted: #5c6063`（#ececef/#f7f7f9/#e4e4e9 均 ≥4.5）。
-// 3) Settings Save 主按钮 computed：web/src/pages/settings/SettingsShell.tsx:61 已改为 Mantine
-//    <Button>（默认 filled 主色）→ 前景 #fff on #1d94c4 = 3.45:1，丢失 --tc-on-success 深前景
-//    （#65c367 上 8.95:1）。修法：恢复 `className="tc-btn tc-btn-primary min-w-[61px]"`。
+// 2026-12-15 复核：旧注释列出的 Trends 图例/soft muted/Settings Save 等缺陷已在当前代码修复，
+// 对应 axe 用例通过；另一批已确认仍存在的对比度缺口（Mantine 主按钮、Logs success/danger 等）
+// 跟踪在 #1543，不在本文件重复写过期说明。
 
 // 页面标题锚点 = 默认 locale（zh-CN，playwright.config.ts 固定）：Click log 标题已 i18n 化，
 // 渲染值为「点击日志」（原英文 "Clicks log" 锚点是页面双语化前的存量值）。
 const FIVE_PAGES: Array<{ path: string; testId?: string; heading?: string }> = [
-  { path: "/", heading: "Dashboard" },
+  { path: "/", heading: "仪表盘" },
   { path: "/campaigns", testId: "object-list-campaigns" },
   { path: "/offers", testId: "object-list-offers" },
   { path: "/reports/clicks", heading: "点击日志" },
-  { path: "/settings/main", heading: "Main settings" },
+  { path: "/settings/main", heading: "常规设置" },
 ];
 
 async function stubApp(page: Page) {
@@ -192,6 +197,40 @@ async function stubApp(page: Page) {
   );
 }
 
+/** #1543：系统日志成功状态行（真实渲染 --tc-success-strong 与 Clean log 危险按钮）。 */
+async function stubLogSuccessRow(page: Page) {
+  await page.route("**/api/admin/logs/system*", (r) =>
+    r.fulfill({
+      json: {
+        ok: true,
+        categories: ["postback"],
+        next_before: null,
+        logs: [
+          {
+            id: 1,
+            category: "postback",
+            entityType: "conversion",
+            entityId: "conv-1543",
+            action: "inbound_ok",
+            method: "POST",
+            url: "https://track.example/api/postback?conversion_id=conv-1543&click_id=click-1543",
+            status: 200,
+            error: null,
+            metadata: null,
+            createdAt: "2026-11-28T00:00:00Z",
+          },
+        ],
+      },
+    }),
+  );
+}
+
+/** #1543：Settings/System 的附加区块（告警规则 / 优化提案）空数据桩，避免 5xx 干扰 axe。 */
+async function stubSystemExtras(page: Page) {
+  await page.route("**/api/admin/alarm-rules**", (r) => r.fulfill({ json: { ok: true, rules: [] } }));
+  await page.route("**/api/admin/proposals**", (r) => r.fulfill({ json: { ok: true, items: [] } }));
+}
+
 /** 等待每个页面的实际数据行渲染（空页绿数不作整票验收）。 */
 async function expectDataRows(page: Page, path: string) {
   if (path === "/") await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid-1");
@@ -239,7 +278,7 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("Settings Save 主按钮使用 --tc-on-success 深前景（原白字 2.20 不达标）", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const save = page.getByTestId("settings-save");
     await expect(save).toBeVisible();
     // 初始 disabled（未 dirty）时禁用样式不反映正常状态配色：先真实编辑字段使 Save 启用。
@@ -264,7 +303,7 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   });
 
   test("Settings 帮助链接（.tc-link 消费者）使用 #1565c0", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const help = page.getByTestId("settings-help");
     await expect(help).toBeVisible();
     const color = await help.evaluate((el) => getComputedStyle(el).color);
@@ -272,28 +311,38 @@ test.describe("#549 A01 代表元素 computed 对比（实际消费样本）", (
   });
 
   test("弱文字 hint（--tc-text-muted 消费者）使用 #595d62", async ({ page }) => {
-    await openPage(page, { path: "/settings/main", heading: "Main settings" }, "light");
+    await openPage(page, { path: "/settings/main", heading: "常规设置" }, "light");
     const hint = page.getByTestId("settings-runtime-note");
     await expect(hint).toBeVisible();
     const color = await hint.evaluate((el) => getComputedStyle(el).color);
     expect(color).toBe("rgb(89, 93, 98)"); // #595d62
   });
   test("Spotlight 搜索输入 ::placeholder 与背景对比度 ≥4.5", async ({ page }) => {
-    await openPage(page, { path: "/", heading: "Dashboard" }, "light");
+    await openPage(page, { path: "/", heading: "仪表盘" }, "light");
     await page.getByRole("button", { name: "打开搜索", exact: true }).click();
     const input = page.getByRole("textbox", { name: "全局搜索" });
     await expect(input).toBeVisible();
     const cs = await input.evaluate((el) => {
       const s = getComputedStyle(el);
-      return { placeholder: getComputedStyle(el, "::placeholder").color, background: s.backgroundColor };
+      // Spotlight 的 input 自身背景可能是透明；取最近一个非透明祖先的有效底色。
+      let background = s.backgroundColor;
+      let node: HTMLElement | null = el as HTMLElement;
+      while (
+        (!background || background === "transparent" || background === "rgba(0, 0, 0, 0)") &&
+        node?.parentElement
+      ) {
+        node = node.parentElement;
+        background = getComputedStyle(node).backgroundColor;
+      }
+      return { placeholder: getComputedStyle(el, "::placeholder").color, background };
     });
     // 普通文字口径：placeholder 对比输入底 ≥4.5（不硬编码主题色，Mantine 主题随 accent 变）。
     expect(contrastOf(cs.placeholder, cs.background)).toBeGreaterThanOrEqual(4.5);
   });
   test("Recent Clicks 标题四主题 computed ≥4.5（soft 原 4.32:1，soft axe 复核 0 serious）", async ({ page }) => {
     for (const theme of ["light", "soft", "dark", "dark-hc"] as const) {
-      await openPage(page, { path: "/", heading: "Dashboard" }, theme);
-      const heading = page.getByRole("heading", { name: "Recent Clicks", exact: true });
+      await openPage(page, { path: "/", heading: "仪表盘" }, theme);
+      const heading = page.getByRole("heading", { name: "最近点击", exact: true });
       await expect(heading).toBeVisible();
       await expect(page.getByTestId("recent-clicks")).toContainText("original-click-uuid-1");
       const cs = await heading.evaluate((el) => {
@@ -393,4 +442,100 @@ test.describe("#549 Appearance 5 主题档冒烟（不回归）", () => {
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await expect(page.getByRole("radio", { name: "跟随系统", exact: true })).toBeChecked();
   });
+});
+
+// #1543：四主题 × 三条已核实缺口路线的真实渲染验收（Logs 成功/危险文本、System Mantine filled 按钮、
+// 打开的 ColumnPicker「not captured」）。spec 属 audit project（非阻塞异步 CI），但断言按 comparable 真数据行执行。
+test.describe("#1543 Logs / System / ColumnPicker 四主题对比度", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const theme of ["light", "soft", "dark", "dark-hc"] as const) {
+    test(`${theme}: /maintenance/logs 成功状态 + Clean log 危险按钮 axe 0 serious`, async ({ page }) => {
+      await stubApp(page);
+      await stubLogSuccessRow(page);
+      await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+      await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
+      await page.goto("/maintenance/logs");
+      await expect(page.getByTestId("maintenance-logs")).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      // 等待真实成功/重试状态行与危险按钮渲染（不以空页绿数代替）。
+      const recorded = page.getByText("Recorded", { exact: true }).first();
+      await expect(recorded).toBeVisible();
+      const clean = page.getByRole("button", { name: "Clean log", exact: true });
+      await expect(clean).toBeVisible();
+
+      const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+      const violations = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(
+        violations.map((v) => ({ id: v.id, nodes: v.nodes.length, targets: v.nodes.map((n) => n.target) })),
+        `${theme} /maintenance/logs color-contrast`,
+      ).toEqual([]);
+
+      // 成功状态文本必须用达 AA 的 token（修复前 --tc-success 填充色约 2.20:1）。
+      expect((await computedContrast(recorded)).ratio, `${theme} Recorded contrast`).toBeGreaterThanOrEqual(4.5);
+      // Clean log（危险按钮文本）必须 ≥4.5。
+      expect((await computedContrast(clean)).ratio, `${theme} Clean log contrast`).toBeGreaterThanOrEqual(4.5);
+    });
+
+    test(`${theme}: /settings/system Mantine filled 按钮 axe 0 serious 且前景/背景 ≥4.5`, async ({ page }) => {
+      await stubApp(page);
+      await stubSystemExtras(page);
+      await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
+      await page.goto("/settings/system");
+      await expect(page.getByRole("heading", { name: "系统设置", exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const saveRule = page.getByTestId("alarm-rule-save");
+      const scanZones = page.getByTestId("proposals-scan-zones");
+      await expect(saveRule).toBeVisible();
+      await expect(scanZones).toBeVisible();
+
+      const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+      const violations = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(
+        violations.map((v) => ({ id: v.id, nodes: v.nodes.length, targets: v.nodes.map((n) => n.target) })),
+        `${theme} /settings/system color-contrast`,
+      ).toEqual([]);
+
+      for (const button of [saveRule, scanZones]) {
+        const cs = await computedContrast(button);
+        expect(cs.ratio, `${theme} Mantine filled button ${await button.innerText()} contrast`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+        // 语义色映射：--tc-primary 绿底 + --tc-on-success 深前景（不再是 accent 底白字约 3.45:1）。
+        expect(cs.color, `${theme} filled button color`).toBe("rgb(11, 11, 12)");
+        expect(cs.background, `${theme} filled button background`).toBe("rgb(101, 195, 103)");
+      }
+    });
+
+    test(`${theme}: /reports/conversions 打开 ColumnPicker 面板 axe 0 serious（not captured ≥4.5 / ≥12px）`, async ({
+      page,
+    }) => {
+      // 转化日志保留未采集维度（如 campaignGroup / domainGroup），面板会真实渲染「not captured」；
+      // 点击日志已省略全部不可采集维度，无法覆盖该标记。
+      await stubApp(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.addInitScript((t) => localStorage.setItem("tc-theme", t), theme);
+      await page.goto("/reports/conversions");
+      await expect(page.getByRole("heading", { name: "转化日志", exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByTestId("column-picker").click();
+      const panel = page.getByTestId("column-picker-panel");
+      await expect(panel).toBeVisible();
+      const notCaptured = panel.getByText("未采集", { exact: true }).first();
+      await expect(notCaptured).toBeVisible();
+      await notCaptured.scrollIntoViewIfNeeded();
+
+      const results = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+      const violations = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(
+        violations.map((v) => ({ id: v.id, nodes: v.nodes.length, targets: v.nodes.map((n) => n.target) })),
+        `${theme} ColumnPicker open color-contrast`,
+      ).toEqual([]);
+
+      // 修复前 10px + --tc-text-faint 仅 1.88:1（light）。
+      expect((await computedContrast(notCaptured)).ratio, `${theme} not captured contrast`).toBeGreaterThanOrEqual(4.5);
+      const fontSize = await notCaptured.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(fontSize, `${theme} not captured font-size`).toBeGreaterThanOrEqual(12);
+    });
+  }
 });

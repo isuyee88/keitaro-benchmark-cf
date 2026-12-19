@@ -1,5 +1,8 @@
-// retention.ts —— #663 C3 高增长 D1 表保留策略（只读 dry-run 审计）。
-// 严格遵循 AGENTS.md：任何自动删除/purge 须取得用户明确批准；本模块只做 SELECT COUNT(*) 过期行数统计。
+// retention.ts —— #663 C3 / #1185 D5+D12 高增长 D1 表保留策略：常量、只读 dry-run 审计与清理安全门禁。
+// 只读审计：`auditRetentionDryRun` 仅 SELECT COUNT(*)，零删除零写入。
+// 受控物理清理见 [retention-purge.ts](./retention-purge.ts)（默认 `RETENTION_PURGE_MODE=off`；
+// apply 需 administrator + approvalRef + confirm:"PURGE"；cron 每日槽只读、绝不自动 DELETE）。
+// 安全边界（AGENTS.md §6）：删除远端数据须逐次明确批准；自动化不得自动删除。
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
@@ -22,6 +25,42 @@ export const RETENTION_TABLE_DATE_COL: Record<RetentionTable, string> = {
   click_stats_hourly: "hour_utc",
 };
 
+export const RETENTION_TABLES = Object.keys(DEFAULT_RETENTION_DAYS) as RetentionTable[];
+
+/** click_stats_hourly 为 WITHOUT ROWID 表：按完整主键（= 表本身）做有界删除，不能引用 rowid。 */
+export const CLICK_STATS_PK_COLUMNS = [
+  "hour_utc",
+  "campaign_id",
+  "offer_id",
+  "flow_id",
+  "landing_id",
+  "source_id",
+  "sub_id",
+  "country",
+  "device",
+  "os",
+  "browser",
+] as const;
+
+export type RetentionPurgeMode = "off" | "dry_run" | "apply";
+export const RETENTION_PURGE_MODES: readonly RetentionPurgeMode[] = ["off", "dry_run", "apply"];
+export const DEFAULT_RETENTION_PURGE_MODE: RetentionPurgeMode = "off";
+/** apply 的二次确认字面量（与端点 body.confirm 比对）。 */
+export const RETENTION_PURGE_CONFIRM = "PURGE";
+export const RETENTION_PURGE_LIMITS = {
+  batchSize: { default: 100, min: 1, max: 500 },
+  maxBatches: { default: 20, min: 1, max: 100 },
+  maxDurationMs: { default: 5_000, min: 100, max: 20_000 },
+  approvalRefMaxLength: 200,
+} as const;
+
+export type RetentionPurgeEnv = Partial<
+  Pick<
+    Env,
+    "RETENTION_ADMIN_LOGS_DAYS" | "RETENTION_CONTEXT_DAYS" | "RETENTION_STATUS_HISTORY_DAYS" | "RETENTION_ROLLUP_DAYS"
+  >
+> & { RETENTION_PURGE_MODE?: string };
+
 export interface RetentionTableAudit {
   table: RetentionTable;
   dateColumn: string;
@@ -36,6 +75,36 @@ export interface RetentionDryRunReport {
   tables: RetentionTableAudit[];
 }
 
+/** env `RETENTION_PURGE_MODE` 解析：缺省/非法值一律 fail-closed 为 off。 */
+export function retentionPurgeModeFromEnv(env?: { RETENTION_PURGE_MODE?: string }): RetentionPurgeMode {
+  const raw = String(env?.RETENTION_PURGE_MODE ?? "")
+    .trim()
+    .toLowerCase();
+  return (RETENTION_PURGE_MODES as readonly string[]).includes(raw) ? (raw as RetentionPurgeMode) : "off";
+}
+
+/** 单表保留天数：显式覆盖（≥1 整数）优先，否则 env/默认值。清理与审计共用同一真源。 */
+export function resolveRetentionDays(
+  table: RetentionTable,
+  override: Partial<Record<RetentionTable, number>> | undefined,
+  env: RetentionPurgeEnv | undefined,
+): number {
+  const raw = override?.[table];
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  return retentionDaysFromEnv(env)[table];
+}
+
+/** 过期行计数（只读）。 */
+export async function countExpired(db: D1Database, table: RetentionTable, cutoffISO: string): Promise<number> {
+  const row = await queryOne<{ expired: number | string }>(
+    db,
+    `SELECT COUNT(*) AS expired FROM ${table} WHERE ${RETENTION_TABLE_DATE_COL[table]} < ?`,
+    [cutoffISO],
+  );
+  return Number(row?.expired) || 0;
+}
+
+/** 只读 dry-run 审计：零删除、零写入。 */
 export async function auditRetentionDryRun(
   db: D1Database,
   opts: {
@@ -54,35 +123,17 @@ export async function auditRetentionDryRun(
 ): Promise<RetentionDryRunReport> {
   const nowMs = opts.nowMs ?? Date.now();
   const checkedAt = new Date(nowMs).toISOString();
-  const envDefaults = retentionDaysFromEnv(opts.env);
-  const tableNames = Object.keys(DEFAULT_RETENTION_DAYS) as RetentionTable[];
   const tables: RetentionTableAudit[] = [];
-
-  for (const table of tableNames) {
-    const rawDays = opts.retentionDays?.[table];
-    const retentionDays =
-      typeof rawDays === "number" && Number.isFinite(rawDays) && rawDays >= 1
-        ? Math.floor(rawDays)
-        : envDefaults[table];
+  for (const table of RETENTION_TABLES) {
+    const retentionDays = resolveRetentionDays(table, opts.retentionDays, opts.env);
     const cutoffISO = new Date(nowMs - retentionDays * 86_400_000).toISOString();
-    const dateColumn = RETENTION_TABLE_DATE_COL[table];
-    const row = await queryOne<{ expired: number | string }>(
-      db,
-      `SELECT COUNT(*) AS expired FROM ${table} WHERE ${dateColumn} < ?`,
-      [cutoffISO],
-    );
     tables.push({
       table,
-      dateColumn,
+      dateColumn: RETENTION_TABLE_DATE_COL[table],
       retentionDays,
       cutoffISO,
-      expiredCount: Number(row?.expired) || 0,
+      expiredCount: await countExpired(db, table, cutoffISO),
     });
   }
-
-  return {
-    checkedAt,
-    totalExpired: tables.reduce((sum, item) => sum + item.expiredCount, 0),
-    tables,
-  };
+  return { checkedAt, totalExpired: tables.reduce((sum, item) => sum + item.expiredCount, 0), tables };
 }

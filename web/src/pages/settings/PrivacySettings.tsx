@@ -31,7 +31,7 @@ export default function PrivacySettings({
 
   return (
     <SettingsShell
-      title="Privacy"
+      title={t("privacy.title", { defaultValue: "Privacy" })}
       dirty={dirty}
       saving={saving}
       saved={saved}

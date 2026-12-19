@@ -7,6 +7,13 @@ import { normalizeRedirectType, type OfferRedirectType } from "./click-response"
 import { queryAll, queryOne } from "../infra/db";
 import { parseNetworkOfferParameters, type NetworkOfferParameter } from "./network-offer-parameters";
 import { offerLandingMetadata, type OfferLandingMetadata } from "./offer-landing-metadata";
+import {
+  parseOfferMetadata,
+  parseOfferProbeStatus,
+  serializeOfferMetadata,
+  type OfferMetadata,
+  type OfferOutboundMode,
+} from "../../shared/offer-metadata";
 
 export interface OfferConfig extends OfferLandingMetadata {
   offerId: string;
@@ -16,6 +23,12 @@ export interface OfferConfig extends OfferLandingMetadata {
   status?: string; // active | paused | archived；旧缓存缺省视为 active
   redirectType?: OfferRedirectType; // 旧缓存缺省 302；CRUD 保存时同步 D1 redirect_type
   networkOfferParameters?: NetworkOfferParameter[];
+  outboundMode?: OfferOutboundMode;
+  hideReferer?: boolean;
+  probeFirstHopDomain?: string | null;
+  probeLastHopDomain?: string | null;
+  probeIntermediateDomains?: string[];
+  offerMetadata?: OfferMetadata;
 }
 
 export function offerConfigKey(offerId: string): string {
@@ -39,6 +52,17 @@ export async function syncOfferConfig(
   if (value) await kv.put(key, JSON.stringify(value));
 }
 
+function buildProbeExtras(rawProbe: unknown): Partial<OfferConfig> {
+  const probe = parseOfferProbeStatus(rawProbe);
+  if (!probe) return {};
+  const intermediateDomains = probe.domains.length > 2 ? probe.domains.slice(1, probe.domains.length - 1) : [];
+  return {
+    probeFirstHopDomain: probe.firstHopDomain,
+    probeLastHopDomain: probe.lastHopDomain,
+    probeIntermediateDomains: intermediateDomains,
+  };
+}
+
 /** Shared projection for CRUD publication and bounded D1 reconciliation. */
 export function buildOfferConfig(
   row: Record<string, unknown>,
@@ -46,6 +70,7 @@ export function buildOfferConfig(
 ): OfferConfig | null {
   if (typeof row.id !== "string" || typeof row.url !== "string") return null;
   const networkOfferParameters = parseNetworkOfferParameters(row.network_offer_parameters);
+  const hasParams = networkOfferParameters.length > 0 || existing?.networkOfferParameters !== undefined;
   return {
     ...existing,
     ...offerLandingMetadata(row),
@@ -53,8 +78,12 @@ export function buildOfferConfig(
     url: row.url,
     redirectType: normalizeRedirectType(row.redirect_type),
     ...(typeof row.status === "string" ? { status: row.status } : {}),
-    ...(networkOfferParameters.length || existing?.networkOfferParameters !== undefined
-      ? { networkOfferParameters }
+    ...(hasParams ? { networkOfferParameters } : {}),
+    ...(row.outbound_mode === "redirect_302" ? { outboundMode: "redirect_302" as const } : {}),
+    ...(row.hide_referer === 1 || row.hide_referer === true ? { hideReferer: true } : {}),
+    ...buildProbeExtras(row.probe_status_json),
+    ...(serializeOfferMetadata(parseOfferMetadata(row.metadata_json))
+      ? { offerMetadata: parseOfferMetadata(row.metadata_json) }
       : {}),
   };
 }

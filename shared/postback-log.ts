@@ -1,7 +1,16 @@
+/**
+ * @module shared/postback-log
+ * Shared S2S postback task/attempt log types, filter constants, and pagination shapes.
+ */
+/** Valid lifecycle states for outbound S2S delivery tasks. */
 export const TASK_STATES = ["waiting", "retry_pending", "in_flight", "delivered", "failed"] as const;
+/** Valid outcome states for individual S2S HTTP delivery attempts. */
 export const ATTEMPT_STATES = ["succeeded", "failed"] as const;
+/** Entity ID column names associated with S2S postback tasks. */
 export const ENTITY_TYPES = ["campaign_id", "source_id", "network_id"] as const;
+/** Active S2S log view mode (`queue` or `attempts`). */
 export type S2SView = "queue" | "attempts";
+/** Unified S2S postback log row returned by the admin API. */
 export interface S2SLogRow {
   id: number;
   createdAt: string;
@@ -24,12 +33,18 @@ export interface S2SLogRow {
   reason?: string | null;
   attempts: number | null;
   queueState: string | null;
-  conversionId?: string;
+  conversionId?: string | null;
+  clickId?: string | null;
+  retryable?: boolean | null;
+  terminal?: boolean | null;
+  failureReason?: string | null;
+  nextAttemptAt?: string | null;
   availableAt?: string;
   deliveredAt?: string | null;
   updatedAt?: string;
   latencyMs?: number | null;
 }
+/** Paginated S2S postback log API response. */
 export interface S2SLogPage {
   ok: true;
   rows: S2SLogRow[];
@@ -46,6 +61,7 @@ export interface S2SLogFilter {
   state: string;
 }
 
+/** Default empty filter state for S2S log queries. */
 export const EMPTY_S2S_LOG_FILTER: S2SLogFilter = {
   since: "",
   until: "",

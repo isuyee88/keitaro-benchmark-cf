@@ -1,3 +1,7 @@
+/**
+ * @module shared/custom-metrics
+ * Safe AST parser, evaluator, formatter, and highlight rules for user-defined custom metrics.
+ */
 // custom-metrics.ts —— 自定义指标公式的**白名单解析器**（服务端校验 + 前端求值共用）。
 // 目标（#14）：公式只能由报表已返回的基础指标、数字字面量、四则运算与括号构成；
 // 任何未知标识符、函数调用、属性访问、比较/赋值/分号等一律拒绝——不做字符串拼接求值，
@@ -26,21 +30,45 @@ export const CUSTOM_METRIC_FIELDS = [
   "roi",
 ] as const;
 
+/** Allowed base metric field identifier in custom metric formulas. */
 export type CustomMetricField = (typeof CUSTOM_METRIC_FIELDS)[number];
 
+/** Maximum character length for a custom metric formula expression. */
 export const CUSTOM_METRIC_MAX_LENGTH = 500;
 
+/** Parsed expression AST node for custom metric evaluation. */
 export type MetricAst =
   | { kind: "num"; value: number }
   | { kind: "ref"; name: CustomMetricField }
   | { kind: "neg"; operand: MetricAst }
   | { kind: "add" | "sub" | "mul" | "div"; left: MetricAst; right: MetricAst };
 
+/** Result of parsing a custom metric formula string. */
 export type FormulaParse = { ok: true; ast: MetricAst; fields: CustomMetricField[] } | { ok: false; error: string };
 
 type Token = { t: "num"; v: number } | { t: "ident"; v: string } | { t: "op"; v: "+" | "-" | "*" | "/" | "(" | ")" };
 
-class FormulaError extends Error {}
+/** Optional i18n resolver for formula validation error messages. */
+export type FormulaLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function formulaMessage(
+  t: FormulaLabelResolver | undefined,
+  key: string,
+  fallback: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`customMetricFormula.${key}`, fallback, values) : fallback;
+}
+
+class FormulaError extends Error {
+  constructor(
+    readonly key: string,
+    readonly fallback: string,
+    readonly values?: Record<string, unknown>,
+  ) {
+    super(fallback);
+  }
+}
 
 function tokenize(src: string): Token[] {
   const out: Token[] = [];
@@ -58,11 +86,12 @@ function tokenize(src: string): Token[] {
         j += 1;
         const start = j;
         while (j < src.length && src[j] >= "0" && src[j] <= "9") j += 1;
-        if (j === start) throw new FormulaError(`数字格式错误：位置 ${i + 1} 的小数点后缺数字`);
+        if (j === start)
+          throw new FormulaError("badDecimal", `数字格式错误：位置 ${i + 1} 的小数点后缺数字`, { pos: i + 1 });
       }
       const text = src.slice(i, j);
       const v = Number(text);
-      if (!Number.isFinite(v)) throw new FormulaError(`数字超出范围：${text}`);
+      if (!Number.isFinite(v)) throw new FormulaError("numberRange", `数字超出范围：${text}`, { value: text });
       out.push({ t: "num", v });
       i = j;
       continue;
@@ -79,26 +108,41 @@ function tokenize(src: string): Token[] {
       i += 1;
       continue;
     }
-    throw new FormulaError(`不支持的字符 "${ch}"（位置 ${i + 1}）：只允许指标名、数字、+ - * / 和括号`);
+    throw new FormulaError(
+      "unsupportedChar",
+      `不支持的字符 "${ch}"（位置 ${i + 1}）：只允许指标名、数字、+ - * / 和括号`,
+      { char: ch, pos: i + 1 },
+    );
   }
   return out;
 }
 
 /** 解析公式；失败时返回可直接展示给管理员的中文原因。 */
-export function parseFormula(src: string): FormulaParse {
+export function parseFormula(src: string, t?: FormulaLabelResolver): FormulaParse {
   const text = typeof src === "string" ? src.trim() : "";
-  if (!text) return { ok: false, error: "公式不能为空" };
+  if (!text) return { ok: false, error: formulaMessage(t, "empty", "公式不能为空") };
   if (text.length > CUSTOM_METRIC_MAX_LENGTH) {
-    return { ok: false, error: `公式过长（最多 ${CUSTOM_METRIC_MAX_LENGTH} 字符）` };
+    return {
+      ok: false,
+      error: formulaMessage(t, "tooLong", `公式过长（最多 ${CUSTOM_METRIC_MAX_LENGTH} 字符）`, {
+        max: CUSTOM_METRIC_MAX_LENGTH,
+      }),
+    };
   }
 
   let tokens: Token[];
   try {
     tokens = tokenize(text);
   } catch (e) {
-    return { ok: false, error: e instanceof FormulaError ? e.message : "公式无法解析" };
+    return {
+      ok: false,
+      error:
+        e instanceof FormulaError
+          ? formulaMessage(t, e.key, e.fallback, e.values)
+          : formulaMessage(t, "parseFailed", "公式无法解析"),
+    };
   }
-  if (tokens.length === 0) return { ok: false, error: "公式不能为空" };
+  if (tokens.length === 0) return { ok: false, error: formulaMessage(t, "empty", "公式不能为空") };
 
   const fields = new Set<CustomMetricField>();
   let pos = 0;
@@ -110,7 +154,7 @@ export function parseFormula(src: string): FormulaParse {
 
   function primary(): MetricAst {
     const tk = peek();
-    if (!tk) throw new FormulaError("公式不完整：缺少操作数");
+    if (!tk) throw new FormulaError("missingOperand", "公式不完整：缺少操作数");
     if (tk.t === "num") {
       pos += 1;
       return { kind: "num", value: tk.v };
@@ -118,7 +162,10 @@ export function parseFormula(src: string): FormulaParse {
     if (tk.t === "ident") {
       pos += 1;
       if (!(CUSTOM_METRIC_FIELDS as readonly string[]).includes(tk.v)) {
-        throw new FormulaError(`未知指标 "${tk.v}"：可用 ${CUSTOM_METRIC_FIELDS.join(", ")}`);
+        throw new FormulaError("unknownField", `未知指标 "${tk.v}"：可用 ${CUSTOM_METRIC_FIELDS.join(", ")}`, {
+          name: tk.v,
+          fields: CUSTOM_METRIC_FIELDS.join(", "),
+        });
       }
       const name = tk.v as CustomMetricField;
       fields.add(name);
@@ -127,11 +174,11 @@ export function parseFormula(src: string): FormulaParse {
     if (tk.t === "op" && tk.v === "(") {
       pos += 1;
       const inner = expr();
-      if (!isOp(")")) throw new FormulaError("括号不匹配：缺少 )");
+      if (!isOp(")")) throw new FormulaError("missingParen", "括号不匹配：缺少 )");
       pos += 1;
       return inner;
     }
-    throw new FormulaError(`公式不完整：遇到 "${tk.v}"，此处应为指标、数字或 (`);
+    throw new FormulaError("unexpectedToken", `公式不完整：遇到 "${tk.v}"，此处应为指标、数字或 (`, { token: tk.v });
   }
 
   function unary(): MetricAst {
@@ -177,19 +224,25 @@ export function parseFormula(src: string): FormulaParse {
     if (pos !== tokens.length) {
       const tk = tokens[pos];
       const shown = tk.t === "num" ? String(tk.v) : tk.v;
-      throw new FormulaError(`公式有多余内容："${shown}"`);
+      throw new FormulaError("trailing", `公式有多余内容："${shown}"`, { shown });
     }
     // 只由数字与运算符组成（如 "1 + 2"）没有报表含义，视为无效。
-    if (fields.size === 0) throw new FormulaError("公式至少要引用一个指标");
+    if (fields.size === 0) throw new FormulaError("needsField", "公式至少要引用一个指标");
     return { ok: true, ast, fields: [...fields] };
   } catch (e) {
-    return { ok: false, error: e instanceof FormulaError ? e.message : "公式无法解析" };
+    return {
+      ok: false,
+      error:
+        e instanceof FormulaError
+          ? formulaMessage(t, e.key, e.fallback, e.values)
+          : formulaMessage(t, "parseFailed", "公式无法解析"),
+    };
   }
 }
 
 /** 便捷校验：合法返回 null，非法返回原因。 */
-export function formulaError(src: string): string | null {
-  const r = parseFormula(src);
+export function formulaError(src: string, t?: FormulaLabelResolver): string | null {
+  const r = parseFormula(src, t);
   return r.ok ? null : r.error;
 }
 
@@ -245,8 +298,10 @@ export function formatMetricValue(value: number, format: "number" | "money" | "p
 // 规则 = 操作符 + 阈值，命中时值按 tone 显示（"neg" 红 / "pos" 绿）；不以色为唯一通道——
 // 调用方需叠加符号（▲▼），与 #54 B3 的 ToneValue 双通道口径一致。
 
+/** Comparison operator for conditional metric highlight rules. */
 export type HighlightOp = "<" | "<=" | ">" | ">=";
 
+/** Conditional highlight rule applied to evaluated custom metric cells. */
 export interface HighlightRule {
   op: HighlightOp;
   threshold: number;
@@ -267,4 +322,5 @@ export function highlightTone(rule: HighlightRule | undefined, value: number): "
   return hit ? rule.tone : null;
 }
 
+/** Maximum number of highlight rules allowed per custom metric. */
 export const HIGHLIGHT_RULES_MAX = 2;

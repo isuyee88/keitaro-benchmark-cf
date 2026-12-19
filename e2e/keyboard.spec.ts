@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
 
-import { mockEntityApi } from "./helpers";
+import { mockDashboardApi, mockEntityApi } from "./helpers";
 
 // F06 键盘可达性：Tab 能到达侧栏导航，Enter 可激活并完成路由跳转。
 test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) => {
   await mockEntityApi(page);
+  // Dashboard 首屏还会请求 `/api/dashboard/bootstrap`；缺桩 401 会跳登录页。
+  await mockDashboardApi(page);
   await page.route("**/api/report/over**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );
@@ -36,7 +38,7 @@ test("keyboard: Tab reaches sidebar link and Enter navigates", async ({ page }) 
   );
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 
   // 最多 20 次 Tab，直到焦点落在 Offers 链接（侧栏顺序可能随导航组调整）。
   let reached = false;

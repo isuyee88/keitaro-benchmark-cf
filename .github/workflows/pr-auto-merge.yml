@@ -1,0 +1,67 @@
+name: pr-auto-merge
+
+# PR 自动合入（防假成功 + BEHIND 自愈）：
+# 当 `ci` 在 pull_request 上完成时，由 `.github/scripts/pr-auto-merge-driver.mjs` 编排：
+#   1. 经 `.github/scripts/pr-auto-merge-gate.mjs` 严格校验：
+#      - `detect changes`、`lint + typecheck`、`ci summary gate` 必须全部为 `success`；
+#      - 非纯文档 PR 时，`unit` / `ops-gate` / `qa` / `cloudflare` 必须全部为 `success`（禁止 `skipped` 假绿）；
+#      - 任何失败/取消任务经 `deploy-gate.mjs` 校验必须属于 canonical 非阻塞（perf/e2e/codex），
+#        未知或阻塞任务一律 fail-closed 拦截；
+#      - 跳过 draft、fork、非 main 目标分支、带 do-not-merge/hold 标签、SHA 已过期或合并状态未知的 PR。
+#   2. 门禁全绿但 PR `mergeStateStatus == BEHIND`（strict 分支保护）时：
+#      - `gh pr update-branch` 更新分支；GITHUB_TOKEN 的写事件不会触发新 workflow，因此显式 dispatch
+#        `ci.yml` 到新 head，等其完成后**重新过同一套阻塞门禁**，通过才允许合并（不放水）；
+#      - 并发合并导致 main 再次前进时重试（有界），仍失败则显式报错。
+#   3. 校验通过后以 `--match-head-commit <当前 head>` squash 合入 `main`，同一 PR 仅成功合并一次。
+#
+# ⚠️ Bot 合并的 push 事件不会触发下游 workflow（GitHub 默认：GITHUB_TOKEN 产生的 push 不链式触发）。
+# 因此合并成功后必须显式 dispatch `ci.yml`（ref=main），让 `ci` 在 main 上真实跑完阻塞门禁，
+# 再由 `deploy.yml` 的 workflow_run 完成上线。否则会出现「main 已前进、生产仍是旧 tag」的静默漂移
+# （2026-12-17 实测：合并 88d78eaf 后无 main ci/deploy，prod 停在 ca6e4280）。
+# `workflow_dispatch` 产生的 ci run 不会触发 deploy.yml 的 workflow_run（实测 2026-12-17），
+# 因此 main ci 通过后必须显式 dispatch deploy；任何一步失败都必须 fail-closed。
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+# 同一 PR 分支的 auto-merge run 串行化（不含 run id）：避免同一 PR 的并发 run 重复 update/merge；
+# 不同 PR 分支仍可并行。已合并/关闭的 PR 由 driver 的 gate 直接 skip。
+concurrency:
+  group: pr-auto-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  # dispatch ci.yml/deploy.yml 以及 update-branch 后补触发复验需要 actions: write。
+  actions: write
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'success' ||
+       github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    # 最坏情况：2 轮 update-branch + 复验 ci（每轮 ~9 分钟）+ main ci（~9 分钟）+ 余量。
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/scripts
+            ops/scripts/dev
+
+      - name: Verify non-false-success CI, self-heal BEHIND, and merge PR into main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          PR_HINT: ${{ github.event.workflow_run.pull_requests[0].number }}
+          REPO: ${{ github.repository }}
+        run: node .github/scripts/pr-auto-merge-driver.mjs

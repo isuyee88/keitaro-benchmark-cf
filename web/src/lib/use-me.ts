@@ -23,7 +23,12 @@ export function sessionIdentity(): string {
   return sessionFingerprint(getToken());
 }
 
-export function useMe(): { me: Me | undefined; loaded: boolean } {
+export function useMe(): {
+  me: Me | undefined;
+  loaded: boolean;
+  error: unknown;
+  refetch: () => Promise<unknown>;
+} {
   // #614：按会话身份隔离缓存并立即失鲜——同文档换账号（writer→signout→reader）后，
   // 不能复用上一个身份的 me（60s stale 会让只读账号仍显示写入口）。
   const q = useQuery({
@@ -33,7 +38,8 @@ export function useMe(): { me: Me | undefined; loaded: boolean } {
     refetchOnMount: "always",
     retry: false,
   });
-  return { me: q.data, loaded: q.isSuccess };
+  // F-INT-04：调用方需要区分「加载中」与「加载失败」；只暴露 loaded 会让失败永久显示 Loading。
+  return { me: q.data, loaded: q.isSuccess, error: q.error, refetch: q.refetch };
 }
 
 /** 读成员可读可访问数据；administrator 全放行（write 隐含可读）。 */

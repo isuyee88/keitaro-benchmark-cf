@@ -87,37 +87,39 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
     }>;
   const metadataOf = (index = 0) => JSON.parse(ignoredLogs()[index].metadata) as Record<string, unknown>;
 
-  describe("缺 status / 未训练 status（默认 ignore）", () => {
-    it("缺 status：返回 202、不写转化、落 admin_logs(ignored, reason=missing_status)", async () => {
+  describe("缺 status / 未训练 status（默认 allow 入库，不丢转化）", () => {
+    it("缺 status：返回 200、按默认 sale 入账，不再落 ignored 日志", async () => {
       const response = await postback("missing-status");
 
-      expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "missing_status" });
-      expect(conversionRows()).toEqual([]);
-      expect(ignoredLogs()).toEqual([
-        { category: "postback", action: "ignored", error: "missing_status", metadata: expect.any(String) },
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, status: 200 });
+      expect(conversionRows()).toEqual([
+        {
+          conversion_id: "missing-status",
+          status: "approved",
+          status_raw: "",
+          conversion_type: "sale",
+          revenue: 0,
+        },
       ]);
-      expect(metadataOf()).toMatchObject({
-        reason: "missing_status",
-        status_raw: null,
-        mode: "ignore",
-        conversion_id: "missing-status",
-      });
+      expect(ignoredLogs()).toEqual([]);
     });
 
-    it("未训练 status：返回 202、不写 approved sale、审计记录保留 status_raw", async () => {
+    it("未训练 status：返回 200 并入账为 custom，保留 status_raw", async () => {
       const response = await postback("unsupported-status", { status: "pending", revenue: 99 });
 
-      expect(response.status).toBe(202);
-      expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
-      expect(conversionRows()).toEqual([]);
-      expect(ignoredLogs()).toHaveLength(1);
-      expect(metadataOf()).toMatchObject({
-        reason: "unsupported_status",
-        status_raw: "pending",
-        mode: "ignore",
-        conversion_id: "unsupported-status",
-      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, status: 200 });
+      expect(conversionRows()).toEqual([
+        {
+          conversion_id: "unsupported-status",
+          status: "approved",
+          status_raw: "pending",
+          conversion_type: "custom",
+          revenue: 99,
+        },
+      ]);
+      expect(ignoredLogs()).toEqual([]);
     });
 
     it("训练命中与配置值命中仍然正常入账（忽略只针对未训练/缺失）", async () => {
@@ -147,6 +149,18 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
   });
 
   describe("POSTBACK_STATUS_MODE 灰度与回滚", () => {
+    it("ignore：显式配置时保留忽略并记日志的行为（可手动回滚）", async () => {
+      const response = await postback(
+        "ignore-untrained",
+        { status: "pending", revenue: 8 },
+        { POSTBACK_STATUS_MODE: "ignore" },
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
+      expect(conversionRows()).toEqual([]);
+      expect(metadataOf()).toMatchObject({ reason: "unsupported_status", mode: "ignore" });
+    });
+
     it("warn：仍不入账，但额外打结构化告警并保留同一份审计", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       try {
@@ -156,8 +170,8 @@ describe("postback status mode (#1188) and rebill revenue (#1189)", () => {
           { POSTBACK_STATUS_MODE: "warn" },
         );
 
-        expect(response.status).toBe(202);
-        expect(await response.json()).toEqual({ ok: true, status: 202, ignored: "unsupported_status" });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true, status: 200, ignored: "unsupported_status" });
         expect(conversionRows()).toEqual([]);
         expect(metadataOf()).toMatchObject({ reason: "unsupported_status", mode: "warn" });
         expect(warn.mock.calls.some((call) => JSON.stringify(call).includes("postback"))).toBe(true);

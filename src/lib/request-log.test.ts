@@ -71,9 +71,9 @@ describe("application request logs", () => {
       },
       env,
     );
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: false, status: 200 });
     expect(JSON.stringify(log.mock.calls)).not.toContain("sentinel");
-    expect(requestLog()).toMatchObject({ method: "POST", route: "/api/postback", status: 401 });
   });
 
   it("uses the registered template when authentication stops before the handler", async () => {
@@ -129,11 +129,11 @@ describe("application request logs", () => {
         { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) },
         env,
       );
-      expect(res.status).toBe(401);
-      expect(requestLog()).toMatchObject({
-        route: "/api/postback",
-        status: 401,
-        reason: "Postback authentication failed",
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        ok: false,
+        status: 200,
+        error: "missing postback key",
       });
     });
   });

@@ -1,0 +1,196 @@
+/**
+ * Platform-specific CAPI event payload builders and endpoint resolution.
+ *
+ * @module lib/capi/payloads
+ */
+
+import { FB_DEFAULT_API_VERSION, FB_EVENTS_URL, GOOGLE_EVENTS_URL, TIKTOK_EVENTS_URL } from "./config";
+import type { CapiConfig, CapiConversionEventInput, CapiEventPayload, CapiPlatform, CapiSecretEnv } from "./types";
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Formats a raw `fbclid` into Meta's `fb.1.<timestamp_ms>.<fbclid>` `fbc` cookie string. */
+export function formatFbc(fbclid: string, capturedAtIso?: string): string {
+  if (fbclid.startsWith("fb.")) return fbclid;
+  const ms = capturedAtIso ? Date.parse(capturedAtIso) : Date.now();
+  const ts = Number.isFinite(ms) ? ms : Date.now();
+  return `fb.1.${ts}.${fbclid}`;
+}
+
+/** Sanitizes `sub_ids` alias entries before embedding them in outbound CAPI event payloads. */
+export function sanitizeSubIds(subIds: unknown, limit = 16): Record<string, string | number> {
+  if (!subIds || typeof subIds !== "object") return {};
+  const out: Record<string, string | number> = {};
+  const entries = Object.entries(subIds as Record<string, unknown>);
+  for (const [key, value] of entries) {
+    if (Object.keys(out).length >= limit) break;
+    if (!/^[A-Za-z0-9_]{1,32}$/.test(key)) continue;
+    if (typeof value === "number" && Number.isFinite(value)) out[key] = value;
+    else if (typeof value === "string" && value.length > 0 && value.length <= 200) out[key] = value;
+  }
+  return out;
+}
+
+/** Converts an ISO8601 timestamp string to whole Unix seconds, falling back to `nowMs`. */
+export function unixSeconds(iso: string, nowMs = Date.now()): number {
+  const ms = !Number.isNaN(Date.parse(iso)) ? Date.parse(iso) : nowMs;
+  return Math.floor(ms / 1000);
+}
+
+function baseEvent(event: CapiConversionEventInput, eventName: string) {
+  return {
+    event_id: event.conversionId,
+    event_time: unixSeconds(event.createdAt),
+    event: eventName,
+    click_id: event.clickId,
+    campaign_id: event.campaignId ?? undefined,
+    offer_id: event.offerId ?? undefined,
+    source_id: event.sourceId ?? undefined,
+    status: event.status ?? undefined,
+    value: typeof event.revenue === "number" && Number.isFinite(event.revenue) ? event.revenue : 0,
+  };
+}
+
+/** Builds a Meta Conversions API (`graph.facebook.com/<version>/<pixel>/events`) payload. */
+export async function facebookEventPayload(
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+  testEventCode?: string,
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const customData: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_ids: event.offerId != null && event.offerId !== "" ? [event.offerId] : undefined,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
+
+      const userData: Record<string, unknown> = {};
+      if (event.clientIp) userData.client_ip_address = event.clientIp;
+      if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
+      const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
+      if (fbc) userData.fbc = fbc;
+      if (event.fbp) userData.fbp = event.fbp;
+      if (event.externalId) userData.external_id = await sha256Hex(event.externalId);
+
+      return {
+        event_name: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        action_source: "website",
+        ...(event.eventSourceUrl ? { event_source_url: event.eventSourceUrl } : {}),
+        ...(Object.keys(userData).length > 0 ? { user_data: userData } : {}),
+        custom_data: customData,
+      };
+    }),
+  );
+  return {
+    raw: { data, ...(testEventCode && testEventCode.length > 0 ? { test_event_code: testEventCode } : {}) },
+    eventIds: events.map((e) => e.conversionId),
+  };
+}
+
+/** Builds a TikTok Events API (`business-api.tiktok.com/open_api/v1.3/event/track/`) payload. */
+export async function tiktokEventPayload(
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+): Promise<CapiEventPayload> {
+  const data = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const properties: Record<string, unknown> = {
+        value: base.value,
+        currency,
+        content_id: event.offerId ?? undefined,
+        content_type: "product",
+        order_id: event.conversionId,
+        click_id: event.clickId,
+      };
+      const cleaned = sanitizeSubIds(event.subIds);
+      if (Object.keys(cleaned).length > 0) properties.sub_ids = cleaned;
+
+      const user: Record<string, unknown> = {};
+      if (event.clientIp) user.ip = event.clientIp;
+      if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
+      if (event.ttclid) user.ttclid = event.ttclid;
+      if (event.externalId) user.external_id = await sha256Hex(event.externalId);
+
+      return {
+        event: base.event,
+        event_time: base.event_time,
+        event_id: base.event_id,
+        ...(Object.keys(user).length > 0 ? { user } : {}),
+        ...(event.eventSourceUrl ? { page: { url: event.eventSourceUrl } } : {}),
+        properties,
+      };
+    }),
+  );
+  return { raw: { event_source: "web", data }, eventIds: events.map((e) => e.conversionId) };
+}
+
+/** Builds a Google Enhanced Conversions / GA4 Measurement Protocol payload with `transaction_id = event_id = conversionId`. */
+export function googleEventPayload(
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+): CapiEventPayload {
+  const firstClickId = events[0]?.clickId || "server";
+  const mapped = events.map((event) => {
+    const base = baseEvent(event, eventName);
+    const cleaned = sanitizeSubIds(event.subIds);
+    return {
+      name: base.event,
+      params: {
+        transaction_id: base.event_id,
+        event_id: base.event_id,
+        value: base.value,
+        currency,
+        click_id: event.clickId,
+        ...(event.campaignId ? { campaign_id: event.campaignId } : {}),
+        ...(event.offerId ? { offer_id: event.offerId } : {}),
+        ...(Object.keys(cleaned).length > 0 ? { sub_ids: cleaned } : {}),
+      },
+    };
+  });
+  return {
+    raw: {
+      client_id: firstClickId,
+      timestamp_micros: String(unixSeconds(events[0]?.createdAt ?? new Date().toISOString()) * 1_000_000),
+      events: mapped,
+    },
+    eventIds: events.map((e) => e.conversionId),
+  };
+}
+
+/** Dispatches payload construction to the appropriate platform builder. */
+export async function buildPlatformPayload(
+  platform: CapiPlatform,
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+  testEventCode?: string,
+): Promise<CapiEventPayload> {
+  if (platform === "facebook") return facebookEventPayload(events, eventName, currency, testEventCode);
+  if (platform === "google") return googleEventPayload(events, eventName, currency);
+  return tiktokEventPayload(events, eventName, currency);
+}
+
+/** Returns the fixed, token-free outbound endpoint URL for `platform`. */
+export function providerEndpoint(platform: CapiPlatform, config: CapiConfig, env: CapiSecretEnv): string {
+  if (platform === "facebook") {
+    const apiVersion = env.FB_CAPI_API_VERSION?.trim() || FB_DEFAULT_API_VERSION;
+    return FB_EVENTS_URL(apiVersion, config.facebook.sourceId);
+  }
+  if (platform === "google") return GOOGLE_EVENTS_URL(config.google.sourceId);
+  return TIKTOK_EVENTS_URL;
+}

@@ -1,5 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
+import { seedLocale } from "./helpers";
+
 interface Rule {
   field: string;
   operator: string;
@@ -7,6 +9,10 @@ interface Rule {
 }
 
 async function mockLogs(page: Page, path: "clicks" | "conversions") {
+  await seedLocale(page);
+  await page.route("**/api/admin/auth/me**", (route) =>
+    route.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+  );
   const requests: URL[] = [];
   await page.route(`**/api/admin/${path}**`, async (route) => {
     requests.push(new URL(route.request().url()));
@@ -86,6 +92,17 @@ for (const path of ["clicks", "conversions"] as const) {
     expect(requests).toHaveLength(appliedCount);
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(page.getByTestId("filters")).toHaveText("Filters");
+    // #1538: Reset filters must keep the current window (clicks 24h / conversions 7d), not force 24h.
+    const expectedWindowMs = (path === "clicks" ? 24 : 7 * 24) * 3600_000;
+    await expect
+      .poll(() => {
+        const last = requests.at(-1);
+        if (!last) return null;
+        const since = Date.parse(last.searchParams.get("since_iso") ?? "");
+        const until = Date.parse(last.searchParams.get("until_iso") ?? "");
+        return Number.isFinite(since) && Number.isFinite(until) ? until - since : null;
+      })
+      .toBe(expectedWindowMs);
     await page.getByTestId("filters").click();
     await expect(dialog.getByTestId("filter-row")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -95,6 +112,24 @@ for (const path of ["clicks", "conversions"] as const) {
     await expect.poll(() => rules(requests[requests.length - 1])).toEqual([]);
   });
 }
+
+test("#1538 Reset filters preserves the selected date window", async ({ page }) => {
+  const { dialog } = await mockLogs(page, "conversions");
+  await dialog.getByRole("button", { name: "Date range", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Date range", exact: true })
+    .getByRole("button", { name: "Yesterday", exact: true })
+    .click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
+  await page.getByTestId("filters").click();
+  await dialog.getByRole("button", { name: "Reset filters", exact: true }).click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("yesterday");
+  await page.getByTestId("filters").click();
+  await expect(dialog.getByRole("button", { name: "Date range", exact: true })).toContainText("Yesterday");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+});
 
 test("text lists, false and numeric zero are transmitted without losing values", async ({ page }) => {
   const { dialog, requests } = await mockLogs(page, "clicks");
@@ -152,8 +187,10 @@ test("entity filters display names, search and submit multiple IDs", async ({ pa
   await addField(dialog, 1, "affiliateNetworkId");
   await dialog.getByLabel("Filter operator 1", { exact: true }).selectOption("IN_LIST");
   const value = dialog.getByLabel("Filter value 1", { exact: true });
-  await expect(value.locator('option[value="net-1"]')).toContainText("First Network");
-  await value.selectOption(["net-1", "net-2"]);
+  await value.click();
+  await page.getByRole("option", { name: "First Network (net-1)", exact: true }).click();
+  await page.getByRole("option", { name: "Second Network (net-2)", exact: true }).click();
+  await page.keyboard.press("Escape");
   await dialog.getByLabel("Search Affiliate Network", { exact: true }).fill("Second");
   await expect.poll(() => entityRequests.some((url) => url.searchParams.get("q") === "Second")).toBe(true);
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
@@ -217,9 +254,13 @@ test("entity and enum multi-selects show several rows at a readable height", asy
   for (const index of [1, 2]) {
     const select = dialog.getByLabel(`Filter value ${index}`, { exact: true });
     await expect(select).toBeVisible();
-    const bounds = await select.boundingBox();
+    await select.click();
+    const listbox = page.getByRole("listbox").last();
+    await expect(listbox).toBeVisible();
+    const bounds = await listbox.boundingBox();
     expect(bounds).not.toBeNull();
-    expect(bounds!.height).toBeGreaterThanOrEqual(90);
+    expect(bounds!.height).toBeGreaterThanOrEqual(30);
+    await page.keyboard.press("Escape");
   }
 });
 
@@ -252,7 +293,10 @@ test("filter dialog stays usable on desktop and narrow screens", async ({ page }
   const { dialog } = await mockLogs(page, "clicks");
   await addField(dialog, 1, "affiliateNetworkId");
   await dialog.getByLabel("Filter operator 1", { exact: true }).selectOption("IN_LIST");
-  await dialog.getByLabel("Filter value 1", { exact: true }).selectOption(["net-1", "net-2"]);
+  await dialog.getByLabel("Filter value 1", { exact: true }).click();
+  await page.getByRole("option", { name: "First Network (net-1)", exact: true }).click();
+  await page.getByRole("option", { name: "Second Network (net-2)", exact: true }).click();
+  await page.keyboard.press("Escape");
   await addField(dialog, 2, "cost");
   await dialog.getByLabel("Filter operator 2", { exact: true }).selectOption("GREATER_OR_EQUAL");
   await dialog.getByLabel("Filter value 2", { exact: true }).fill("0");

@@ -1,3 +1,7 @@
+/**
+ * @module shared/s2s-status-mapping
+ * Limits and result types for S2S outbound postback status mapping.
+ */
 // s2s-status-mapping.ts —— #348 S2S 出站 {status:mapping} 的状态字典（A1 差异表 #26）。
 // Keitaro 口径（docs.keitaro.io/en/campaigns-and-streams/s2s-postback-placeholders.html
 // 「Replacing Keitaro status to another one」）：出站回传可把跟踪器状态改写为对端字典值，
@@ -7,11 +11,15 @@
 // 键限定 POSTBACK_STATUSES 枚举，与 #295 的 scope 校验同源。
 import { POSTBACK_STATUSES } from "./postback-statuses";
 
+/** Maximum number of status mapping entries allowed per S2S configuration. */
 export const S2S_STATUS_MAPPING_MAX_ENTRIES = 50;
+/** Maximum character length for mapped S2S status values. */
 export const S2S_STATUS_MAPPING_MAX_VALUE_LENGTH = 64;
 const MAPPING_VALUE_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 
+/** Map from internal conversion status to outbound S2S status token. */
 export type S2SStatusMapping = Record<string, string>;
+/** Validation result for S2S status mapping parser. */
 export type S2SStatusMappingResult = { ok: true; mapping: S2SStatusMapping } | { ok: false };
 
 /** 解析状态映射配置。接受 JSON 字符串（D1 文本列）或已解析对象（运行时复用）。

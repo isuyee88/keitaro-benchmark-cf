@@ -107,6 +107,19 @@ test("strict 302 reports the 200ms/200-sample contract and never passes with few
   assert.equal(result.worker_ms.missing, 3);
 });
 
+test("strict 302 reports the explicitly requested threshold", async (t) => {
+  const origin = await serve(t, (_req, res) => {
+    res.writeHead(302, { location: "/fixture" });
+    res.end();
+  });
+  const args = [origin + "/fixture", "1", "2000", origin + "/fixture"];
+  const { code, stdout } = await runProbe(...args, "150");
+  assert.equal(code, 1);
+  assert.equal(JSON.parse(stdout).acceptance.p95_below_ms, 150);
+  const invalid = await runProbe(...args, "0");
+  assert.equal(invalid.code, 2);
+});
+
 test("splits samples into hot and cold by config/capacity source", async (t) => {
   let requests = 0;
   const origin = await serve(t, (_req, res) => {

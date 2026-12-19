@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
 import { offerCapacityText, type OfferCapacityState } from "../lib/offer-capacity";
 import { sessionIdentity } from "../lib/use-me";
@@ -12,6 +13,9 @@ export default function OfferCapacityStatus({
   enabled: boolean;
   identity: string;
 }) {
+  const { t } = useTranslation();
+  const tr = (key: string, defaultValue: string, values?: Record<string, unknown>): string =>
+    t(key, defaultValue, values ?? {});
   const query = useQuery({
     queryKey: ["entity", "offers", offerId, "capacity", identity],
     queryFn: () => {
@@ -25,15 +29,19 @@ export default function OfferCapacityStatus({
     refetchOnMount: "always",
   });
   const label = !enabled
-    ? "Disabled"
+    ? tr("offerCapacity.disabled", "Disabled")
     : query.isFetching
-      ? "Loading…"
+      ? tr("offerCapacity.loading", "Loading…")
       : query.isError
-        ? "Unavailable"
-        : offerCapacityText({ status: "available", value: query.data?.capacity });
+        ? tr("offerCapacity.unavailable", "Unavailable")
+        : offerCapacityText({ status: "available", value: query.data?.capacity }, tr);
   return (
-    <p role="status" aria-label="Offer capacity" className="mb-4 text-sm text-[var(--tc-text-muted)]">
-      Capacity: {label}
+    <p
+      role="status"
+      aria-label={tr("offerCapacity.aria", "Offer capacity")}
+      className="mb-4 text-sm text-[var(--tc-text-muted)]"
+    >
+      {tr("offerCapacity.prefix", "Capacity: {{label}}", { label })}
     </p>
   );
 }

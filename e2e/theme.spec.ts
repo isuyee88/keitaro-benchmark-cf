@@ -1,13 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-import { mockEntityApi, mockSettingsApi } from "./helpers";
+import { mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
 // #57 主题：auto 跟随系统 / 显式固定优先于系统 / 顶栏切换+刷新持久化 / 暗色档 axe 无 critical。
 // 接口 mock（空 fixture）与 a11y.spec 同源，避免网络与数据波动影响判定。
 test.describe.configure({ timeout: 60_000 });
 
 async function stubApi(page: Page) {
+  // Dashboard 首屏请求 `/api/dashboard/bootstrap`（含统计/最近点击/对比区间）；缺桩 401 会跳登录。
+  await mockDashboardApi(page);
   await page.route("**/api/report/over**", (route) =>
     route.fulfill({
       status: 200,
@@ -185,7 +187,7 @@ for (const width of [1440, 375]) {
     await page.getByRole("button", { name: "切换到中文" }).click();
     await expect(settings.getByRole("heading", { name: "外观" })).toBeVisible();
     await expect.poll(viewportFits).toBe(true);
-    await settings.getByRole("link", { name: "主题", exact: true }).click();
+    await settings.getByRole("button", { name: "主题", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "帮助 · 外观" })).toBeVisible();
   });
 }
@@ -250,7 +252,7 @@ test("暗色档 axe 扫描 Dashboard 无 critical", async ({ page }) => {
   await stubApi(page);
   await page.addInitScript(() => localStorage.setItem("tc-theme", "dark"));
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
 
   const results = await new AxeBuilder({ page }).analyze();
   const critical = results.violations.filter((v) => v.impact === "critical");

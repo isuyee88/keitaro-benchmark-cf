@@ -1,6 +1,6 @@
 import { apiFetch } from "./api";
 import { hasConversionMetrics } from "../../../shared/report-capabilities";
-import { buildQs, num, reportCoverage, type Bucket, type Dim, type ReportQueryOptions } from "./report";
+import { buildQs, num, pickRumFields, reportCoverage, type Bucket, type Dim, type ReportQueryOptions } from "./report";
 
 /**
  * #498：维度分组趋势（/api/report/over?bucket&dim）。
@@ -22,6 +22,14 @@ export interface TrendMetricRow {
   leads: number;
   rejected: number;
   cpc: number;
+  ttbAvg?: number;
+  ttfbP50?: number;
+  ttfbP75?: number;
+  lcpP75?: number;
+  clsP75?: number;
+  inpP75?: number;
+  fcpP75?: number;
+  rumSamples?: number;
 }
 
 /** #498：维度分组趋势行（/api/report/over?bucket&dim）：dimValue × bucket。 */
@@ -61,6 +69,7 @@ export function normalizeTrendDimensionPoint(r: Record<string, unknown>): TrendD
     cr: num(r.cr),
     epc: num(r.epc),
     roi: num(r.roi),
+    ...pickRumFields(r),
   };
 }
 

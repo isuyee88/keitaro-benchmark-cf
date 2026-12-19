@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { EntityName } from "../web/src/lib/entities";
-import { mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
+import { mockBrandingApi, mockCampaignClickApiMetadata, mockOfferCapacityApi, mockSettingsApi } from "./helpers";
 
 type Row = { id: string; [key: string]: unknown };
 type ListRequest = { entity: EntityName; limit: number; offset: number; q: string; campaignId: string; state: string };
@@ -59,6 +59,8 @@ async function relationFixture(page: Page, seed: Partial<Record<EntityName, Row[
   await mockBrandingApi(page);
   await mockCampaignClickApiMetadata(page);
   await mockSettingsApi(page);
+  // Offer 编辑器 Main tab 读取实时容量；不桩会落入下方未 mock 清单。
+  await mockOfferCapacityApi(page);
   await page.route("**/api/admin/auth/me**", (route) =>
     respond(route, 200, { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 }),
   );

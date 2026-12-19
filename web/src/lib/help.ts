@@ -164,7 +164,8 @@ export const HELP_TOPICS: Record<HelpTopic, HelpSection> = {
   import: {
     title: "Import conversions",
     paragraphs: [
-      "Upload a CSV of conversions, map its columns, then validate before importing.",
+      "Paste 10–50 rows directly (Tab from Excel, comma or semicolon CSV) or upload a CSV/TSV file. Required columns are Click ID / Sub ID and Revenue; Conversion ID is optional and derived automatically when omitted. The sample format on the page shows all optional fields.",
+      "Money columns are plain numbers (negative values are allowed for rejected clawbacks). Currency defaults to USD. Excel workbooks can be copied and pasted as cells, or saved as CSV UTF-8 first.",
       "Import is idempotent by Conversion ID, so re-running the same file only skips existing rows. Files larger than 200 rows are sent in chunks.",
     ],
   },

@@ -1,13 +1,20 @@
 import { test, expect } from "@playwright/test";
 
-import { mockArchiveApi, mockBrandingApi, mockEntityApi, mockSettingsApi, seedLocale } from "./helpers";
+import {
+  mockArchiveApi,
+  mockBrandingApi,
+  mockEntityApi,
+  mockOfferCapacityApi,
+  mockSettingsApi,
+  seedLocale,
+} from "./helpers";
 
 // M6.1 壳层：参考 IA 路由矩阵 + 几何/样式 + 键盘可达动作。
 // 每个用例独立 page（Playwright 按 test 隔离），避免错误累积。
 const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
-  { path: "/", heading: "Dashboard" },
-  { path: "/trends", heading: "Trends" },
-  { path: "/reports/trends", heading: "Trends" },
+  { path: "/", heading: "仪表盘" },
+  { path: "/trends", heading: "趋势" },
+  { path: "/reports/trends", heading: "趋势" },
   { path: "/reports/create", heading: "Report" },
   { path: "/reports/clicks", heading: "点击日志" },
   { path: "/reports/conversions", heading: "转化日志" },
@@ -28,19 +35,19 @@ const ROUTES: Array<{ path: string; heading: string; testId?: string }> = [
   { path: "/domains/d-demo", heading: "Domain 编辑器", testId: "object-editor" },
   { path: "/users", heading: "用户" },
   { path: "/integrations", heading: "集成" },
-  { path: "/integrations/google-ads", heading: "How to integrate with Google Ads?" },
-  { path: "/settings", heading: "Main settings" },
-  { path: "/settings/main", heading: "Main settings" },
+  { path: "/integrations/google-ads", heading: "如何集成 Google Ads？" },
+  { path: "/settings", heading: "常规设置" },
+  { path: "/settings/main", heading: "常规设置" },
   { path: "/settings/bots", heading: "Bot 名单" },
-  { path: "/settings/system", heading: "System settings" },
-  { path: "/settings/privacy", heading: "Privacy" },
-  { path: "/settings/branding", heading: "Branding" },
-  { path: "/settings/custom-metrics", heading: "Custom metrics" },
+  { path: "/settings/system", heading: "系统设置" },
+  { path: "/settings/privacy", heading: "隐私" },
+  { path: "/settings/branding", heading: "品牌" },
+  { path: "/settings/custom-metrics", heading: "自定义指标" },
   { path: "/settings/conversion-types", heading: "转化类型" },
-  { path: "/settings/geo-dbs", heading: "Geo & IP DBs" },
-  { path: "/maintenance/geo-profiles", heading: "Geo profiles" },
-  { path: "/maintenance/logs", heading: "Logs" },
-  { path: "/maintenance/archive", heading: "Archive" },
+  { path: "/settings/geo-dbs", heading: "地理与 IP 数据库" },
+  { path: "/maintenance/geo-profiles", heading: "地理配置" },
+  { path: "/maintenance/logs", heading: "日志" },
+  { path: "/maintenance/archive", heading: "归档" },
   { path: "/login", heading: "管理员登录" },
   { path: "/no-such-page", heading: "页面不存在" },
 ];
@@ -132,6 +139,7 @@ async function mockShell(page: import("@playwright/test").Page) {
   );
   await page.route("**/api/admin/landings/*/zip", (r) => r.fulfill({ json: { ok: true, zip: null } }));
   await page.route("**/api/admin/landings/*/references", (r) => r.fulfill({ json: { ok: true, references: [] } }));
+  await mockOfferCapacityApi(page);
   await page.route("**/api/admin/sources/*/cost-connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
   await page.route("**/api/admin/networks/*/connector", (r) => r.fulfill({ json: { ok: true, connector: null } }));
   await page.route("**/api/admin/alarm-rules**", (r) => r.fulfill({ json: { ok: true, rules: [] } }));
@@ -234,7 +242,7 @@ test("壳层几何与 token 对齐参考基线", async ({ page }) => {
   const header = page.locator("header").first();
   const sidebar = page.getByLabel("主导航");
   const main = page.locator("main");
-  const title = page.getByRole("heading", { name: "Dashboard", exact: true });
+  const title = page.getByRole("heading", { name: "仪表盘", exact: true });
   const dashboard = sidebar.getByRole("link", { name: "仪表盘", exact: true });
 
   const h = await header.boundingBox();

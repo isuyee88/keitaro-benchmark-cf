@@ -4,11 +4,13 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 
 import { fetchSettings, saveSettings, type SettingsKey } from "../../lib/settings";
 import { setDisplayCurrency, setDisplayMoneyDecimals } from "../../lib/display-currency";
 import { setDisplayTimezone } from "../../lib/display-timezone";
 import { formatSettingsError, settingsRetryOptions } from "../../lib/settings-retry";
+import { initialSettingsFeedback, settingsSaveSettled, settingsSaveStarted } from "../../lib/settings-feedback";
 import AppearanceSettings from "./AppearanceSettings";
 import BotSettings from "./BotSettings";
 import BrandingSettings from "./BrandingSettings";
@@ -16,6 +18,7 @@ import ConversionTypes from "./ConversionTypes";
 import CustomMetrics from "./CustomMetrics";
 import GeoDbs from "./GeoDbs";
 import MainSettings from "./MainSettings";
+import PostbackSettings from "./PostbackSettings";
 import PrivacySettings from "./PrivacySettings";
 import SettingsAudit from "./SettingsAudit";
 import SystemSettings from "./SystemSettings";
@@ -29,12 +32,67 @@ const VALID = [
   "privacy",
   "branding",
   "appearance",
+  "postback",
   "custom-metrics",
   "conversion-types",
   "geo-dbs",
   "audit",
 ] as const;
 type Section = (typeof VALID)[number];
+
+const SETTINGS_GROUPS: Array<{ sections: Array<{ key: Section; labelKey: string; defaultLabel: string }> }> = [
+  {
+    sections: [
+      { key: "main", labelKey: "nav.settingsMain", defaultLabel: "General" },
+      { key: "branding", labelKey: "nav.settingsBranding", defaultLabel: "Branding" },
+      { key: "appearance", labelKey: "nav.settingsAppearance", defaultLabel: "Appearance" },
+    ],
+  },
+  {
+    sections: [
+      { key: "postback", labelKey: "nav.settingsPostback", defaultLabel: "Postback" },
+      { key: "custom-metrics", labelKey: "nav.settingsCustomMetrics", defaultLabel: "Custom metrics" },
+      { key: "conversion-types", labelKey: "nav.settingsConversionTypes", defaultLabel: "Conversion types" },
+    ],
+  },
+  {
+    sections: [
+      { key: "bots", labelKey: "nav.settingsBots", defaultLabel: "Bots" },
+      { key: "privacy", labelKey: "nav.settingsPrivacy", defaultLabel: "Privacy" },
+    ],
+  },
+];
+
+function SettingsGroupTabs({ current }: { current: Section }) {
+  const { t } = useTranslation();
+  const group = SETTINGS_GROUPS.find((g) => g.sections.some((item) => item.key === current));
+  if (!group) return null;
+  return (
+    <nav
+      aria-label={t("settings.groupTabsAria", { defaultValue: "Related settings" })}
+      data-testid="settings-group-tabs"
+      className="mb-4 flex flex-wrap items-center gap-1 border-b border-[var(--tc-border)] pb-2"
+    >
+      {group.sections.map((item) => {
+        const active = item.key === current;
+        return (
+          <Link
+            key={item.key}
+            to={"/settings/" + item.key}
+            aria-current={active ? "page" : undefined}
+            className={
+              active
+                ? "rounded-md bg-[var(--tc-active)] px-3 py-1.5 text-xs font-medium text-[var(--tc-text)]"
+                : "rounded-md px-3 py-1.5 text-xs text-[var(--tc-muted)] hover:bg-[var(--tc-surface)] hover:text-[var(--tc-text)]"
+            }
+          >
+            {t(item.labelKey, { defaultValue: item.defaultLabel })}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
 
 export default function SettingsPage() {
   const { t } = useTranslation();
@@ -50,16 +108,19 @@ export default function SettingsPage() {
     ...settingsRetryOptions,
     enabled: !isAudit,
   });
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [savedKey, setSavedKey] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // #1547：error / savedKey 属于当前 section；切页即重置，旧页晚回执不写入新页。
+  const [feedback, setFeedback] = useState(() => initialSettingsFeedback(section));
+  if (feedback.section !== section) setFeedback(initialSettingsFeedback(section));
 
   if (!VALID.includes(section as Section)) return <Navigate to="/settings/main" replace />;
   if (isAudit) return <SettingsAudit />;
 
-  const save = async (key: SettingsKey, value: unknown) => {
-    setSavingKey(key);
-    setError(null);
+  const save = async (
+    key: SettingsKey,
+    value: unknown,
+    options: { invalidate?: boolean } = {},
+  ): Promise<{ ok: boolean; error: string | null }> => {
+    setFeedback((current) => settingsSaveStarted(current, section, key));
     try {
       await saveSettings(key, value);
       if (key === "main") {
@@ -68,17 +129,24 @@ export default function SettingsPage() {
         setDisplayMoneyDecimals(main.moneyDecimals);
         setDisplayTimezone(main.reportTimezone);
       }
-      await qc.invalidateQueries({ queryKey: ["settings"] });
-      if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
-      setSavedKey(key);
+      // #1547 两键保存（ip_dbs + ip_reputation）时先不重取 settings：否则第一键成功后立即回填的
+      // 新 props 会触发 GeoDbs 的草稿同步，把第二键失败时仍应保留的草稿覆盖掉。两键都成功由
+      // 第二次 save 统一失效重取。
+      if (options.invalidate !== false) {
+        await qc.invalidateQueries({ queryKey: ["settings"] });
+        if (key === "custom_metrics") await qc.invalidateQueries({ queryKey: ["custom-metrics"] });
+      }
+      setFeedback((current) => settingsSaveSettled(current, section, key, null));
+      return { ok: true, error: null };
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSavingKey(null);
+      const message = (e as Error).message;
+      setFeedback((current) => settingsSaveSettled(current, section, key, message));
+      return { ok: false, error: message };
     }
   };
 
-  if (q.isLoading) return <p className="text-sm text-[var(--tc-muted)]">Loading…</p>;
+  if (q.isLoading)
+    return <p className="text-sm text-[var(--tc-muted)]">{t("settings.page.loading", { defaultValue: "Loading…" })}</p>;
   if (q.error) {
     return (
       <section>
@@ -87,10 +155,14 @@ export default function SettingsPage() {
           {formatSettingsError(q.error)}
         </p>
         <div className="mt-3 flex items-center gap-3">
-          <button type="button" className="tc-btn" onClick={() => void q.refetch()} disabled={q.isFetching}>
-            Retry
-          </button>
-          {q.isFetching && <span className="text-sm text-[var(--tc-muted)]">自动重试中…</span>}
+          <Button type="button" variant="default" onClick={() => void q.refetch()} disabled={q.isFetching}>
+            {t("settings.page.retry", { defaultValue: "Retry" })}
+          </Button>
+          {q.isFetching && (
+            <span className="text-sm text-[var(--tc-muted)]">
+              {t("settings.page.retrying", { defaultValue: "Retrying…" })}
+            </span>
+          )}
         </div>
       </section>
     );
@@ -98,76 +170,125 @@ export default function SettingsPage() {
   if (!q.data) return null;
 
   const s = q.data.settings;
-  const common = { saving: savingKey !== null, error };
+  const common = { saving: feedback.savingKey !== null, error: feedback.error };
 
-  switch (section as Section) {
-    case "main":
-      return <MainSettings initial={s.main} onSave={(v) => save("main", v)} saved={savedKey === "main"} {...common} />;
-    case "bots":
-      return <BotSettings initial={s.bots} onSave={(v) => save("bots", v)} saved={savedKey === "bots"} {...common} />;
-    case "system":
-      return (
-        <>
-          <SystemSettings
-            initial={s.system}
-            onSave={(v) => save("system", v)}
-            saved={savedKey === "system"}
-            effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
+  const renderSection = () => {
+    switch (section as Section) {
+      case "main":
+        return (
+          <MainSettings
+            initial={s.main}
+            onSave={(v) => void save("main", v)}
+            saved={feedback.savedKey === "main"}
             {...common}
           />
-          <AlarmRulesSection />
-          <OptimizationProposalsSection />
-          <div className="mb-6 text-sm">
-            <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
-              View recent settings changes
-            </Link>
-          </div>
-        </>
-      );
-    case "privacy":
-      return (
-        <PrivacySettings
-          initial={s.privacy}
-          onSave={(v) => save("privacy", v)}
-          saved={savedKey === "privacy"}
-          {...common}
-        />
-      );
-    case "branding":
-      return <BrandingSettings />;
-    case "appearance":
-      return <AppearanceSettings />;
-    case "custom-metrics":
-      return (
-        <CustomMetrics
-          initial={s.custom_metrics.items}
-          persist={(items) => void save("custom_metrics", { items })}
-          {...common}
-        />
-      );
-    case "conversion-types":
-      return (
-        <ConversionTypes
-          initial={s.conversion_types.items}
-          persist={(items) => void save("conversion_types", { items })}
-          {...common}
-        />
-      );
-    case "geo-dbs":
-      return (
-        <GeoDbs
-          initial={s.ip_dbs}
-          reputation={s.ip_reputation}
-          onSave={(v, reputation) => {
-            void save("ip_dbs", v);
-            void save("ip_reputation", reputation);
-          }}
-          saving={savingKey !== null}
-          saved={savedKey === "ip_dbs" || savedKey === "ip_reputation"}
-          error={error}
-        />
-      );
-    default:
-      return <Navigate to="/settings/main" replace />;
-  }
+        );
+      case "bots":
+        return (
+          <BotSettings
+            initial={s.bots}
+            onSave={(v) => void save("bots", v)}
+            saved={feedback.savedKey === "bots"}
+            {...common}
+          />
+        );
+      case "system":
+        return (
+          <>
+            <SystemSettings
+              initial={s.system}
+              onSave={(v) => void save("system", v)}
+              saved={feedback.savedKey === "system"}
+              effectiveArchiveRetention={q.data.settingsEffective?.system?.archiveRetentionDays}
+              {...common}
+            />
+            <AlarmRulesSection />
+            <OptimizationProposalsSection />
+            <div className="mb-6 text-sm">
+              <Link className="tc-link" to="/settings/audit" data-testid="settings-audit-entry">
+                {t("settings.system.viewAudit", { defaultValue: "View recent settings changes" })}
+              </Link>
+            </div>
+          </>
+        );
+      case "privacy":
+        return (
+          <PrivacySettings
+            initial={s.privacy}
+            onSave={(v) => void save("privacy", v)}
+            saved={feedback.savedKey === "privacy"}
+            {...common}
+          />
+        );
+      case "branding":
+        return <BrandingSettings />;
+      case "appearance":
+        return <AppearanceSettings />;
+      case "postback":
+        return (
+          <PostbackSettings
+            initial={s.postback}
+            postbackPath={q.data.postback.path}
+            postbackKey={q.data.postback.key}
+            onSave={(v) => void save("postback", v)}
+            saved={feedback.savedKey === "postback"}
+            {...common}
+          />
+        );
+      case "custom-metrics":
+        return (
+          <CustomMetrics
+            initial={s.custom_metrics.items}
+            persist={async (items) => (await save("custom_metrics", { items })).ok}
+            {...common}
+          />
+        );
+      case "conversion-types":
+        return (
+          <ConversionTypes
+            initial={s.conversion_types.items}
+            persist={async (items) => (await save("conversion_types", { items })).ok}
+            {...common}
+          />
+        );
+      case "geo-dbs":
+        return (
+          <GeoDbs
+            initial={s.ip_dbs}
+            reputation={s.ip_reputation}
+            onSave={async (v, reputation) => {
+              const db = await save("ip_dbs", v, { invalidate: false });
+              if (!db.ok) return;
+              const rep = await save("ip_reputation", reputation);
+              if (!rep.ok) {
+                // #1547：两次 PUT 不做跨端点原子化；第一键已落库时明确告知“部分成功”，
+                // 并保留 rep 草稿（dirty）供管理员重试，而不是把失败伪装成整体失败/成功。
+                setFeedback((current) =>
+                  current.section === section
+                    ? {
+                        ...current,
+                        error: t("settings.page.ipReputationPartial", {
+                          error: rep.error ?? t("settings.main.unknown", { defaultValue: "unknown" }),
+                          defaultValue: `IP database settings were saved, but IP reputation settings failed (${rep.error ?? "unknown error"}). Your reputation changes are kept as a draft — retry Save.`,
+                        }),
+                      }
+                    : current,
+                );
+              }
+            }}
+            saving={feedback.savingKey !== null}
+            saved={feedback.savedKey === "ip_dbs" || feedback.savedKey === "ip_reputation"}
+            error={feedback.error}
+          />
+        );
+      default:
+        return <Navigate to="/settings/main" replace />;
+    }
+  };
+  return (
+    <>
+      <SettingsGroupTabs current={section as Section} />
+      {renderSection()}
+    </>
+  );
 }

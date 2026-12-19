@@ -3,6 +3,7 @@
 //   body: { fromISO, untilISO?, filters?, basis:{model,staticCost?,costAuto?}, source,
 //           explicitCost?, skipBotCost?, clicks:[{clickId,isBot,originalCost,key}] }
 //   幂等：同 scope 同口径（basis_fingerprint）重复提交 → auditInserted=0、账本不新增行。
+//   #1193 F11：cpv 账本行写 cost_writeback_ledger_v2；账本写入失败返回 502（审计已落，重试幂等）。
 //   审计：admin_logs category=cost_writeback（谁 = 鉴权 sub，何时 = created_at，口径 = basis/source）。
 // GET  /writeback?fingerprint=   回读单条账本
 // GET  /writeback/list?from=&until=&limit=   按时段列出账本
@@ -37,11 +38,6 @@ function parseWritebackBasis(rawBasis: unknown): { ok: true; value: ClickCostBas
   const basisRaw = rawBasis as Record<string, unknown>;
   if (typeof basisRaw.model !== "string" || !(COST_MODELS as readonly string[]).includes(basisRaw.model))
     return { ok: false, error: `basis.model must be one of ${COST_MODELS.join(",")}` };
-  if (basisRaw.model === "cpv")
-    return {
-      ok: false,
-      error: "basis.model=cpv is not yet supported by cost_writeback_ledger (allowed: cpc,cpm,cpa,fixed)",
-    };
   const staticCost = basisRaw.staticCost === undefined ? 0 : (basisRaw.staticCost as number);
   if (!isFiniteNonNeg(staticCost)) return { ok: false, error: "basis.staticCost must be a non-negative finite number" };
   if (basisRaw.costAuto !== undefined && typeof basisRaw.costAuto !== "boolean")
@@ -168,7 +164,24 @@ cost.post("/writeback", async (c) => {
     return c.json({ ok: false, status: 502, error: "writeback failed" }, 502);
   }
   const ledger = toCostLedgerRow(res, { skipBotCost: request.skipBotCost });
-  const persisted = (await insertCostLedgerRow(c.env.DB, ledger)).inserted;
+  // #1193 F11：审计已由 applyCostWriteback 落库；账本写失败不得 500/静默半写：
+  // 返回 502 + 指纹与审计状态，调用方重试（同指纹幂等：auditAlreadyPresent=true，账本补齐）。
+  let persisted: boolean;
+  try {
+    persisted = (await insertCostLedgerRow(c.env.DB, ledger)).inserted;
+  } catch {
+    return c.json(
+      {
+        ok: false,
+        status: 502,
+        error: "ledger write failed after audit write; retry is idempotent",
+        fingerprint: res.fingerprint,
+        auditInserted: res.auditInserted,
+        auditAlreadyPresent: res.auditAlreadyPresent,
+      },
+      502,
+    );
+  }
 
   return c.json(
     {

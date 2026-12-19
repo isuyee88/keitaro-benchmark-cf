@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
+import { chartDataSummary, chartSummaryLabel, isChartNavKey, nextChartIndex } from "../lib/chart-a11y";
 import { CHART_CHROME, useChartTheme } from "../lib/chart-palette";
 import { useDisplayCurrency } from "../lib/display-currency";
 import { useDisplayTimezone } from "../lib/display-timezone";
@@ -10,9 +19,9 @@ import {
   formatChartSeriesValue,
   type ChartDataRow,
   type ChartSeriesDescriptor,
+  type ChartSeriesKey,
   type DashboardChartModel,
   type GroupSeriesInput,
-  type SeriesKey,
 } from "../lib/chart-model";
 
 interface PlotBounds {
@@ -158,26 +167,44 @@ function ChartTooltip({
   activeX,
   svgWidth,
   containerWidth,
+  announce,
 }: {
   row: ChartDataRow;
   series: ChartSeriesDescriptor[];
   groupMode: boolean;
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
   activeX: number;
   svgWidth: number;
   containerWidth: number;
+  announce: boolean;
 }) {
-  const alignRight = activeX > svgWidth * 0.55;
-  const posStyle = alignRight ? { right: Math.max(4, svgWidth - activeX + 12) } : { left: Math.max(4, activeX + 12) };
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const [tooltipWidth, setTooltipWidth] = useState(0);
+  const maxWidth = Math.max(80, Math.min(280, containerWidth - 8));
+  // F-DASH-15：测量实际 tooltip 宽度，并按容器边界夹取水平位置（不再只按 55% 阈值左右切换）。
+  // 窄屏中段桶位时 left = activePx + 12 可能越出容器；这里保证 [4, containerWidth - width - 4]。
+  useLayoutEffect(() => {
+    const width = tooltipRef.current?.getBoundingClientRect().width ?? 0;
+    if (width > 0 && Math.abs(width - tooltipWidth) > 0.5) setTooltipWidth(width);
+  }, [row, series, containerWidth, tooltipWidth]);
+  const clampWidth = Math.min(tooltipWidth > 0 ? tooltipWidth : maxWidth, Math.max(0, containerWidth - 8));
+  // SVG 以 viewBox 宽度 svgWidth 铺满容器；activeX 是 viewBox 坐标，需换算到容器像素。
+  const activePx = svgWidth > 0 ? (activeX / svgWidth) * containerWidth : activeX;
+  const left = Math.max(4, Math.min(activePx + 12, containerWidth - clampWidth - 4));
   return (
     <div
+      ref={tooltipRef}
+      data-testid="chart-tooltip"
+      role={announce ? "status" : undefined}
+      aria-live={announce ? "polite" : undefined}
+      aria-atomic={announce ? true : undefined}
       className="tc-chart-tooltip pointer-events-none absolute top-2 z-30 rounded border px-2.5 py-2 text-xs shadow-md"
       style={{
         background: "var(--tc-surface)",
         borderColor: "var(--tc-border)",
         color: "var(--tc-text)",
-        maxWidth: Math.min(280, Math.max(180, containerWidth - 16)),
-        ...posStyle,
+        maxWidth,
+        left,
       }}
     >
       <div className="mb-1 font-medium" style={{ color: "var(--tc-text)" }}>
@@ -243,6 +270,7 @@ export default function DashboardChart({
   seriesLabels,
   groupSeries,
   groupMetricKey,
+  selectedMetric,
 }: {
   points: TimeSeriesPoint[];
   bucket: Bucket;
@@ -255,11 +283,13 @@ export default function DashboardChart({
   compareSinceIso?: string;
   compareUntilIso?: string;
   /** 图例口径覆盖（#498）：Trends 传 all 口径与表头一致；Dashboard 不传保持 confirmed 默认。 */
-  seriesLabels?: Partial<Record<SeriesKey, string>>;
+  seriesLabels?: Partial<Record<ChartSeriesKey, string>>;
   /** #498 维度分组对比：每条 = 一个维度值的时间序列（name 为图例/提示框显示名）。 */
   groupSeries?: GroupSeriesInput[];
   /** #498 分组模式下要对比的单个指标（必须是 SERIES 键）。 */
-  groupMetricKey?: SeriesKey;
+  groupMetricKey?: ChartSeriesKey;
+  /** 可选单指标过滤（如 Web 性能指标 `ttfbP75` / `lcpP75` 等；默认 `"all"` 展示 7 核心指标）。 */
+  selectedMetric?: ChartSeriesKey | "all";
 }) {
   useDisplayCurrency();
   useDisplayTimezone();
@@ -296,6 +326,7 @@ export default function DashboardChart({
         seriesLabels,
         groupSeries,
         groupMetricKey,
+        selectedMetric,
       }),
     [
       points,
@@ -310,20 +341,32 @@ export default function DashboardChart({
       seriesLabels,
       groupSeries,
       groupMetricKey,
+      selectedMetric,
     ],
   );
 
   const svgWidth = Math.max(240, containerWidth);
   const plotHeight = Math.max(150, height - 28);
   const bounds = getPlotBounds(svgWidth, plotHeight, model.showRightAxis);
+  const [keyboardMode, setKeyboardMode] = useState(false);
+  const activeRow = activeIndex !== null ? model.rows[activeIndex] : undefined;
+  const activeX = activeIndex !== null ? mapX(activeIndex, model.rows.length, bounds) : 0;
+  const summaryLabel = useMemo(
+    () => chartSummaryLabel(model.rows, model.tooltipSeries),
+    [model.rows, model.tooltipSeries],
+  );
+  const summaryRows = useMemo(
+    () => chartDataSummary(model.rows, model.tooltipSeries, model.groupMode, model.groupMetricKey),
+    [model.rows, model.tooltipSeries, model.groupMode, model.groupMetricKey],
+  );
 
-  const handleMouseMove = (event: MouseEvent<SVGSVGElement>) => {
+  const updateActiveFromPoint = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
     if (!svg || model.rows.length === 0) return;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const svgX = ((event.clientX - rect.left) / rect.width) * svgWidth;
-    const svgY = ((event.clientY - rect.top) / rect.height) * plotHeight;
+    const svgX = ((clientX - rect.left) / rect.width) * svgWidth;
+    const svgY = ((clientY - rect.top) / rect.height) * plotHeight;
     if (svgX < bounds.left - 6 || svgX > bounds.right + 6 || svgY < bounds.top - 6 || svgY > bounds.bottom + 6) {
       setActiveIndex(null);
       return;
@@ -337,8 +380,38 @@ export default function DashboardChart({
     setActiveIndex(idx);
   };
 
-  const activeRow = activeIndex !== null ? model.rows[activeIndex] : undefined;
-  const activeX = activeIndex !== null ? mapX(activeIndex, model.rows.length, bounds) : 0;
+  // 鼠标与触屏共用坐标映射：触屏 pointerdown 即显示 tooltip；触摸移动不更新、不 preventDefault，
+  // 页面纵向滚动不被阻断（F-DASH-14）。
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === "touch") return;
+    setKeyboardMode(false);
+    updateActiveFromPoint(event.clientX, event.clientY);
+  };
+  const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    setKeyboardMode(false);
+    updateActiveFromPoint(event.clientX, event.clientY);
+  };
+  const handlePointerLeave = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === "touch" || event.pointerType === "pen") return;
+    setActiveIndex(null);
+    setKeyboardMode(false);
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!isChartNavKey(event.key)) return;
+    event.preventDefault();
+    if (event.key === "Escape") {
+      setActiveIndex(null);
+      setKeyboardMode(false);
+      return;
+    }
+    if (model.rows.length === 0) return;
+    const current = activeRow && activeIndex !== null ? activeIndex : null;
+    const next = nextChartIndex(current, event.key, model.rows.length);
+    setActiveIndex(next);
+    setKeyboardMode(next !== null);
+  };
 
   return (
     <div
@@ -346,14 +419,21 @@ export default function DashboardChart({
       style={{ minHeight: height }}
       className="tc-dashboard-chart relative flex w-full flex-col select-none"
       data-testid="dashboard-chart"
+      role="group"
+      aria-label={summaryLabel}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
     >
       <div className="relative w-full" style={{ height: plotHeight }}>
         <svg
           ref={svgRef}
           viewBox={`0 0 ${svgWidth} ${plotHeight}`}
           className="block h-full w-full overflow-hidden"
-          onMouseMove={handleMouseMove}
-          onMouseLeave={() => setActiveIndex(null)}
+          role="img"
+          aria-label={summaryLabel}
+          onPointerMove={handlePointerMove}
+          onPointerDown={handlePointerDown}
+          onPointerLeave={handlePointerLeave}
         >
           <ChartGridAndAxes model={model} bounds={bounds} chrome={chrome} />
           {model.plotSeries.map((s) => {
@@ -412,9 +492,20 @@ export default function DashboardChart({
             activeX={activeX}
             svgWidth={svgWidth}
             containerWidth={containerWidth}
+            announce={keyboardMode}
           />
         )}
       </div>
+      <ul className="sr-only" data-testid="chart-data-summary">
+        {summaryRows.map((row) => (
+          <li key={row.bucket}>
+            <span>{row.bucket}</span>
+            {row.values.map((value) => (
+              <span key={value.label}>{`: ${value.label} ${value.value}`}</span>
+            ))}
+          </li>
+        ))}
+      </ul>
       <ChartLegend series={model.legendSeries} />
     </div>
   );

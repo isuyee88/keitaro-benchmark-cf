@@ -7,6 +7,8 @@ import type {
   DurableObjectNamespace,
   RateLimit,
   Fetcher,
+  R2Bucket,
+  Queue,
 } from "@cloudflare/workers-types";
 import type { FlagshipBindingLike } from "./core/click-kernel/flags";
 
@@ -39,6 +41,7 @@ export interface Env {
   /** #953 指标告警：飞书 webhook（可变 var/secret；未设置则告警 cron 为 no-op）。 */
   FEISHU_WEBHOOK_URL?: string;
   LANDING_PAGE_CACHE: KVNamespace;
+  LANDING_MEDIA?: R2Bucket;
   /** Geo & IP DBs：最新原始文件（ipdb:raw:<id>）与运行锁（ipdb:lock）。 */
   IP_DB_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
@@ -168,7 +171,8 @@ export interface Env {
   // 4.x rate-limit binding（wrangler.jsonc ratelimits；只写/敏感端点）
   POSTBACK_RATE_LIMITER: RateLimit;
   ADMIN_RATE_LIMITER: RateLimit; // /api/admin/auth/login 防爆破
-  RUM_RATE_LIMITER: RateLimit; // #1195 /api/rum 低流量限流（宽松阈值）
+  RUM_RATE_LIMITER?: RateLimit; // #1195 /api/rum 低流量限流（宽松阈值）
+  ADMIN_WRITE_RATE_LIMITER?: RateLimit; // #1607 /api/admin/* 写面限流（POST/PUT/PATCH/DELETE）
   // 管理侧鉴权（secrets：本地 .dev.vars / 生产 wrangler secret）
   ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;
@@ -192,6 +196,10 @@ export interface Env {
   POSTBACK_STATUS_MODE?: string;
   /** #985 飞书交互回调独立签名密钥（不得复用 ADMIN_JWT_SECRET）。 */
   FEISHU_CALLBACK_SECRET?: string;
+  /** #1554 前端行为遥测队列（未绑定时 /t/e 自动降级 waitUntil 直写 D1）。 */
+  PLACEMENT_TELEMETRY_QUEUE?: Queue<unknown>;
+  /** #1554 /t/e 行为上报 HMAC-SHA256 独立签名密钥（未设置时回落 ADMIN_JWT_SECRET）。 */
+  TELEMETRY_SIGNING_SECRET?: string;
   /** #1188 F3：可选环境变量汇率覆盖（JSON 对象，如 {"EUR->USD":1.1}）。 */
   FX_RATES_JSON?: string;
   /** #1188 F2：是否允许缺省 tid（默认 false 保持原有 400 校验；设为 true/1/on 时按 subid+status 派生稳定键）。 */

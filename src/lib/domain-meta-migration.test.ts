@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 
 import { createTestD1 } from "./testing/sqlite-d1";
 
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 
 const FILE = "migrations/0059_domain_metadata.sql";

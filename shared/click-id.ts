@@ -1,3 +1,7 @@
+/**
+ * @module shared/click-id
+ * Unified Click ID format (`<stable>.<variable>`) generation, parsing, and lookup normalization.
+ */
 // click-id.ts —— 统一点击 ID（Click ID == 出站 SubID == 回传标识，同一字符串）。
 //
 // 2026-12-01 定案（用户 2026-11-27 会话设计 + 2026-12-01 两段化修订，见
@@ -16,6 +20,7 @@
 //   unified | uuid（32 hex / 36 带横线） | crockford26（历史 #567-#574 短引用） | ct3（最老令牌）
 // 归因记录（click-attr:v1）以解析出的键直查：统一 ID 用原串，uuid/crockford 用规范 UUID。
 
+/** Segment lengths and total character length of a unified click ID. */
 export const UNIFIED_CLICK_ID = {
   stable: 10,
   time: 9,
@@ -23,6 +28,7 @@ export const UNIFIED_CLICK_ID = {
   total: 30, // 10 + 1 dot + 9 + 10
 } as const;
 
+/** Maximum allowed character length for a unified click ID. */
 export const UNIFIED_CLICK_ID_MAX = 32;
 
 const RAND_MODULUS = 36 ** UNIFIED_CLICK_ID.random; // 36^10 ≈ 3.7e15
@@ -39,6 +45,7 @@ function textEncoder(): TextEncoder {
   return new TextEncoder();
 }
 
+/** Decoded components of a unified click ID. */
 export interface UnifiedClickIdParts {
   /** 10 位十六进制：SHA-256(稳定信号) 截断。 */
   stable: string;
@@ -75,6 +82,11 @@ export function parseUnifiedClickId(value: string): UnifiedClickIdParts | null {
   return { stable: match[1]!, time, random };
 }
 
+/**
+ * Checks whether a string matches the unified click ID format (case-insensitive).
+ * @param value - Candidate click ID string.
+ * @returns `true` if valid unified click ID format.
+ */
 export function isUnifiedClickId(value: string): boolean {
   return RE.test(value.toLowerCase());
 }

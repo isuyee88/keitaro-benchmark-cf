@@ -25,6 +25,7 @@ async function fixture(page: Page, overrides: Record<string, unknown> = {}) {
     if (path === "/api/admin/auth/me")
       return route.fulfill({ json: { ok: true, sub: "admin", role: "administrator" } });
     if (path === "/api/runtime/currency") return route.fulfill({ json: { currency: "USD" } });
+    if (path === "/api/rum") return route.fulfill({ json: { ok: true } });
     unexpected.push(path);
     return route.fulfill({ status: 501, json: { error: "Unmocked request" } });
   });
@@ -72,7 +73,15 @@ test("conversion type creation validates required fields and preserves independe
   await dialog.getByLabel("Include in conversions", { exact: true }).uncheck();
   await dialog.getByLabel("Include in revenue", { exact: true }).uncheck();
   await dialog.getByLabel("Send postback to traffic source", { exact: true }).check();
-  await dialog.getByLabel("Offer capacity", { exact: true }).selectOption("decrease");
+  // #1582：Offer capacity 收口 Mantine NativeSelect —— 仍是原生 <select>（selectOption/toHaveValue 契约），
+  // 但不再使用 #881 拦截的手写 tc-* 控件类。
+  const capacity = dialog.getByLabel("Offer capacity", { exact: true });
+  await expect(capacity).toHaveAttribute("aria-label", "Offer capacity");
+  await expect(capacity).toHaveJSProperty("tagName", "SELECT");
+  await expect(capacity).toHaveClass(/mantine-NativeSelect-input/);
+  await expect(capacity.locator("option")).toHaveCount(3);
+  await expect(capacity.locator("option")).toHaveText(["Increase used capacity", "Release used capacity", "No change"]);
+  await capacity.selectOption("decrease");
   await dialog.getByTestId("next-status-sale").check();
   await save.click();
   await expect.poll(() => settings.saves.length).toBe(1);

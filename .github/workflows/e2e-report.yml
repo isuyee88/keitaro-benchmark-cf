@@ -3,20 +3,28 @@ name: e2e-report
 # 异步 E2E 报告（2026-12-15 用户决策）：
 # - 端到端测试耗时长、flaky，且不是合并/发布阻塞门禁；主 ci.yml 不再包含 e2e，ci-summary / PR 合并 /
 #   deploy.yml 都不等待本 workflow。
-# - 本 workflow 独立异步运行 Playwright core（4 shard）；无论成功/失败只产出报告（job summary +
-#   PR comment + 失败 artifacts），不阻塞后续合并与部署。结果仅作参考。
-# - 如需本地阻塞验收：`npm run test:e2e`（需先起服务）。
+# - 本 workflow 独立异步运行 Playwright：支持 workflow_dispatch 选择 smoke（快速 @smoke 子集）/
+#   core（4 shard）/ audit（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system）/ all；
+#   push 到 main 默认运行 core + audit。无论成功/失败只产出报告，不阻塞后续合并与部署。
+# - 成本边界：所有 Playwright / E2E 均在免费 GitHub Actions 执行，不在计费远程 VM 上执行。
 on:
-  pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   push:
     branches: [main]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "E2E suite to run (smoke = fast @smoke subset, core = 4-shard core, audit = audit project, all = core + audit)"
+        required: false
+        default: "smoke"
+        type: choice
+        options:
+          - smoke
+          - core
+          - audit
+          - all
 
 concurrency:
   group: e2e-report-${{ github.event.pull_request.number || github.ref }}
@@ -24,11 +32,55 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
   pull-requests: write
 
 jobs:
+  smoke:
+    name: e2e smoke (playwright, @smoke)
+    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'smoke' || inputs.suite == '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Provision dev vars and local D1 schema for the preview server
+        run: |
+          cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+          npx wrangler d1 migrations apply DB --local
+      - name: Build
+        run: npm run build
+      - name: Run Playwright @smoke suite
+        run: npm run test:e2e:smoke
+      - name: Upload Playwright smoke report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-smoke
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   e2e:
     name: e2e (playwright, shard ${{ matrix.shard }}/4)
+    if: github.event_name == 'push' || inputs.suite == 'core' || inputs.suite == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # 分片理由（2026-12-10 实测）：单 job 跑全量 992 条 test 在 2 worker 下超过 30 分钟被 cancelled；
@@ -77,17 +129,68 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  audit:
+    name: e2e audit (playwright, non-blocking reference)
+    if: github.event_name == 'push' || inputs.suite == 'audit' || inputs.suite == 'all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # #1550：跨页面审计资产（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等）
+    # 进入独立异步报告；仍按 2026-12-15 用户决策保持非阻塞，不影响合并/部署。
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Provision dev vars and local D1 schema for the preview server
+        run: |
+          cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+          npx wrangler d1 migrations apply DB --local
+      - name: Build
+        run: npm run build
+      - name: Run Playwright audit suite (project=audit)
+        run: npx playwright test --project=audit --workers=2
+      - name: Upload Playwright audit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-audit
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
   report:
     name: e2e report (non-blocking reference)
-    needs: [e2e]
+    needs: [smoke, e2e, audit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
       - name: Publish e2e report (summary + optional PR comment)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SMOKE_RESULT: ${{ needs.smoke.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          SUITE_INPUT: ${{ inputs.suite || 'push-default' }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
@@ -95,22 +198,49 @@ jobs:
           {
             echo "## E2E Report（异步参考，非阻塞）"
             echo ""
-            echo "- 结果：**${E2E_RESULT}**"
-            echo "- 范围：Playwright core project，4 shard"
+            echo "- Suite：${SUITE_INPUT}"
+            echo "- Smoke 结果：**${SMOKE_RESULT}**（@smoke 快速子集）"
+            echo "- Core 结果：**${E2E_RESULT}**（Playwright core project，4 shard）"
+            echo "- 审计结果：**${AUDIT_RESULT}**（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等 audit project，非阻塞参考）"
             echo "- 说明：本 workflow 独立于 ci / 合并 / 部署；失败不会阻塞后续流程，仅作参考。"
             echo "- Run：${run_url}"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ -n "${PR_NUMBER}" ] && [ "${PR_IS_SAME_REPO}" = "true" ]; then
-            # report job 不 checkout 仓库（gh 无法从 git remote 推断仓库）→ 必须显式 --repo；
-            # 否则会报 "not a git repository" 且仅打印 warning（PR #1515 首次运行实测）。
             gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body "$(cat <<EOF
           <!-- e2e-report -->
           ### E2E 异步报告（仅参考，不阻塞合并/发布）
 
-          - 结果：**${E2E_RESULT}**
+          - Suite：${SUITE_INPUT}
+          - Smoke 结果：**${SMOKE_RESULT}**
+          - Core 结果：**${E2E_RESULT}**
+          - 审计结果：**${AUDIT_RESULT}**（audit project）
           - Run：${run_url}
-          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-shard-*\` / \`test-results\`）。
+          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-smoke\` / \`playwright-report-shard-*\` / \`playwright-report-audit\` / \`test-results\`）。
           EOF
           )" || echo "::warning::PR comment failed (non-blocking)"
           fi
+
+      - name: Notify Cloudflare CI Origin Router & Agent Diagnostics
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
+          WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          WORKFLOW_NAME: e2e-report
+          SMOKE_RESULT: ${{ needs.smoke.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          AUDIT_RESULT: ${{ needs.audit.result }}
+          PR_NUM: ${{ github.event.pull_request.number || '' }}
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if { [ "$SMOKE_RESULT" = "success" ] || [ "$SMOKE_RESULT" = "skipped" ]; } \
+            && { [ "$E2E_RESULT" = "success" ] || [ "$E2E_RESULT" = "skipped" ]; } \
+            && { [ "$AUDIT_RESULT" = "success" ] || [ "$AUDIT_RESULT" = "skipped" ]; }; then
+            CONCLUSION="success"
+          else
+            CONCLUSION="failure"
+          fi
+          export CONCLUSION
+          node .github/scripts/ci-agent-dispatch.mjs

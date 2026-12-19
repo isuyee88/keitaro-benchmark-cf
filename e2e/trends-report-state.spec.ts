@@ -125,7 +125,12 @@ test("#498：Trends 图例/表头/tooltip 同一 all 口径；Cost 表格 4 位�
   const costIndex = header.indexOf("Cost");
   expect(costIndex).toBeGreaterThan(-1);
   const costCells = lines.slice(1).map((line) => line.split(",")[costIndex]);
-  expect(costCells).toEqual(["$0.00", "$0.00", "$-0.00", "$123.45"]);
+  // #720/#1537：CSV 导出保留原始数值精度（4 位/2 位格式只用于同屏显示）；负值按 CSV 公式注入防护加前导单引号。
+  expect(costCells).toEqual(["0", "0.0042", "'-0.0042", "123.45"]);
+  // #1537 F-DASH-04：Profit/ROI 等曾渲染 JSX 的列导出为可读文本，绝不出现 [object Object]。
+  expect(header).toContain("Profit/Loss (all)");
+  expect(header).toContain("ROI (all)");
+  expect(csv).not.toContain("[object Object]");
 });
 
 test("#141/C01 Trends：日期变更回首页，后退恢复原查询首页，等价 URL 规范化不丢页", async ({ page }) => {
@@ -138,9 +143,9 @@ test("#141/C01 Trends：日期变更回首页，后退恢复原查询首页，�
   await expect(pager).toContainText("26 - 50 of 60");
 
   // 日期改为 Last 7 days（新查询签名 → 回首页；请求窗口变 7 天 → 4 行）
-  await page.getByRole("button", { name: /^(?:Date range|Time Range|时间范围)/ }).click();
+  await page.getByRole("button", { name: /^(?:Date range|Time Range|Time range|时间范围)/ }).click();
   await page
-    .getByRole("dialog", { name: /^(?:Date range|Time Range|时间范围)/ })
+    .getByRole("dialog", { name: /^(?:Date range|Time Range|Time range|时间范围)/ })
     .getByRole("button", { name: "Last 7 days" })
     .click();
   await expect.poll(() => new URL(page.url()).searchParams.get("range")).toBe("7d");
@@ -184,4 +189,89 @@ test("#141/E13；等价筛选键序 URL 规范化（Trends）不重置已翻页�
   // 等价查询：请求数不变，页码保持第 2 页（旧缺陷掉回 1 - 25 of 60）
   expect(requests).toHaveLength(beforeRequests);
   await expect(pager).toContainText("26 - 50 of 60");
+});
+
+test("F-DASH-19：快捷筛选远程 Campaign 失败时显式报错并可重试，保留已选值", async ({ page }) => {
+  await mockTrends(page);
+  let failCampaigns = true;
+  await page.route("**/api/admin/campaigns**", (route) => {
+    const url = new URL(route.request().url());
+    const itemMatch = /\/api\/admin\/campaigns\/([^/]+)$/.exec(url.pathname);
+    if (failCampaigns) return route.fulfill({ status: 503, json: { ok: false, error: "campaign catalog down" } });
+    if (itemMatch) {
+      const id = decodeURIComponent(itemMatch[1]);
+      return route.fulfill({ json: { ok: true, row: { id, name: "Campaign A" } } });
+    }
+    return route.fulfill({ json: { ok: true, rows: [{ id: "22", name: "Campaign A" }], total: 1 } });
+  });
+
+  await page.goto("/reports/trends?filter_campaignId=22");
+  const quickError = page.getByTestId("trends-quick-campaign-error");
+  await expect(quickError.getByRole("alert")).toBeVisible();
+  await expect(quickError).toContainText("Unable to load the list");
+  // 上游原始错误文本不直出；已选 Campaign 不因远程解析失败而丢失（回退显示 ID）。
+  await expect(page.getByText("campaign catalog down")).toHaveCount(0);
+  await expect(page.getByTestId("trends-quick-campaign")).toHaveValue("22");
+
+  failCampaigns = false;
+  await quickError.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(quickError).toHaveCount(0);
+  await expect(page.getByTestId("trends-quick-campaign")).toHaveValue("Campaign A");
+  expect(new URL(page.url()).searchParams.get("filter_campaignId")).toBe("22");
+});
+
+test("F-DASH-22：键盘调列宽先冻结全部列实际宽度，其他列不再跳到 120px", async ({ page }) => {
+  await mockTrends(page);
+  await page.goto("/reports/trends?range=7d");
+  const table = page.getByTestId("trends-table");
+  await expect(table.locator("tbody tr").first()).toBeVisible();
+  const measure = () =>
+    table.evaluate((el) => Array.from(el.querySelectorAll("thead th")).map((th) => th.getBoundingClientRect().width));
+  const before = await measure();
+  expect(before.length).toBeGreaterThan(3);
+  // 连续列宽不应都已经是 120（否则无法证明冻结了真实宽度）。
+  expect(before.slice(1).some((width) => Math.abs(width - 120) > 8)).toBe(true);
+
+  const handle = table.getByTestId("col-resize-day");
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(async () => Math.round((await measure())[0])).toBe(Math.round(before[0]) + 16);
+  const after = await measure();
+  for (let i = 1; i < before.length; i += 1) {
+    expect(Math.abs(Math.round(after[i]) - Math.round(before[i])), `column ${i} width`).toBeLessThanOrEqual(1);
+  }
+  // aria-valuenow/valuetext 与实际渲染宽度一致（误差 ≤1px）。
+  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(after[0])));
+  await expect(handle).toHaveAttribute("aria-valuetext", `${Math.round(after[0])}px`);
+});
+
+// #1545 残余：Trends 快捷筛选 Select 走共享 StackedSelect（Portal + --z-dropdown token；Esc 只关下拉）。
+test("#1545 Trends 快捷筛选 Select：portal + --z-dropdown token，Esc 只关下拉", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await mockTrends(page);
+  await page.goto("/reports/trends?range=7d");
+  await expect(page.getByTestId("trends-table")).toBeVisible();
+  const trigger = page.getByTestId("trends-quick-country");
+  await trigger.click();
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeVisible();
+  await expect(listbox.getByRole("option", { name: "US", exact: true })).toBeVisible();
+  // Portal：选项列表在 #root 之外，避免被工具栏/overflow 容器裁剪。
+  await expect.poll(() => listbox.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
+  // 语义 token：页面级 dropdown 使用 --z-dropdown（200）。
+  const zIndex = await listbox.evaluate((el) => {
+    let node: HTMLElement | null = el as HTMLElement;
+    while (node) {
+      const value = Number(getComputedStyle(node).zIndex);
+      if (Number.isFinite(value) && value > 0) return value;
+      node = node.parentElement;
+    }
+    return 0;
+  });
+  expect(zIndex).toBe(200);
+  // Esc 只收起下拉：Trends 页面与表格保持原样。
+  await page.keyboard.press("Escape");
+  await expect(listbox).toHaveCount(0);
+  await expect(page.getByTestId("trends-table")).toBeVisible();
+  await expect(page).toHaveURL(/\/reports\/trends\?range=7d/);
 });

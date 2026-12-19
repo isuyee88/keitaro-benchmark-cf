@@ -6,6 +6,7 @@
  * 2. 若文档尚无 <base> 标签，注入 `<base href="https://original_domain/" />`，确保相对路径资源从原站加载；
  * 3. 交由调用方调用 rewriteLandingCta() 替换 `{offer}` CTA 与 Offer 宏，原地 200 返回浏览器（URL 不变）。
  */
+import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";
 import { isPublicHttpUrl } from "./click-response";
 
 const MAX_PRELOAD_HTML_BYTES = 1_048_576; // 1 MiB UTF-8，与 local HTML 上限一致
@@ -16,12 +17,7 @@ const encoder = new TextEncoder();
 export type PreloadFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 function escapeHtmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+  return escapeHtmlAttribute(value);
 }
 
 /** 校验 Preload 目标 URL：默认仅允许公网 HTTPS/HTTP；本地/回环测试地址由 allowLoopback 控制。 */

@@ -1,8 +1,10 @@
-// OutboundTrackingBuilder.tsx —— #438: signed Tracking Link (advanced) for an existing Campaign.
-// Macros are no longer picked by hand: like the header link, the signed link carries the selected
-// traffic source's Parameters macros (e.g. sub_id_1={zoneid}). Folded away by default.
+/**
+ * @module web/src/components/OutboundTrackingBuilder
+ * #438: 已有 Campaign 的签名追踪链接（高级）生成器；自动附加所选流量源的参数宏，默认折叠。
+ */
 import { useRef, useState } from "react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { Button, NativeSelect, TextInput } from "@mantine/core";
 import { createTrackingLink, getEntity, listAllEntities, type TrackingLinkTargets } from "../lib/entities";
 import { appendSourceParams, sourceParamRows } from "../lib/source-tracking-params";
 
@@ -15,6 +17,9 @@ const TARGETS = [
 // The click route verifies signed entry links with the CT3 seven-day token lifetime.
 const SIGNED_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * 签名追踪链接构建器：支持锁定 Fallback offer / Flow / Traffic source 并自动追加源参数。
+ */
 export default function OutboundTrackingBuilder({
   campaignId,
   sourceId = "",
@@ -100,33 +105,31 @@ export default function OutboundTrackingBuilder({
             const catalog = catalogs[index];
             return (
               <div key={key} className="space-y-1">
-                <label className="block space-y-1 text-xs">
-                  <span>{label}</span>
-                  <select
-                    className="tc-select w-full"
-                    value={targets[key] ?? ""}
-                    disabled={!catalog.data}
-                    onChange={(event) => {
-                      const value = event.target.value;
-                      setTargets((current) => ({ ...current, [key]: value }));
-                      signed.reset();
-                      clearCopyFeedback();
-                    }}
-                  >
-                    <option value="">{catalog.isPending ? "Loading…" : "Use campaign settings"}</option>
-                    {catalog.data?.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {String(row.name || row.id)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <NativeSelect
+                  label={label}
+                  size="sm"
+                  value={targets[key] ?? ""}
+                  disabled={!catalog.data}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    setTargets((current) => ({ ...current, [key]: value }));
+                    signed.reset();
+                    clearCopyFeedback();
+                  }}
+                >
+                  <option value="">{catalog.isPending ? "Loading…" : "Use campaign settings"}</option>
+                  {catalog.data?.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {String(row.name || row.id)}
+                    </option>
+                  ))}
+                </NativeSelect>
                 {catalog.isError && (
                   <p role="alert" className="text-xs text-[var(--tc-danger)]">
                     Could not load {label.toLowerCase()} options.{" "}
-                    <button type="button" onClick={() => void catalog.refetch()}>
+                    <Button variant="subtle" size="compact-xs" onClick={() => void catalog.refetch()}>
                       Retry
-                    </button>
+                    </Button>
                   </p>
                 )}
               </div>
@@ -137,9 +140,9 @@ export default function OutboundTrackingBuilder({
               A selected target is no longer available. Update the selection before generating another link.
             </p>
           )}
-          <button
-            type="button"
-            className="tc-btn"
+          <Button
+            variant="default"
+            size="sm"
             data-testid="outbound-tracking-sign"
             disabled={!hasTargets || !validTargets || signed.isPending}
             onClick={() => {
@@ -148,25 +151,33 @@ export default function OutboundTrackingBuilder({
             }}
           >
             {signed.isPending ? "Generating…" : "Generate signed link"}
-          </button>
+          </Button>
           {signed.isError && (
             <p role="alert" className="text-xs text-[var(--tc-danger)]">
               {signed.error.message}
             </p>
           )}
           <div className="flex items-center gap-2">
-            <input
+            <TextInput
               readOnly
               data-testid="outbound-tracking-url"
               aria-label="Signed tracking link"
               value={link}
               placeholder="Generate a signed link"
-              className="tc-input min-w-0 flex-1 font-mono text-xs"
+              size="sm"
+              className="min-w-0 flex-1"
+              classNames={{ input: "font-mono text-xs" }}
               onFocus={(event) => event.currentTarget.select()}
             />
-            <button type="button" data-testid="outbound-tracking-copy" disabled={!link} onClick={copyLink}>
+            <Button
+              variant="default"
+              size="sm"
+              data-testid="outbound-tracking-copy"
+              disabled={!link}
+              onClick={copyLink}
+            >
               {copyStatus === "copied" ? "Copied" : "Copy link"}
-            </button>
+            </Button>
           </div>
           {copyStatus === "error" && (
             <p role="alert" className="text-xs text-[var(--tc-danger)]">

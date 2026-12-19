@@ -30,24 +30,37 @@ export default function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <Modal title={title} width={500} onClose={onCancel}>
+    <Modal
+      title={title}
+      width={500}
+      closeDisabled={busy}
+      onClose={onCancel}
+      footer={
+        <Group justify="flex-end" gap="xs">
+          <Button
+            variant="default"
+            disabled={busy}
+            onClick={onCancel}
+            data-autofocus={tone === "danger" ? true : undefined}
+            data-testid="confirm-cancel"
+          >
+            {cancelLabel ?? t("common.cancel", { defaultValue: "Cancel" })}
+          </Button>
+          <Button
+            variant="filled"
+            color={tone === "danger" ? "red" : undefined}
+            loading={busy}
+            onClick={onConfirm}
+            data-testid="confirm-accept"
+          >
+            {confirmLabel ?? t("common.confirm", { defaultValue: "Confirm" })}
+          </Button>
+        </Group>
+      }
+    >
       <Text size="sm" lh={1.6} style={{ color: "var(--tc-text)" }}>
         {message}
       </Text>
-      <Group justify="flex-end" gap="xs" mt="lg">
-        <Button variant="default" disabled={busy} onClick={onCancel} data-testid="confirm-cancel">
-          {cancelLabel ?? t("_24")}
-        </Button>
-        <Button
-          variant="filled"
-          color={tone === "danger" ? "red" : undefined}
-          loading={busy}
-          onClick={onConfirm}
-          data-testid="confirm-accept"
-        >
-          {confirmLabel ?? "Confirm"}
-        </Button>
-      </Group>
     </Modal>
   );
 }

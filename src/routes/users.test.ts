@@ -300,4 +300,74 @@ describe("#468 /api/admin/users API keys", () => {
     const list = ((await (await call("/api/admin/users")).json()) as { users: Array<{ apiKeyCount: number }> }).users;
     expect(list.find((u) => u.apiKeyCount === 1)).toBeTruthy();
   });
+
+  it("resets subuser password via POST /:id/password, revokes sessions, and never leaks plaintext (#1651 PR-5)", async () => {
+    await seedAdmin("root-admin");
+    const created = await call("/api/admin/users", "POST", {
+      username: "sub-member",
+      password: "initial-password-1",
+      role: "member",
+      permissions: { campaigns: ["read"] },
+    });
+    expect(created.status).toBe(201);
+    const { user } = (await created.json()) as { user: { id: number } };
+
+    // 400 on short or mismatched password
+    expect(
+      (await call(`/api/admin/users/${user.id}/password`, "POST", { password: "short", confirmPassword: "short" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await call(`/api/admin/users/${user.id}/password`, "POST", {
+          password: "new-password-123",
+          confirmPassword: "different-password",
+        })
+      ).status,
+    ).toBe(400);
+    // 400 on missing confirmPassword
+    expect((await call(`/api/admin/users/${user.id}/password`, "POST", { password: "new-password-123" })).status).toBe(
+      400,
+    );
+    // 403 when member role attempts to reset a password
+    const memberToken = (await signJwt("sub-member", SECRET, Date.now(), { role: "member" })).token;
+    expect(
+      (
+        await call(
+          `/api/admin/users/${user.id}/password`,
+          "POST",
+          { password: "new-password-123", confirmPassword: "new-password-123" },
+          memberToken,
+        )
+      ).status,
+    ).toBe(403);
+    // 404 on unknown user
+    expect(
+      (
+        await call(`/api/admin/users/999999/password`, "POST", {
+          password: "new-password-123",
+          confirmPassword: "new-password-123",
+        })
+      ).status,
+    ).toBe(404);
+
+    const beforeRow = (await DB.prepare("SELECT password_hash, token_version FROM users WHERE id = ?")
+      .bind(user.id)
+      .first()) as { password_hash: string; token_version: number };
+
+    const reset = await call(`/api/admin/users/${user.id}/password`, "POST", {
+      password: "new-password-123",
+      confirmPassword: "new-password-123",
+    });
+    expect(reset.status).toBe(200);
+    const resetText = await reset.text();
+    expect(resetText).not.toContain("new-password-123");
+    expect(resetText).not.toContain("password_hash");
+
+    const afterRow = (await DB.prepare("SELECT password_hash, token_version FROM users WHERE id = ?")
+      .bind(user.id)
+      .first()) as { password_hash: string; token_version: number };
+    expect(afterRow.password_hash).not.toBe(beforeRow.password_hash);
+    expect(afterRow.token_version).toBe(beforeRow.token_version + 1);
+  });
 });

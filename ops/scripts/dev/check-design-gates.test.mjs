@@ -2,6 +2,11 @@
 // 验证门禁核心 `scanAddedLines` 能拒绝；干净 diff 放行。纯函数单测，不触网、无子进程。
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { scanAddedLines } from "./check-design-gates.mjs";
 
@@ -70,6 +75,32 @@ test("同形非违规 token 不误伤（tc-icon-btn / 普通 fixed 定位）", (
   assert.equal(out.length, 0);
 });
 
+test("改写既有 tc-* 控制行（删除同 token）不按净新增拦截", () => {
+  const diff = [
+    "diff --git a/web/src/pages/Foo.tsx b/web/src/pages/Foo.tsx",
+    "--- a/web/src/pages/Foo.tsx",
+    "+++ b/web/src/pages/Foo.tsx",
+    "@@ -10,1 +10,1 @@",
+    '-      <button className="tc-btn" onClick={save}>保存</button>',
+    '+      <button className="tc-btn min-h-[44px] sm:min-h-0" onClick={save}>保存</button>',
+  ].join("\n");
+  assert.equal(scanAddedLines(diff).length, 0);
+});
+
+test("同一文件净新增第二个手写控件仍被拦截", () => {
+  const diff = [
+    "diff --git a/web/src/pages/Foo.tsx b/web/src/pages/Foo.tsx",
+    "--- a/web/src/pages/Foo.tsx",
+    "+++ b/web/src/pages/Foo.tsx",
+    "@@ -10,1 +10,3 @@",
+    '-      <button className="tc-btn">旧</button>',
+    '+      <button className="tc-btn">旧</button>',
+    '+      <button className="tc-btn">新</button>',
+  ].join("\n");
+  const out = scanAddedLines(diff);
+  assert.equal(out.length, 1);
+});
+
 test("跨 hunk / 多文件都能正确归位行号与文件名", () => {
   const multi = [
     "diff --git a/web/src/a.tsx b/web/src/a.tsx",
@@ -92,4 +123,27 @@ test("跨 hunk / 多文件都能正确归位行号与文件名", () => {
       ["web/src/b.tsx", 100, "overlay"],
     ],
   );
+});
+
+test("CI 环境无法解析 base 时 fail-closed（不再静默跳过）", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "design-gates-ci-"));
+  try {
+    const script = fileURLToPath(new URL("./check-design-gates.mjs", import.meta.url));
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [script], {
+        cwd: tmp,
+        env: { ...process.env, CI: "true", DESIGN_GATE_BASE: "", GITHUB_BASE_REF: "" },
+        stdio: "pipe",
+      });
+    } catch (error) {
+      status = Number(error.status ?? 1);
+      stderr = String(error.stderr ?? "");
+    }
+    assert.equal(status, 2);
+    assert.match(stderr, /fail-open|无法解析 base/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

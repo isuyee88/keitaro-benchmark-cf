@@ -18,7 +18,9 @@ import {
   type StoredCredentialPayload,
 } from "../../../lib/credential-vault";
 import { upsertSyncJob } from "../../../lib/sync-jobs";
+import { parseConnectorTargetFields } from "./config-fields";
 import { persistSyncedCosts, resolveCampaignMapPatch, type SourceCostSyncLedgerResult } from "./cost-sync";
+import { isValidIsoDate } from "./adapters/date-range";
 import {
   isTrafficSourceConnectorKind,
   readSourceConnectorConfig,
@@ -30,7 +32,6 @@ import type { CostSyncRange, SourceCostRecord, SourceFetchContext, TrafficSource
 
 const FETCH_TIMEOUT_MS = 10_000;
 const SAFE_SECRET_REF = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const SAFE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 type SourceConnectorCtx = Context<{ Bindings: Env }>;
 
@@ -45,11 +46,34 @@ function timedFetch(): SourceFetchContext["fetch"] {
         body: init?.body,
         signal: ac.signal,
       });
-      return { ok: res.ok, status: res.status, text: () => res.text() };
+      return { ok: res.ok, status: res.status, text: () => res.text(), headers: res.headers };
     } finally {
       clearTimeout(timer);
     }
   };
+}
+
+/** 按 ref 语义从加密存储里取凭据：refresh → refreshToken；client_id/app_id/user → username；secret/pass → password；其余 → apiToken。 */
+function resolveStoredSecret(stored: StoredCredentialPayload, ref: string): string | undefined {
+  const lower = ref.toLowerCase();
+  if (lower.includes("refresh")) return stored.refreshToken?.trim() || undefined;
+  if (isClientIdRef(lower) && stored.username?.trim()) return stored.username.trim();
+  if (isSecretRefName(lower) && stored.password?.trim()) return stored.password.trim();
+  return stored.apiToken?.trim() || undefined;
+}
+
+function isClientIdRef(lower: string): boolean {
+  return (
+    lower.includes("user") ||
+    lower.includes("client_id") ||
+    lower.includes("clientid") ||
+    lower.includes("app_id") ||
+    lower.includes("appid")
+  );
+}
+
+function isSecretRefName(lower: string): boolean {
+  return lower.includes("pass") || lower.includes("secret");
 }
 
 function makeFetchContext(env: Env, stored?: StoredCredentialPayload | null): SourceFetchContext {
@@ -58,12 +82,8 @@ function makeFetchContext(env: Env, stored?: StoredCredentialPayload | null): So
     fetch: timedFetch(),
     resolveSecret: (ref: string) => {
       // 1. 优先读取 D1 加密存储的平台凭证（单源独立 Token / 用户名密码）
-      if (stored) {
-        const lower = ref.toLowerCase();
-        if (lower.includes("user") && stored.username?.trim()) return stored.username.trim();
-        if (lower.includes("pass") && stored.password?.trim()) return stored.password.trim();
-        if (stored.apiToken?.trim()) return stored.apiToken.trim();
-      }
+      const fromStored = stored ? resolveStoredSecret(stored, ref) : undefined;
+      if (fromStored) return fromStored;
       // 2. 兜底回退 Worker 环境变量/Secret（兼容历史配置）
       if (!SAFE_SECRET_REF.test(ref)) return undefined;
       const value = envMap[ref];
@@ -86,8 +106,10 @@ function safeRef(v: unknown): string | undefined {
 function parseDateRange(from: unknown, to: unknown): CostSyncRange {
   const today = new Date().toISOString().slice(0, 10);
   const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  const f = typeof from === "string" && SAFE_DATE.test(from.trim()) ? from.trim() : yesterday;
-  const t = typeof to === "string" && SAFE_DATE.test(to.trim()) ? to.trim() : today;
+  const fromRaw = typeof from === "string" ? from.trim() : "";
+  const toRaw = typeof to === "string" ? to.trim() : "";
+  const f = isValidIsoDate(fromRaw) ? fromRaw : yesterday;
+  const t = isValidIsoDate(toRaw) ? toRaw : today;
   return f <= t ? { from: f, to: t } : { from: t, to: f };
 }
 
@@ -151,24 +173,29 @@ function parseConnectorPayload(
     parseOptionalRef(body.secretRef, "secretRef"),
     parseOptionalRef(body.usernameRef, "usernameRef"),
     parseOptionalRef(body.passwordRef, "passwordRef"),
+    parseOptionalRef(body.refreshTokenRef, "refreshTokenRef"),
   ];
   const badRef = refs.find((r) => !r.ok);
   if (badRef && !badRef.ok) return badRef;
+  const target = parseConnectorTargetFields(body.kind, body);
+  if (!target.ok) return target;
   const baseUrl = parseOptionalBaseUrl(body.baseUrl);
   if (!baseUrl.ok) return baseUrl;
   const currency = parseOptionalCurrency(body.currency);
   // 外部 campaign id → 内部 campaignId 映射：payload 省略时保留既有（UI 只提交部分字段）。
   const campaignMap = resolveCampaignMapPatch(body.campaignMap, prev?.campaignMap);
   if (!campaignMap.ok) return campaignMap;
-  const [secretRef, usernameRef, passwordRef] = refs.map((r) => (r.ok ? r.value : undefined));
+  const [secretRef, usernameRef, passwordRef, refreshTokenRef] = refs.map((r) => (r.ok ? r.value : undefined));
   return {
     ok: true,
     cfg: {
       kind: body.kind,
+      ...target.value,
       ...(baseUrl.value ? { baseUrl: baseUrl.value } : {}),
       ...(secretRef ? { secretRef } : {}),
       ...(usernameRef ? { usernameRef } : {}),
       ...(passwordRef ? { passwordRef } : {}),
+      ...(refreshTokenRef ? { refreshTokenRef } : {}),
       ...(currency ? { currency } : {}),
       ...(campaignMap.value ? { campaignMap: campaignMap.value } : {}),
       ...parseSyncPolicy(body),
@@ -181,8 +208,14 @@ function extractInlineCredentials(body: Record<string, unknown>): StoredCredenti
   const apiToken = typeof body.apiToken === "string" ? body.apiToken.trim() : "";
   const username = typeof body.username === "string" ? body.username.trim() : "";
   const password = typeof body.password === "string" ? body.password.trim() : "";
-  if (!apiToken && !username && !password) return null;
-  return { ...(apiToken ? { apiToken } : {}), ...(username ? { username } : {}), ...(password ? { password } : {}) };
+  const refreshToken = typeof body.refreshToken === "string" ? body.refreshToken.trim() : "";
+  if (!apiToken && !username && !password && !refreshToken) return null;
+  return {
+    ...(apiToken ? { apiToken } : {}),
+    ...(username ? { username } : {}),
+    ...(password ? { password } : {}),
+    ...(refreshToken ? { refreshToken } : {}),
+  };
 }
 
 export interface SourceCostSyncOutcome {

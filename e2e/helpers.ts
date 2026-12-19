@@ -17,17 +17,24 @@ export async function pinReportTimezone(page: Page, timezone: string): Promise<v
     if (route.request().resourceType() !== "document") return route.fallback();
     const response = await route.fetch();
     const html = await response.text();
-    const patched = html.replace(
-      /(<script type="application\/json" id="__TC_BOOTSTRAP__">)([\s\S]*?)(<\/script>)/,
-      (_match, open: string, json: string, close: string) => {
-        try {
-          const parsed = JSON.parse(json) as Record<string, unknown>;
-          return open + JSON.stringify({ ...parsed, timezone }) + close;
-        } catch {
-          return open + json + close; // 内联内容异常时保持原样，让断言暴露而非静默改写
-        }
-      },
-    );
+    const patchJson = (open: string, json: string, close: string) => {
+      try {
+        const parsed = JSON.parse(json) as Record<string, unknown>;
+        return open + JSON.stringify({ ...parsed, timezone }) + close;
+      } catch {
+        return open + json + close; // 内联内容异常时保持原样，让断言暴露而非静默改写
+      }
+    };
+    const patched = html
+      .replace(
+        /(<script type="application\/json" id="__TC_BOOTSTRAP__">)([\s\S]*?)(<\/script>)/,
+        (_match, open: string, json: string, close: string) => patchJson(open, json, close),
+      )
+      // #881 Phase 3 起前端优先读取 window.__DSH_INITIAL__（同为内联时区来源），两处都要同步改写。
+      .replace(
+        /(window\.__DSH_INITIAL__ = )(\{[\s\S]*?\})(;<\/script>)/,
+        (_match, open: string, json: string, close: string) => patchJson(open, json, close),
+      );
     await route.fulfill({ response, body: patched });
   });
 }
@@ -245,6 +252,27 @@ export async function mockCampaignClickApiMetadata(page: Page): Promise<void> {
   );
 }
 
+/** Offer 全页编辑器 Main tab 读取实时容量状态；缺桩会打真实 Worker 401 清 token 跳登录。
+ *  Specs that assert live capacity register their own route afterwards (later routes win). */
+export async function mockOfferCapacityApi(page: Page): Promise<void> {
+  await page.route("**/api/admin/offers/*/capacity", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4] ?? "";
+    return route.fulfill({
+      json: {
+        ok: true,
+        capacity: {
+          offerId: id,
+          enabled: false,
+          exhausted: false,
+          timezone: "UTC",
+          day: { localDate: "", since: "", until: "", used: 0, limit: null, remaining: null },
+          total: { used: 0, limit: null, remaining: null },
+        },
+      },
+    });
+  });
+}
+
 export async function mockEntityApi(page: Page): Promise<void> {
   await mockNotificationsApi(page);
   await page.route("**/api/admin/auth/me**", (r) =>
@@ -255,6 +283,7 @@ export async function mockEntityApi(page: Page): Promise<void> {
     }),
   );
   await mockCampaignClickApiMetadata(page);
+  await mockOfferCapacityApi(page);
   await page.route("**/api/report/networks**", (r) =>
     r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, rows: [] }) }),
   );

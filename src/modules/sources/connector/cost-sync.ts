@@ -161,7 +161,7 @@ export interface SourceCostSyncLedgerResult {
 
 /**
  * 把平台花费行投影成一行幂等成本账本（key = 内部 campaignId，金额 = 该键真实 spend）。
- * 复用既有 cost_writeback_ledger：零新表、零重复累加、审计与人工回写同一路径。
+ * 复用成本回写账本（cpv → v2 表，其余模型 → 0054 原表，读路径 UNION 两表）：不重复累加、审计与人工回写同一路径。
  */
 export async function persistSyncedCosts(
   env: Env,
