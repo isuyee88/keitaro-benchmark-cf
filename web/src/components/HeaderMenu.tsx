@@ -14,6 +14,7 @@ import {
 } from "react";
 import { ActionIcon } from "@mantine/core";
 import { Icon, type IconName } from "./icons";
+import { useEscapeLayer } from "../lib/dialog-layer";
 
 /**
  * 顶栏菜单按钮（W3C APG menu-button）：箭头/Home/End/Esc 键盘循环、外点关闭、触发按钮还焦。
@@ -73,6 +74,8 @@ export function HeaderMenu({
       triggerRef.current?.focus();
     });
   }, []);
+
+  useEscapeLayer(closeReturnFocus, open);
 
   useEffect(() => {
     return () => {
