@@ -14,7 +14,7 @@ import {
   saveProposal,
   type StoredProposal,
 } from "../lib/optimizer-engine";
-import { BUILTIN_SYNC_JOBS, listSyncJobs, upsertSyncJob } from "../lib/sync-jobs";
+import { BUILTIN_SYNC_JOBS, listSyncJobs } from "../lib/sync-jobs";
 import { readZoneOptimizerInputs } from "../lib/zone-conv-rollup";
 import { buildFeishuProposalCard } from "../lib/feishu-proposal";
 import { sendFeishuAlarmCard } from "../lib/feishu-alarm";
@@ -237,8 +237,7 @@ proposals.get("/sync-jobs", async (c) => {
   c.header("Cache-Control", "no-store");
   const existing = await listSyncJobs(c.env.DB);
   if (existing.length === 0) {
-    for (const job of BUILTIN_SYNC_JOBS) await upsertSyncJob(c.env.DB, job);
-    return c.json({ ok: true, jobs: await listSyncJobs(c.env.DB) });
+    return c.json({ ok: true, jobs: BUILTIN_SYNC_JOBS });
   }
   return c.json({ ok: true, jobs: existing });
 });
