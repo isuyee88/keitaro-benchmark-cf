@@ -132,27 +132,59 @@ export function defaultExec(args, { cwd, env, timeoutMs = DEFAULT_COMMAND_TIMEOU
   return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
+const NON_RETRYABLE_WRANGLER_RE =
+  /\b(401|403|10004)\b|unauthorized|forbidden|authentication|permission|already exists|already owned|not found/i;
+const TRANSIENT_WRANGLER_RE =
+  /timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|fetch failed|socket hang up|\b(429|502|503|504)\b|rate limit|temporarily unavailable|internal server error|network error/i;
+
+/** 判断 wrangler 非零退出是否属于可重试的瞬态网络/5xx/超时故障（认证/权限/配置错误绝不重试）。 */
+export function isTransientWranglerError(status, detail) {
+  const text = String(detail ?? "");
+  if (NON_RETRYABLE_WRANGLER_RE.test(text)) return false;
+  return status === 124 || TRANSIENT_WRANGLER_RE.test(text);
+}
+
 /**
  * 构造 wrangler 运行器：args 形如 ["d1","export","keitaro-benchmark-db",...]。
- * 非零退出默认抛错（已脱敏）；allowFailure 时返回原始结果供调用方判断（如 bucket already exists）。
+ * 非零退出默认抛错（已脱敏）；瞬态超时/5xx/网络故障按指数退避有界重试；
+ * allowFailure 时返回原始结果供调用方判断（如 bucket already exists）。
  */
-export function makeWranglerRunner({ cwd = process.cwd(), env = process.env, exec = defaultExec, timeoutMs } = {}) {
-  return async function run(args, { allowFailure = false, timeoutMs: perCallTimeout, label } = {}) {
+export function makeWranglerRunner({
+  cwd = process.cwd(),
+  env = process.env,
+  exec = defaultExec,
+  timeoutMs,
+  maxRetries = 2,
+  retryBaseDelayMs = 1500,
+  sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
+  log = () => {},
+} = {}) {
+  return async function run(args, { allowFailure = false, timeoutMs: perCallTimeout, label, retries } = {}) {
     const effectiveTimeout = perCallTimeout ?? timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-    let res;
-    try {
-      res = await exec(args, { cwd, env, timeoutMs: effectiveTimeout });
-    } catch (error) {
-      res = { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
-    }
-    const status = typeof res?.status === "number" ? res.status : 1;
-    const stdout = String(res?.stdout ?? "");
-    const stderr = String(res?.stderr ?? "");
-    if (status !== 0 && !allowFailure) {
+    const effectiveRetries = allowFailure ? 0 : Math.max(0, Number.isInteger(retries) ? retries : maxRetries);
+    const cmdLabel = label ?? args.slice(0, 3).join(" ");
+    for (let attempt = 0; attempt <= effectiveRetries; attempt += 1) {
+      let res;
+      try {
+        res = await exec(args, { cwd, env, timeoutMs: effectiveTimeout });
+      } catch (error) {
+        res = { status: 1, stdout: "", stderr: error instanceof Error ? error.message : String(error) };
+      }
+      const status = typeof res?.status === "number" ? res.status : 1;
+      const stdout = String(res?.stdout ?? "");
+      const stderr = String(res?.stderr ?? "");
+      if (status === 0 || allowFailure) return { status, stdout, stderr };
       const detail = redactSecrets(`${stderr}\n${stdout}`.trim(), env).slice(0, 600);
-      throw new Error(`wrangler ${label ?? args.slice(0, 3).join(" ")} failed (exit ${status}): ${detail}`);
+      if (attempt < effectiveRetries && isTransientWranglerError(status, detail)) {
+        const delayMs = retryBaseDelayMs * 2 ** attempt;
+        log(
+          `wrangler ${cmdLabel} transient failure (attempt ${attempt + 1}/${effectiveRetries + 1}, exit ${status}); retrying in ${delayMs}ms`,
+        );
+        if (delayMs > 0) await sleep(delayMs);
+        continue;
+      }
+      throw new Error(`wrangler ${cmdLabel} failed (exit ${status}, attempts ${attempt + 1}): ${detail}`);
     }
-    return { status, stdout, stderr };
   };
 }
 
