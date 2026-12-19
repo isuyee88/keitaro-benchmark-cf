@@ -214,4 +214,66 @@ describe("#632/#633 offer capacity counter module", () => {
     await DB.prepare("UPDATE offers SET alternative_offer_id=NULL WHERE id='1'").run();
     expect(await resolved(1)).toBeNull();
   });
+
+  it("#1746 PR 1.1: outbox 冲突归零 changes() 时，新转化仍精准计入 offer_capacity_counters 且重放不重复累加", async () => {
+    await offer(1, { daily: 5, total: 20 });
+    // 预先制造同 (conversion_id, target_index=0) 的 outbox 冲突记录，使 conversionOutboxStatement 返回 changes()=0。
+    await DB.prepare(
+      "INSERT INTO postback_outbox (conversion_id, target_index, method, url, state, available_at, updated_at) VALUES (?, 0, 'GET', 'https://s2s.example/pre', 'delivered', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:00.000Z')",
+    )
+      .bind("outbox-conflict-1")
+      .run();
+    const outbox = [{ url: "https://s2s.example/pb", method: "GET" as const }];
+    const first = await writePostbackConversion(
+      DB,
+      {
+        conversionId: "outbox-conflict-1",
+        clickId: "clk-outbox-1",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: today(1),
+      },
+      outbox,
+    );
+    expect(first.inserted).toBe(true);
+    expect(await counter(1)).toEqual({ total_used: 1, day_key: "2026-11-29", day_used: 1 });
+    // 幂等重放不得重复累加。
+    const replay = await writePostbackConversion(
+      DB,
+      {
+        conversionId: "outbox-conflict-1",
+        clickId: "clk-outbox-1",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: today(1),
+      },
+      outbox,
+    );
+    expect(replay.changes).toBe(0);
+    expect(await counter(1)).toEqual({ total_used: 1, day_key: "2026-11-29", day_used: 1 });
+    // 跨日新转化即使 outbox 再次冲突，switchDay 仍基于 audit_write_token 精准切换当日桶。
+    await DB.prepare(
+      "INSERT INTO postback_outbox (conversion_id, target_index, method, url, state, available_at, updated_at) VALUES (?, 0, 'GET', 'https://s2s.example/pre2', 'delivered', '2026-11-30T00:00:00.000Z', '2026-11-30T00:00:00.000Z')",
+    )
+      .bind("outbox-conflict-2")
+      .run();
+    const nextDay = Date.parse("2026-11-30T04:00:00.000Z");
+    vi.setSystemTime(new Date(nextDay));
+    const second = await writePostbackConversion(
+      DB,
+      {
+        conversionId: "outbox-conflict-2",
+        clickId: "clk-outbox-2",
+        campaignId: "1",
+        offerId: "1",
+        status: "sale",
+        createdAt: "2026-11-30T01:00:00.000Z",
+      },
+      outbox,
+    );
+    expect(second.inserted).toBe(true);
+    expect(await counter(1)).toEqual({ total_used: 2, day_key: "2026-11-30", day_used: 1 });
+  });
 });
