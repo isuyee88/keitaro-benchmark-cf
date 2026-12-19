@@ -306,7 +306,7 @@ function ConversionLogView({
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
         const label = column.value(row);
         return (
-          <span className="block max-w-[280px] truncate" title={label}>
+          <span className="block max-w-[280px] truncate" title={String(label)}>
             <EntityRefLink entity={entity} id={id} label={label} />
           </span>
         );
