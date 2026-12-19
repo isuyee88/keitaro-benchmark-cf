@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import { dbSession, queryOne } from "../infra/db";
+import { visitorShardName } from "./click-flow-select";
 import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
 import { independentVisitorBinding } from "./independent-visitor-binding";
@@ -127,8 +128,10 @@ export async function ctaVisitorBinding(
     const generation = authority.binding_generation as string;
     const bindPolicy = authority.bind_visitors as "sl" | "slo";
     const ttlSeconds = authority.cookies_ttl as number | null;
+    const colo = String((request as Request & { cf?: { colo?: unknown } }).cf?.colo ?? "");
+    const shardName = visitorShardName(capability.campaignId, colo, env.UNIQUE_SCOPE);
     return independentVisitorBinding(
-      env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capability.campaignId)) as unknown as VisitorBundleStub,
+      env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(shardName)) as unknown as VisitorBundleStub,
       {
         visitorKey,
         generation,
