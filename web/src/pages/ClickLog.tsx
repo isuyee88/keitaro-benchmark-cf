@@ -319,7 +319,11 @@ function ClickLogView({
           <DimensionValue kind={dimensionKindForColumn(column.key)!} value={shown} />
         </span>
       ) : (
-        <LogTextCell text={text} display={shown} copyable={isCopyableLogColumn(column.key)} />
+        <LogTextCell
+          text={text}
+          display={shown}
+          copyable={column.key !== visibleColumns[0]?.key && isCopyableLogColumn(column.key)}
+        />
       );
     },
   }));

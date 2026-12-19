@@ -191,7 +191,7 @@ export function logRangeBounds(value: DateRangeValue, snapshot: number): { since
   };
 }
 
-export const DEFAULT_LOG_PAGE_SIZE = 50;
+export const DEFAULT_LOG_PAGE_SIZE = 25;
 export const LOG_PAGE_SIZES = [25, 50, 100] as const;
 
 export function readLogQuery(params: URLSearchParams, scope: FilterScope): LogQuerySelection {
