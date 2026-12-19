@@ -376,11 +376,20 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
   });
 
-  it("整 5 分钟槽仍执行 repairRuntimeSnapshots 与 runIpDbUpdatesDue (#682 E2)", async () => {
+  it("整 5 分钟槽执行 runIpDbUpdatesDue，空闲时跳过 repairRuntimeSnapshots；整点槽执行 repairRuntimeSnapshots", async () => {
     const emptyDb = { prepare: () => ({ bind: () => ({ first: async () => null }) }) };
     const env = { DB: emptyDb, ENVIRONMENT: "test" } as unknown as Env;
     await scheduled(
       { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
+      env,
+      {} as ExecutionContext,
+    );
+    expect(mocks.repairRuntimeSnapshots).not.toHaveBeenCalled();
+    expect(mocks.runIpDbUpdatesDue).toHaveBeenCalledOnce();
+
+    vi.clearAllMocks();
+    await scheduled(
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T01:00:00.000Z") } as ScheduledController,
       env,
       {} as ExecutionContext,
     );
