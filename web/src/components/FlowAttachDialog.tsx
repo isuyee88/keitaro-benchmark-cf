@@ -14,6 +14,7 @@ import { attachFlowToCampaigns } from "../lib/flow-associations";
 import { flowCampaignIds } from "../lib/flow-membership";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { closeIntent } from "../lib/dialog-layer";
+import { safeErrorMessage } from "../lib/safe-error";
 
 /**
  * Attach existing shared Flows to the Campaign open in the editor.
@@ -87,7 +88,7 @@ export default function FlowAttachDialog({
           // and unattempted selections available instead of reporting the whole batch as failed.
           return {
             ...progress,
-            failure: `Could not attach "${String(flow.name ?? flow.id)}": ${error instanceof Error ? error.message : String(error)}`,
+            failure: `Could not attach "${String(flow.name ?? flow.id)}": ${safeErrorMessage(error)}`,
           };
         }
       }
@@ -102,7 +103,7 @@ export default function FlowAttachDialog({
       await refreshEntityCache(client, "flows", outcome.flowIds);
       onAttached();
     },
-    onError: (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
+    onError: (error: unknown) => setFailure(safeErrorMessage(error)),
   });
 
   const requestClose = () => {

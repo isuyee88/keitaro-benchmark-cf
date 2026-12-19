@@ -14,7 +14,7 @@ import {
 } from "../lib/dashboard-state";
 import { L } from "../lib/ui-label";
 import { DASHBOARD_KPIS } from "./KpiCards";
-import Modal from "./Modal";
+import TcDetailDrawer from "./TcDetailDrawer";
 
 function PreferenceSection<Key extends string>({
   title,
@@ -76,7 +76,7 @@ function DashboardPreferencesFooter({
   );
 }
 
-/** Modal dialog for editing and applying dashboard preferences. */
+/** Right-side drawer for editing and applying dashboard preferences (#1644 P1). */
 export default function DashboardPreferences({
   value,
   error,
@@ -91,9 +91,9 @@ export default function DashboardPreferences({
   const { t } = useTranslation();
   const [draft, setDraft] = useState(value);
   return (
-    <Modal
+    <TcDetailDrawer
       title={t("dashboard.preferences.title", { defaultValue: "Dashboard settings" })}
-      width={800}
+      size="min(560px, calc(100vw - 1rem))"
       onClose={onClose}
       footer={
         <DashboardPreferencesFooter
@@ -142,6 +142,6 @@ export default function DashboardPreferences({
           </p>
         )}
       </div>
-    </Modal>
+    </TcDetailDrawer>
   );
 }

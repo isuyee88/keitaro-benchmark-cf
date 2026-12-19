@@ -23,6 +23,7 @@ import {
 import type { DataTableColumn } from "mantine-datatable";
 import { formatBytes } from "../../lib/exports";
 import { formatDateTime, formatNumber } from "../../lib/display-format";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { fetchIpDbs, rebuildIpDbIndex, updateIpDbs, type IpDbCatalogEntry } from "../../lib/settings";
 import { isLastProxyClass, toggleProxyClass } from "../../lib/geo-db-form";
 import { geoDbsQueryParams, parseGeoDbsTab, type GeoDbsTab } from "../../lib/maintenance-url";
@@ -208,7 +209,7 @@ export default function GeoDbs({
       setUpdateError(null);
       void qc.invalidateQueries({ queryKey: ["ip-dbs"] });
     },
-    onError: (e) => setUpdateError((e as Error).message),
+    onError: (e) => setUpdateError(safeErrorMessage(e)),
   });
 
   const rebuild = useMutation({
@@ -217,7 +218,7 @@ export default function GeoDbs({
       setUpdateError(null);
       void qc.invalidateQueries({ queryKey: ["ip-dbs"] });
     },
-    onError: (e) => setUpdateError((e as Error).message),
+    onError: (e) => setUpdateError(safeErrorMessage(e)),
   });
 
   const pendingId =
