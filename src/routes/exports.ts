@@ -7,6 +7,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { adminClaimsOf } from "../lib/auth";
 import { serializeEntityRows } from "../lib/entities";
 import { executeBatch, executeSql, prepareStmt, queryOne } from "../infra/db";
 import type { Env } from "../types";
@@ -69,7 +70,7 @@ function readExportSnapshot(
 function parseExportListQuery(
   query: (key: string) => string | undefined,
 ):
-  | { ok: true; limit: number; offset: number; requestedSnapshot?: number; search: string }
+  | { ok: true; limit: number; offset: number; requestedSnapshot?: number; search: string; createdBy?: string }
   | { ok: false; error: string } {
   const pagination = readExportPagination(query);
   if (!pagination.ok) return pagination;
@@ -77,27 +78,35 @@ function parseExportListQuery(
   if (typeof requestedSnapshot === "object") return requestedSnapshot;
   const rawSearch = query("q") ?? "";
   if (rawSearch.length > 200) return { ok: false, error: "q must be at most 200 characters" };
-  return { ...pagination, requestedSnapshot, search: rawSearch.trim() };
+  const rawCreatedBy = query("created_by");
+  if (rawCreatedBy !== undefined && rawCreatedBy.length > 128) {
+    return { ok: false, error: "created_by must be at most 128 characters" };
+  }
+  const createdBy = rawCreatedBy?.trim() || undefined;
+  return { ...pagination, requestedSnapshot, search: rawSearch.trim(), createdBy };
 }
 
 exports.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const q = parseExportListQuery((key) => c.req.query(key));
   if (!q.ok) return c.json({ ok: false, status: 400, error: q.error }, 400);
-  const { limit, offset, requestedSnapshot, search } = q;
+  const { limit, offset, requestedSnapshot, search, createdBy } = q;
   const snapshotId =
     requestedSnapshot ??
     Number(
       (await queryOne<{ id: number }>(c.env.DB, "SELECT COALESCE(MAX(id), 0) AS id FROM exported_reports"))?.id ?? 0,
     );
-  const where = "id <= ? AND instr(lower(file_name), lower(?)) > 0";
+  const where = createdBy
+    ? "id <= ? AND instr(lower(file_name), lower(?)) > 0 AND created_by = ?"
+    : "id <= ? AND instr(lower(file_name), lower(?)) > 0";
+  const filterParams: (string | number)[] = createdBy ? [snapshotId, search, createdBy] : [snapshotId, search];
   // Read count and page in one transaction. Content stays on the separate download endpoint.
   const [count, page] = await executeBatch(c.env.DB, [
-    prepareStmt(c.env.DB, `SELECT COUNT(*) AS total FROM exported_reports WHERE ${where}`, [snapshotId, search]),
+    prepareStmt(c.env.DB, `SELECT COUNT(*) AS total FROM exported_reports WHERE ${where}`, filterParams),
     prepareStmt(
       c.env.DB,
-      `SELECT id, file_name, format, size_bytes, created_at FROM exported_reports WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
-      [snapshotId, search, limit, offset],
+      `SELECT id, file_name, format, size_bytes, created_by, created_at FROM exported_reports WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      [...filterParams, limit, offset],
     ),
   ]);
   const total = Number((count.results[0] as { total: number } | undefined)?.total ?? 0);
@@ -130,14 +139,19 @@ exports.post("/", async (c) => {
   if (bytes > MAX_CONTENT_BYTES) return c.json({ ok: false, status: 413, error: "export content too large" }, 413);
 
   // #60：id 由 INTEGER AUTOINCREMENT 生成，从 meta.last_row_id 读回并以字符串返回。
+  // #1198 F9：记录发起导出的管理员主体（JWT sub）用于审计与按人过滤。
   const now = new Date().toISOString();
+  const createdBy = adminClaimsOf(c)?.sub?.trim() || "";
   const res = await executeSql(
     c.env.DB,
-    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_at) VALUES (?, ?, ?, ?, ?)",
-    [fileName, format, bytes, content, now],
+    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [fileName, format, bytes, content, createdBy, now],
   );
   const id = String(res.lastRowId ?? 0);
-  return c.json({ ok: true, row: { id, file_name: fileName, format, size_bytes: bytes, created_at: now } }, 201);
+  return c.json(
+    { ok: true, row: { id, file_name: fileName, format, size_bytes: bytes, created_by: createdBy, created_at: now } },
+    201,
+  );
 });
 
 exports.get("/:id/download", async (c) => {
