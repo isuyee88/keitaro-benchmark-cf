@@ -7,6 +7,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { adminClaimsOf } from "../lib/auth";
 import { serializeEntityRows } from "../lib/entities";
 import { executeBatch, executeSql, prepareStmt, queryOne } from "../infra/db";
@@ -148,6 +149,15 @@ exports.post("/", async (c) => {
     [fileName, format, bytes, content, createdBy, now],
   );
   const id = String(res.lastRowId ?? 0);
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "audit",
+      entityType: "exported_report",
+      entityId: id,
+      action: "export_created",
+      metadata: JSON.stringify({ actor: createdBy || "unknown", fileName, sizeBytes: bytes }),
+    },
+  ]);
   return c.json(
     { ok: true, row: { id, file_name: fileName, format, size_bytes: bytes, created_by: createdBy, created_at: now } },
     201,
@@ -156,11 +166,22 @@ exports.post("/", async (c) => {
 
 exports.get("/:id/download", async (c) => {
   c.header("Cache-Control", "no-store");
-  const row = await queryOne<ExportRow>(c.env.DB, "SELECT * FROM exported_reports WHERE id = ?", [c.req.param("id")]);
+  const id = c.req.param("id");
+  const row = await queryOne<ExportRow>(c.env.DB, "SELECT * FROM exported_reports WHERE id = ?", [id]);
   if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
 
   const enc = new TextEncoder();
   const bytes = enc.encode(row.content);
+  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "audit",
+      entityType: "exported_report",
+      entityId: String(row.id),
+      action: "export_downloaded",
+      metadata: JSON.stringify({ actor, fileName: row.file_name, sizeBytes: bytes.length }),
+    },
+  ]);
   const filename = encodeURIComponent(row.file_name).replace(/%20/g, " ");
   return c.body(bytes.buffer as ArrayBuffer, 200, {
     "Content-Type": "text/csv; charset=utf-8",
@@ -171,7 +192,18 @@ exports.get("/:id/download", async (c) => {
 
 exports.delete("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
-  const res = await executeSql(c.env.DB, "DELETE FROM exported_reports WHERE id = ?", [c.req.param("id")]);
+  const id = c.req.param("id");
+  const res = await executeSql(c.env.DB, "DELETE FROM exported_reports WHERE id = ?", [id]);
   if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
+  await batchInsertAdminLogs(c.env.DB, [
+    {
+      category: "audit",
+      entityType: "exported_report",
+      entityId: id,
+      action: "export_deleted",
+      metadata: JSON.stringify({ actor }),
+    },
+  ]);
   return c.json({ ok: true, deleted: true });
 });
