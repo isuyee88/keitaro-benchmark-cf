@@ -139,6 +139,8 @@ describe("maintenance safety boundary（#530 删除边界修正）", () => {
       403,
     );
     expect((await call("/api/admin/maintenance/retention/purge", "POST", body, memberReadToken, env)).status).toBe(403);
+    const noRoleToken = (await signJwt("legacy", SECRET)).token;
+    expect((await call("/api/admin/maintenance/retention/purge", "POST", body, noRoleToken, env)).status).toBe(403);
     expect((await call("/api/admin/maintenance/retention/purge", "POST", body, "", env)).status).toBe(401);
     // 成员请求不得删除数据或落审计。
     expect(await postbackLogsCount()).toBe(2);

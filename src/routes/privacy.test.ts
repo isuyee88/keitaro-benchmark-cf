@@ -76,6 +76,12 @@ describe("P0-7 DSAR /api/admin/privacy/*", () => {
     const memberExport = await call("/api/admin/privacy/export?click_id=c1", "GET", undefined, memberToken);
     expect(memberExport.status).toBe(403);
 
+    const noRoleToken = (await signJwt("legacy", SECRET)).token;
+    expect((await call("/api/admin/privacy/export?click_id=c1", "GET", undefined, noRoleToken)).status).toBe(403);
+    expect(
+      (await call("/api/admin/privacy/erasure", "POST", { clickId: "c1", dryRun: true }, noRoleToken)).status,
+    ).toBe(403);
+
     const memberErasure = await call(
       "/api/admin/privacy/erasure",
       "POST",

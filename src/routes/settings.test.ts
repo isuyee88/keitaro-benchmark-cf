@@ -12,7 +12,7 @@ let AUTH: { headers: { authorization: string } };
 let DB: any;
 
 beforeAll(async () => {
-  const { token } = await signJwt("admin", SECRET);
+  const { token } = await signJwt("admin", SECRET, Date.now(), { role: "administrator" });
   AUTH = { headers: { authorization: `Bearer ${token}` } };
 });
 
@@ -124,6 +124,23 @@ describe("GET /api/admin/settings", () => {
     expect(resRw.status).toBe(200);
     const bodyRw = (await resRw.json()) as any;
     expect(bodyRw.postback).toEqual({ path: "/api/postback", key: "test-postback-key", hasKey: true, method: "POST" });
+
+    // #1746 E-3: 缺 role 的旧 token 不得默认提权为 administrator（fail-closed 掩码 POSTBACK_KEY）
+    const legacyNoRole = await signJwt("legacy-user", SECRET);
+    const resNoRole = await app.request(
+      "/api/admin/settings",
+      { headers: { authorization: `Bearer ${legacyNoRole.token}` } },
+      env(),
+    );
+    expect(resNoRole.status).toBe(200);
+    const bodyNoRole = (await resNoRole.json()) as any;
+    expect(bodyNoRole.postback).toEqual({
+      path: "/api/postback",
+      key: "••••",
+      hasKey: true,
+      hint: "••••",
+      method: "POST",
+    });
   });
 });
 
