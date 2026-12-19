@@ -197,28 +197,35 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // #682 E2：低优先级巡检任务降频至每 5 分钟（若存在未完成的 repair pending 也可在整 5 分槽收敛）。
-  // 互不依赖的快照修复与 live-config 预热并行执行，压低 */5 Cron 单次 wall time。
+  // #682 E2 + 稳态写降噪：
+  // - live-config 预热保持每 5 分钟检查（事件驱动 skipIfKvPresent，稳态 0 KV 写）。
+  // - runtime-snapshot-repair 仅在整点（utcMin === 0）做兜底巡检，或在存在 pending 变更/发布时立即收敛，
+  //   避免稳态每 5 分钟空扫并无条件回写 runtime:repair:v1:* 游标（288 次/天 → 24 次/天，-91.7%）。
+  const repairDue = !hasRealDb || utcMin === 0 || hasPendingMutations || hasPendingPublications;
   if (fiveMinuteSlot) {
     await Promise.allSettled([
-      (async () => {
-        try {
-          const repair = await repairRuntimeSnapshots(env, { limit: 10 });
-          if (repair.failed > 0) {
-            console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
-          } else if (repair.repaired > 0) {
-            console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
-          }
-        } catch {
-          console.warn(
-            JSON.stringify({
-              event: "runtime-snapshot-repair",
-              cron: controller.cron,
-              error: "snapshot-repair-unavailable",
-            }),
-          );
-        }
-      })(),
+      ...(repairDue
+        ? [
+            (async () => {
+              try {
+                const repair = await repairRuntimeSnapshots(env, { limit: 10 });
+                if (repair.failed > 0) {
+                  console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+                } else if (repair.repaired > 0) {
+                  console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+                }
+              } catch {
+                console.warn(
+                  JSON.stringify({
+                    event: "runtime-snapshot-repair",
+                    cron: controller.cron,
+                    error: "snapshot-repair-unavailable",
+                  }),
+                );
+              }
+            })(),
+          ]
+        : []),
       // #perf-P0-B：预热 active Campaign 的 live-config 到 KV + Cache API + L1 快照，
       // 消除真实点击回源 D1 的冷击尾部（实测 cfgSrc=d1 的 workerMs p50=1076ms / p95=2152ms）。
       // 开关 CONFIG_PREWARM_ENABLED=off 可停；单个 Campaign 失败只计数，不阻断后续任务。
