@@ -3,6 +3,7 @@ import { Button } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
+import { safeErrorMessage } from "../lib/safe-error";
 import { formatDateTime } from "../lib/display-format";
 import MonitoringTaskFields from "./MonitoringTaskFields";
 import ConfirmDialog from "./ConfirmDialog";
@@ -33,7 +34,7 @@ interface MonitoringEvent {
   action_reason: string | null;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) => safeErrorMessage(error);
 const formatTime = (value: string) => formatDateTime(value, { zone: "UTC" }) || value;
 const HISTORY_LIMIT = 20;
 // #1546：只有纯只读检查（do_nothing）可以「Run now」直接执行；其余 action 都会改变外部状态
