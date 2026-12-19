@@ -14,7 +14,9 @@ import {
   extractRows,
   gzipBuffer,
   gunzipBuffer,
+  isTransientWranglerError,
   loadBackupConfig,
+  makeWranglerRunner,
   normalizeDateArg,
   parseCliArgs,
   parseDevVars,
@@ -274,5 +276,58 @@ describe("backup-common scratch guard & config", () => {
 
   it("相对路径导入健康（resolve 与 node:path 正常）", () => {
     assert.ok(resolve("a", "b").endsWith(join("a", "b")));
+  });
+});
+
+describe("backup-common wrangler transient retry (CI-B6)", () => {
+  it("isTransientWranglerError 区分瞬态超时/5xx 与 403/权限错误", () => {
+    assert.equal(isTransientWranglerError(124, "timed out after 900000ms"), true);
+    assert.equal(isTransientWranglerError(1, "HTTP 503 Service Temporarily Unavailable"), true);
+    assert.equal(isTransientWranglerError(1, "fetch failed: ECONNRESET"), true);
+    assert.equal(isTransientWranglerError(1, "403 Forbidden: permission denied"), false);
+    assert.equal(isTransientWranglerError(1, "10004 bucket already exists"), false);
+  });
+
+  it("makeWranglerRunner 对瞬态故障指数退避重试，非瞬态错误立即失败", async () => {
+    let calls = 0;
+    const delays = [];
+    const logs = [];
+    const run = makeWranglerRunner({
+      env: { CLOUDFLARE_API_TOKEN: "secret-token-value-1234" },
+      maxRetries: 2,
+      retryBaseDelayMs: 100,
+      sleep: async (ms) => delays.push(ms),
+      log: (msg) => logs.push(msg),
+      exec: async () => {
+        calls += 1;
+        if (calls === 1) return { status: 1, stdout: "", stderr: "502 Bad Gateway" };
+        return { status: 0, stdout: "ok", stderr: "" };
+      },
+    });
+    const okRes = await run(["d1", "export", "db"], { label: "d1 export" });
+    assert.equal(okRes.status, 0);
+    assert.equal(calls, 2);
+    assert.deepEqual(delays, [100]);
+    assert.equal(logs.length, 1);
+
+    let authCalls = 0;
+    const authRun = makeWranglerRunner({
+      env: { CLOUDFLARE_API_TOKEN: "secret-token-value-1234" },
+      maxRetries: 2,
+      sleep: async () => {},
+      exec: async () => {
+        authCalls += 1;
+        return { status: 1, stdout: "", stderr: "403 Forbidden token=secret-token-value-1234" };
+      },
+    });
+    await assert.rejects(
+      () => authRun(["r2", "object", "put", "x"]),
+      (err) => {
+        assert.match(err.message, /attempts 1/);
+        assert.ok(!err.message.includes("secret-token-value-1234"));
+        return true;
+      },
+    );
+    assert.equal(authCalls, 1);
   });
 });
