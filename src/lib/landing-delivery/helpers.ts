@@ -6,6 +6,7 @@
 
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/inbound-parameters";
 import { hotPathSession } from "../../infra/db";
+import { hash32, pickWeightedByHash, sortByPosition } from "../click-flow-select";
 import type { CtaDeliveryTokenPayload } from "../cta-token";
 import { prepareRuntimeOfferResponse, RuntimeStorageError } from "../independent-runtime";
 import { mainSettingsSchema, privacySettingsSchema } from "../settings";
@@ -73,24 +74,12 @@ export function controls(current: CurrentFlow, input: { privacy: boolean; collec
 
 /** Computes an unsigned 32-bit FNV-1a hash used for deterministic weighted target selection. */
 export function seed(value: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
+  return hash32(value);
 }
 
 /** Picks a weighted row deterministically from `rows` using `value`. */
 export function weighted<T extends { weight: number }>(rows: readonly T[], value: number): T | undefined {
-  const total = rows.reduce((sum, row) => sum + row.weight, 0);
-  if (!total) return undefined;
-  let remaining = value % total;
-  for (const row of rows) {
-    if (remaining < row.weight) return row;
-    remaining -= row.weight;
-  }
-  return undefined;
+  return pickWeightedByHash(rows, value) ?? undefined;
 }
 
 /** Validates and normalizes CTA delivery token macros against inbound key and size limits. */
@@ -110,7 +99,7 @@ export function macrosChecked(input: CtaDeliveryTokenPayload["macros"]): Record<
 
 /** Sorts pool rows by `position` ascending with tie-breaking by `id(row)`. */
 export function ordered<T extends { position: number }>(rows: readonly T[], id: (row: T) => string): T[] {
-  return [...rows].sort((a, b) => a.position - b.position || id(a).localeCompare(id(b)));
+  return sortByPosition(rows, id);
 }
 
 /** Sorts paired routing rows stably by `position` ascending. */

@@ -44,6 +44,9 @@ describe("paired target visitor adapter", () => {
       { landingId: "L2", offerId: "O2", weight: 1 },
     ];
     expect([0, 1, 2, 3, 4].map((seed) => pickPairedRow(rows, seed).offerId)).toEqual(["O1", "O1", "O1", "O2", "O1"]);
+    expect(() => pickPairedRow([{ landingId: "L1", offerId: "O1", weight: 0 }], 0)).toThrow(
+      "No eligible paired targets",
+    );
   });
 
   it.each([{ privacy: false }, { trackingCookies: false }, { policy: "s" }, { policy: "unknown" }])(

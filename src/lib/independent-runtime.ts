@@ -17,6 +17,7 @@ import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
+import { pickWeightedItem } from "./click-flow-select";
 import { hotPathSession, prepareStmt, queryOne } from "../infra/db";
 import { emitOutboundSubId, type DeferTask } from "./outbound-subid";
 
@@ -122,29 +123,6 @@ async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: reado
   if (!result.success || !Array.isArray(result.results))
     throw new RuntimeStorageError("Runtime eligibility unavailable");
   return new Set(result.results.map((row) => String(row.id)));
-}
-
-function weighted<T extends { weight: number; position: number }>(
-  pool: readonly T[],
-  id: (entry: T) => string,
-  seed: string,
-): T | null {
-  const ordered = pool
-    .filter((entry) => entry.weight > 0)
-    .sort((a, b) => a.position - b.position || id(a).localeCompare(id(b)));
-  const total = ordered.reduce((sum, entry) => sum + entry.weight, 0);
-  if (!total) return null;
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  let remaining = (hash >>> 0) % total;
-  for (const entry of ordered) {
-    if (remaining < entry.weight) return entry;
-    remaining -= entry.weight;
-  }
-  return null;
 }
 
 function checkedMacros(input: CtaTokenPayload["macros"]): Record<string, string> {
@@ -387,9 +365,9 @@ export async function prepareIndependentEntry(
     ]);
     const landings = version.landingPool.filter((row) => landingIds.has(row.landingId) && row.weight > 0);
     const offers = version.offerPool.filter((row) => offerIds.has(row.offerId) && row.weight > 0);
-    let landingId = weighted(landings, (row) => row.landingId, `${input.root.clickId}:landing`)?.landingId || "";
+    let landingId = pickWeightedItem(landings, (row) => row.landingId, `${input.root.clickId}:landing`)?.landingId || "";
     let selectedOfferId = needsOffer
-      ? weighted(offers, (row) => row.offerId, `${input.root.clickId}:offer`)?.offerId || ""
+      ? pickWeightedItem(offers, (row) => row.offerId, `${input.root.clickId}:offer`)?.offerId || ""
       : "";
     if ((version.landingPool.length && !landingId) || (needsOffer && !selectedOfferId)) return unavailable();
     if (input.binding) {
@@ -543,7 +521,7 @@ export async function prepareIndependentContinuation(
     const before = p.stage === "before_click";
     let selectedOfferId = before
       ? p.chosenOfferId || ""
-      : weighted(offers, (row) => row.offerId, `${p.rootClickId}:offer`)?.offerId || "";
+      : pickWeightedItem(offers, (row) => row.offerId, `${p.rootClickId}:offer`)?.offerId || "";
     if (
       !selectedOfferId ||
       !offers.some((row) => row.offerId === selectedOfferId) ||
