@@ -271,31 +271,35 @@ async function readRepairPageRows(
   return { keyPage: null, rows };
 }
 
+const OFFER_REPAIR_KV_CONCURRENCY = 5;
+
 async function collectOfferRepairIds(env: Env, rows: Array<{ id: string | number }>): Promise<Set<string>> {
   const offerIds = rows.map(({ id }) => String(id)).filter((id) => /^\d{1,16}$/.test(id));
   const offerKvs = new Map<string, string | null>();
   const offerPending = new Set<string>();
   const offerKvFailed = new Set<string>();
-  for (const oid of offerIds) {
-    const key = entityKey("offers", oid);
-    try {
-      const [current, pendingRaw] = await Promise.all([
-        readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key),
-        readKvTextStrict(env.DOMAIN_CONFIG_CACHE, `${PENDING_PREFIX}${key}`),
-      ]);
-      offerKvs.set(oid, current);
-      if (pendingRaw !== null) offerPending.add(oid);
-    } catch {
-      offerKvFailed.add(oid);
-    }
+  const offerBatchPromise = readOfferRows(env, offerIds)
+    .then((batch) => ({ batch, failed: false }))
+    .catch(() => ({ batch: null as Map<string, Row> | null, failed: true }));
+  for (let i = 0; i < offerIds.length; i += OFFER_REPAIR_KV_CONCURRENCY) {
+    const chunk = offerIds.slice(i, i + OFFER_REPAIR_KV_CONCURRENCY);
+    await Promise.all(
+      chunk.map(async (oid) => {
+        const key = entityKey("offers", oid);
+        try {
+          const [current, pendingRaw] = await Promise.all([
+            readKvTextStrict(env.DOMAIN_CONFIG_CACHE, key),
+            readKvTextStrict(env.DOMAIN_CONFIG_CACHE, `${PENDING_PREFIX}${key}`),
+          ]);
+          offerKvs.set(oid, current);
+          if (pendingRaw !== null) offerPending.add(oid);
+        } catch {
+          offerKvFailed.add(oid);
+        }
+      }),
+    );
   }
-  let offerBatch: Map<string, Row> | null = null;
-  let batchFailed = false;
-  try {
-    offerBatch = await readOfferRows(env, offerIds);
-  } catch {
-    batchFailed = true;
-  }
+  const { batch: offerBatch, failed: batchFailed } = await offerBatchPromise;
   const needsRepair = new Set<string>();
   for (const oid of offerIds) {
     if (batchFailed || offerPending.has(oid) || offerKvFailed.has(oid)) {
