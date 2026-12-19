@@ -174,11 +174,33 @@ jobs:
 
           # 有界重试由发布器的 cloudflare-readonly.mjs 处理，限白名单只读调用。
           # 保留原始退出码和完整诊断，由发布器记录失败阶段和恢复结果。
-          node ops/run.mjs deploy prod --yes --bypass
+          # 若构建窗口内 main 被新提交推进触发 manual-release.mjs 的 HEAD 漂移门禁，则视为 superseded 优雅跳过（CI-B4）。
+          deploy_out=$(mktemp)
+          deploy_err=$(mktemp)
+          set +e
+          node ops/run.mjs deploy prod --yes --bypass >"$deploy_out" 2>"$deploy_err"
+          rc=$?
+          set -e
+          cat "$deploy_out"
+          cat "$deploy_err" >&2
+          if [ "$rc" -ne 0 ]; then
+            if grep -q "Release blocked: the clean local HEAD must equal the current remote main commit" "$deploy_out" "$deploy_err"; then
+              remote_main=$(gh api repos/${{ github.repository }}/git/ref/heads/main --jq '.object.sha' || true)
+              if [ -n "$remote_main" ] && [ "$remote_main" != "${{ steps.target.outputs.sha }}" ]; then
+                echo "superseded=true" >> "$GITHUB_OUTPUT"
+                echo "::notice::superseded during deploy window (${{ steps.target.outputs.sha }} -> $remote_main); skipping stale deploy run"
+                rm -f "$deploy_out" "$deploy_err"
+                exit 0
+              fi
+            fi
+            rm -f "$deploy_out" "$deploy_err"
+            exit "$rc"
+          fi
+          rm -f "$deploy_out" "$deploy_err"
 
       - name: Post-deploy health check (authoritative — false-success detection)
         id: verify_active
-        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
+        if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true' && steps.deploy.outputs.superseded != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
