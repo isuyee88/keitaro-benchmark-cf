@@ -186,4 +186,41 @@ describe("#194 export history pagination", () => {
     const bad = await call(`/api/admin/exports?created_by=${"x".repeat(129)}`);
     expect(bad.status).toBe(400);
   });
+
+  it("writes admin_logs audit trail on export create, download, and delete (#1192 F5)", async () => {
+    const created = await app.request(
+      "/api/admin/exports",
+      {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ fileName: "audit-check.csv", format: "csv", content: "col\r\nval\r\n" }),
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as any,
+    );
+    expect(created.status).toBe(201);
+    const { row } = (await created.json()) as { row: { id: string } };
+
+    const dl = await call(`/api/admin/exports/${row.id}/download`);
+    expect(dl.status).toBe(200);
+
+    const del = await call(`/api/admin/exports/${row.id}`, "DELETE");
+    expect(del.status).toBe(200);
+
+    const logs = (
+      await DB.prepare(
+        "SELECT category, entity_type, entity_id, action, metadata FROM admin_logs WHERE category = 'audit' AND entity_type = 'exported_report' ORDER BY id ASC",
+      ).all()
+    ).results as Array<{
+      category: string;
+      entity_type: string;
+      entity_id: string;
+      action: string;
+      metadata: string;
+    }>;
+    expect(logs.map((l) => l.action)).toEqual(["export_created", "export_downloaded", "export_deleted"]);
+    expect(logs.every((l) => l.entity_id === row.id)).toBe(true);
+    const meta0 = JSON.parse(logs[0].metadata) as { actor: string; fileName: string; sizeBytes: number };
+    expect(meta0).toMatchObject({ actor: "admin", fileName: "audit-check.csv" });
+    expect(meta0.sizeBytes).toBeGreaterThan(0);
+  });
 });
