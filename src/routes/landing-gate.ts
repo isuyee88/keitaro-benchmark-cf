@@ -57,8 +57,9 @@ landingGate.post("/enter", async (c) => {
       c.header("Retry-After", "60");
       return c.text("Too Many Requests", 429);
     }
-  } catch {
-    // 限流器不可用时 fail-open，避免阻断正常访客跳转
+  } catch (error) {
+    // 限流器不可用时 fail-open，避免阻断正常访客跳转，并记录结构化告警便于排障
+    console.warn({ event: "landing_gate_rate_limiter_error", error: String(error) });
   }
   const { token, next } = await readGateBody(c.req.raw);
   const safeNext = sanitizeSameOriginNext(next, c.req.url);
