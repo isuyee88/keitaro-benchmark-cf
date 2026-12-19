@@ -94,7 +94,7 @@ async function readFreshLatestForRevalidation(
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") return null;
   try {
-    const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
+    const raw = await cache.get(liveConfigLatestKey(campaignId));
     const latest = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
     if (latest && latest.version === version && latest.token === token) return latest.config;
   } catch {
