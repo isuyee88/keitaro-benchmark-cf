@@ -138,10 +138,37 @@ export function parseAsset(raw: string | null | undefined): BrandingAsset | null
   }
 }
 
+/** Isolate 级品牌资产短 TTL 缓存（含 null 负缓存）：消除未上传 logo/favicon 时每次 SPA HTML 触发 2 次必 miss KV 读。 */
+const BRANDING_MEMO_TTL_MS = 300_000;
+const BRANDING_KV_CACHE_TTL_SECONDS = 300;
+const brandingMemo = new WeakMap<object, Map<BrandingKind, { asset: BrandingAsset | null; expMs: number }>>();
+
+function memoSet(kv: KVNamespace, kind: BrandingKind, asset: BrandingAsset | null): void {
+  let bucket = brandingMemo.get(kv as object);
+  if (!bucket) {
+    bucket = new Map();
+    brandingMemo.set(kv as object, bucket);
+  }
+  bucket.set(kind, { asset, expMs: Date.now() + BRANDING_MEMO_TTL_MS });
+}
+
+export function invalidateBrandingMemo(kv: KVNamespace | undefined, kind?: BrandingKind): void {
+  if (!kv) return;
+  const bucket = brandingMemo.get(kv as object);
+  if (!bucket) return;
+  if (kind) bucket.delete(kind);
+  else bucket.clear();
+}
+
 export async function readAsset(kv: KVNamespace | undefined, kind: BrandingKind): Promise<BrandingAsset | null> {
   if (!kv) return null;
+  const cached = brandingMemo.get(kv as object)?.get(kind);
+  if (cached && cached.expMs > Date.now()) return cached.asset;
   try {
-    return parseAsset(await kv.get(brandingKey(kind)));
+    const raw = await kv.get(brandingKey(kind), { cacheTtl: BRANDING_KV_CACHE_TTL_SECONDS });
+    const asset = parseAsset(raw);
+    memoSet(kv, kind, asset);
+    return asset;
   } catch {
     return null;
   }
@@ -162,6 +189,7 @@ export async function writeAsset(
     updatedAt: new Date().toISOString(),
   };
   await kv.put(brandingKey(kind), JSON.stringify(asset));
+  memoSet(kv, kind, asset);
   return asset;
 }
 

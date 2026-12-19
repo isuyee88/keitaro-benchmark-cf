@@ -11,6 +11,7 @@ import {
   BRANDING_TYPES,
   brandingUrl,
   fromBase64,
+  invalidateBrandingMemo,
   isBrandingKind,
   readAsset,
   toMeta,
@@ -115,6 +116,7 @@ adminBranding.delete("/:kind", async (c) => {
   if (!isBrandingKind(raw)) return c.json({ ok: false, status: 400, error: "kind must be logo or favicon" }, 400);
   try {
     await deleteKvKey(c.env.LANDING_PAGE_CACHE, `branding:${raw}`);
+    invalidateBrandingMemo(c.env.LANDING_PAGE_CACHE, raw);
     return c.json({ ok: true, deleted: true });
   } catch (e: any) {
     return c.json({ ok: false, status: 502, error: e?.message || "branding delete failed" }, 502);
