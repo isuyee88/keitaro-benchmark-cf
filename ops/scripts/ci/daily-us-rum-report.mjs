@@ -11,7 +11,8 @@
  */
 
 const CF_API_TOKEN = process.env.CLOUDFLARE_API_TOKEN || process.env.CF_API_TOKEN;
-const CF_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CF_ACCOUNT_ID || "d1215a30b84b673ef0367010b0e78c10";
+const CF_ACCOUNT_ID =
+  process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CF_ACCOUNT_ID || "d1215a30b84b673ef0367010b0e78c10";
 const FEISHU_WEBHOOK_URL = process.env.FEISHU_WEBHOOK_URL || "";
 
 if (!CF_API_TOKEN) {
@@ -141,16 +142,16 @@ function buildReportText(acct) {
     `**统计窗口**：${dateLabel} 00:00 ~ 24:00 (UTC+8) | **有效采样**：${s.count} 次页面加载`,
     ``,
     `**Core Web Vitals (US 真实用户)**`,
-    `• **TTFB**：P50 `${usToMs(q.timeToFirstByteP50)}` | P75 `${usToMs(q.timeToFirstByteP75)}` | P95 `${usToMs(q.timeToFirstByteP95)}``,
-    `• **CLS**：P50 `${fmtCls(q.cumulativeLayoutShiftP50)}` | P75 `${fmtCls(q.cumulativeLayoutShiftP75)}` | P95 `${fmtCls(q.cumulativeLayoutShiftP95)}``,
-    `• **LCP**：P50 `${usToMs(q.largestContentfulPaintP50)}` | P75 `${usToMs(q.largestContentfulPaintP75)}` | P95 `${usToMs(q.largestContentfulPaintP95)}``,
-    `• **FCP / INP**：FCP P75 `${usToMs(q.firstContentfulPaintP75)}` | INP P75 `${usToMs(q.interactionToNextPaintP75)}``,
+    `• **TTFB**：P50 \`${usToMs(q.timeToFirstByteP50)}\` | P75 \`${usToMs(q.timeToFirstByteP75)}\` | P95 \`${usToMs(q.timeToFirstByteP95)}\``,
+    `• **CLS**：P50 \`${fmtCls(q.cumulativeLayoutShiftP50)}\` | P75 \`${fmtCls(q.cumulativeLayoutShiftP75)}\` | P95 \`${fmtCls(q.cumulativeLayoutShiftP95)}\``,
+    `• **LCP**：P50 \`${usToMs(q.largestContentfulPaintP50)}\` | P75 \`${usToMs(q.largestContentfulPaintP75)}\` | P95 \`${usToMs(q.largestContentfulPaintP95)}\``,
+    `• **FCP / INP**：FCP P75 \`${usToMs(q.firstContentfulPaintP75)}\` | INP P75 \`${usToMs(q.interactionToNextPaintP75)}\``,
   ];
 
   if (p) {
     lines.push(
       ``,
-      `**网络耗时拆解 (P50)**：建连 `${usToMs(pq.connectionTimeP50)}` · TLS `${usToMs(pq.tlsTimeP50)}` · 服务端等待 `${usToMs(pq.requestTimeP50)}` · 整页加载 `${usToMs(pq.pageLoadTimeP50)}``,
+      `**网络耗时拆解 (P50)**：建连 \`${usToMs(pq.connectionTimeP50)}\` · TLS \`${usToMs(pq.tlsTimeP50)}\` · 服务端等待 \`${usToMs(pq.requestTimeP50)}\` · 整页加载 \`${usToMs(pq.pageLoadTimeP50)}\``,
     );
   }
 
@@ -159,7 +160,7 @@ function buildReportText(acct) {
     for (const h of hosts.slice(0, 8)) {
       const hq = h.quantiles;
       lines.push(
-        `• `${h.dimensions.requestHost}` (${h.dimensions.deviceType}, n=${h.count})：TTFB `${usToMs(hq.timeToFirstByteP75)}` | CLS `${fmtCls(hq.cumulativeLayoutShiftP75)}` | LCP `${usToMs(hq.largestContentfulPaintP75)}``,
+        `• \`${h.dimensions.requestHost}\` (${h.dimensions.deviceType}, n=${h.count})：TTFB \`${usToMs(hq.timeToFirstByteP75)}\` | CLS \`${fmtCls(hq.cumulativeLayoutShiftP75)}\` | LCP \`${usToMs(hq.largestContentfulPaintP75)}\``,
       );
     }
   }
