@@ -33,6 +33,8 @@ const fail = (message) => {
 export function assertRecoveryPreconditions({ release, plan, protocol, before, remote, recovery }) {
   const previous = before?.remote;
   if (!previous) fail("失败归档缺少上传前线上快照");
+  if (release.evidenceMode === "bypass")
+    fail("bypass 发布没有 strict reader floor，不能通过 recover-rollback 记录恢复");
   if (!(release.status === "failure" && release.mode === "local" && release.uploadAttempted === true))
     fail("候选发布不是已尝试上传的失败发布");
   if (!(plan.schemaVersion === 1 && plan.mode === "ordinary" && plan.rollbackAllowed === true))

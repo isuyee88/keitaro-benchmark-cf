@@ -35,6 +35,19 @@ test("#230 real Worker rejects anonymous and malformed report reads before acces
 
 test("#230 report page sends Bearer for both aggregates and custom formulas", async ({ page }) => {
   await mockEntityApi(page);
+  // #881 Phase 3：`/api/admin/bootstrap` 会预取并写入 `["custom-metrics"]` 缓存（60s fresh），
+  // 此时报表页不再单独请求 /api/runtime/custom-metrics。这里让 bootstrap 不携带 customMetrics，
+  // 以覆盖独立的 /api/runtime/custom-metrics 请求确实携带 Bearer 的契约。
+  await page.route("**/api/admin/bootstrap*", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        me: { ok: true, sub: "admin", role: "administrator" },
+        currency: "USD",
+        timezone: "Asia/Shanghai",
+      },
+    }),
+  );
   const authorization: Record<string, string | undefined> = {};
   await page.route("**/api/report/group**", async (route) => {
     authorization.report = route.request().headers().authorization;

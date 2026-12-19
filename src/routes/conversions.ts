@@ -18,6 +18,7 @@ import { importConversions } from "../lib/import-conversions";
 import type { ConversionRecord } from "../lib/conversions";
 import { isValidSince, sinceFromQuery } from "../lib/time";
 import { drainPostbackOutbox, MAX_DRAIN_ITEMS } from "../lib/postback-outbox";
+import { createAeMacroContextResolver } from "../lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "../lib/admin-logs";
 import { loadRuntimeSettings } from "../lib/runtime-settings";
 import { writeCapacityCache, buildCapacityWritebackFromDb } from "../lib/capacity-cache-writeback";
@@ -172,6 +173,7 @@ conversions.post("/import", async (c) => {
           maxItems: MAX_DRAIN_ITEMS,
           timeoutMs: Math.min(runtime.main.s2sTimeoutSeconds * 1000, 5000),
           budgetMs: 10_000,
+          macroContextFallback: createAeMacroContextResolver(c.env),
         });
         const logs = postbackResultsToLogs(drained.results);
         if (logs.length > 0) await batchInsertAdminLogs(c.env.DB, logs);

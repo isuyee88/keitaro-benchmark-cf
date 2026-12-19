@@ -37,7 +37,8 @@ async function openShell(
     });
   });
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+  // 默认 locale 为 zh-CN（见下方 HELP/ACCOUNT/NOTIFICATIONS 中文锚点），标题锚点同步为中文。
+  await expect(page.getByRole("heading", { name: "仪表盘", exact: true })).toBeVisible();
   return { healthCount: () => count };
 }
 
@@ -188,6 +189,115 @@ test.describe("#611 C03 顶栏菜单键盘（窄屏）", () => {
   });
 });
 
+test.describe("#1542 移动侧栏焦点/键盘闭环（窄屏）", () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+
+  const insideSidebar = (page: Page) => page.evaluate(() => document.activeElement?.closest("#app-sidebar") !== null);
+
+  test("打开后焦点入栏、Tab 循环不穿透、Esc 关闭还焦并恢复滚动锁", async ({ page }) => {
+    await openShell(page);
+    const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+    const sidebar = page.getByTestId("app-sidebar");
+    await expect(toggle).toHaveAttribute("aria-controls", "app-sidebar");
+    await expect(sidebar).toHaveAttribute("id", "app-sidebar");
+    await toggle.focus();
+    await toggle.press("Enter");
+
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(sidebar).not.toHaveAttribute("inert", "");
+    await expect(sidebar).toHaveAttribute("role", "dialog");
+    await expect(page.locator("#main-content")).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveAttribute("aria-hidden", "true");
+    await expect.poll(() => insideSidebar(page)).toBe(true);
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+
+    // Tab / Shift+Tab 在侧栏内循环，不会进入被遮罩的主内容或顶栏。
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      expect(await insideSidebar(page), `Tab #${i + 1} escaped the sidebar`).toBe(true);
+    }
+    await page.keyboard.press("Shift+Tab");
+    expect(await insideSidebar(page)).toBe(true);
+
+    await page.keyboard.press("Escape");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(toggle).toBeFocused();
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+    await expect(page.locator("#main-content")).not.toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+
+    // 遮罩点击同样关闭并归还焦点。
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.getByTestId("sidebar-overlay").click({ position: { x: 320, y: 120 } });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(toggle).toBeFocused();
+    await expect(sidebar).toHaveAttribute("inert", "");
+  });
+
+  test("路由变化（含浏览器后退）自动关闭移动侧栏", async ({ page }) => {
+    await openShell(page);
+    const toggle = page.getByRole("button", { name: "切换侧栏", exact: true });
+    const sidebar = page.getByTestId("app-sidebar");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await sidebar.locator('a[href="/offers"]').click();
+    await expect(page).toHaveURL(/\/offers$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+
+    // 后退（pathname 变化）时自动关闭，不依赖点击链接分支。
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => insideSidebar(page)).toBe(true);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(sidebar).toHaveAttribute("inert", "");
+    await expect(page.getByTestId("sidebar-overlay")).toHaveCount(0);
+    expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  });
+});
+
+test.describe("#1542 帮助菜单短视口滚动（F-SHELL-06）", () => {
+  test.use({ viewport: { width: 375, height: 400 } });
+
+  test("帮助菜单限制在视口内可滚动，并关联触发器（aria-controls/labelledby）", async ({ page }) => {
+    await openShell(page);
+    const trigger = page.getByRole("button", { name: HELP, exact: true });
+    await trigger.click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem").first()).toBeVisible();
+    const triggerId = await trigger.getAttribute("id");
+    expect(triggerId).toBeTruthy();
+    await expect(trigger).toHaveAttribute("aria-controls", (await menu.getAttribute("id")) as string);
+    await expect(menu).toHaveAttribute("aria-labelledby", triggerId!);
+    const metrics = await menu.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return {
+        bottom: box.bottom,
+        viewportHeight: window.innerHeight,
+        overflowY: style.overflowY,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    });
+    expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewportHeight);
+    expect(["auto", "scroll"]).toContain(metrics.overflowY);
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight);
+    // 末项可滚动到达。
+    const last = menu.getByRole("menuitem").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+});
+
 test.describe("#541 D09 账户部署身份三态与单次请求", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -253,6 +363,63 @@ test.describe("#541 D09 账户部署身份三态与单次请求", () => {
     await expect(page.getByTestId("deploy-identity-unavailable")).toBeVisible();
     await expect(page.getByTestId("deploy-tag")).toHaveCount(0);
     await expect(page.getByTestId("deploy-identity-fallback")).toHaveCount(0);
-    await expect(page.getByTestId("health-status")).toHaveText("unreachable");
+    await expect(page.getByTestId("health-status")).toHaveText("不可达");
+  });
+});
+
+test.describe("#1185 侧栏导航激活与分组 aria-controls", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  async function openTrends(page: Page) {
+    await mockDashboardApi(page);
+    await mockSettingsApi(page);
+    await mockBrandingApi(page);
+    await mockEntityApi(page);
+    await page.route("**/api/report/over**", (route) =>
+      route.fulfill({ json: { ok: true, dim: "campaignId", since: "", rows: [] } }),
+    );
+    await page.route("**/api/report/group**", (route) =>
+      route.fulfill({ json: { ok: true, dims: ["flowId"], rows: [], has_more: false } }),
+    );
+    await page.route("**/api/runtime/currency", (route) => route.fulfill({ json: { currency: "USD" } }));
+    await page.route("**/api/runtime/custom-metrics**", (route) => route.fulfill({ json: { ok: true, items: [] } }));
+    await page.goto("/reports/trends");
+    await expect(page.getByRole("heading", { name: "趋势", exact: true })).toBeVisible();
+  }
+
+  test("/reports/trends：标题仍为 趋势 · 报表；高亮顶层 Trends，不误亮 Reports 分组", async ({ page }) => {
+    await openTrends(page);
+    await expect(page).toHaveTitle("趋势 · 报表 · Traffic Console");
+    const sidebar = page.getByTestId("app-sidebar");
+    const trendsLink = sidebar.locator('a[href="/trends"]');
+    await expect(trendsLink).toHaveAttribute("aria-current", "page");
+    await expect(trendsLink).toHaveAttribute("data-active", "true");
+    // 决策（#1185）：/reports/trends 是 Trends 的旧深链，只高亮 Trends；Reports 分组保持折叠。
+    const reports = page.getByTestId("app-nav-reports");
+    await expect(reports).toHaveAttribute("aria-expanded", "false");
+    await expect(reports).toHaveAttribute("aria-controls", "app-nav-group-reports");
+    await expect(page.locator("#app-nav-group-reports")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/reports\/trends$/);
+  });
+
+  test("分组按钮 aria-controls 指向展开后的子 ul id；非激活分组不误高亮", async ({ page }) => {
+    await openShell(page);
+    const sidebar = page.getByTestId("app-sidebar");
+    const reports = page.getByTestId("app-nav-reports");
+    await reports.click();
+    await expect(reports).toHaveAttribute("aria-expanded", "true");
+    await expect(reports).toHaveAttribute("aria-controls", "app-nav-group-reports");
+    const list = page.locator("#app-nav-group-reports");
+    await expect(list).toBeVisible();
+    // 子 ul 内包含报表子路由链接（Clicks log）。
+    await expect(list.locator('a[href="/reports/clicks"]')).toBeVisible();
+    // 首页只高亮 Dashboard；分组按钮不带 aria-current（仅链接带）。
+    const dashboard = sidebar.locator('a[href="/"]');
+    await expect(dashboard).toHaveAttribute("aria-current", "page");
+    await expect(page.locator('#app-sidebar a[aria-current="page"]')).toHaveCount(1);
+    // Settings 分组：同样有 aria-controls，展开前无对应 ul。
+    const settings = page.getByTestId("app-nav-settings");
+    await expect(settings).toHaveAttribute("aria-controls", "app-nav-group-settings");
+    await expect(page.locator("#app-nav-group-settings")).toHaveCount(0);
   });
 });

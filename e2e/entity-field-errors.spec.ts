@@ -27,6 +27,15 @@ test.describe("#621 实体保存字段级错误映射", () => {
 
     await expect(page.getByTestId("field-error-offers-name")).toHaveText("Name is required");
     await expect(page.getByTestId("field-error-offers-url")).toHaveText("URL must be https");
+    // #1540/F-CROSS-14：字段错误通过 aria-invalid/aria-describedby 与控件程序化关联。
+    const nameInput = page.getByTestId("field-offers-name");
+    await expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    await expect(nameInput).toHaveAttribute("aria-describedby", "field-error-offers-name");
+    await expect(page.getByTestId("field-error-offers-name")).toHaveAttribute("id", "field-error-offers-name");
+    const urlInput = page.getByTestId("field-offers-url");
+    await expect(urlInput).toHaveAttribute("aria-invalid", "true");
+    await expect(urlInput).toHaveAttribute("aria-describedby", "field-error-offers-url");
+    await expect(page.getByTestId("field-error-offers-url")).toHaveAttribute("id", "field-error-offers-url");
     // 未知路径不在任何字段下，仍通过总提示保持可见。
     await expect(page.getByTestId("entity-form-error")).toContainText("unknown_field: Unknown veto");
     expect(await page.getByTestId("field-error-offers-unknown_field").count()).toBe(0);
@@ -48,6 +57,8 @@ test.describe("#621 实体保存字段级错误映射", () => {
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await expect(page.getByTestId("entity-form-error")).toContainText("out of stock");
     expect(await page.getByTestId("field-error-offers-name").count()).toBe(0);
+    await expect(page.getByTestId("field-offers-name")).not.toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByTestId("field-offers-name")).not.toHaveAttribute("aria-describedby");
     expect(fixture.saveRequests).toHaveLength(1);
   });
 

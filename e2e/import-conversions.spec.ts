@@ -1,6 +1,11 @@
 import { test, expect } from "@playwright/test";
 import { validateImportRow } from "../shared/import-conversions";
 
+// #1549 follow-up：导入转化页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 // F7 #10：CSV 上传 → 自动映射 → 服务端预检 → 导入 → 幂等重跑 → 错误报告下载。
 // 服务端逐行校验/幂等写由 src/lib/import-conversions.test.ts 与 src/routes/conversions.test.ts 覆盖；
 // 此处用路由桩验证前端映射、分片调用与结果呈现。
@@ -517,4 +522,117 @@ test("after a real import, Validate shows the current preflight summary instead 
   await expect(page.getByTestId("import-summary")).toContainText("Validated: 3 valid · 0 already exist · 0 invalid");
   // 旧导入已确认事实仍独立保留显示。
   await expect(page.getByTestId("import-summary")).toContainText("Previous import: 3 inserted · 0 skipped · 0 failed");
+});
+
+// ---------------------------------------------------------------------------
+// #1547：移动端单列映射 / 同文件重选 / 错误与进度 ARIA 播报 / 错误表截断说明
+// ---------------------------------------------------------------------------
+
+test.describe("#1547 Import mobile 375px", () => {
+  test.use({ viewport: { width: 375, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("映射区单列、无横向溢出；重选同一文件可再次触发读取", async ({ page }) => {
+    await page.goto("/maintenance/import");
+    const csv = "conversion_id,click_id,status,revenue,currency\nm-1,click-1,sale,9.5,EUR\n";
+    const input = page.getByTestId("import-file");
+    // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
+    await input.setInputFiles({ name: "same.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await expect(page.getByTestId("import-file-name")).toContainText("same.csv · 1 data rows");
+    await expect(page.getByTestId("import-map-conversionId")).toHaveValue("0");
+
+    // 375px：映射标签纵向排列（第二项在首项下方），不挤压 select。
+    const labels = page.getByTestId("import-mapping").locator("label");
+    const first = (await labels.nth(0).boundingBox())!;
+    const second = (await labels.nth(1).boundingBox())!;
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height - 1);
+    const widths = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      document: document.documentElement.scrollWidth,
+    }));
+    expect(widths).toEqual({ viewport: 375, document: 375 });
+
+    // 改映射后重选同一文件：change 再次触发，自动映射恢复。
+    await page.getByTestId("import-map-conversionId").selectOption("");
+    await expect(page.getByTestId("import-map-conversionId")).toHaveValue("");
+    // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
+    await input.setInputFiles({ name: "same.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+    await expect(page.getByTestId("import-map-conversionId")).toHaveValue("0");
+  });
+});
+
+test("#1547 Import：错误 role=alert、进度 role=status、错误表截断说明", async ({ page }) => {
+  await page.goto("/maintenance/import");
+  // 只有表头 → 明确报错并以 alert 播报（不静默失败）。
+  await page.getByTestId("import-file").setInputFiles({
+    name: "empty.csv",
+    mimeType: "text/csv",
+    // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
+    buffer: Buffer.from("conversion_id,click_id,revenue\n"),
+  });
+  const errorBox = page.getByTestId("import-error");
+  await expect(errorBox).toBeVisible();
+  await expect(errorBox).toHaveAttribute("role", "alert");
+  await expect(errorBox).toContainText("at least one data row");
+
+  // 超过 50 条错误：表格只渲染前 50 条，并说明截断 + 提示下载完整报告。
+  const invalidRows = Array.from({ length: 60 }, (_, i) => `bad-${i + 1},click-${i + 1},abc`).join("\n");
+  await page.getByTestId("import-file").setInputFiles({
+    name: "many-errors.csv",
+    mimeType: "text/csv",
+    // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
+    buffer: Buffer.from(`conversion_id,click_id,revenue\n${invalidRows}\n`),
+  });
+  await expect(page.getByTestId("import-errors")).toBeVisible();
+  await expect(page.getByTestId("import-errors-truncated")).toContainText("Showing the first 50 of 60 issues");
+  await expect(page.getByTestId("import-errors-truncated")).toContainText("Download the error report");
+});
+
+test("#1547 Import：导入进度通过 role=status 播报", async ({ page }) => {
+  let firstChunk = true;
+  await page.route("**/api/admin/conversions/import", async (route) => {
+    const body = route.request().postDataJSON() as { rows: any[]; dryRun?: boolean };
+    if (body.dryRun) {
+      return route.fulfill({
+        json: {
+          ok: true,
+          dryRun: true,
+          total: body.rows.length,
+          valid: body.rows.length,
+          inserted: 0,
+          skipped: 0,
+          failed: 0,
+          errors: [],
+        },
+      });
+    }
+    if (!firstChunk) await new Promise((resolve) => setTimeout(resolve, 400));
+    firstChunk = false;
+    return route.fulfill({
+      json: {
+        ok: true,
+        dryRun: false,
+        total: body.rows.length,
+        valid: body.rows.length,
+        inserted: body.rows.length,
+        skipped: 0,
+        failed: 0,
+        errors: [],
+      },
+    });
+  });
+  await page.goto("/maintenance/import");
+  const lines = Array.from({ length: 201 }, (_, i) => `prog-${i + 1},click-${i + 1},10`).join("\n");
+  await page.getByTestId("import-file").setInputFiles({
+    name: "progress.csv",
+    mimeType: "text/csv",
+    // @ts-ignore 仓库未装 @types/node；Playwright 运行时 Node 提供 Buffer。
+    buffer: Buffer.from(`conversion_id,click_id,revenue\n${lines}\n`),
+  });
+  await page.getByTestId("import-run").click();
+  const progress = page.getByTestId("import-progress");
+  await expect(progress).toBeVisible();
+  await expect(progress).toHaveAttribute("role", "status");
+  await expect(progress).toContainText("Processed 200 / 201 rows");
+  await expect(page.getByTestId("import-summary")).toContainText("Imported: 201 inserted");
+  await expect(page.getByTestId("import-summary")).toHaveAttribute("role", "status");
 });

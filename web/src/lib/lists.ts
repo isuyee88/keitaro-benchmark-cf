@@ -25,6 +25,17 @@ export const LIST_TYPES: Array<{ value: ListRuleType; label: string; placeholder
 /** 与后端 LIST_IP_CLASS_VALUES 同口径；unclassified 不可配（不可用=规则整体忽略）。 */
 export const LIST_IP_CLASS_VALUES = ["clean", "hosting", "abuse", "vpn", "tor"] as const;
 
+export type ListLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function listError(
+  t: ListLabelResolver | undefined,
+  key: string,
+  english: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`campaignLists.error.${key}`, english, values ?? {}) : english;
+}
+
 const LIST_RULE_TYPES = LIST_TYPES.map((t) => t.value);
 
 function ipv4ToInt(ip: string): number | null {
@@ -51,16 +62,18 @@ export function isValidIpPattern(pattern: string): boolean {
 }
 
 /** 规则值校验；返回错误文案，null 表示合法（与后端 list-rules.ruleError 同口径）。 */
-export function ruleError(rule: ListRule): string | null {
-  if (!LIST_RULE_TYPES.includes(rule.type)) return "Choose a rule type";
+export function ruleError(rule: ListRule, t?: ListLabelResolver): string | null {
+  if (!LIST_RULE_TYPES.includes(rule.type)) return listError(t, "chooseType", "Choose a rule type");
   const v = rule.value.trim();
-  if (!v) return "Value is required";
-  if (v.length > 256) return "Value max 256 characters";
-  if (rule.type === "ip" && !isValidIpPattern(v)) return "Use IPv4 or IPv4 CIDR (a.b.c.d/0-32)";
+  if (!v) return listError(t, "valueRequired", "Value is required");
+  if (v.length > 256) return listError(t, "valueMax", "Value max 256 characters");
+  if (rule.type === "ip" && !isValidIpPattern(v)) return listError(t, "ip", "Use IPv4 or IPv4 CIDR (a.b.c.d/0-32)");
   if (rule.type === "country" && !COUNTRY_CODES.includes(v.toUpperCase()))
-    return "Use a valid 2-letter ISO-3166 country code";
+    return listError(t, "country", "Use a valid 2-letter ISO-3166 country code");
   if (rule.type === "ip_class" && !(LIST_IP_CLASS_VALUES as readonly string[]).includes(v))
-    return `Use one of ${LIST_IP_CLASS_VALUES.join(", ")}`;
+    return listError(t, "ipClass", `Use one of ${LIST_IP_CLASS_VALUES.join(", ")}`, {
+      values: LIST_IP_CLASS_VALUES.join(", "),
+    });
   return null;
 }
 
@@ -79,6 +92,50 @@ export function parseRules(raw: unknown): ListRule[] {
   }
 }
 
+export type ListRulesParseResult = { ok: true; rules: ListRule[] } | { ok: false; raw: string; reason: string };
+
+export type ListRepairResolver = (key: string, defaultValue: string) => string;
+
+function repairReason(t: ListRepairResolver | undefined, key: string, fallback: string): string {
+  return t ? t(`campaignLists.repair.${key}`, fallback) : fallback;
+}
+
+/**
+ * #1540/F-FORM-03：结构化读取「区分合法空值与无法还原的存量」。
+ * parseRules 的宽松语义保留给 campaignListsInvalid/运行时兼容；编辑器用本函数进入 repair 态，
+ * 原样保留文本而不是把未知/损坏规则静默丢掉。
+ */
+export function parseRulesResult(raw: unknown, t?: ListRepairResolver): ListRulesParseResult {
+  const text = typeof raw === "string" ? raw : "";
+  if (!text.trim()) return { ok: true, rules: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, raw: text, reason: repairReason(t, "invalidJson", "Saved list JSON is invalid.") };
+  }
+  if (!Array.isArray(parsed))
+    return { ok: false, raw: text, reason: repairReason(t, "notArray", "Saved list JSON must be an array.") };
+  const rules: ListRule[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return {
+        ok: false,
+        raw: text,
+        reason: repairReason(t, "unreadable", "Saved list JSON contains entries this editor cannot read."),
+      };
+    const candidate = entry as Record<string, unknown>;
+    if (!LIST_RULE_TYPES.includes(candidate.type as ListRuleType) || typeof candidate.value !== "string")
+      return {
+        ok: false,
+        raw: text,
+        reason: repairReason(t, "unknownTypes", "Saved list JSON contains unknown rule types or values."),
+      };
+    rules.push({ type: candidate.type as ListRuleType, value: candidate.value });
+  }
+  return { ok: true, rules };
+}
+
 /** 序列化：去掉空值并 trim；空名单返回 ""（提交时由 fieldValue 转 null）。 */
 export function serializeRules(rules: ListRule[]): string {
   const clean = rules.map((r) => ({ type: r.type, value: r.value.trim() })).filter((r) => r.value !== "");
@@ -90,15 +147,17 @@ export function invalidRules(rules: ListRule[]): number {
 }
 
 /** 拦截跳转 URL 校验：与后端 safeBlockRedirect 同口径（真实 URL 解析 + http(s)）。 */
-export function redirectError(value: string): string | null {
+export function redirectError(value: string, t?: ListLabelResolver): string | null {
   const v = value.trim();
   if (!v) return null;
-  if (v.length > 2048) return "URL max 2048 characters";
+  if (v.length > 2048) return listError(t, "urlMax", "URL max 2048 characters");
   try {
     const u = new URL(v);
-    return u.protocol === "http:" || u.protocol === "https:" ? null : "Use an http(s):// URL";
+    return u.protocol === "http:" || u.protocol === "https:"
+      ? null
+      : listError(t, "urlScheme", "Use an http(s):// URL");
   } catch {
-    return "Use an http(s):// URL";
+    return listError(t, "urlScheme", "Use an http(s):// URL");
   }
 }
 

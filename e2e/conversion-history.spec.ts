@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { pinReportTimezone, seedLocale } from "./helpers";
+
 const row = {
   id: 495,
   conversionId: "history-tid",
@@ -36,6 +38,9 @@ const observation = (id: number, raw: string) => ({
 });
 
 async function setup(page: Page, options: { fail?: boolean; failEarlier?: boolean; empty?: boolean } = {}) {
+  await seedLocale(page);
+  // clickDatetime 按 Settings → Main 的报表时区展示；固定 UTC，避免依赖预览机默认 Asia/Shanghai。
+  await pinReportTimezone(page, "UTC");
   let failed = options.fail === true || options.failEarlier === true;
   const histories: URL[] = [];
   await page.route("**/api/**", async (route) => {

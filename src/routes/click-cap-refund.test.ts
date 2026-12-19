@@ -11,6 +11,7 @@ import { syncCampaignFlows } from "../lib/flow-config";
 import { resetLiveConfigCacheMemos } from "../lib/live-config-cache";
 import { resetCapacityMemo } from "../lib/offer-capacity-cache";
 import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
+import { FLOW_CAP_TELEMETRY_INDEX, resetFlowCapTelemetryForTest } from "../lib/flow-cap-telemetry";
 
 const ua = "Mozilla/5.0";
 // per_hour cap（短窗口，不触发 all_time 的终身账本读取，简化测试数据面）。
@@ -31,6 +32,7 @@ describe("Limit clicks cap refund (#442)", () => {
 
   beforeEach(async () => {
     resetLiveConfigCacheMemos();
+    resetFlowCapTelemetryForTest();
     fixture = await independentFixture("before_click", true);
     // 子 Campaign 6 + 落地 flow 7（与 click-transfer 同型）；flow 2 具体配置由各用例设置。
     fixture.DB.raw.exec(`
@@ -59,7 +61,10 @@ describe("Limit clicks cap refund (#442)", () => {
     } as unknown as AnalyticsSQLBinding;
     await publish();
   });
-  afterEach(() => fixture.DB.close());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fixture.DB.close();
+  });
 
   async function publish() {
     for (const id of ["1", "6"]) {
@@ -194,5 +199,36 @@ describe("Limit clicks cap refund (#442)", () => {
     expect(reserve).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith({ flowId: "2", reservationId: RESERVATION_ID });
+  });
+
+  it("writes release_unavailable AE telemetry when releaseFlowClick throws and keeps the redirect", async () => {
+    // flow 2：命中 limit_clicks + send_to_campaign 转走 → 父 flow 预留应退还；但 DO 退还失败时只告警+遥测，点击照常 302。
+    await fixture.DB.prepare(
+      "UPDATE flows SET landing_offer_mode='paired',action_type='send_to_campaign',action_payload='6',filters=? WHERE id=2",
+    )
+      .bind(cappedFilter)
+      .run();
+    await publish();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const writeAe = vi.fn();
+    fixture.env.CACHE_AE = { writeDataPoint: writeAe } as unknown as AnalyticsEngineDataset;
+    release.mockReset().mockRejectedValue(new Error("release down"));
+
+    const response = await click();
+    // Release failure is ignored: the redirect still succeeds and the reservation was attempted once.
+    expect(response.status).toBe(302);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith({ flowId: "2", reservationId: RESERVATION_ID });
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "flow_cap_release_unavailable", flowId: "2", error: "Error: release down" }),
+    );
+    const capPoints = writeAe.mock.calls
+      .map(([point]) => point)
+      .filter((point) => point?.indexes?.[0] === FLOW_CAP_TELEMETRY_INDEX);
+    expect(capPoints).toHaveLength(1);
+    expect(capPoints[0].indexes).toEqual([FLOW_CAP_TELEMETRY_INDEX, "release_unavailable"]);
+    expect(capPoints[0].blobs).toEqual(["1", "2"]);
+    expect(capPoints[0].doubles).toEqual([expect.any(Number)]);
   });
 });

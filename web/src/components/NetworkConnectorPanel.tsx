@@ -1,7 +1,21 @@
+/**
+ * @module web/src/components/NetworkConnectorPanel
+ * 联盟网络 API 连接器配置与同步面板：支持 JSON/CSV 拉取 Offer、预览/应用同步与查询账户余额。
+ */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { NativeSelect, TextInput } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { apiFetch } from "../lib/api";
-import { StoredCredentialBadge, SyncPolicySelectors, type ConnectorCredentialMeta } from "./ConnectorSyncPolicyFields";
+import {
+  ConnectorActionToolbar,
+  ConnectorCredentialClearDialog,
+  ConnectorFeedback,
+  ConnectorLoadState,
+  NetworkConnectorAuthFields,
+  type ConnectorCredentialMeta,
+  type NetworkConnectorAuthForm,
+} from "./ConnectorSyncPolicyFields";
 
 interface ConnectorConfig {
   kind: "generic_csv" | "generic_json";
@@ -38,18 +52,8 @@ interface BalanceResult {
   updatedAt?: string;
 }
 
-interface FormState {
-  kind: "generic_csv" | "generic_json";
-  baseUrl: string;
-  apiToken: string;
-  offersUrl: string;
-  conversionsUrl: string;
-  balanceUrl: string;
-  itemsPath: string;
-  syncMode: "manual" | "scheduled";
-  syncIntervalMinutes: number;
-  updatePolicy: "upsert" | "create_only" | "preview_only";
-}
+// #1546：与共享字段组件共用同一表单形状，避免各面板维护一份漂移的字段类型。
+type FormState = NetworkConnectorAuthForm;
 
 const EMPTY_FORM: FormState = {
   kind: "generic_json",
@@ -83,138 +87,84 @@ function buildSavePayload(form: FormState, clearCredential = false): Record<stri
   };
 }
 
-const NETWORK_POLICY_OPTIONS = [
-  { value: "upsert" as const, label: "Upsert (Create + Update)" },
-  { value: "create_only" as const, label: "Create only (Keep existing edits)" },
-  { value: "preview_only" as const, label: "Preview only" },
-];
-
-function NetworkAuthAndPolicy({
-  form,
-  cred,
-  onChange,
-  onClear,
-  busy,
-}: {
-  form: FormState;
-  cred?: ConnectorCredentialMeta;
-  onChange: (patch: Partial<FormState>) => void;
-  onClear: () => void;
-  busy: boolean;
-}) {
-  return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        API Base URL (optional)
-        <input
-          type="url"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder="https://api.network.example"
-          value={form.baseUrl}
-          onChange={(e) => onChange({ baseUrl: e.target.value })}
-        />
-      </label>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        <span className="flex items-center justify-between">
-          <span>API Token (Encrypted in D1)</span>
-          <StoredCredentialBadge cred={cred} busy={busy} onClear={onClear} />
-        </span>
-        <input
-          type="password"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder={cred?.hasStoredCredential ? `Keep stored (${cred.hint})` : "Bearer API Token"}
-          value={form.apiToken}
-          onChange={(e) => onChange({ apiToken: e.target.value })}
-          data-testid="connector-api-token"
-        />
-      </label>
-      <SyncPolicySelectors
-        syncMode={form.syncMode}
-        syncIntervalMinutes={form.syncIntervalMinutes}
-        updatePolicy={form.updatePolicy}
-        policyLabel="Offer Update Policy"
-        policyOptions={NETWORK_POLICY_OPTIONS}
-        onChangeMode={(syncMode) => onChange({ syncMode })}
-        onChangeInterval={(syncIntervalMinutes) => onChange({ syncIntervalMinutes })}
-        onChangePolicy={(updatePolicy) => onChange({ updatePolicy })}
-      />
-    </div>
+function fetchNetworkConnector(networkId: string) {
+  return apiFetch<{ ok: true; connector: ConnectorConfig | null; credential?: ConnectorCredentialMeta }>(
+    `/api/admin/networks/${networkId}/connector`,
   );
 }
 
 function ConnectorFields({ form, onChange }: { form: FormState; onChange: (patch: Partial<FormState>) => void }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          Connector Type
-          <select
-            className="tc-input mt-1 w-full"
-            value={form.kind}
-            onChange={(e) => onChange({ kind: e.target.value as FormState["kind"] })}
-            data-testid="connector-kind"
-          >
-            <option value="generic_json">REST JSON Feed</option>
-            <option value="generic_csv">CSV Export URL</option>
-          </select>
-        </label>
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          JSON Items Path (optional)
-          <input
-            type="text"
-            className="tc-input mt-1 w-full"
-            placeholder="e.g. data.offers"
-            value={form.itemsPath}
-            onChange={(e) => onChange({ itemsPath: e.target.value })}
-            disabled={form.kind !== "generic_json"}
-          />
-        </label>
-      </div>
-      <label className="block text-xs text-[var(--tc-text-muted)]">
-        Offers Feed URL
-        <input
-          type="url"
-          className="tc-input mt-1 w-full font-mono text-xs"
-          placeholder="https://network.example/api/offers"
-          value={form.offersUrl}
-          onChange={(e) => onChange({ offersUrl: e.target.value })}
-          data-testid="connector-offers-url"
+        <NativeSelect
+          label={t("networkConnector.kind")}
+          size="sm"
+          value={form.kind}
+          onChange={(e) => onChange({ kind: e.currentTarget.value as FormState["kind"] })}
+          data-testid="connector-kind"
+        >
+          <option value="generic_json">{t("networkConnector.kind.json")}</option>
+          <option value="generic_csv">{t("networkConnector.kind.csv")}</option>
+        </NativeSelect>
+        <TextInput
+          label={t("networkConnector.itemsPath")}
+          size="sm"
+          placeholder={t("networkConnector.itemsPathPlaceholder")}
+          value={form.itemsPath}
+          onChange={(e) => onChange({ itemsPath: e.currentTarget.value })}
+          disabled={form.kind !== "generic_json"}
         />
-      </label>
+      </div>
+      <TextInput
+        label={t("networkConnector.offersUrl")}
+        type="url"
+        size="sm"
+        classNames={{ input: "font-mono text-xs" }}
+        placeholder="https://network.example/api/offers"
+        value={form.offersUrl}
+        onChange={(e) => onChange({ offersUrl: e.currentTarget.value })}
+        data-testid="connector-offers-url"
+      />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          Conversions Feed URL (optional)
-          <input
-            type="url"
-            className="tc-input mt-1 w-full font-mono text-xs"
-            placeholder="https://network.example/api/conversions?from={from}&to={to}"
-            value={form.conversionsUrl}
-            onChange={(e) => onChange({ conversionsUrl: e.target.value })}
-          />
-        </label>
-        <label className="block text-xs text-[var(--tc-text-muted)]">
-          Balance Endpoint URL (optional)
-          <input
-            type="url"
-            className="tc-input mt-1 w-full font-mono text-xs"
-            placeholder="https://network.example/api/balance"
-            value={form.balanceUrl}
-            onChange={(e) => onChange({ balanceUrl: e.target.value })}
-          />
-        </label>
+        <TextInput
+          label={t("networkConnector.conversionsUrl")}
+          type="url"
+          size="sm"
+          classNames={{ input: "font-mono text-xs" }}
+          placeholder="https://network.example/api/conversions?from={from}&to={to}"
+          value={form.conversionsUrl}
+          onChange={(e) => onChange({ conversionsUrl: e.currentTarget.value })}
+        />
+        <TextInput
+          label={t("networkConnector.balanceUrl")}
+          type="url"
+          size="sm"
+          classNames={{ input: "font-mono text-xs" }}
+          placeholder="https://network.example/api/balance"
+          value={form.balanceUrl}
+          onChange={(e) => onChange({ balanceUrl: e.currentTarget.value })}
+        />
       </div>
     </>
   );
 }
 
 function SyncSummary({ result }: { result: SyncOfferResult }) {
+  const { t } = useTranslation();
   return (
     <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-2 text-xs text-[var(--tc-text)]">
-      Fetched: <strong>{result.fetched}</strong> · Create: <strong>{result.create}</strong> · Update:{" "}
-      <strong>{result.update}</strong> · Unchanged: <strong>{result.unchanged}</strong> · Local-only:{" "}
+      {t("networkConnector.fetched")}
+      <strong>{result.fetched}</strong> · {t("networkConnector.create")}
+      <strong>{result.create}</strong> · {t("networkConnector.update")}
+      <strong>{result.update}</strong> · {t("networkConnector.unchanged")}
+      <strong>{result.unchanged}</strong> · {t("networkConnector.localOnly")}
       <strong>{result.staleLocalOnly}</strong>
       {result.failed && result.failed.length > 0 && (
-        <span className="ml-2 text-[var(--tc-neg)]">Failed: {result.failed.length}</span>
+        <span className="ml-2 text-[var(--tc-neg)]">
+          {t("networkConnector.failed", { count: result.failed.length })}
+        </span>
       )}
     </div>
   );
@@ -223,11 +173,15 @@ function SyncSummary({ result }: { result: SyncOfferResult }) {
 function useConnectorActions(
   networkId: string,
   form: FormState,
-  onFeedback: (notice: string | null, error: string | null) => void,
-  onSync: (res: SyncOfferResult) => void,
-  onBalance: (res: BalanceResult) => void,
-  onSaved: () => void,
+  handlers: {
+    feedback: (notice: string | null, error: string | null) => void;
+    sync: (res: SyncOfferResult) => void;
+    balance: (res: BalanceResult) => void;
+    saved: () => void;
+  },
 ) {
+  const { t } = useTranslation();
+  const { feedback: onFeedback, sync: onSync, balance: onBalance, saved: onSaved } = handlers;
   const qc = useQueryClient();
   const save = useMutation<unknown, Error, boolean | undefined>({
     mutationFn: (clearCredential = false) =>
@@ -237,7 +191,7 @@ function useConnectorActions(
       }),
     onSuccess: () => {
       onSaved();
-      onFeedback("Connector configuration & encrypted credentials saved.", null);
+      onFeedback(t("networkConnector.saved"), null);
       void qc.invalidateQueries({ queryKey: ["network-connector", networkId] });
     },
     onError: (e: Error) => onFeedback(null, e.message),
@@ -251,8 +205,12 @@ function useConnectorActions(
     onSuccess: (res) => {
       onSync(res);
       const msg = res.dryRun
-        ? `Dry-run: ${res.create} create, ${res.update} update, ${res.unchanged} unchanged.`
-        : `Applied: ${res.created ?? 0} created, ${res.updated ?? 0} updated, ${res.unchanged} unchanged.`;
+        ? t("networkConnector.dryRun", { create: res.create, update: res.update, unchanged: res.unchanged })
+        : t("networkConnector.applied", {
+            created: res.created ?? 0,
+            updated: res.updated ?? 0,
+            unchanged: res.unchanged,
+          });
       onFeedback(msg, null);
       if (!res.dryRun) void qc.invalidateQueries({ queryKey: ["entities", "offers"] });
     },
@@ -269,99 +227,121 @@ function useConnectorActions(
   return { save, sync, balance, busy: save.isPending || sync.isPending || balance.isPending };
 }
 
-function ConnectorToolbar({
+function NetworkConnectorContent({
   form,
+  credential,
+  connector,
   busy,
   saving,
+  notice,
+  error,
+  syncResult,
+  onPatch,
+  onClearCredential,
   onSave,
   onPreview,
   onApply,
   onBalance,
 }: {
   form: FormState;
+  credential?: ConnectorCredentialMeta;
+  connector: ConnectorConfig | null | undefined;
   busy: boolean;
   saving: boolean;
+  notice: string | null;
+  error: string | null;
+  syncResult: SyncOfferResult | null;
+  onPatch: (patch: Partial<FormState>) => void;
+  onClearCredential: () => void;
   onSave: () => void;
   onPreview: () => void;
   onApply: () => void;
   onBalance: () => void;
 }) {
-  const hasAnyUrl = Boolean(
-    form.baseUrl.trim() || form.offersUrl.trim() || form.conversionsUrl.trim() || form.balanceUrl.trim(),
-  );
+  const { t } = useTranslation();
+  const hasAnyUrl = [form.baseUrl, form.offersUrl, form.conversionsUrl, form.balanceUrl].some((value) => value.trim());
   const hasOffers = Boolean(form.offersUrl.trim());
   return (
-    <div className="flex flex-wrap items-center gap-2 pt-1">
-      <button
-        type="button"
-        className="tc-btn tc-btn-primary"
-        disabled={busy || !hasAnyUrl}
-        onClick={onSave}
-        data-testid="connector-save"
-      >
-        {saving ? "Saving…" : "Save Connector"}
-      </button>
-      <button
-        type="button"
-        className="tc-btn"
-        disabled={busy || !hasOffers}
-        onClick={onPreview}
-        data-testid="connector-preview-offers"
-      >
-        Preview Offer Sync
-      </button>
-      <button
-        type="button"
-        className="tc-btn"
-        disabled={busy || !hasOffers}
-        onClick={onApply}
-        data-testid="connector-apply-offers"
-      >
-        Sync &amp; Apply Offers
-      </button>
-      {form.kind === "generic_json" && form.balanceUrl.trim() && (
-        <button
-          type="button"
-          className="tc-btn"
-          disabled={busy}
-          onClick={onBalance}
-          data-testid="connector-fetch-balance"
-        >
-          Check Balance
-        </button>
-      )}
-    </div>
+    <>
+      <NetworkConnectorAuthFields
+        form={form}
+        cred={credential}
+        onChange={onPatch}
+        onClear={onClearCredential}
+        busy={busy}
+      />
+      <ConnectorFields form={form} onChange={onPatch} />
+      <ConnectorActionToolbar
+        busy={busy}
+        saving={saving}
+        save={{ label: t("connectors.saveConnector"), onClick: onSave, testId: "connector-save", disabled: !hasAnyUrl }}
+        preview={{
+          label: t("connectors.previewOfferSync"),
+          onClick: onPreview,
+          testId: "connector-preview-offers",
+          disabled: !hasOffers,
+        }}
+        apply={{
+          label: t("connectors.syncApplyOffers"),
+          onClick: onApply,
+          testId: "connector-apply-offers",
+          disabled: !hasOffers,
+        }}
+        balance={
+          form.kind === "generic_json" && form.balanceUrl.trim()
+            ? { label: t("connectors.checkBalance"), onClick: onBalance, testId: "connector-fetch-balance" }
+            : undefined
+        }
+      />
+      <ConnectorFeedback notice={notice} error={error} testIdPrefix="network-connector">
+        {connector?.lastSyncedAt && (
+          <p className="text-xs text-[var(--tc-text-muted)]">
+            {t("connectors.lastSync", {
+              time: connector.lastSyncedAt,
+              summary: connector.lastSyncSummary ?? t("connectors.lastSyncOk"),
+            })}
+          </p>
+        )}
+        {syncResult && <SyncSummary result={syncResult} />}
+      </ConnectorFeedback>
+    </>
   );
 }
 
+/**
+ * 联盟网络 API 连接器面板组件。
+ */
 export default function NetworkConnectorPanel({ networkId }: { networkId: string }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<FormState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<SyncOfferResult | null>(null);
   const [balanceResult, setBalanceResult] = useState<BalanceResult | null>(null);
+  // #1546：Clear 是不可逆的凭据删除——先确认影响，取消不发 PUT。
+  const [pendingClear, setPendingClear] = useState(false);
 
   const cfgQuery = useQuery({
     queryKey: ["network-connector", networkId],
-    queryFn: () =>
-      apiFetch<{ ok: true; connector: ConnectorConfig | null; credential?: ConnectorCredentialMeta }>(
-        `/api/admin/networks/${networkId}/connector`,
-      ),
+    queryFn: () => fetchNetworkConnector(networkId),
     enabled: Boolean(networkId),
   });
 
   const form = draft ?? fromConfig(cfgQuery.data?.connector);
-  const { save, sync, balance, busy } = useConnectorActions(
-    networkId,
-    form,
-    (n, e) => {
+  const { save, sync, balance, busy } = useConnectorActions(networkId, form, {
+    feedback: (n, e) => {
       setNotice(n);
       setError(e);
     },
-    setSyncResult,
-    setBalanceResult,
-    () => setDraft(null),
-  );
+    sync: setSyncResult,
+    balance: setBalanceResult,
+    saved: () => setDraft(null),
+  });
+  const loadError = cfgQuery.isError ? (cfgQuery.error as Error).message : null;
+  const confirmClear = () => {
+    setPendingClear(false);
+    save.mutate(true);
+  };
 
   return (
     <section
@@ -369,42 +349,48 @@ export default function NetworkConnectorPanel({ networkId }: { networkId: string
       data-testid="network-connector-panel"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[var(--tc-text-strong)]">API / Feed Connector</h3>
+        <h3 className="text-sm font-semibold text-[var(--tc-text-strong)]">{t("networkConnector.title")}</h3>
         {balanceResult && (
           <span className="rounded bg-[var(--tc-prof-bg)] px-2 py-0.5 text-xs font-medium text-[var(--tc-pos)]">
-            Balance: {balanceResult.balance.toFixed(2)} {balanceResult.currency ?? "USD"}
+            {t("connectors.balance", {
+              amount: balanceResult.balance.toFixed(2),
+              currency: balanceResult.currency ?? "USD",
+            })}
           </span>
         )}
       </div>
-      <NetworkAuthAndPolicy
-        form={form}
-        cred={cfgQuery.data?.credential}
-        onChange={(patch) => setDraft({ ...form, ...patch })}
-        onClear={() => save.mutate(true)}
-        busy={busy}
-      />
-      <ConnectorFields form={form} onChange={(patch) => setDraft({ ...form, ...patch })} />
-      <ConnectorToolbar
-        form={form}
-        busy={busy}
-        saving={save.isPending}
-        onSave={() => save.mutate(false)}
-        onPreview={() => sync.mutate(false)}
-        onApply={() => sync.mutate(true)}
-        onBalance={() => balance.mutate()}
-      />
-      {cfgQuery.data?.connector?.lastSyncedAt && (
-        <p className="text-xs text-[var(--tc-text-muted)]">
-          Last sync: {cfgQuery.data.connector.lastSyncedAt} · {cfgQuery.data.connector.lastSyncSummary ?? "ok"}
-        </p>
+      {cfgQuery.isPending || loadError ? (
+        <ConnectorLoadState
+          pending={cfgQuery.isPending}
+          error={loadError}
+          onRetry={() => void cfgQuery.refetch()}
+          testIdPrefix="network-connector"
+        />
+      ) : (
+        <NetworkConnectorContent
+          form={form}
+          credential={cfgQuery.data?.credential}
+          connector={cfgQuery.data?.connector}
+          busy={busy}
+          saving={save.isPending}
+          notice={notice}
+          error={error}
+          syncResult={syncResult}
+          onPatch={(patch) => setDraft({ ...form, ...patch })}
+          onClearCredential={() => setPendingClear(true)}
+          onSave={() => save.mutate(false)}
+          onPreview={() => sync.mutate(false)}
+          onApply={() => sync.mutate(true)}
+          onBalance={() => balance.mutate()}
+        />
       )}
-      {notice && <p className="text-xs text-[var(--tc-pos)]">{notice}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-[var(--tc-neg)]">
-          {error}
-        </p>
-      )}
-      {syncResult && <SyncSummary result={syncResult} />}
+      <ConnectorCredentialClearDialog
+        open={pendingClear}
+        busy={save.isPending}
+        message={t("networkConnector.clearMessage")}
+        onCancel={() => setPendingClear(false)}
+        onConfirm={confirmClear}
+      />
     </section>
   );
 }

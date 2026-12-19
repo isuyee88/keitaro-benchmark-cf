@@ -147,7 +147,9 @@ test("cache P2 attach retires the previously opened Flow detail before confirmin
   await page.getByTestId("flow-attach-submit").click();
   await expect(page.getByTestId("flow-attach-result")).toContainText("Attached 1 Flow");
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await page.getByTestId("campaign-flow-edit-10").click();
+  const editBtn1 = page.getByTestId("campaign-flow-edit-10");
+  await editBtn1.scrollIntoViewIfNeeded();
+  await editBtn1.click();
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
   expect(api.detailReads).toEqual([1, 2]);
   await editor.getByRole("button", { name: "Save", exact: true }).click();
@@ -172,6 +174,9 @@ test("cache P2 detach retires detail before reopening the remaining Campaign", a
   });
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
   await editor.getByRole("button", { name: "← Back", exact: true }).click();
+  const moreBtn = page.getByTestId("campaign-flow-more-10");
+  await moreBtn.scrollIntoViewIfNeeded();
+  await moreBtn.click();
   await page.getByTestId("campaign-flow-detach-10").click();
   const detach = page
     .getByRole("dialog")
@@ -180,7 +185,9 @@ test("cache P2 detach retires detail before reopening the remaining Campaign", a
   await detach.getByRole("button", { name: "Detach", exact: true }).click();
   await expect(page.getByTestId("campaign-flow-row-10")).toHaveCount(0);
   await navigateCampaign(page, "1");
-  await page.getByTestId("campaign-flow-edit-10").click();
+  const editBtn2 = page.getByTestId("campaign-flow-edit-10");
+  await editBtn2.scrollIntoViewIfNeeded();
+  await editBtn2.click();
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
   expect(api.detailReads).toEqual([1, 2]);
   const response = flowSaveResponse(page);

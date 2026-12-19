@@ -1,7 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { ghApi } from "../ci/release-evidence.mjs";
-import { readLocalReleaseEvidence, localReleaseGatePasses } from "./local-release-evidence.mjs";
+import {
+  BYPASS_STAGE_REASON,
+  readLocalReleaseEvidence,
+  localReleaseGatePasses,
+  validBypassProof,
+} from "./local-release-evidence.mjs";
 import { deployLocalRelease } from "./local-deploy.mjs";
 
 const REPO = "isuyee88/keitaro-benchmark-cf";
@@ -20,7 +25,6 @@ function command(invoke, program, args, { inherit = false } = {}) {
 
 /** Local release is a separate explicit mode; it never creates or impersonates Actions evidence. */
 const HASH = /^[a-f0-9]{64}$/;
-const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 function mergedPullFor(api, sha) {
   const pulls = api(`repos/${REPO}/pulls?state=closed&base=main&per_page=30`);
@@ -57,46 +61,38 @@ export async function manualRelease({
   };
   const { sha, tree } = readCheckout();
   assertRemoteMain(sha);
+  const reasons = Array.isArray(bypassReasons) ? bypassReasons : [];
   let proof;
   if (bypass) {
     const pull = mergedPullFor(api, sha);
     const head = pull.head.sha;
     const headCommit = api(`repos/${REPO}/git/commits/${head}`);
     const mergeCommit = api(`repos/${REPO}/git/commits/${sha}`);
-    if (headCommit?.sha !== head || mergeCommit?.sha !== sha || mergeCommit.tree?.sha !== tree)
+    const headTree = headCommit?.tree?.sha;
+    if (headCommit?.sha !== head || !SHA.test(headTree ?? ""))
+      throw new Error("Bypass release requires the merged PR head commit and exact head tree.");
+    if (mergeCommit?.sha !== sha || mergeCommit.tree?.sha !== tree)
       throw new Error("Bypass release main merge tree differs from the exact main tree.");
     const artifactSha256 = await buildArtifact?.();
     if (!HASH.test(artifactSha256 ?? "")) throw new Error("Bypass release requires the built artifact hash.");
     const rebuilt = readCheckout();
     if (rebuilt.sha !== sha || rebuilt.tree !== tree) throw new Error("Release checkout changed during build.");
     assertRemoteMain(sha);
-    const business = {
-      base: "http://127.0.0.1:8810",
-      environment: "remote",
-      sourceTree: tree,
-      remoteBindings: true,
-      mocked: false,
-      checks: [{ name: "user-approved-gate-bypass", status: 0 }],
-    };
     proof = {
       number: pull.number,
       evidenceMode: "bypass",
+      bypassReasons: reasons,
       mainSha: sha,
       pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
-      trees: { head: tree, merge: tree },
+      trees: { head: headTree, merge: tree },
       local: { sha: head, statuses: [] },
-      stage: {
-        version: 1,
-        mode: "local-remote",
-        head,
-        tree,
-        build: { status: 0, artifactSha256 },
-        bundle: { status: 0 },
-        check: { sha256: digest("user-approved-gate-bypass") },
-        business: { ...business, evidenceSha256: digest(JSON.stringify(business)) },
-        recordedAt: new Date().toISOString(),
-      },
+      build: { artifactSha256 },
+      stage: { skipped: true, reason: BYPASS_STAGE_REASON },
+      business: null,
+      check: null,
+      floorEvidenceSha256: null,
     };
+    if (!validBypassProof(proof)) throw new Error("Bypass release evidence is not in the honest skipped-stage shape.");
   } else {
     proof = await evidence(REPO, sha, { api });
     if (!localReleaseGatePasses(proof, sha))
@@ -114,7 +110,7 @@ export async function manualRelease({
     prNumber: proof.number,
     releaseId,
     message: `commit=${sha} source=local pr=https://github.com/${REPO}/pull/${proof.number} release=${releaseId}`,
-    ...(bypass ? { bypassReasons } : {}),
+    ...(bypass ? { bypassReasons: reasons } : {}),
   };
   return deploy({ identity, proof }, { api, bypass });
 }

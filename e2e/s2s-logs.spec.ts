@@ -1,11 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mockSettingsApi } from "./helpers";
 
+// #1549 follow-up：S2S 日志页已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 async function open(page: Page) {
   await page.route("**/api/admin/auth/me**", (r) => r.fulfill({ json: { ok: true, sub: "admin", exp: 9999999999 } }));
   await mockSettingsApi(page);
   await page.goto("/maintenance/logs");
-  await page.getByRole("button", { name: "S2S postbacks", exact: true }).click();
+  // #1547：Logs Tab 改为 WAI-ARIA role=tab（保留同一可访问名）。
+  await page.getByRole("tab", { name: "S2S postbacks", exact: true }).click();
 }
 const task = {
   id: 3,
@@ -100,7 +106,10 @@ test("#272 failed reads never appear as zeros, and retry / empty / loading state
     }),
   );
   await open(page);
-  await expect(page.getByRole("alert")).toContainText("S2S logs unavailable");
+  const errorNotice = page.getByTestId("query-error-log");
+  await expect(errorNotice).toContainText("Unable to load the log");
+  // 错误态只展示安全原因，不回显上游原始 error.message（#1641 Step 5）。
+  await expect(errorNotice).not.toContainText("S2S logs unavailable");
   await expect(page.getByTestId("s2s-summary")).toHaveCount(0);
   await expect(page.getByText("No delivery tasks match these filters.")).toHaveCount(0);
   fail = false;

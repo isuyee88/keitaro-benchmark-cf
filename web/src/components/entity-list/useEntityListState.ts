@@ -1,0 +1,394 @@
+/**
+ * @module web/src/components/entity-list/useEntityListState
+ * URL-synced filters, session/permission guards, pagination, and selection state for MantineEntityList.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { rangeBounds, type DateRangeValue } from "../../components/DateRange";
+import { makeSelectionEpoch, type SelectionEpoch } from "../../lib/bulk-group";
+import { isoToDateTimeLocal } from "../../lib/calendar";
+import type { CampaignListState } from "../../lib/campaign-list-state";
+import { entityConfig, type EntityConfig, type EntityName, type EntityRow } from "../../lib/entities";
+import { ENTITY_UI } from "../../lib/entity-ui";
+import { parseJumpPage, totalPages } from "../../lib/pagination";
+import { RANGES, type ReportRow } from "../../lib/report";
+import { compareSortValues } from "../../lib/sort-compare";
+
+import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
+import { useEntityQueries } from "./useEntityQueries";
+import { useEntityPaginationEffects } from "./useEntitySyncHooks";
+import { useEntitySessionGuards, useEntityUrlControls } from "./useEntityUrlAndGuards";
+
+function buildSortableKeys(config: EntityConfig, ui: EntityUiSpec, metricSortable: boolean): Set<string> {
+  return new Set<string>([
+    ...AUDIT_SORT_COLUMNS,
+    ...config.fields.map((field) => field.key),
+    ...(metricSortable
+      ? ui.columns.filter((column) => column.metric && METRIC_SORT_COLUMNS.has(column.key)).map((column) => column.key)
+      : []),
+  ]);
+}
+
+function buildListFilters(deferredSearch: string, urlState: CampaignListState, landing: string | null) {
+  return {
+    search: deferredSearch.trim().slice(0, 100) || undefined,
+    state: urlState.state || undefined,
+    group: urlState.group || undefined,
+    source: urlState.source || undefined,
+    network: urlState.network || undefined,
+    landing: landing || undefined,
+    clicks: urlState.clicks === "1" || undefined,
+    favourite: urlState.favourite === "1" || undefined,
+  };
+}
+
+function buildSortOptions(
+  urlState: CampaignListState,
+  scopedTotals: boolean,
+  serverMetricSort: boolean,
+  since: string,
+  until?: string,
+) {
+  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort);
+  const needsBounds =
+    scopedTotals && ((serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort)) || urlState.clicks === "1");
+  return {
+    sort: clientMetricSort ? "created_at" : urlState.sort,
+    order: clientMetricSort ? ("desc" as const) : urlState.order,
+    sinceIso: needsBounds ? since : undefined,
+    untilIso: needsBounds ? until : undefined,
+  };
+}
+
+function formatRangeLabel(dateValue: DateRangeValue): string {
+  if (dateValue.kind === "custom") {
+    return `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`;
+  }
+  return RANGES.find((entry) => entry.key === dateValue.key)?.label ?? "Today";
+}
+
+function useSelectionScopeState(scopeSignature: string, onClearBulkResult: () => void) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [selectionEpoch] = useState<SelectionEpoch>(() => makeSelectionEpoch());
+  useEffect(() => () => selectionEpoch.bump(), [selectionEpoch]);
+
+  const clearSelection = useCallback(() => {
+    selectionEpoch.bump();
+    setSelected([]);
+    onClearBulkResult();
+  }, [selectionEpoch, onClearBulkResult]);
+
+  const scopeSignatureRef = useRef(scopeSignature);
+  useEffect(() => {
+    if (scopeSignatureRef.current === scopeSignature) return;
+    scopeSignatureRef.current = scopeSignature;
+    clearSelection();
+  }, [scopeSignature, clearSelection]);
+
+  return { selected, setSelected, selectionEpoch, clearSelection };
+}
+
+function useEntityScopeAndFilters(
+  name: EntityName,
+  config: EntityConfig,
+  ui: EntityUiSpec,
+  onClearBulkResult: () => void,
+) {
+  const scopedTotals =
+    name === "sources" || name === "networks" || name === "campaigns" || name === "offers" || name === "landings";
+  const serverMetricSort = name === "sources" || name === "networks";
+  const sortableKeys = useMemo(() => buildSortableKeys(config, ui, scopedTotals), [config, scopedTotals, ui]);
+  const url = useEntityUrlControls(name, sortableKeys);
+  const { since, until } = useMemo(() => rangeBounds(url.dateValue), [url.dateValue]);
+  const landing = name === "offers" ? url.urlState.landing || null : null;
+  const listFilters = useMemo(
+    () => buildListFilters(url.deferredSearch, url.urlState, landing),
+    [url.deferredSearch, url.urlState, landing],
+  );
+  const sortOptions = useMemo(
+    () => buildSortOptions(url.urlState, scopedTotals, serverMetricSort, since, until),
+    [url.urlState, scopedTotals, serverMetricSort, since, until],
+  );
+  const scopeSignature = useMemo(
+    () => JSON.stringify([name, listFilters, sortOptions, url.urlState.size]),
+    [name, listFilters, sortOptions, url.urlState.size],
+  );
+  const selection = useSelectionScopeState(scopeSignature, onClearBulkResult);
+
+  return { scopedTotals, sortableKeys, url, since, until, landing, listFilters, sortOptions, selection };
+}
+
+type UseEntityQueriesAndPaginationParams = {
+  name: EntityName;
+  ui: EntityUiSpec;
+  guards: ReturnType<typeof useEntitySessionGuards>;
+  scopedTotals: boolean;
+  sortableKeys: Set<string>;
+  url: ReturnType<typeof useEntityUrlControls>;
+  since: string;
+  until?: string;
+  listFilters: Record<string, unknown>;
+  sortOptions: Record<string, unknown>;
+  selectedCount: number;
+  visibleKeys: string[];
+};
+
+function resolveMetricSortKey(serverMetricSort: boolean, sort: string): keyof ReportRow | null {
+  if (serverMetricSort || !METRIC_SORT_COLUMNS.has(sort)) return null;
+  return (sort === "reportPayout" ? "payout" : sort) as keyof ReportRow;
+}
+
+function useSortedMetricRows(
+  rawRows: EntityRow[] | undefined,
+  stats: Map<string, ReportRow>,
+  metricSortKey: keyof ReportRow | null,
+  order: "asc" | "desc",
+): EntityRow[] {
+  return useMemo(() => {
+    const base = rawRows ?? [];
+    if (!metricSortKey) return base;
+    return [...base].sort((a, b) =>
+      compareSortValues(stats.get(String(a.id))?.[metricSortKey], stats.get(String(b.id))?.[metricSortKey], order),
+    );
+  }, [rawRows, metricSortKey, stats, order]);
+}
+
+function useEntityNameMap(rows: EntityRow[] | undefined): Map<string, string> {
+  return useMemo(() => new Map((rows ?? []).map((row) => [String(row.id), String(row.name ?? row.id)])), [rows]);
+}
+
+function useEntityQueriesAndPagination({
+  name,
+  ui,
+  guards,
+  scopedTotals,
+  sortableKeys,
+  url,
+  since,
+  until,
+  listFilters,
+  sortOptions,
+  selectedCount,
+  visibleKeys,
+}: UseEntityQueriesAndPaginationParams) {
+  const supportsGroup = entityConfig(name).fields.some((field) => field.key === "group_name");
+  const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
+  const serverMetricSort = name === "sources" || name === "networks";
+  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(url.urlState.sort);
+  const queries = useEntityQueries({
+    name,
+    ui,
+    offersReadable: guards.offersReadable,
+    listIdentity: guards.listIdentity,
+    offersIdentity: guards.offersIdentity,
+    campaignsIdentity: guards.campaignsIdentity,
+    supportsGroup,
+    selectedCount,
+    scopedTotals,
+    listFilters,
+    sortOptions,
+    sort: clientMetricSort ? "created_at" : url.urlState.sort,
+    order: clientMetricSort ? "desc" : url.urlState.order,
+    page: url.page,
+    pageSize: url.urlState.size,
+    flowsColumnVisible,
+    since,
+    until,
+    clicksFlag: url.urlState.clicks,
+    assertOfferReadSession: guards.assertOfferReadSession,
+  });
+  const metricSortKey = resolveMetricSortKey(serverMetricSort, url.urlState.sort);
+  const rows = useSortedMetricRows(
+    guards.offersReadable ? queries.listQ.data?.rows : undefined,
+    queries.stats,
+    metricSortKey,
+    url.urlState.order,
+  );
+  const total = guards.offersReadable ? (queries.listQ.data?.total ?? 0) : 0;
+  const pages = totalPages(total, url.urlState.size);
+  const pagination = useEntityPaginationEffects({
+    name,
+    page: url.page,
+    pages,
+    pageSize: url.urlState.size,
+    total,
+    listQueryKey: queries.listQueryKey,
+    listQ: queries.listQ,
+    listFilters,
+    sortOptions,
+    flowsColumnVisible,
+    assertOfferReadSession: guards.assertOfferReadSession,
+    writeListState: url.writeListState,
+  });
+  const sourceNames = useEntityNameMap(queries.sourcesQ.data);
+  const networkNames = useEntityNameMap(queries.networksQ.data);
+  return {
+    supportsGroup,
+    flowsColumnVisible,
+    queries,
+    rows,
+    total,
+    pages,
+    sourceNames,
+    networkNames,
+    sortableKeys,
+    ...pagination,
+  };
+}
+
+type FormatEntityListResultParams = {
+  config: EntityConfig;
+  ui: EntityUiSpec;
+  qc: ReturnType<typeof useQueryClient>;
+  guards: ReturnType<typeof useEntitySessionGuards>;
+  scopedTotals: boolean;
+  sortableKeys: Set<string>;
+  url: ReturnType<typeof useEntityUrlControls>;
+  landing: string | null;
+  dateOpen: boolean;
+  setDateOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  jumpValue: string;
+  setJumpValue: React.Dispatch<React.SetStateAction<string>>;
+  listFilters: Record<string, unknown>;
+  sortOptions: Record<string, unknown>;
+  qp: ReturnType<typeof useEntityQueriesAndPagination>;
+  selection: ReturnType<typeof useSelectionScopeState>;
+  sortByColumn: (key: string) => void;
+  applyJump: () => void;
+};
+
+function formatEntityListResult({
+  config,
+  ui,
+  qc,
+  guards,
+  scopedTotals,
+  sortableKeys,
+  url,
+  landing,
+  dateOpen,
+  setDateOpen,
+  jumpValue,
+  setJumpValue,
+  listFilters,
+  sortOptions,
+  qp,
+  selection,
+  sortByColumn,
+  applyJump,
+}: FormatEntityListResultParams) {
+  return {
+    config,
+    ui,
+    qc,
+    ...guards,
+    scopedTotals,
+    sortableKeys,
+    supportsGroup: qp.supportsGroup,
+    ...url,
+    state: url.urlState.state || null,
+    group: url.urlState.group || null,
+    source: url.urlState.source || null,
+    network: url.urlState.network || null,
+    landing,
+    pageSize: url.urlState.size,
+    sort: url.urlState.sort,
+    order: url.urlState.order,
+    rangeLabel: formatRangeLabel(url.dateValue),
+    dateOpen,
+    setDateOpen,
+    goToPage: qp.goToPage,
+    jumpValue,
+    setJumpValue,
+    applyJump,
+    prefetchPage: qp.prefetchPage,
+    listFilters,
+    sortOptions,
+    flowsColumnVisible: qp.flowsColumnVisible,
+    ...qp.queries,
+    totalsReady: qp.queries.statsQ.isSuccess,
+    sourceNames: qp.sourceNames,
+    networkNames: qp.networkNames,
+    rows: qp.rows,
+    total: qp.total,
+    pages: qp.pages,
+    pageIds: qp.rows.map((row) => String(row.id)),
+    ...selection,
+    selectedRecords: qp.rows.filter((row) => selection.selected.includes(String(row.id))),
+    sortByColumn,
+    scopeActionable: !qp.queries.listQ.isPlaceholderData && url.search === url.deferredSearch,
+  };
+}
+
+/**
+ * Manages entity list URL state, permission/session guards, list/stats queries, pagination, and selection.
+ */
+export function useEntityListState({
+  name,
+  visibleKeys,
+  onClearBulkResult,
+}: {
+  name: EntityName;
+  visibleKeys: string[];
+  onClearBulkResult: () => void;
+}) {
+  const config = entityConfig(name);
+  const ui = ENTITY_UI[name];
+  const qc = useQueryClient();
+  const guards = useEntitySessionGuards(name);
+  const { scopedTotals, sortableKeys, url, since, until, landing, listFilters, sortOptions, selection } =
+    useEntityScopeAndFilters(name, config, ui, onClearBulkResult);
+
+  const [jumpValue, setJumpValue] = useState("");
+  const [dateOpen, setDateOpen] = useState(false);
+
+  const qp = useEntityQueriesAndPagination({
+    name,
+    ui,
+    guards,
+    scopedTotals,
+    sortableKeys,
+    url,
+    since,
+    until,
+    listFilters,
+    sortOptions,
+    selectedCount: selection.selected.length,
+    visibleKeys,
+  });
+
+  const sortByColumn = (key: string) => {
+    if (!sortableKeys.has(key)) return;
+    const nextOrder = url.urlState.sort === key ? (url.urlState.order === "asc" ? "desc" : "asc") : url.urlState.order;
+    url.writeListState({ sort: key, order: nextOrder, page: 0 });
+    selection.clearSelection();
+  };
+  const applyJump = () => {
+    const next = parseJumpPage(jumpValue, qp.pages);
+    if (next == null) return;
+    qp.goToPage(next - 1);
+    setJumpValue("");
+  };
+
+  return formatEntityListResult({
+    config,
+    ui,
+    qc,
+    guards,
+    scopedTotals,
+    sortableKeys,
+    url,
+    landing,
+    dateOpen,
+    setDateOpen,
+    jumpValue,
+    setJumpValue,
+    listFilters,
+    sortOptions,
+    qp,
+    selection,
+    sortByColumn,
+    applyJump,
+  });
+}

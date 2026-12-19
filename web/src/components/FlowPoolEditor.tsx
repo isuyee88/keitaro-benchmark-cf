@@ -1,5 +1,12 @@
+/**
+ * @module web/src/components/FlowPoolEditor
+ * Weighted landing/offer target pool editor for Flow routing rules.
+ */
+import { Button, TextInput } from "@mantine/core";
 import type { FlowPoolEntry } from "../lib/flow-pools";
+import { EntityFavoritesBatchPicker } from "./FavoritesBatchPicker";
 import RelationSelect from "./RelationSelect";
+import { SliderNumberInput } from "./ui-blocks/barrel";
 
 type PoolLabel = "Landing" | "Offer";
 
@@ -40,30 +47,31 @@ function FlowPoolRow({
           emptyLabel={`Choose a ${label.toLowerCase()}`}
         />
       </label>
-      <label className="flex flex-col gap-1 text-xs">
+      <div className="flex flex-col gap-1 text-xs">
         <span>Weight</span>
-        <input
-          aria-label={`${label} pool ${index + 1} weight`}
-          type="number"
+        <SliderNumberInput
+          ariaLabel={`${label} pool ${index + 1} weight`}
           min={0}
           max={10000}
           step={1}
-          className="tc-input w-20"
+          size="xs"
+          className="w-24"
           value={row.weight}
-          onChange={(event) => onPatch({ weight: Number(event.target.value) })}
+          onChange={(weight) => onPatch({ weight })}
         />
-      </label>
+      </div>
       <label className="flex flex-col gap-1 text-xs">
         <span>Position</span>
-        <input
+        <TextInput
           aria-label={`${label} pool ${index + 1} position`}
           type="number"
           min={0}
           max={10000}
           step={1}
-          className="tc-input w-20"
+          size="xs"
+          className="w-20"
           value={row.position}
-          onChange={(event) => onPatch({ position: Number(event.target.value) })}
+          onChange={(event) => onPatch({ position: Number(event.currentTarget.value) })}
         />
       </label>
       {/* 与「标签在上」的列同高：占位标签让 Remove 与各输入框同一水平线（纯装饰，读屏忽略）。 */}
@@ -71,14 +79,21 @@ function FlowPoolRow({
         <span aria-hidden="true" className="select-none">
           &nbsp;
         </span>
-        <button type="button" className="tc-btn" aria-label={`Remove ${label} pool ${index + 1}`} onClick={onRemove}>
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          aria-label={`Remove ${label} pool ${index + 1}`}
+          onClick={onRemove}
+        >
           Remove
-        </button>
+        </Button>
       </div>
     </div>
   );
 }
 
+/** Weighted landing/offer target pool editor for a Flow draft. */
 export default function FlowPoolEditor({
   label,
   rows,
@@ -115,15 +130,31 @@ export default function FlowPoolEditor({
           onRemove={() => onChange(rows.filter((_, current) => current !== index))}
         />
       ))}
-      <button
-        type="button"
-        className="tc-btn"
-        aria-label={`Add ${label} to pool`}
-        disabled={rows.length >= 50}
-        onClick={() => onChange([...rows, { target: "", weight: 100, position: rows.length }])}
-      >
-        Add {label.toLowerCase()}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          aria-label={`Add ${label} to pool`}
+          disabled={rows.length >= 50}
+          onClick={() => onChange([...rows, { target: "", weight: 100, position: rows.length }])}
+        >
+          Add {label.toLowerCase()}
+        </Button>
+        <EntityFavoritesBatchPicker
+          kind={label === "Landing" ? "landings" : "offers"}
+          existingTargets={rows.map((r) => r.target)}
+          maxRemaining={Math.max(0, 50 - rows.length)}
+          onBatchAttach={(ids) => {
+            const nextRows = ids.map((target, idx) => ({
+              target,
+              weight: 100,
+              position: rows.length + idx,
+            }));
+            onChange([...rows, ...nextRows].slice(0, 50));
+          }}
+        />
+      </div>
     </fieldset>
   );
 }

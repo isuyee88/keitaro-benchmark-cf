@@ -1,3 +1,7 @@
+/**
+ * @module shared/option-registry
+ * Single source of truth for dimension option catalogs and runtime type guards.
+ */
 // option-registry.ts —— #980（P0 交互下拉化）：封闭值域统一注册表骨架。
 // 目的：把分散在各处的值域资产（国家 / 回调状态 / 币种 ISO-4217 / 时区 IANA）收口到一个共享来源，
 // 供 Settings / Flow 过滤器 / Offer 编辑 / 报表查询面复用，消除自由文本静默脏值（A8 断点）。
@@ -118,7 +122,24 @@ export const IP_CLASS_OPTIONS: readonly string[] = Object.freeze(["clean", "host
 export function isDimensionValue(set: readonly string[], value: unknown): value is string {
   return typeof value === "string" && set.includes(value);
 }
+/** Type guard checking if a value is a known device type option. */
 export const isDevice = (v: unknown): v is string => isDimensionValue(DEVICE_TYPES, v);
+/** Type guard checking if a value is a known OS option. */
 export const isOs = (v: unknown): v is string => isDimensionValue(OS_TYPES, v);
+/** Type guard checking if a value is a known browser option. */
 export const isBrowser = (v: unknown): v is string => isDimensionValue(BROWSER_TYPES, v);
+/** Type guard checking if a value is a known IP classification option. */
 export const isIpClassValue = (v: unknown): v is string => isDimensionValue(IP_CLASS_OPTIONS, v);
+
+/** RUM-only dimensions backed by D1 `rum_vitals_hourly` (not stored in CLICK_AE). */
+export const RUM_ONLY_DIMENSIONS: readonly string[] = Object.freeze(["rumHost", "rumPath"]);
+/** Shared dimensions supported by both CLICK_AE and D1 `rum_vitals_hourly`. */
+export const RUM_SHARED_DIMENSIONS: readonly string[] = Object.freeze([
+  "campaignId",
+  "landingId",
+  "country",
+  "device",
+  "browser",
+]);
+/** Type guard checking if a dimension key is exclusive to RUM reports. */
+export const isRumOnlyDimension = (v: unknown): v is "rumHost" | "rumPath" => isDimensionValue(RUM_ONLY_DIMENSIONS, v);

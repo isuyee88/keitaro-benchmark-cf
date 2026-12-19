@@ -1,11 +1,13 @@
 /**
- * SavedReportsPopover.tsx —— #492 Create Report 报表保存 / 加载 / 删除面板（Mantine 9 Popover）。
+ * @module web/src/components/SavedReportsPopover
+ * #492 Create Report 报表保存 / 加载 / 删除面板（Mantine 9 Popover）。
  */
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { ActionIcon, Button, Group, Popover, Stack, Text, TextInput } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
+import { ApiError } from "../lib/api";
 import {
   deleteReportPreset,
   fetchSavedReports,
@@ -15,6 +17,8 @@ import {
 } from "../lib/report";
 import { Icon } from "./icons";
 import ConfirmDialog from "./ConfirmDialog";
+import { EmptyOrErrorState } from "./ui-blocks/barrel";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 function PresetList({
   presets,
@@ -31,10 +35,11 @@ function PresetList({
   onSelect: (preset: SavedReportPreset) => void;
   onDelete: (preset: SavedReportPreset) => void;
 }) {
+  const { t } = useTranslation();
   if (loading) {
     return (
-      <Text size="xs" c="dimmed">
-        ...
+      <Text size="xs" c="dimmed" role="status" aria-busy="true" aria-live="polite">
+        {t("report.saved.listLoading", { defaultValue: "Loading saved reports…" })}
       </Text>
     );
   }
@@ -62,10 +67,10 @@ function PresetList({
             </Text>
           </Button>
           <ActionIcon
-            size="sm"
+            size="md"
             variant="subtle"
             color="red"
-            aria-label={`Delete ${preset.name}`}
+            aria-label={t("report.saved.deleteAria", { name: preset.name, defaultValue: `Delete ${preset.name}` })}
             onClick={() => onDelete(preset)}
             disabled={deleting}
             data-testid={`saved-report-delete-${preset.name}`}
@@ -82,6 +87,21 @@ function useSavedReportsState(opened: boolean) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Mutations keep actionable server validation/limit feedback (400/409) while falling back to
+  // generic safe copy for network/5xx failures; load errors never echo upstream text.
+  const describeMutationError = (error: unknown, fallbackKey: string, fallbackDefault: string): string => {
+    if (error instanceof ApiError && error.status === 409) {
+      return t("report.saved.limitOrBudget", {
+        defaultValue: "Saved report limit or storage budget reached. Delete an unused report and retry.",
+      });
+    }
+    if (error instanceof ApiError && error.status === 400) {
+      return t("report.saved.invalidPayload", {
+        defaultValue: "The saved report could not be accepted. Check its name and configuration.",
+      });
+    }
+    return t(fallbackKey, { defaultValue: fallbackDefault });
+  };
   const listQ = useQuery({ queryKey: ["saved-reports"], queryFn: fetchSavedReports, enabled: opened });
   const saveM = useMutation({
     mutationFn: (payload: SaveReportPresetInput) => saveReportPreset(payload),
@@ -89,8 +109,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : t("common.saveFailed", { defaultValue: "保存失败" })),
+    onError: (error) => setErrorMsg(describeMutationError(error, "common.saveFailed", "Save failed")),
   });
   const deleteM = useMutation({
     mutationFn: (id: string) => deleteReportPreset(id),
@@ -98,7 +117,7 @@ function useSavedReportsState(opened: boolean) {
       qc.setQueryData(["saved-reports"], reports);
       setErrorMsg(null);
     },
-    onError: (err) => setErrorMsg(err instanceof Error ? err.message : "Delete failed"),
+    onError: (error) => setErrorMsg(describeMutationError(error, "report.saved.deleteFailed", "Delete failed")),
   });
   return { listQ, saveM, deleteM, errorMsg };
 }
@@ -136,6 +155,8 @@ function SavedReportsDropdownContent({
         <TextInput
           size="xs"
           style={{ flex: 1 }}
+          label={t("report.saved.nameLabel", { defaultValue: "Report name" })}
+          aria-label={t("report.saved.nameLabel", { defaultValue: "Report name" })}
           value={name}
           onChange={(e) => setName(e.currentTarget.value)}
           onKeyDown={(e) => e.key === "Enter" && onSave()}
@@ -153,19 +174,21 @@ function SavedReportsDropdownContent({
         </Button>
       </Group>
       {errorMsg && (
-        <Text size="xs" c="red">
+        <Text size="xs" c="red" role="alert" data-testid="saved-reports-mutation-error">
           {errorMsg}
         </Text>
       )}
       {listQ.isError ? (
-        <Group justify="space-between" gap="xs">
-          <Text size="xs" c="red">
-            {(listQ.error as Error).message}
-          </Text>
-          <Button size="xs" variant="default" onClick={() => void listQ.refetch()}>
-            Retry
-          </Button>
-        </Group>
+        <EmptyOrErrorState
+          kind="error"
+          testId="saved-reports-error"
+          title={t("report.saved.listErrorTitle", { defaultValue: "Could not load saved reports" })}
+          description={t("report.saved.listErrorDescription", {
+            defaultValue: "Saved reports are temporarily unavailable. Retry without closing this panel.",
+          })}
+          actionLabel={t("common.retry", { defaultValue: "Retry" })}
+          onAction={() => void listQ.refetch()}
+        />
       ) : (
         <PresetList
           presets={listQ.data ?? []}
@@ -180,6 +203,63 @@ function SavedReportsDropdownContent({
   );
 }
 
+function DeletePresetDialog({
+  preset,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  preset: SavedReportPreset | null;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <ConfirmDialog
+      open={preset !== null}
+      title={t("report.saved.confirmTitle", { defaultValue: "Delete saved report" })}
+      message={
+        preset
+          ? t("report.saved.confirmMessage", {
+              name: preset.name,
+              defaultValue: `Delete saved report "${preset.name}"?`,
+            })
+          : ""
+      }
+      confirmLabel={t("report.saved.delete", { defaultValue: "Delete" })}
+      tone="danger"
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+function SavedReportsTrigger({ opened, onToggle }: { opened: boolean; onToggle: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Popover.Target>
+      <ActionIcon
+        type="button"
+        variant="default"
+        size={36}
+        className="tc-icon-btn"
+        data-testid="saved-reports-trigger"
+        title={t("report.create.savedReportsOnPanel")}
+        aria-label={t("report.create.savedReportsOnPanel")}
+        aria-expanded={opened}
+        onClick={onToggle}
+      >
+        <Icon name="bookmark" width={18} height={18} className="mx-auto" />
+      </ActionIcon>
+    </Popover.Target>
+  );
+}
+
+/**
+ * Popover control for saving, loading, and deleting custom report presets in Create Report.
+ */
 export default function SavedReportsPopover({
   currentConfig,
   canSave,
@@ -189,10 +269,12 @@ export default function SavedReportsPopover({
   canSave: boolean;
   onApply: (preset: SavedReportPreset) => void;
 }) {
-  const { t } = useTranslation();
   const [opened, setOpened] = useState(false);
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<SavedReportPreset | null>(null);
+  const depth = useContext(DialogDepth);
+  // #1545：面板展开时作为 dialog 栈顶浮层独占 Escape（只收起面板，不惊动下层页面）。
+  useEscapeLayer(() => setOpened(false), opened);
   const { listQ, saveM, deleteM, errorMsg } = useSavedReportsState(opened);
 
   const handleSave = () => {
@@ -209,23 +291,15 @@ export default function SavedReportsPopover({
         position="bottom-start"
         width={320}
         withinPortal
+        returnFocus
+        // Esc 统一由 useEscapeLayer（dialog 栈顶）处理，关闭 Mantine 自带 Escape 监听避免重复关闭。
+        closeOnEscape={false}
+        zIndex={popupZIndex(depth)}
         middlewares={{ flip: true, shift: { padding: 12 } }}
         withArrow
         shadow="md"
       >
-        <Popover.Target>
-          <button
-            type="button"
-            className="tc-btn tc-icon-btn"
-            data-testid="saved-reports-trigger"
-            title={t("report.create.savedReportsOnPanel")}
-            aria-label={t("report.create.savedReportsOnPanel")}
-            aria-expanded={opened}
-            onClick={() => setOpened((v) => !v)}
-          >
-            <Icon name="columns" width={18} height={18} className="mx-auto" />
-          </button>
-        </Popover.Target>
+        <SavedReportsTrigger opened={opened} onToggle={() => setOpened((v) => !v)} />
         <Popover.Dropdown style={{ maxWidth: "calc(100vw - 24px)" }}>
           <SavedReportsDropdownContent
             name={name}
@@ -244,12 +318,8 @@ export default function SavedReportsPopover({
           />
         </Popover.Dropdown>
       </Popover>
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title="Delete saved report"
-        message={pendingDelete ? `Delete saved report "${pendingDelete.name}"?` : ""}
-        confirmLabel="Delete"
-        tone="danger"
+      <DeletePresetDialog
+        preset={pendingDelete}
         busy={deleteM.isPending}
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {

@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "vite dev",
     "dev:local": "vite dev --mode offline",
@@ -28,6 +31,7 @@
     "stage:qa": "node ops/scripts/dev/landing-qa-stage.mjs",
     "deploy:qa": "node ops/scripts/dev/landing-qa-release.mjs",
     "test:e2e": "playwright test",
+    "test:e2e:smoke": "playwright test --grep @smoke",
     "perf:ci": "node ops/scripts/ci/perf-telemetry.mjs",
     "test:module": "node ops/scripts/ci/module-runner.mjs",
     "check:bundle": "node ops/scripts/dev/check-bundle.mjs",
@@ -39,7 +43,7 @@
     "check:codex": "node ops/scripts/dev/codex-preflight.mjs",
     "check:codex:effective": "node ops/scripts/dev/codex-preflight.mjs --effective",
     "test:codex": "node --test ops/scripts/dev/codex-preflight.test.mjs ops/scripts/dev/codex-mcp-smoke.test.mjs ops/scripts/dev/codex-delivery.test.mjs ops/scripts/dev/agent-handoff.test.mjs",
-    "test:ops": "node --test ops/scripts/ci/do-lifecycle.test.mjs ops/scripts/ci/progression-capture-release.test.mjs ops/scripts/dev/local-deploy.test.mjs ops/scripts/dev/local-release-evidence.test.mjs ops/scripts/dev/stage-verify.test.mjs ops/scripts/dev/manual-release.test.mjs ops/scripts/dev/prod-smoke.test.mjs ops/scripts/dev/prod-verify.test.mjs ops/scripts/dev/landing-qa-confirm.test.mjs ops/scripts/dev/landing-qa-release-adapter.test.mjs ops/scripts/dev/landing-qa-archive.test.mjs ops/scripts/dev/landing-qa-evidence.test.mjs ops/scripts/dev/local-upload-confirmation-adapter.test.mjs ops/scripts/dev/webhook-receiver.test.mjs ops/scripts/dev/agent-inbox.test.mjs ops/scripts/dev/delivery-gates.test.mjs ops/scripts/dev/check-design-gates.test.mjs ops/scripts/dev/check-ux-gates.test.mjs ops/scripts/dev/check-backend-gates.test.mjs ops/scripts/dev/issue-tracker-sync.test.mjs ops/scripts/ci/perf-telemetry.test.mjs ops/scripts/ci/module-runner.test.mjs ops/scripts/dev/click-slow-report.test.mjs ops/scripts/dev/session-routes.test.mjs ops/scripts/dev/clash-api.test.mjs",
+    "test:ops": "node ops/scripts/ci/ops-test-runner.mjs",
     "inbox": "node ops/scripts/dev/agent-inbox.mjs",
     "smoke:codex": "node --use-env-proxy ops/scripts/dev/codex-mcp-smoke.mjs"
   },
@@ -51,6 +55,7 @@
     "@mantine/modals": "^9.9.0",
     "@mantine/notifications": "^9.9.0",
     "@mantine/spotlight": "^9.9.0",
+    "@puckeditor/core": "^0.24.3",
     "@tanstack/react-query": "^5.105.3",
     "dayjs": "^1.11.23",
     "hono": "^4.13.16",

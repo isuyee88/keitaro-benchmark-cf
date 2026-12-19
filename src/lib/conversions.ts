@@ -11,6 +11,19 @@ import { offerCapacityEffect } from "../../shared/conversion-capacity";
 import { conversionContextJobStatement } from "./conversion-context";
 import { offerCapacityDay } from "./offer-capacity";
 
+/** #1188 F9：postback 部分更新的字段存在标记（仅 postback upsert 消费）。
+ *  - `false` → update 分支保留 `conversions` 旧值；首次 insert 仍写入记录里的默认值。
+ *  - 缺失或 `true` → 视为本次已提供（全量写入调用方保持既有覆盖语义）。 */
+export interface ConversionFieldPresence {
+  revenue?: boolean;
+  payout?: boolean;
+  cost?: boolean;
+  currency?: boolean;
+  revenueAccount?: boolean;
+  payoutAccount?: boolean;
+  isUnique?: boolean;
+}
+
 export interface ConversionRecord {
   conversionId: string;
   clickId: string;
@@ -33,6 +46,20 @@ export interface ConversionRecord {
   statusRaw?: string; // Unmodified partner status for audit/display.
   createdAt?: string; // Optional externally reported conversion timestamp (normalized ISO-8601).
   clickDatetime?: string; // Original issuedAt from a verified click credential; never callback time.
+  /** #1188 F9：未在 postback 报文中出现的字段不在 update 分支被缺省值覆盖。 */
+  present?: ConversionFieldPresence;
+  /** 可选点击上下文维度（同步直写 conversions，避免仅靠 waitUntil/AE 延迟回填）。 */
+  country?: string | null;
+  device?: string | null;
+  os?: string | null;
+  browser?: string | null;
+  subId1?: string | null;
+  subId2?: string | null;
+  subId3?: string | null;
+  subId4?: string | null;
+  subId5?: string | null;
+  mobileOperator?: string | null;
+  site?: string | null;
 }
 
 export interface WriteResult {
@@ -104,13 +131,11 @@ function attributionConflict(rec: ConversionRecord): { sql: string; bindings: (s
 }
 function persistedStatement(db: D1Database, rec: ConversionRecord): D1PreparedStatement {
   const conflict = attributionConflict(rec);
-  const scope = rec.networkScope ?? null;
-  // #1188 F2：若传入 networkScope，仅当同作用域存在同 conversion_id 且同 click_id 时视为命中既有一行；
-  // 跨作用域同 conversion_id 在写入阶段已通过 scope 隔离，不共享 outbound_version。
-  const rowWhere = scope
-    ? "WHERE conversion_id = ? AND (network_scope = ? OR network_scope IS NULL)"
-    : "WHERE conversion_id = ?";
-  const rowBindings = scope ? [rec.conversionId, scope] : [rec.conversionId];
+  // #1188 F9 review：upsert 的冲突键是全局唯一 `conversion_id`（idx_conversions_cid），读回实际被更新的行
+  // 也必须只用该键；带 network_scope 过滤时，跨 scope 复用同一 conversion_id 会漏读已更新行，
+  // 使 currentStatus/outbound_version/transitionRejected 基于错误的空快照。
+  const rowWhere = "WHERE conversion_id = ?";
+  const rowBindings = [rec.conversionId];
   return prepareStmt(
     db,
     `SELECT (SELECT outbound_version FROM conversions ${rowWhere} LIMIT 1) AS outbound_version,
@@ -340,6 +365,37 @@ export async function offerCapacityCounterStatements(
   return [totals, switchDay];
 }
 
+/** 原子提交转化批：执行 → 首行为 changes、末行 persisted 读取（含冲突抛错）、归因取末二行变化数。 */
+async function commitConversionStatements(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+): Promise<{
+  changes: number;
+  attributionChanges: number;
+  persisted: { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
+}> {
+  const batch = await executeBatch(db, statements);
+  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
+  const persisted = batch.at(-1)?.results?.[0] as
+    { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
+  if (persisted?.attribution_conflict) throw new AttributionConflictError();
+  return { changes, attributionChanges: Number(batch.at(-2)?.meta?.changes ?? 0), persisted };
+}
+
+/** 共通后置推送语句：outbox → 物化容量计数 → 上下文任务（原子批内顺序固定）。 */
+async function pushShippedConversionStatements(
+  db: D1Database,
+  scoped: ConversionRecord,
+  statements: D1PreparedStatement[],
+  outboxRequests: ConversionOutboxRequest[],
+): Promise<void> {
+  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
+  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
+  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
+  if (capacityCounters) statements.push(...capacityCounters);
+  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+}
+
 /** Conversion, immutable attribution and outbox commit atomically. */
 export async function writeConversion(
   db: D1Database,
@@ -349,23 +405,13 @@ export async function writeConversion(
 ): Promise<WriteResult> {
   const scoped = scopedRecord(rec);
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
-  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
-  if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(
-    conversionContextJobStatement(db, scoped.conversionId),
-    attributionUpsertStatement(db, scoped),
-    persistedStatement(db, scoped),
-  );
-  const batch = await executeBatch(db, statements);
-  const persisted = batch.at(-1)?.results?.[0] as { attribution_conflict?: number } | undefined;
-  if (persisted?.attribution_conflict) throw new AttributionConflictError();
-  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
+  statements.push(attributionUpsertStatement(db, scoped), persistedStatement(db, scoped));
+  const committed = await commitConversionStatements(db, statements);
   return {
-    inserted: changes === 1,
-    changes,
-    attribution: Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+    inserted: committed.changes === 1,
+    changes: committed.changes,
+    attribution: committed.attributionChanges ? "updated" : "skipped",
   };
 }
 
@@ -407,13 +453,24 @@ function postbackConversionUpsertStatement(
   const currency = (rec.currency ?? "USD").toUpperCase();
   const createdAt = rec.createdAt ?? null;
   const transition = postbackTransitionCondition(conversionTypes, rec.status ?? "");
+  // #1188 F9：未出现字段在 UPDATE 分支保留旧值；WHERE 变更检测也只比较本次出现的字段，
+  // 否则状态-only/精确重放会被缺省值误判为变化（额外 bump outbound_version 并重发 outbox）。
+  const flag = (field: keyof ConversionFieldPresence): number => (rec.present?.[field] === false ? 0 : 1);
+  const writeRevenue = flag("revenue");
+  const writePayout = flag("payout");
+  const writeCost = flag("cost");
+  const writeCurrency = flag("currency");
+  const writeRevenueAccount = flag("revenueAccount");
+  const writePayoutAccount = flag("payoutAccount");
+  const writeIsUnique = flag("isUnique");
   const statement = prepareStmt(
     db,
     `INSERT INTO conversions
         (conversion_id, click_id, campaign_id, offer_id, flow_id, landing_id, source_id,
          status, status_raw, revenue, payout, cost, currency, is_unique, conversion_type, created_at, capacity_counted, audit_source, click_datetime, audit_write_token,
-         account_currency, revenue_account, payout_account, network_scope)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?, ?, ?, ?, ?
+         account_currency, revenue_account, payout_account, network_scope,
+         country, device, os, browser, sub_id_1, sub_id_2, sub_id_3, sub_id_4, sub_id_5, mobile_operator, site)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')), ?, 'postback', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE NOT (${conflict.sql})
        ON CONFLICT(conversion_id) DO UPDATE SET
          click_id = conversions.click_id,
@@ -422,20 +479,31 @@ function postbackConversionUpsertStatement(
          flow_id = COALESCE(NULLIF(conversions.flow_id, ''), excluded.flow_id),
          landing_id = COALESCE(NULLIF(conversions.landing_id, ''), excluded.landing_id),
          source_id = COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id),
+         country = COALESCE(NULLIF(conversions.country, ''), excluded.country),
+         device = COALESCE(NULLIF(conversions.device, ''), excluded.device),
+         os = COALESCE(NULLIF(conversions.os, ''), excluded.os),
+         browser = COALESCE(NULLIF(conversions.browser, ''), excluded.browser),
+         sub_id_1 = COALESCE(NULLIF(conversions.sub_id_1, ''), excluded.sub_id_1),
+         sub_id_2 = COALESCE(NULLIF(conversions.sub_id_2, ''), excluded.sub_id_2),
+         sub_id_3 = COALESCE(NULLIF(conversions.sub_id_3, ''), excluded.sub_id_3),
+         sub_id_4 = COALESCE(NULLIF(conversions.sub_id_4, ''), excluded.sub_id_4),
+         sub_id_5 = COALESCE(NULLIF(conversions.sub_id_5, ''), excluded.sub_id_5),
+         mobile_operator = COALESCE(NULLIF(conversions.mobile_operator, ''), excluded.mobile_operator),
+         site = COALESCE(NULLIF(conversions.site, ''), excluded.site),
          status = excluded.status,
          status_raw = excluded.status_raw,
          audit_source = 'postback',
          audit_write_token = excluded.audit_write_token,
          click_datetime = COALESCE(conversions.click_datetime, excluded.click_datetime),
-         revenue = excluded.revenue,
-         payout = excluded.payout,
-         cost = excluded.cost,
-         currency = excluded.currency,
+         revenue = CASE WHEN ? THEN excluded.revenue ELSE conversions.revenue END,
+         payout = CASE WHEN ? THEN excluded.payout ELSE conversions.payout END,
+         cost = CASE WHEN ? THEN excluded.cost ELSE conversions.cost END,
+         currency = CASE WHEN ? THEN excluded.currency ELSE conversions.currency END,
          account_currency = excluded.account_currency,
-         revenue_account = excluded.revenue_account,
-         payout_account = excluded.payout_account,
+         revenue_account = CASE WHEN ? THEN excluded.revenue_account ELSE conversions.revenue_account END,
+         payout_account = CASE WHEN ? THEN excluded.payout_account ELSE conversions.payout_account END,
          network_scope = COALESCE(conversions.network_scope, excluded.network_scope),
-         is_unique = excluded.is_unique,
+         is_unique = CASE WHEN ? THEN excluded.is_unique ELSE conversions.is_unique END,
          capacity_counted = CASE
            WHEN conversions.conversion_type IS excluded.conversion_type OR ? = 'ignore'
            THEN conversions.capacity_counted ELSE excluded.capacity_counted END,
@@ -450,14 +518,14 @@ function postbackConversionUpsertStatement(
           OR conversions.source_id IS NOT COALESCE(NULLIF(conversions.source_id, ''), excluded.source_id)
           OR conversions.status IS NOT excluded.status
           OR conversions.status_raw IS NOT excluded.status_raw
-          OR conversions.revenue IS NOT excluded.revenue
-          OR conversions.payout IS NOT excluded.payout
-          OR conversions.cost IS NOT excluded.cost
-          OR conversions.currency IS NOT excluded.currency
+          OR (? = 1 AND conversions.revenue IS NOT excluded.revenue)
+          OR (? = 1 AND conversions.payout IS NOT excluded.payout)
+          OR (? = 1 AND conversions.cost IS NOT excluded.cost)
+          OR (? = 1 AND conversions.currency IS NOT excluded.currency)
           OR conversions.account_currency IS NOT excluded.account_currency
-          OR conversions.revenue_account IS NOT excluded.revenue_account
-          OR conversions.payout_account IS NOT excluded.payout_account
-          OR conversions.is_unique IS NOT excluded.is_unique
+          OR (? = 1 AND conversions.revenue_account IS NOT excluded.revenue_account)
+          OR (? = 1 AND conversions.payout_account IS NOT excluded.payout_account)
+          OR (? = 1 AND conversions.is_unique IS NOT excluded.is_unique)
           OR conversions.conversion_type IS NOT excluded.conversion_type
           OR (? IS NOT NULL AND conversions.created_at IS NOT excluded.created_at))
          AND ${transition.sql}`,
@@ -485,9 +553,34 @@ function postbackConversionUpsertStatement(
       rec.revenueAccount ?? null,
       rec.payoutAccount ?? null,
       rec.networkScope ?? null,
+      rec.country ?? null,
+      rec.device ?? null,
+      rec.os ?? null,
+      rec.browser ?? null,
+      rec.subId1 ?? null,
+      rec.subId2 ?? null,
+      rec.subId3 ?? null,
+      rec.subId4 ?? null,
+      rec.subId5 ?? null,
+      rec.mobileOperator ?? null,
+      rec.site ?? null,
       ...conflict.bindings,
+      writeRevenue,
+      writePayout,
+      writeCost,
+      writeCurrency,
+      writeRevenueAccount,
+      writePayoutAccount,
+      writeIsUnique,
       capacityEffect,
       createdAt,
+      writeRevenue,
+      writePayout,
+      writeCost,
+      writeCurrency,
+      writeRevenueAccount,
+      writePayoutAccount,
+      writeIsUnique,
       createdAt,
       ...transition.bindings,
     ],
@@ -504,11 +597,7 @@ export async function writePostbackConversion(
 ): Promise<PostbackWriteResult> {
   const scoped = scopedRecord(rec);
   const statements: D1PreparedStatement[] = [postbackConversionUpsertStatement(db, scoped, conversionTypes)];
-  if (outboxRequests.length) statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests));
-  // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
-  const capacityCounters = await offerCapacityCounterStatements(db, scoped);
-  if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests);
   const acceptedStatus = conversionTypes.some((type) => type.id === scoped.status)
     ? scoped.status!
     : normalizeStatus(scoped.status).conversion_type;
@@ -516,26 +605,22 @@ export async function writePostbackConversion(
   if (attribution) statements.push(attribution);
   statements.push(persistedStatement(db, scoped));
 
-  const batch = await executeBatch(db, statements);
-  const changes = Number(batch[0]?.meta?.changes ?? 0) > 0 ? 1 : 0;
-  const persisted = batch.at(-1)?.results?.[0] as
-    { outbound_version?: number; conversion_type?: string | null; attribution_conflict?: number } | undefined;
-  if (persisted?.attribution_conflict) throw new AttributionConflictError();
-  const currentStatus = persisted?.conversion_type ?? null;
+  const committed = await commitConversionStatements(db, statements);
+  const currentStatus = committed.persisted?.conversion_type ?? null;
   const transitionRejected =
-    changes === 0 &&
+    committed.changes === 0 &&
     currentStatus !== (scoped.status ?? "") &&
     !isLegalTransition(conversionTypes, currentStatus, scoped.status ?? "");
-  const version = persisted?.outbound_version ?? null;
+  const version = committed.persisted?.outbound_version ?? null;
   const result: PostbackWriteResult = {
-    inserted: changes === 1 && version === 0,
-    changes,
+    inserted: committed.changes === 1 && version === 0,
+    changes: committed.changes,
     attribution: "skipped",
     transitionRejected,
     currentStatus,
   };
   return {
     ...result,
-    attribution: !transitionRejected && Number(batch.at(-2)?.meta?.changes ?? 0) ? "updated" : "skipped",
+    attribution: !transitionRejected && committed.attributionChanges ? "updated" : "skipped",
   };
 }

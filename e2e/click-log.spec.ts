@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { parseCsv } from "../web/src/lib/csv";
-import { mockEntityFallbackLists, mockNotificationsApi } from "./helpers";
+import { mockEntityFallbackLists, mockNotificationsApi, seedLocale } from "./helpers";
 
 // M6.2 Click log：参考 Keitaro 的 20 列明细、Filters 弹层、底部游标分页、列设置持久化与 CSV。
 // 后端 SQL/游标语义由 src/routes/clicks.test.ts 覆盖；此处用路由拦截喂确定性 fixture。
@@ -79,6 +79,7 @@ const PAGED_ROWS: FixtureRow[] = Array.from({ length: 60 }, (_, i) => {
 /** 按 (before, before_id)/country 过滤、#35 sort/order/offset 服务端排序，并模拟 limit+1 截断，
  * 与端点两种分页语义一致。 */
 async function mockClicks(page: Page, opts: MockOpts = {}) {
+  await seedLocale(page);
   await mockNotificationsApi(page);
   await mockEntityFallbackLists(page);
   const pageSize = opts.pageSize ?? 50;
@@ -162,7 +163,7 @@ test("renders the 19 default columns with a single Click UUID", async ({ page })
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("heading", { name: "点击日志", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Clicks log", exact: true })).toBeVisible();
   expect(await headerLabels(page)).toEqual([
     "Click UUID",
     "Date and time",
@@ -425,15 +426,15 @@ test("column toggle persists in localStorage across reloads", async ({ page }) =
   await mockClicks(page);
 
   await page.goto("/reports/clicks");
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toBeVisible();
 
   await page.getByTestId("column-picker").click();
   await page.getByTestId("col-toggle-country").uncheck();
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "按 Country flag 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by Country flag" })).toHaveCount(0);
   expect(await headerLabels(page)).toHaveLength(18);
 
   expect(errors).toEqual([]);
@@ -580,7 +581,7 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   expect(requests[0].searchParams.get("sort")).toBeNull();
 
   // Date and time 升序：sort=ts&order=asc 进请求，服务端排序后首行最旧（c5）
-  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Date and time" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5");
   const asc = requests[requests.length - 1];
   expect(asc.searchParams.get("sort")).toBe("ts");
@@ -588,19 +589,19 @@ test("#35 server-side sort sends sort/order and reflects server order", async ({
   expect(asc.searchParams.get("offset")).toBe("0");
 
   // 再点切倒序：服务端返回最新在前（c1）
-  await page.getByRole("button", { name: "按 Date and time 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Date and time" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c1");
   expect(requests[requests.length - 1].searchParams.get("order")).toBe("desc");
 
   // 切换排序列：sort 换键并重置页码（offset 回 0）
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect(page.getByTestId("click-table").locator("tbody tr").first()).toContainText("c5"); // DE 最小
   const byCountry = requests[requests.length - 1];
   expect(byCountry.searchParams.get("sort")).toBe("country");
   expect(byCountry.searchParams.get("order")).toBe("asc");
 
   // 未采集列无排序按钮（无值可排）
-  await expect(page.getByRole("button", { name: "按 IP 排序" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sort by IP" })).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -613,9 +614,14 @@ test("sorting a selected column preserves the historical custom date window", as
   const filters = page.getByRole("dialog", { name: "Filters", exact: true });
   await filters.getByRole("button", { name: "Date range", exact: true }).click();
   const dates = page.getByRole("dialog", { name: "Date range", exact: true });
+  // #1544：日期浮层经 Portal 挂到 body（FilterDialog 的 Modal 滚动容器不裁剪），
+  // 精确时间输入恢复后 Apply custom range 生效并把焦点归还触发按钮。
+  await expect.poll(() => dates.evaluate((el) => !document.getElementById("root")?.contains(el))).toBe(true);
   await dates.getByLabel("Custom start time").fill("2026-11-03T08:00");
   await dates.getByLabel("Custom end time").fill("2026-11-04T08:00");
   await dates.getByRole("button", { name: "Apply custom range" }).click();
+  await expect(dates).toHaveCount(0);
+  await expect(filters.getByRole("button", { name: "Date range", exact: true })).toBeFocused();
   await filters.getByRole("button", { name: "Apply", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
 
@@ -627,7 +633,7 @@ test("sorting a selected column preserves the historical custom date window", as
     ["Cost", "cost"],
     ["Date and time", "ts"],
   ] as const) {
-    await page.getByRole("button", { name: `按 ${label} 排序`, exact: true }).click();
+    await page.getByRole("button", { name: `Sort by ${label}`, exact: true }).click();
     await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe(key);
     expect(requests.at(-1)?.searchParams.get("since_iso")).toBe("2026-11-03T00:00:00.000Z");
     expect(requests.at(-1)?.searchParams.get("until_iso")).toBe("2026-11-04T00:00:00.000Z");
@@ -648,7 +654,7 @@ test("#35 sort resets pagination to offset 0 (sort no longer lost across pages)"
   expect(requests[1].searchParams.get("before_id")).toBe(PAGED_ROWS[24].clickId);
 
   // 此时点排序：必须重置回第 1 页（offset=0），而不是把旧页码套在新排序上
-  await page.getByRole("button", { name: "按 Country flag 排序" }).click();
+  await page.getByRole("button", { name: "Sort by Country flag" }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => requests.some((url) => url.searchParams.get("sort") === "country")).toBe(true);
   const sortReq = [...requests].reverse().find((url) => url.searchParams.get("sort") === "country")!;
@@ -672,15 +678,27 @@ test("refresh rebuilds the sorted snapshot and returns to page one", async ({ pa
   const requests: URL[] = [];
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
-  await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
+  await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
+  // 排序写入 URL 是异步导航；必须等排序生效（URL + 排序首页请求落地）再翻页，
+  // 否则慢速 CI 上紧接着的「下一页」可能用旧的无排序状态发游标请求（曾导致刷新后 offset 缺失）。
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("clickId");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
+  await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
   const previous = requests.at(-1)!.searchParams.get("until_iso")!;
   await page.clock.setFixedTime(new Date("2026-11-03T12:10:00Z"));
   await page.getByRole("button", { name: /Refresh|刷新/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("1–25");
   await expect.poll(() => new URL(page.url()).searchParams.has("page")).toBe(false);
-  expect(requests.at(-1)!.searchParams.get("offset")).toBe("0");
+  // 刷新请求带排序且 offset=0；轮询等待请求落地，避免拿到刷新前的历史请求。
+  await expect
+    .poll(() => {
+      const last = requests.at(-1)!;
+      return { sort: last.searchParams.get("sort"), offset: last.searchParams.get("offset") };
+    })
+    .toEqual({ sort: "clickId", offset: "0" });
   expect(Date.parse(requests.at(-1)!.searchParams.get("until_iso")!)).toBeGreaterThan(Date.parse(previous));
 });
 
@@ -688,9 +706,12 @@ test("changing page size or filters preserves the selected sort while resetting 
   const requests: URL[] = [];
   await mockClicks(page, { pageSize: 25, rows: PAGED_ROWS, requests });
   await page.goto("/reports/clicks");
-  await page.getByRole("button", { name: "按 Click UUID 排序", exact: true }).click();
+  await page.getByRole("button", { name: "Sort by Click UUID", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get("sort")).toBe("clickId");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("sort")).toBe("clickId");
   await page.getByRole("button", { name: /下一页|Next page/, exact: true }).click();
   await expect(page.getByTestId("page-range")).toHaveText("26–50");
+  await expect.poll(() => requests.at(-1)?.searchParams.get("offset")).toBe("25");
   await page.getByRole("combobox", { name: /每页条数|Items per page/ }).click();
   await page.getByRole("option", { name: "100", exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get("limit")).toBe("100");
@@ -808,4 +829,68 @@ test("log column resize handles anchor to their own header edge", async ({ page 
   await page.mouse.move(handleBox.x + handleBox.width / 2 + 50, handleBox.y + 10, { steps: 4 });
   await page.mouse.up();
   await expect.poll(async () => (await th.boundingBox())!.width).toBeGreaterThan(before + 40);
+});
+
+// #1541：1280 桌面（侧栏展开，内容宽 1008）页头保持单行；768 折叠快捷筛选且不横向溢出。
+test("#1541 desktop 1280 toolbar stays one row with sidebar open", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("click-table")).toBeVisible();
+  await expect(page.getByTestId("app-sidebar")).toBeVisible();
+  for (const id of [
+    "filters",
+    "clicks-search",
+    "log-quick-date",
+    "quick-filter-campaign",
+    "quick-filter-offer",
+    "quick-filter-country",
+    "column-picker",
+  ]) {
+    await expect(page.getByTestId(id), id).toBeVisible();
+  }
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector("section > header") as HTMLElement;
+    const kids = [...header.children].map((child) => child.getBoundingClientRect());
+    const quick = document.querySelector('[data-testid="quick-filter-campaign"]') as HTMLElement;
+    return {
+      height: header.getBoundingClientRect().height,
+      topSpread: Math.max(...kids.map((rect) => rect.top)) - Math.min(...kids.map((rect) => rect.top)),
+      quickHeight: quick.getBoundingClientRect().height,
+      docWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  });
+  expect(layout.height).toBeLessThan(60);
+  expect(layout.topSpread).toBeLessThan(10);
+  // Mantine Select xs=30px 低于项目 36px 下限，日志快捷筛选抬到 sm（36px）。
+  expect(layout.quickHeight).toBeGreaterThanOrEqual(36);
+  expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
+});
+
+test("#1541 tablet 768 collapses quick filters into two rows without horizontal overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+  await mockClicks(page);
+  await page.goto("/reports/clicks");
+  await expect(page.getByTestId("click-table")).toBeVisible();
+  for (const id of ["filters", "clicks-search", "log-quick-date", "column-picker"]) {
+    await expect(page.getByTestId(id), id).toBeVisible();
+  }
+  await expect(page.getByTestId("quick-filter-campaign")).toBeHidden();
+  await expect(page.getByTestId("quick-filter-offer")).toBeHidden();
+  await expect(page.getByTestId("quick-filter-country")).toBeHidden();
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector("section > header") as HTMLElement;
+    return {
+      height: header.getBoundingClientRect().height,
+      docWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    };
+  });
+  // 预期两行（h1+Filters+DateRange+Search 一行，右侧刷新/列设置一行），不折成三行以上。
+  expect(layout.height).toBeGreaterThan(60);
+  expect(layout.height).toBeLessThanOrEqual(96);
+  expect(layout.docWidth).toBeLessThanOrEqual(layout.innerWidth);
 });

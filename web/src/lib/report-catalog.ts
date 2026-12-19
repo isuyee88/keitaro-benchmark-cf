@@ -6,7 +6,7 @@
 // 该模块只被懒加载路由（Create report）引用，不进首屏 entry（check:bundle 守护）。
 import type { GroupedRow } from "./report";
 
-export type MetricKind = "count" | "money" | "pct";
+export type MetricKind = "count" | "money" | "pct" | "decimal3";
 export type MetricScope = "clicks" | "campaign" | "confirmed";
 export type MetricTotal = "sum" | "ratio" | "none";
 
@@ -17,6 +17,8 @@ export interface ReportMetric {
   scope: MetricScope;
   kind: MetricKind;
   compute: (row: GroupedRow) => number;
+  /** True when missing values (`null`/`undefined`) must render as "—" rather than 0. */
+  optional?: boolean;
   /** Σ 尾行策略：sum = 逐行求和；ratio = Σ分子/Σ分母（比率类不能直接加总）；none = 不聚合。 */
   total: MetricTotal;
   numerator?: keyof GroupedRow;
@@ -398,7 +400,62 @@ export const REPORT_METRICS: readonly ReportMetric[] = [
     scope: "clicks",
     kind: "count",
     total: "none",
+    optional: true,
     compute: (r) => zero(r.ttbAvg ?? 0),
+  },
+  {
+    key: "ttfbP75",
+    label: "TTFB P75 (ms)",
+    scope: "clicks",
+    kind: "count",
+    total: "none",
+    optional: true,
+    compute: (r) => zero(r.ttfbP75 ?? 0),
+  },
+  {
+    key: "lcpP75",
+    label: "LCP P75 (ms)",
+    scope: "clicks",
+    kind: "count",
+    total: "none",
+    optional: true,
+    compute: (r) => zero(r.lcpP75 ?? 0),
+  },
+  {
+    key: "clsP75",
+    label: "CLS P75",
+    scope: "clicks",
+    kind: "decimal3",
+    total: "none",
+    optional: true,
+    compute: (r) => zero(r.clsP75 ?? 0),
+  },
+  {
+    key: "inpP75",
+    label: "INP P75 (ms)",
+    scope: "clicks",
+    kind: "count",
+    total: "none",
+    optional: true,
+    compute: (r) => zero(r.inpP75 ?? 0),
+  },
+  {
+    key: "fcpP75",
+    label: "FCP P75 (ms)",
+    scope: "clicks",
+    kind: "count",
+    total: "none",
+    optional: true,
+    compute: (r) => zero(r.fcpP75 ?? 0),
+  },
+  {
+    key: "rumSamples",
+    label: "RUM samples",
+    scope: "clicks",
+    kind: "count",
+    total: "sum",
+    optional: true,
+    compute: (r) => zero(r.rumSamples ?? 0),
   },
 ];
 

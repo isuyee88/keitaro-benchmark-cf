@@ -151,6 +151,7 @@ test("C2 detaching confirms, DELETEs only this association, and removes the row"
   await expect(panel.getByRole("row", { name: /Beta Shared/ })).toBeVisible();
 
   page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByTestId("campaign-flow-more-11").click();
   await page.getByTestId("campaign-flow-detach-11").click();
 
   await expect.poll(() => writes.length).toBe(1);
@@ -166,6 +167,7 @@ test("C2 cancelling the detach confirmation leaves the association untouched", a
   const panel = page.getByTestId("campaign-flows");
   await expect(panel.getByRole("row", { name: /Beta Shared/ })).toBeVisible();
   page.on("dialog", (dialog) => void dialog.dismiss());
+  await page.getByTestId("campaign-flow-more-11").click();
   await page.getByTestId("campaign-flow-detach-11").click();
   await page.waitForTimeout(300);
   expect(writes).toHaveLength(0);

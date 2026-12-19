@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { DatabaseSync } = await import("node:sqlite");
 import {
   MAX_ROLLUP_GROUPS,
@@ -156,6 +157,7 @@ describe("#255 complete parameterized hourly grouping", () => {
       const sql = built.query.replace(/FROM events\.analyticsEngine\."[^"]+"/, "FROM progression_events");
       const rows = db
         .prepare(sql)
+        // @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
         .all((built.params ?? {}) as unknown as Record<string, import("node:sqlite").SQLInputValue>);
       const decoded = decodeRollupGroups(envelope(rows));
       expect(decoded.ok).toBe(true);

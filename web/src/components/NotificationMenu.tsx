@@ -1,6 +1,11 @@
-import { useCallback, useState } from "react";
+/**
+ * @module web/src/components/NotificationMenu
+ * 顶栏通知下拉菜单，展示未读计数、分类跳转与单条静音。
+ */
+import { useCallback, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
+import { ActionIcon, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { HeaderMenu } from "./HeaderMenu";
 import { fmtDateTime } from "../lib/report";
@@ -22,6 +27,7 @@ const NOTIFICATION_KIND_TITLES: Record<NotificationKind, string> = {
   alarm: "shell.notifications.kind.alarm",
 };
 
+/** 顶栏通知菜单按钮与弹出列表。 */
 export default function NotificationMenu() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -35,6 +41,7 @@ export default function NotificationMenu() {
   const rawItems = query.isSuccess ? query.data : [];
   const [mutedIds, setMutedIds] = useState<Set<string>>(() => readMutedIds());
   const items = rawItems.filter((item) => !mutedIds.has(item.id));
+  const listRef = useRef<HTMLDivElement>(null);
   const [seenAt, setSeenAt] = useState<string | null>(() => readSeenAt());
   const unread = unreadCount(items, seenAt);
   // 打开面板即视为已读：写入当前时刻标记，角标随后归零；列表仍展示全部条目。
@@ -65,20 +72,21 @@ export default function NotificationMenu() {
       label={label}
       icon="bell"
       menu={hasItems}
+      menuClassName="w-[min(300px,calc(100vw-48px))]"
       onOpen={markSeen}
       badge={
         unread > 0 ? (
           <span
             aria-hidden="true"
             data-testid="notifications-badge"
-            className="absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-[var(--tc-danger)] px-0.5 text-[10px] font-semibold leading-none text-[var(--tc-text-invert)] ring-2 ring-[var(--tc-topbar)]"
+            className="absolute right-0.5 top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-[var(--tc-danger-filled)] px-1 text-xs font-semibold leading-none text-[var(--tc-on-danger)] ring-2 ring-[var(--tc-topbar)]"
           >
             {unread > 9 ? "9+" : unread}
           </span>
         ) : undefined
       }
     >
-      {(close) => {
+      {(close, trigger) => {
         if (query.isPending) {
           return (
             <div role="status" className="px-3 py-2 text-[var(--tc-muted)]">
@@ -94,10 +102,10 @@ export default function NotificationMenu() {
           );
         }
         return (
-          <div role="none" className="max-h-80 overflow-y-auto py-1">
-            {items.map((item) => (
+          <div ref={listRef} role="none" data-testid="notifications-list" className="max-h-80 overflow-y-auto py-1">
+            {items.map((item, index) => (
               <div key={item.id} className="flex items-start gap-1 px-2 py-1 hover:bg-[var(--tc-active)]">
-                <button
+                <UnstyledButton
                   type="button"
                   role="menuitem"
                   data-testid={`notification-${item.kind}`}
@@ -105,7 +113,7 @@ export default function NotificationMenu() {
                     close();
                     navigate(NOTIFICATION_ROUTES[item.kind]);
                   }}
-                  className="flex min-w-60 flex-1 items-start gap-2 px-1 py-1 text-left"
+                  className="flex min-w-0 flex-1 items-start gap-2 px-1 py-1 text-left"
                 >
                   <span
                     aria-hidden="true"
@@ -122,20 +130,33 @@ export default function NotificationMenu() {
                     </span>
                     <span className="block truncate text-xs text-[var(--tc-text-muted)]">{item.detail}</span>
                   </span>
-                </button>
-                <button
+                </UnstyledButton>
+                <ActionIcon
                   type="button"
+                  role="menuitem"
+                  variant="subtle"
+                  color="gray"
+                  size="xs"
+                  aria-label={t("shell.notifications.mute", {
+                    id: item.id,
+                    defaultValue: `Mute ${item.id}`,
+                  })}
                   title="Mute"
-                  aria-label={`Mute ${item.id}`}
                   data-testid={`notification-mute-${item.id}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     muteItem(item.id);
+                    // 静音后该菜单项会卸载：把焦点交给相邻条目；全部静音后回到触发器，避免焦点丢失。
+                    requestAnimationFrame(() => {
+                      const nodes = listRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [];
+                      if (nodes.length > 0) nodes[Math.min(index * 2, nodes.length - 1)]?.focus();
+                      else trigger.current?.focus();
+                    });
                   }}
-                  className="mt-1 shrink-0 rounded px-1.5 py-0.5 text-xs text-[var(--tc-muted)] hover:bg-[var(--tc-surface-muted)] hover:text-[var(--tc-text)]"
+                  className="mt-1 shrink-0"
                 >
                   ×
-                </button>
+                </ActionIcon>
               </div>
             ))}
           </div>

@@ -1,3 +1,7 @@
+/**
+ * @module shared/inbound-parameters
+ * Inbound click query parameter keys, alias normalization, and validation.
+ */
 /** Sub ID slots supported system-wide (sub_id_1..sub_id_10). */
 export const SUB_ID_COUNT = 10;
 
@@ -7,6 +11,7 @@ export function isRemovedSubIdKey(key: string): boolean {
   return match !== null && Number(match[1]) > SUB_ID_COUNT && Number(match[1]) <= 30;
 }
 
+/** Canonical list of supported inbound click parameter keys. */
 export const INBOUND_PARAMETER_KEYS: readonly string[] = Object.freeze([
   "keyword",
   "cost",
@@ -17,7 +22,9 @@ export const INBOUND_PARAMETER_KEYS: readonly string[] = Object.freeze([
   "source",
   ...Array.from({ length: SUB_ID_COUNT }, (_, i) => `sub_id_${i + 1}`),
 ]);
+/** Normalized map from canonical parameter key to accepted query parameter aliases. */
 export type InboundAliases = Readonly<Record<string, readonly string[]>>;
+/** Raw user-editable map of inbound parameter alias strings or arrays. */
 export type InboundAliasInput = Readonly<Record<string, string | readonly string[]>>;
 const inboundKeys = new Set(INBOUND_PARAMETER_KEYS);
 const safeParameter = /^[A-Za-z0-9_.~-]{1,64}$/;
@@ -34,6 +41,11 @@ function splitAliasList(raw: string): string[] {
   return raw.normalize("NFKC").split(/[,;\n\r]+|、/);
 }
 
+/**
+ * Parses and validates inbound parameter aliases with NFKC normalization and conflict detection.
+ * @param raw - Raw alias mapping input.
+ * @returns Validated aliases or error details.
+ */
 export function parseInboundAliases(
   input: unknown,
 ): { ok: true; aliases: InboundAliases } | { ok: false; reason: "invalid_inbound_aliases" } {

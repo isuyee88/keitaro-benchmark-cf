@@ -1,8 +1,12 @@
+/**
+ * @module web/src/pages/settings/BotSettings
+ * Settings page for bot detection lists, multi-signal evidence mode, datacenter ASNs, and trusted lists.
+ */
 // BotSettings.tsx —— Settings → Bot lists。
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Grid } from "@mantine/core";
+import { Button, Grid, NativeSelect, TextInput } from "@mantine/core";
 
 import type { BotSettings as BotValue } from "../../lib/settings";
 import { CheckCard, CheckLine, SettingsShell } from "./SettingsShell";
@@ -54,12 +58,13 @@ function EntryEditor({
         onChange={(e) => onChange(e.target.value)}
       />
       <div className="mb-2 flex gap-2">
-        <input
+        <TextInput
           aria-label={inputLabel}
-          className="tc-input flex-1 bg-[var(--tc-surface)]"
+          className="flex-1"
+          size="xs"
           placeholder={inputLabel}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => setDraft(e.currentTarget.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
@@ -67,9 +72,9 @@ function EntryEditor({
             }
           }}
         />
-        <button type="button" className="tc-btn" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
+        <Button type="button" variant="default" aria-label={addLabel} onClick={add} disabled={!draft.trim()}>
           + {addLabel}
-        </button>
+        </Button>
       </div>
       {entries.length > 0 && (
         <ul
@@ -79,14 +84,15 @@ function EntryEditor({
           {entries.map((entry) => (
             <li key={entry} className="flex items-center justify-between gap-2 px-3 py-1.5 text-sm">
               <span className="truncate">{entry}</span>
-              <button
+              <Button
                 type="button"
-                className="tc-btn shrink-0"
+                variant="default"
+                className="shrink-0"
                 aria-label={`${removeLabel} ${entry}`}
                 onClick={() => remove(entry)}
               >
                 − {removeLabel}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
@@ -95,6 +101,7 @@ function EntryEditor({
   );
 }
 
+/** Bot detection and trusted-list settings page. */
 export default function BotSettings({
   initial,
   onSave,
@@ -189,30 +196,30 @@ export default function BotSettings({
 
         <Grid.Col span={{ base: 12, lg: 5 }}>
           {/* #446/#500：多信号证据档位 + enforce 前的回放报告入口（只读 CLI，样本量限制见文案）。 */}
-          <div className="mt-6 rounded-md border border-[var(--tc-border)] p-3">
+          <div className="rounded-md border border-[var(--tc-border)] p-3">
             <div className="mb-1 text-sm font-medium">{t("settings.bots.multiSignalTitle")}</div>
             <p className="mb-2 text-xs text-[var(--tc-text-muted)]">{t("settings.bots.multiSignalDesc")}</p>
-            <label className="mb-1 block text-sm" htmlFor="bot-evidence-mode">
-              {t("settings.bots.evidenceModeLabel")}
-            </label>
-            <select
+            <NativeSelect
               id="bot-evidence-mode"
-              className="tc-select w-[220px]"
+              label={t("settings.bots.evidenceModeLabel")}
+              className="w-[220px]"
+              size="xs"
               value={draft.evidenceMode}
-              onChange={(e) => set("evidenceMode", e.target.value as "shadow" | "enforce")}
+              onChange={(e) => set("evidenceMode", e.currentTarget.value as "shadow" | "enforce")}
             >
               <option value="shadow">{t("settings.bots.evidenceModeShadow")}</option>
               <option value="enforce">{t("settings.bots.evidenceModeEnforce")}</option>
-            </select>
+            </NativeSelect>
             <div className="mb-1 mt-2 text-sm">{t("settings.bots.thresholdLabel")}</div>
-            <input
+            <TextInput
               type="number"
-              className="tc-input w-[120px]"
+              className="w-[120px]"
+              size="xs"
               min={1}
               max={100}
               aria-label={t("settings.bots.thresholdLabel")}
               value={draft.evidenceThreshold}
-              onChange={(e) => set("evidenceThreshold", Number(e.target.value))}
+              onChange={(e) => set("evidenceThreshold", Number(e.currentTarget.value))}
             />
             <div className="mt-3 rounded-md bg-[var(--tc-active)] px-3 py-2" data-testid="bot-replay-entry">
               <div className="text-sm font-medium">{t("settings.bots.replayTitle")}</div>

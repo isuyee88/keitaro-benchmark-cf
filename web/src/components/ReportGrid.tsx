@@ -1,7 +1,11 @@
+/**
+ * @module web/src/components/ReportGrid
+ * 报表数据表格组件，支持列排序、列拖拽重排、列宽拖拽/键盘调整与合计尾行。
+ */
 import { useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Table } from "@mantine/core";
+import { Button, Table, UnstyledButton } from "@mantine/core";
 
 import DragHandle from "./DragHandle";
 import {
@@ -12,8 +16,18 @@ import {
   resolveGridOrder,
   saveGridOrder,
 } from "../lib/column-order";
+import {
+  clampReportGridWidth,
+  keyboardResizeWidths,
+  REPORT_GRID_DEFAULT_COL_WIDTH,
+  REPORT_GRID_MAX_COL_WIDTH,
+  REPORT_GRID_MIN_COL_WIDTH,
+  seedFrozenWidths,
+} from "../lib/report-grid-resize";
 import { useColumnReorder } from "../lib/use-column-reorder";
+import { compareSortValues } from "../lib/sort-compare";
 
+/** 报表网格单列定义。 */
 export interface GridColumn<T> {
   key: string;
   label: string;
@@ -29,19 +43,22 @@ export interface GridColumn<T> {
   sortValue?: (row: T) => string | number | null | undefined;
 }
 
+/** 报表排序方向。 */
 export type ReportSortDir = "asc" | "desc";
+
+/** 报表当前排序状态。 */
 export interface ReportSort {
   key: string;
   dir: ReportSortDir;
 }
 
-/** 排序比较器：数值数值比较、字符串 localeCompare、null/undefined 一律沉底。 */
-export function cellValueCompare(a: string | number | null | undefined, b: string | number | null | undefined): number {
-  if (a === b) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
+/** 排序比较器：数值数值比较、字符串 localeCompare、null/undefined/NaN 一律沉底。 */
+export function cellValueCompare(
+  a: string | number | null | undefined,
+  b: string | number | null | undefined,
+  dir: ReportSortDir = "asc",
+): number {
+  return compareSortValues(a, b, dir);
 }
 
 /** 按列行值排序传入行集合（无 sort 或该列无 sortValue 时原序返回）。 */
@@ -49,8 +66,7 @@ export function sortedRowsBy<T>(rows: T[], sort: ReportSort | null, columns: Gri
   if (!sort) return rows;
   const column = columns.find((c) => c.key === sort.key);
   if (!column?.sortValue) return rows;
-  const factor = sort.dir === "asc" ? 1 : -1;
-  return [...rows].sort((x, y) => cellValueCompare(column.sortValue!(x), column.sortValue!(y)) * factor);
+  return [...rows].sort((x, y) => compareSortValues(column.sortValue!(x), column.sortValue!(y), sort.dir));
 }
 
 /** 先对完整行集合排序，再截取当前页；无分页参数时返回完整排序结果。 */
@@ -71,11 +87,7 @@ export interface TotalsRow {
   cells: string[];
 }
 
-/** #64：列宽约束与默认宽度（与 ObjectList 同交互口径）。 */
-const MIN_COL_WIDTH = 60;
-const MAX_COL_WIDTH = 600;
-const DEFAULT_COL_WIDTH = 120;
-
+/** 渲染支持列排序、列序拖拽及列宽调整的报表表格。 */
 export default function ReportGrid<T>({
   columns,
   rows,
@@ -84,6 +96,7 @@ export default function ReportGrid<T>({
   testId,
   handle = true,
   totalsRow,
+  emptyAction,
   onWidthsChange,
   selectedOrder,
   onColumnOrderChange,
@@ -100,6 +113,8 @@ export default function ReportGrid<T>({
   /** Show a keyboard-accessible column-order handle as well as full-header dragging. */
   handle?: boolean;
   totalsRow?: TotalsRow;
+  /** Optional action rendered in the settled-empty row (e.g. reset filters). */
+  emptyAction?: { label: string; onClick: () => void; testId?: string };
   /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
   /** Selector-managed keys keep their relative order; structural columns can still move. */
@@ -132,7 +147,7 @@ export default function ReportGrid<T>({
   });
   const [widths, setWidths] = useState<Record<string, number>>({});
   const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
-  const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? DEFAULT_COL_WIDTH;
+  const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? REPORT_GRID_DEFAULT_COL_WIDTH;
 
   // #1148/#1537 排序：有 page/pageSize 时对完整 rows 排序后再切片，避免只排当前页。
   const [sort, setSort] = useState<ReportSort | null>(null);
@@ -153,23 +168,26 @@ export default function ReportGrid<T>({
     onWidthsChange?.(next);
   };
 
+  /** 读取表头当前实际渲染宽度（按 shownColumns 顺序）；键盘与指针调宽共用同一测量口径。 */
+  const measureColumnWidths = (element: HTMLElement): number[] => {
+    const th = element.closest("th") as HTMLElement | null;
+    const table = th?.closest("table") as HTMLElement | null;
+    if (!th || !table) return [];
+    const ths = Array.from(table.querySelectorAll("thead th"));
+    return shownColumns.map((_, i) => ths[i]?.getBoundingClientRect().width ?? 0);
+  };
+
   /** #64：拖拽调宽——首次拖动时按当前实际宽度冻结全部列，之后仅改目标列（照 ObjectList 同交互口径）。 */
   const startResize = (key: string, e: ReactPointerEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     const th = e.currentTarget.closest("th") as HTMLElement | null;
-    const table = th?.closest("table") as HTMLElement | null;
-    if (!th || !table) return;
-    const ths = Array.from(table.querySelectorAll("thead th"));
-    const seeded: Record<string, number> = {};
-    shownColumns.forEach((c, i) => {
-      const w = ths[i]?.getBoundingClientRect().width ?? 0;
-      if (w > 0) seeded[c.key] = Math.round(w);
-    });
+    if (!th) return;
+    const seeded = seedFrozenWidths(shownColumns, measureColumnWidths(e.currentTarget), widths);
     const startX = e.clientX;
     const startW = seeded[key] ?? Math.round(th.getBoundingClientRect().width);
     const onMove = (ev: PointerEvent) => {
-      const w = Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, Math.round(startW + ev.clientX - startX)));
+      const w = clampReportGridWidth(startW + ev.clientX - startX);
       applyWidths({ ...seeded, [key]: w });
     };
     const onUp = () => {
@@ -194,6 +212,7 @@ export default function ReportGrid<T>({
           <tr data-column-order-group>
             {shownColumns.map((c, index) => {
               const dir = sortDirOf(c.key);
+              const widthNow = widths[c.key] ?? c.width ?? REPORT_GRID_DEFAULT_COL_WIDTH;
               const ariaSort = c.sortValue
                 ? dir === "asc"
                   ? "ascending"
@@ -220,7 +239,7 @@ export default function ReportGrid<T>({
                       {c.label}
                     </span>
                     {c.sortValue && (
-                      <button
+                      <UnstyledButton
                         type="button"
                         className="text-xs opacity-70 hover:opacity-100"
                         aria-label={
@@ -240,19 +259,21 @@ export default function ReportGrid<T>({
                         <span aria-hidden>
                           {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
                         </span>
-                      </button>
+                      </UnstyledButton>
                     )}
                     {handle && (
-                      <button
+                      <UnstyledButton
                         type="button"
                         className="tc-drag-handle"
                         aria-label={t("ui.column.reorder", { label: c.label, defaultValue: `调整列序 ${c.label}` })}
-                        title="Drag header to reorder; Alt+← / Alt+→"
+                        title={t("common.dragHeaderToReorder", {
+                          defaultValue: "Drag header to reorder; Alt+← / Alt+→",
+                        })}
                         data-drag-key={c.key}
                         {...reorder.handleProps(c.key)}
                       >
                         <DragHandle />
-                      </button>
+                      </UnstyledButton>
                     )}
                   </span>
                   {/* #64：列宽拖拽手柄（与 ObjectList 同交互口径）。
@@ -264,9 +285,10 @@ export default function ReportGrid<T>({
                       tabIndex={0}
                       aria-orientation="vertical"
                       aria-label={t("ui.column.resize", { label: c.label, defaultValue: `调整列宽 ${c.label}` })}
-                      aria-valuemin={MIN_COL_WIDTH}
-                      aria-valuemax={MAX_COL_WIDTH}
-                      aria-valuenow={widths[c.key] ?? DEFAULT_COL_WIDTH}
+                      aria-valuemin={REPORT_GRID_MIN_COL_WIDTH}
+                      aria-valuemax={REPORT_GRID_MAX_COL_WIDTH}
+                      aria-valuenow={widthNow}
+                      aria-valuetext={`${widthNow}px`}
                       className="tc-col-resize"
                       data-testid={`col-resize-${c.key}`}
                       onPointerDown={(e) => startResize(c.key, e)}
@@ -277,17 +299,25 @@ export default function ReportGrid<T>({
                         delete next[c.key];
                         applyWidths(next);
                       }}
-                      title="Drag to resize · Double-click to auto-fit"
+                      title={t("common.dragToResize", {
+                        defaultValue: "Drag to resize · Double-click to auto-fit",
+                      })}
                       onKeyDown={(e) => {
                         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
                         e.preventDefault();
                         e.stopPropagation();
                         const delta = e.key === "ArrowRight" ? 16 : -16;
-                        const currentW = widths[c.key] ?? DEFAULT_COL_WIDTH;
-                        const next = Math.round(Math.min(MAX_COL_WIDTH, Math.max(MIN_COL_WIDTH, currentW + delta)));
-                        // 复用已有的 setWidths+onWidthsChange 组合封装（见上方 82-85 行），
-                        // 与指针拖拽路径保持同一条写入通道。
-                        applyWidths({ ...widths, [c.key]: next });
+                        // #1537 follow-up / F-DASH-22：先按当前实际宽度冻结全部列，再仅调整目标列，
+                        // 避免其他自动布局列被切到默认 120px；与指针拖拽共用 seedFrozenWidths 口径。
+                        applyWidths(
+                          keyboardResizeWidths(
+                            shownColumns,
+                            measureColumnWidths(e.currentTarget),
+                            c.key,
+                            delta,
+                            widths,
+                          ),
+                        );
                       }}
                     />
                   )}
@@ -310,6 +340,18 @@ export default function ReportGrid<T>({
             <tr>
               <td colSpan={columns.length} className="h-10 text-center text-[var(--tc-text-muted)]">
                 {emptyText}
+                {emptyAction && (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="ml-2"
+                    data-testid={emptyAction.testId}
+                    onClick={emptyAction.onClick}
+                  >
+                    {emptyAction.label}
+                  </Button>
+                )}
               </td>
             </tr>
           )}

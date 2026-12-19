@@ -1,6 +1,67 @@
 import { createContext, useContext, useLayoutEffect, useRef, type RefObject } from "react";
 
 export const DialogDepth = createContext(0);
+
+/**
+ * #1545 z-index 语义 token（与 styles.css `--z-*` 一一对应，单测断言等值；CSS 是运行时真源，这里是 Mantine 数值入参的同步值）。
+ * 顺序固定：dropdown < popover < modal < modal-popover < toast。
+ * 说明：Modal 本体按 depth 叠加（modal + depth * 10，沿用 310/320…），"modal-popover" 是
+ * 浮在 Modal 之上的下拉/日期/帮助层（再按所在 Modal 的 depth 叠加，保证嵌套 Modal 内的 Popover 仍在上层）。
+ */
+export const Z_INDEX = {
+  dropdown: 200,
+  popover: 250,
+  modal: 300,
+  modalPopover: 350,
+  toast: 400,
+} as const;
+
+/** Modal / dialog 层的 z-index 步进（同层内按注册顺序由 dialog-layer 栈决定 Escape 归属）。 */
+const Z_INDEX_STEP = 10;
+
+/** dialog 栈第 depth 层（1 起）的 z-index：--z-modal + depth * 10（保持既有 310/320… 数值）。 */
+export function layerZIndex(depth: number): number {
+  return Z_INDEX.modal + depth * Z_INDEX_STEP;
+}
+
+/**
+ * 浮层（Popover/Combobox/MultiSelect/HelpTip）的 z-index：
+ * 页面级用 --z-popover；位于 Modal（dialogDepth > 0）内时用 --z-modal-popover 叠加所在深度，始终高于该 Modal。
+ */
+export function popupZIndex(dialogDepth: number): number {
+  return dialogDepth > 0 ? Z_INDEX.modalPopover + dialogDepth * Z_INDEX_STEP : Z_INDEX.popover;
+}
+
+/** 菜单/下拉（Menu、Select 列表）的 z-index：页面级用 --z-dropdown，Modal 内仍压在所在 Modal 之上。 */
+export function dropdownZIndex(dialogDepth: number): number {
+  return dialogDepth > 0 ? Z_INDEX.modalPopover + dialogDepth * Z_INDEX_STEP : Z_INDEX.dropdown;
+}
+
+/**
+ * 嵌套 Mantine 浮层的「自行消费 Escape」标记选择器。
+ * Mantine 的 Combobox/MultiSelect/Menu 等在展开时会在目标或浮层上打 `data-mantine-stop-propagation="true"`，
+ * 语义是：本次 Escape 由该浮层自己关闭（先收下拉），不应关闭外层 Modal/Drawer 并丢弃草稿。
+ */
+export const NESTED_POPUP_STOP_PROPAGATION = '[data-mantine-stop-propagation="true"]';
+
+/**
+ * 判断 Escape 事件目标是否落在声明自行消费 Escape 的嵌套浮层内（目标自身或祖先带标记）。
+ * 纯判定逻辑，供 useDialogLayer 在 capture 阶段让出 Escape；不依赖 DOM，单测直接覆盖决策。
+ */
+export function isNestedPopupTarget(target: unknown): boolean {
+  if (target === null || target === undefined || typeof target !== "object") return false;
+  const candidate = target as { closest?: (selector: string) => unknown };
+  if (typeof candidate.closest !== "function") return false;
+  return candidate.closest(NESTED_POPUP_STOP_PROPAGATION) != null;
+}
+
+/** 浮层关闭意图：进行中（mutation/save pending）→ 忽略；有未保存草稿 → 需确认；否则直接关闭。 */
+export type CloseIntent = "ignore" | "confirm" | "close";
+export function closeIntent(blocked: boolean, dirty = false): CloseIntent {
+  if (blocked) return "ignore";
+  return dirty ? "confirm" : "close";
+}
+
 /**
  * 一个栈条目。两类消费者共用同一个「弹层栈」：
  * - dialog：有自身容器，独占 Escape 与焦点（Tab 循环、焦点回收）；
@@ -74,6 +135,9 @@ export function useDialogLayer(
     const onKey = (event: KeyboardEvent) => {
       if (!isTop()) return;
       if (event.key === "Escape") {
+        // 嵌套 Mantine 浮层（MultiSelect/Combobox 下拉等）已声明自行消费 Escape：
+        // 让出给该浮层先收起下拉，不关闭整个 dialog（#1641 Step 4：避免 FilterDialog 草稿丢失）。
+        if (isNestedPopupTarget(event.target)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         close.current();
@@ -108,7 +172,7 @@ export function useDialogLayer(
       if (wasTop && trigger?.isConnected && (!parent || parent.contains(trigger))) trigger.focus();
     };
   }, [depth, element, initialFocus, active]);
-  return { depth, zIndex: 300 + depth * 10 };
+  return { depth, zIndex: layerZIndex(depth) };
 }
 
 /**

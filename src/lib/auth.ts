@@ -70,6 +70,7 @@ export const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   "alarm-rules": "settings",
   "tracking-links": "campaigns",
   simulate: "campaigns",
+  placements: "campaigns",
   integrations: "integrations",
   archive: "maintenance",
   maintenance: "maintenance",
@@ -181,6 +182,19 @@ export const requireAdmin: MiddlewareHandler<{ Bindings: Env }> = async (c, next
   (c as unknown as ClaimsContext).set(ADMIN_CLAIMS_KEY, claims);
   const accessError = roleAccessError(c, claims as { role?: "administrator" | "member"; permissions?: unknown });
   if (accessError) return c.json({ ok: false, ...accessError }, accessError.status);
+
+  // #1607：/api/admin/* 写面限流（非安全方法 POST/PUT/PATCH/DELETE，读方法不消耗写桶）。
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method.toUpperCase())) {
+    try {
+      const rl = await c.env.ADMIN_WRITE_RATE_LIMITER?.limit({ key: adminRateLimitKey(c, "admin-write") });
+      if (rl && rl.success !== true) {
+        c.header("Retry-After", "60");
+        return c.json({ ok: false, status: 429, error: "rate limited" }, 429);
+      }
+    } catch {
+      // 限流器异常或未绑定时 fail-open，避免阻断管理端写操作
+    }
+  }
 
   await next();
 };

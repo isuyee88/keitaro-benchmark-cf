@@ -8,6 +8,7 @@ import {
   type FlowRuntimeVersionInput,
 } from "./runtime-versions";
 
+// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
 const { readFileSync } = await import("node:fs");
 
 const html = '<!doctype html><h1>原始 &amp; HTML</h1><a href="{offer}" class="cta">Go</a>';

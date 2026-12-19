@@ -1,3 +1,4 @@
+import type { MiddlewareRoutingRule } from "../../../shared/middleware-routing";
 // Settings API 客户端与共享类型（M6.4）。
 // 服务端契约见 src/routes/settings.ts：GET 全量（默认值 + 覆盖），PUT 单页。
 import { apiFetch } from "./api";
@@ -16,6 +17,7 @@ export interface MainSettings {
   /** #947/#942：报表「今天」日界时区（IANA，服务端 #1002 校验）。 */
   reportTimezone: string;
   redirectionMiddlewareUrl?: string;
+  middlewareRoutingRules?: MiddlewareRoutingRule[];
   middlewareAllowedHosts?: string;
   autosave: boolean;
   adminByIp: boolean;

@@ -8,11 +8,48 @@ import {
 } from "react";
 import { moveColumn } from "./column-order";
 
+/** 显式拖拽握柄：表头（.tc-drag-handle）与实体列面板（[data-drag-handle]）。 */
+const DRAG_HANDLE_SELECTOR = ".tc-drag-handle, [data-drag-handle]";
+/** 这些控件/分隔条永远不触发列重排拖拽（点击/拖拽有自己的语义）。 */
+const DRAG_BLOCK_SELECTOR = 'input,select,textarea,[role="separator"]';
+
+function prefersCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+/**
+ * #1541：判断一次 pointerdown 是否应启动列重排拖拽。
+ * 桌面指针沿用「整行/整表头可拖」；粗指针或触摸/笔输入只允许从显式握柄开始，
+ * 这样在列选择面板与表头上滑动仍走浏览器原生滚动，不再被 touch-action:none 抢占。
+ */
+export function canStartColumnDrag(
+  target: Element | null,
+  { coarse = false, pointerType = "mouse" }: { coarse?: boolean; pointerType?: string } = {},
+): boolean {
+  if (!target || typeof target.closest !== "function") return false;
+  if (target.closest(DRAG_BLOCK_SELECTOR)) return false;
+  if (coarse || pointerType === "touch" || pointerType === "pen") {
+    return Boolean(target.closest(DRAG_HANDLE_SELECTOR));
+  }
+  return true;
+}
+
 /** Pointer behavior shared by full table headers and selector rows. Each group is isolated. */
 export function useColumnReorder<K extends string>(keys: readonly K[], onChange: (keys: K[]) => void) {
   const [over, setOver] = useState<K | null>(null);
+  const overRef = useRef<K | null>(null);
+  const [coarse, setCoarse] = useState(prefersCoarsePointer);
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
+  const updateOver = (next: K | null) => {
+    if (overRef.current === next) return;
+    overRef.current = next;
+    setOver(next);
+  };
   const suppressTimer = useRef<number | null>(null);
   const clearClickCleanup = useRef<(() => void) | null>(null);
   const resetSuppressClick = () => {
@@ -31,19 +68,46 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     },
     [],
   );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(pointer: coarse)");
+    const sync = () => setCoarse(media.matches);
+    sync();
+    media.addEventListener?.("change", sync);
+    return () => media.removeEventListener?.("change", sync);
+  }, []);
 
   const onPointerDown = (key: K, event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     // A new press is intentional, including a checkbox after a drag released outside the group.
     resetSuppressClick();
     if (!keys.includes(key)) return;
-    if ((event.target as Element).closest('input,select,textarea,[role="separator"]')) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!canStartColumnDrag(target, { coarse, pointerType: event.pointerType })) return;
     const group = event.currentTarget.closest("[data-column-order-group]");
     if (!group) return;
     cleanup.current?.();
     const x = event.clientX;
     const y = event.clientY;
     let moved = false;
+    let rafId = 0;
+    let lastPointer: PointerEvent | null = null;
+    let prevUserSelect: string | null = null;
+    let prevCursor: string | null = null;
+    const lockDragBodyStyle = () => {
+      if (prevUserSelect !== null || typeof document === "undefined" || !document.body) return;
+      prevUserSelect = document.body.style.userSelect;
+      prevCursor = document.body.style.cursor;
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "grabbing";
+    };
+    const restoreDragBodyStyle = () => {
+      if (prevUserSelect === null || typeof document === "undefined" || !document.body) return;
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor ?? "";
+      prevUserSelect = null;
+      prevCursor = null;
+    };
     const targetAt = (pointer: PointerEvent): K | undefined => {
       const target = document
         .elementFromPoint(pointer.clientX, pointer.clientY)
@@ -53,18 +117,31 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       return keys.includes(targetKey) ? targetKey : undefined;
     };
     const stop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastPointer = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("blur", cancel);
       window.removeEventListener("keydown", keydown, true);
+      restoreDragBodyStyle();
       cleanup.current = null;
     };
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
       if (!moved && Math.hypot(pointer.clientX - x, pointer.clientY - y) < 5) return;
       moved = true;
+      lockDragBodyStyle();
       pointer.preventDefault();
-      setOver(targetAt(pointer) ?? null);
+      lastPointer = pointer;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (lastPointer) updateOver(targetAt(lastPointer) ?? null);
+      });
     };
     const clearOnNativeClick = (clickEvent: globalThis.MouseEvent) => {
       if (group.contains(clickEvent.target as Node)) {
@@ -93,7 +170,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     const cancel = () => {
       stop();
-      setOver(null);
+      updateOver(null);
       if (moved) {
         // Escape precedes pointerup by an arbitrary interval. Consume the release click,
         // and clear after pointerup so moving outside never leaks into the next click.
@@ -120,7 +197,7 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     const finish = (pointer: PointerEvent) => {
       if (pointer.pointerId !== event.pointerId) return;
       stop();
-      setOver(null);
+      updateOver(null);
       if (!moved) return;
       // A drag starting on a sortable label must not also change the row sort.
       suppressReleaseClick();
@@ -129,11 +206,12 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
     };
     cleanup.current = () => {
       stop();
-      setOver(null);
+      updateOver(null);
     };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel);
+    window.addEventListener("blur", cancel);
     window.addEventListener("keydown", keydown, true);
   };
   const onClickCapture = (event: MouseEvent<HTMLElement>) => {
@@ -162,7 +240,9 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       "data-column-key": key,
       onPointerDown: (event: ReactPointerEvent<HTMLElement>) => onPointerDown(key, event),
       onClickCapture,
-      style: { touchAction: "none", userSelect: "none" } as const,
+      // #1541：不再把 touch-action:none 铺满整行/整表头（会阻断滚动）；
+      // 触摸滚动由浏览器接管，握柄自身用 CSS `.tc-drag-handle { touch-action: none }` 锁定手势。
+      style: { userSelect: "none" } as const,
     }),
     handleProps: (key: K) => ({ onKeyDown: (event: KeyboardEvent<HTMLElement>) => onKeyDown(key, event) }),
   };

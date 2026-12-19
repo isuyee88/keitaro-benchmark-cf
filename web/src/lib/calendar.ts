@@ -47,9 +47,10 @@ export function isoToDateTimeLocal(value: string): string {
   return new Date(ms + TZ_OFFSET_MS).toISOString().slice(0, 16);
 }
 
-/** Show exact bounds in the same timezone as the custom range inputs. */
-export function formatCustomRange(sinceIso: string, untilIso: string): string {
-  return `${isoToDateTimeLocal(sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(untilIso).replace("T", " ")} (UTC+8; end exclusive)`;
+/** Show exact bounds in the same timezone as the custom range inputs.
+ * #1549: the trailing suffix is caller-translatable (`dateRange.customSuffix`); default stays English. */
+export function formatCustomRange(sinceIso: string, untilIso: string, suffix = "(UTC+8; end exclusive)"): string {
+  return `${isoToDateTimeLocal(sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(untilIso).replace("T", " ")} ${suffix}`;
 }
 
 /** URL since/until 参数还原 custom 区间；格式非法或 until < since 返回 null（回退默认，对齐 #47 语义）。

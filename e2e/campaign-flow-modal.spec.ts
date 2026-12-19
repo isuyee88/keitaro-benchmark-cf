@@ -54,6 +54,9 @@ async function campaignFlowApi(page: Page, options: { campaignIds?: string[]; om
     if (url.pathname === "/api/report/group") return json({ ok: true, dims: ["flowId"], rows: [], has_more: false });
     if (url.pathname === "/api/admin/tracking-links")
       return json({ ok: true, url: "", token: null, campaignId: "1", offerId: "", issuedAt: "" });
+    // #1540/F-MODAL-02：MAB 预览接口（空池即可验证 Esc 归属）。
+    if (url.pathname === "/api/admin/campaigns/1/mab-weights")
+      return json({ ok: true, flows: 0, offers: 0, byFlow: [] });
     if (url.pathname === "/api/admin/campaigns/1") return json({ ok: true, row: { id: "1", name: "Campaign One" } });
     if (url.pathname === "/api/admin/flows/10") {
       if (method === "PUT") {
@@ -144,4 +147,64 @@ test("D1 saving with unavailable membership requires confirmation and can be can
   await expect(page.getByText("Flow saved", { exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).not.toHaveProperty("campaign_id");
+});
+
+test("F-MODAL-02 MAB 弹窗：Esc 只关闭弹窗不离开 Campaign；脏表单再按 Esc 才触发离开确认", async ({ page }) => {
+  await campaignFlowApi(page);
+  await page.goto("/campaigns/1");
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+  const leaveConfirm = page.getByRole("dialog", { name: "未保存的更改", exact: true });
+  const mab = page.getByRole("dialog", { name: /MAB 智能调权/ });
+
+  // 干净 Campaign：打开 MAB → Esc 只关弹窗，URL 不变、无离开确认。
+  await page.getByTestId("campaign-mab-open").click();
+  await expect(mab).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(mab).toBeHidden();
+  await expect(page).toHaveURL(/\/campaigns\/1$/);
+  await expect(leaveConfirm).toHaveCount(0);
+
+  // 脏 Campaign：打开 MAB → Esc 仍只关弹窗（不得连带触发离开确认/离开）；再按 Esc 才走离开确认。
+  await page.getByLabel("Campaign name").fill("Campaign Dirty");
+  await page.getByTestId("campaign-mab-open").click();
+  await expect(mab).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(mab).toBeHidden();
+  await expect(page).toHaveURL(/\/campaigns\/1$/);
+  await expect(leaveConfirm).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(leaveConfirm).toBeVisible();
+  await leaveConfirm.getByTestId("confirm-cancel").click();
+  await expect(leaveConfirm).toBeHidden();
+  await expect(page).toHaveURL(/\/campaigns\/1$/);
+});
+
+// #1545 残余：MAB 弹窗操作区移入 Modal footer；预览失败可见并给出 Retry。
+test("MAB 弹窗：footer 常驻操作区；预览失败可重试", async ({ page }) => {
+  await campaignFlowApi(page);
+  let fail = true;
+  await page.route("**/api/admin/campaigns/1/mab-weights", (route) =>
+    fail
+      ? route.fulfill({ status: 503, json: { ok: false, error: "mab weights temporarily unavailable" } })
+      : route.fulfill({ json: { ok: true, flows: 0, offers: 0, byFlow: [] } }),
+  );
+  await page.goto("/campaigns/1");
+  await expect(page.getByTestId("campaign-editor")).toBeVisible();
+  await page.getByTestId("campaign-mab-open").click();
+  const mab = page.getByRole("dialog", { name: /MAB 智能调权/ });
+  await expect(mab).toBeVisible();
+  const footer = mab.getByTestId("modal-footer");
+  await expect(footer).toBeVisible();
+  await expect(footer.getByTestId("campaign-mab-apply")).toBeDisabled();
+  await expect(footer.getByRole("button", { name: /Cancel|取消/ })).toBeVisible();
+
+  // #1185：预览失败不再回显上游原文；使用安全文案 + Retry，并显式断言原始错误文本不出现。
+  const alert = mab.getByRole("alert");
+  await expect(alert).toBeVisible({ timeout: 20_000 });
+  await expect(alert).toContainText(/MAB 推荐权重加载失败|Could not load MAB recommendations/);
+  await expect(alert).not.toContainText("mab weights temporarily unavailable");
+  fail = false;
+  await mab.getByRole("button", { name: /Retry|重试/ }).click();
+  await expect(mab.getByRole("alert")).toHaveCount(0);
+  await expect(footer.getByTestId("campaign-mab-apply")).toBeDisabled();
 });

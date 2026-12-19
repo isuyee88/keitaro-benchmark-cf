@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { sanitizeRichHtml } from "../../shared/landing-modular";
+import { assembleModularLandingHtml, fetchTemplateSkeleton, isAllowedTemplateUrl } from "./landing-template-assembler";
+
+describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () => {
+  it("sanitizeRichHtml 剥离 script/iframe/on* 事件与 javascript: 协议，保留安全排版标签", () => {
+    const dirty =
+      '<h2 onclick="alert(1)">Top Picks</h2><script>evil()</script><p>Read <a href="javascript:alert(1)">bad</a> and <a href="https://offer.example/go">good</a></p><img src="/lp/media/a.png" onerror="x()" alt="Pic" />';
+    const clean = sanitizeRichHtml(dirty);
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("onclick");
+    expect(clean).not.toContain("onerror");
+    expect(clean).not.toContain("javascript:");
+    expect(clean).toContain("<h2>Top Picks</h2>");
+    expect(clean).toContain('href="https://offer.example/go"');
+    expect(clean).toContain('src="/lp/media/a.png"');
+  });
+
+  it("isAllowedTemplateUrl 拒绝非 https 与内网/localhost SSRF 地址", () => {
+    expect(isAllowedTemplateUrl("https://templates.pages.dev/top5.html")).toBe(true);
+    expect(isAllowedTemplateUrl("http://templates.pages.dev/top5.html")).toBe(false);
+    expect(isAllowedTemplateUrl("https://127.0.0.1/top5.html")).toBe(false);
+    expect(isAllowedTemplateUrl("https://192.168.1.10/top5.html")).toBe(false);
+    expect(isAllowedTemplateUrl("https://localhost/top5.html")).toBe(false);
+  });
+
+  it("fetchTemplateSkeleton 仅接收 200 text/html 响应", async () => {
+    const okFetcher = (async () =>
+      new Response("<html><body><div data-slot='hero.title'></div></body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })) as unknown as typeof fetch;
+    const html = await fetchTemplateSkeleton("https://templates.pages.dev/top5.html", okFetcher);
+    expect(html).toContain("data-slot='hero.title'");
+
+    const jsonFetcher = (async () =>
+      new Response('{"a":1}', {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+    expect(await fetchTemplateSkeleton("https://templates.pages.dev/top5.html", jsonFetcher)).toBeNull();
+  });
+
+  it("assembleModularLandingHtml 正确填充 Top N 榜单、富文本正文、英雄图与安全 {target}", async () => {
+    const skeleton = `<!doctype html><html><body>
+      <h1 data-slot="hero.title">Placeholder</h1>
+      <p data-slot="hero.subtitle"></p>
+      <img data-slot="hero.image" alt="hero" />
+      <a data-slot="hero.cta">Old</a>
+      <section data-slot="rich.body"></section>
+      <section data-slot="items.list"></section>
+      <footer data-slot="disclaimer"></footer>
+      <script>var keep="{target}";</script>
+    </body></html>`;
+
+    const assembled = await assembleModularLandingHtml(
+      skeleton,
+      JSON.stringify({
+        title: "Top 5 VPNs 2026",
+        subtitle: "Tested & verified",
+        heroImage: "/lp/media/landings/hero.webp",
+        ctaText: "Claim Deal",
+        ctaUrl: "{target}",
+        richBodyHtml: "<p>Editorial <strong>summary</strong></p><script>xss()</script>",
+        disclaimer: "Affiliate disclosure",
+        items: [
+          {
+            rank: 1,
+            title: "AlphaVPN",
+            badge: "Editor Choice",
+            rating: "9.8",
+            summary: "Fastest WireGuard speeds",
+            pros: ["No logs", "4K streaming"],
+            ctaText: "Visit Alpha",
+            ctaUrl: "{target}",
+          },
+        ],
+      }),
+      "https://offer.example.com/go?sub=1&k=2",
+    );
+
+    expect(assembled).toContain('<h1 data-slot="hero.title">Top 5 VPNs 2026</h1>');
+    expect(assembled).toContain('src="/lp/media/landings/hero.webp"');
+    expect(assembled).toContain('href="https://offer.example.com/go?sub=1&amp;k=2"');
+    expect(assembled).toContain("<p>Editorial <strong>summary</strong></p>");
+    expect(assembled).not.toContain("<script>xss()");
+    expect(assembled).toContain("#1</span><h3>AlphaVPN</h3>");
+    expect(assembled).toContain("Affiliate disclosure");
+    expect(assembled).toContain('var keep="{target}";');
+  });
+});

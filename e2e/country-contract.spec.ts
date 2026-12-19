@@ -2,6 +2,11 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { mockBrandingApi, mockCampaignClickApiMetadata, mockSettingsApi } from "./helpers";
 import { COUNTRY_CODES } from "../shared/countries";
 
+// #1549 follow-up：Geo profiles / CountrySelect 已双语化，本 spec 的断言沿用英文文案，固定 en-US。
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("i18nextLng", "en-US"));
+});
+
 type Row = Record<string, unknown>;
 
 async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
@@ -23,6 +28,7 @@ async function fixture(page: Page, countries: string[] = ["US", "CA"]) {
         contentType: "application/json",
         body: JSON.stringify({ ok: true, generatedAt: "2026-01-01T00:00:00.000Z", limit: 20, items: [] }),
       });
+    if (new URL(route.request().url()).pathname === "/api/rum") return route.fulfill({ json: { ok: true } });
     unexpected.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
     return route.fulfill({ status: 503, json: { ok: false, error: "Unmocked API request" } });
   });
@@ -138,6 +144,8 @@ test("Geo profiles display names, save codes and insert into a saveable Flow wit
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => state.writes.length).toBe(1);
   expect(JSON.parse(String(state.writes[0].filters)).rows[0].values).toEqual(["FR", "DE", "AT", "CH"]);
+  // 编辑保存后停留在 Flow 编辑器（#1148 E3 起不再自动返回列表）；显式回列表再重开验证持久化。
+  await page.getByTestId("app-sidebar").locator('a[href="/flows"]').click();
   await page.getByRole("link", { name: "Country flow", exact: true }).click();
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await expect(page.getByLabel("Filter values 1")).toHaveValue("FR, DE, AT, CH");

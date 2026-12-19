@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
-import { ActionIcon, Button, Group, Pagination, Select, Text } from "@mantine/core";
+import { ActionIcon, Button, Group, Pagination, Text } from "@mantine/core";
 
 import { Icon } from "./icons";
+import StackedSelect from "./StackedSelect";
 import { createPrefetchHandlers } from "../lib/prefetch";
-import { L } from "../lib/ui-label";
 import { useTranslation } from "react-i18next";
 
 /**
@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
  */
 export default function MantinePager({
   pageSize,
-  pageSizeOptions = [25, 100],
+  pageSizeOptions = [25, 50, 100],
   onPageSize,
   from,
   to,
@@ -25,7 +25,7 @@ export default function MantinePager({
   onPrefetchNext,
   onExport,
   exportDisabled,
-  exportLabel = "Export",
+  exportLabel,
   page,
   onPage,
   testId = "pagination",
@@ -37,6 +37,7 @@ export default function MantinePager({
   showExport = true,
   exportExtra,
   zeroRange,
+  sticky = false,
 }: {
   pageSize: number;
   pageSizeOptions?: number[];
@@ -65,25 +66,34 @@ export default function MantinePager({
   showExport?: boolean;
   exportExtra?: ReactNode;
   zeroRange?: string;
+  sticky?: boolean;
 }) {
-  useTranslation();
+  const { t } = useTranslation();
   const separator = rangeSeparator === "spaced" ? " - " : rangeSeparator === "en" ? "–" : total != null ? " - " : "–";
+  const ofLabel = t("common.of", { defaultValue: "of" });
   const rangeText =
     total != null
       ? total === 0
         ? (zeroRange ?? "")
-        : `${from}${separator}${to} of ${total}`
+        : `${from}${separator}${to} ${ofLabel} ${total}`
       : to > 0
         ? `${from}${separator}${to}`
         : "";
   const pages = total != null ? Math.max(1, Math.ceil(total / pageSize)) : 1;
   const cursor = total == null || !page || !onPage;
-  const previous = prevLabel ?? L("Previous page");
-  const following = nextLabel ?? L("Next page");
-  const sizeLabel = pageSizeLabel ?? L("Items per page");
+  const previous = prevLabel ?? t("common.previousPage", { defaultValue: "Previous page" });
+  const following = nextLabel ?? t("common.nextPage", { defaultValue: "Next page" });
+  const sizeLabel = pageSizeLabel ?? t("common.itemsPerPage", { defaultValue: "Items per page" });
 
-  return (
-    <Group gap="xs" wrap="wrap" mt="sm" data-testid={testId} data-mantine-pager={cursor ? "cursor" : "offset"}>
+  const pager = (
+    <Group
+      gap="xs"
+      wrap="wrap"
+      mt="sm"
+      className="tc-pager"
+      data-testid={testId}
+      data-mantine-pager={cursor ? "cursor" : "offset"}
+    >
       {cursor ? (
         <>
           <ActionIcon
@@ -109,6 +119,7 @@ export default function MantinePager({
         </>
       ) : (
         <Pagination
+          className="tc-pagination"
           total={pages}
           value={page}
           onChange={onPage}
@@ -116,9 +127,9 @@ export default function MantinePager({
           size="sm"
           getControlProps={(control) =>
             control === "first"
-              ? { "aria-label": "First page" }
+              ? { "aria-label": t("common.firstPage", { defaultValue: "First page" }) }
               : control === "last"
-                ? { "aria-label": "Last page" }
+                ? { "aria-label": t("common.lastPage", { defaultValue: "Last page" }) }
                 : control === "previous"
                   ? {
                       "aria-label": previous,
@@ -131,7 +142,7 @@ export default function MantinePager({
           }
         />
       )}
-      <Select
+      <StackedSelect
         aria-label={sizeLabel}
         data={pageSizeOptions.map((n) => String(n))}
         value={String(pageSize)}
@@ -147,10 +158,16 @@ export default function MantinePager({
         <Group gap="xs" ml="auto" wrap="wrap">
           {exportExtra}
           <Button variant="default" size="xs" data-testid="export" disabled={exportDisabled} onClick={onExport}>
-            {L(exportLabel)}
+            {exportLabel ?? t("common.export", { defaultValue: "Export" })}
           </Button>
         </Group>
       )}
     </Group>
+  );
+  if (!sticky) return pager;
+  return (
+    <div className="sticky bottom-0 z-10 mt-auto border-t border-[var(--tc-border)] bg-[var(--tc-bg)] py-2">
+      {pager}
+    </div>
   );
 }

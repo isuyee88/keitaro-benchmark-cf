@@ -161,4 +161,200 @@ describe("Postback monetary fields across supported transports", () => {
     }
     expect(await db.prepare("SELECT COUNT(*) AS count FROM conversions").first()).toEqual({ count: 1 });
   });
+
+  // #1188 F9：部分更新只覆写报文中实际出现的字段；未出现字段保留旧值（显式 0 仍可清零）。
+  const storedExtended = () =>
+    db
+      .prepare(
+        "SELECT revenue,payout,cost,currency,account_currency,revenue_account,payout_account,is_unique,status,conversion_type FROM conversions WHERE conversion_id=?",
+      )
+      .bind("money-conversion")
+      .first();
+  const seedFxRate = (base: string, quote: string, rate: number) =>
+    db.raw
+      .prepare("INSERT INTO fx_rates (base_currency, quote_currency, rate, source) VALUES (?, ?, ?, 'manual')")
+      .run(base, quote, rate);
+
+  it("status-only resend keeps revenue/payout/cost/currency and account columns unchanged", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    const first = await send("json", { revenue: 12.5, payout: 9, cost: 0.25, currency: "EUR" });
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ ok: true, meta: { inserted: true, changes: 1 } });
+    const initial = {
+      revenue: 12.5,
+      payout: 9,
+      cost: 0.25,
+      currency: "EUR",
+      account_currency: "USD",
+      revenue_account: 15,
+      payout_account: 10.8,
+    };
+    expect(await storedExtended()).toMatchObject(initial);
+
+    const statusOnly = await send("json", { status: "rejected" });
+    expect(statusOnly.status).toBe(200);
+    expect(await statusOnly.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      ...initial,
+      status: "rejected",
+      conversion_type: "rejected",
+    });
+
+    const replay = await send("json", { status: "rejected" });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+    expect(await storedExtended()).toMatchObject({
+      ...initial,
+      status: "rejected",
+      conversion_type: "rejected",
+    });
+  });
+
+  it("explicit payout=0 clears payout while unresent revenue/cost/currency stay intact", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await send("json", { revenue: 12.5, payout: 9, cost: 0.25, currency: "EUR" });
+    const response = await send("json", { payout: 0 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 12.5,
+      payout: 0,
+      cost: 0.25,
+      currency: "EUR",
+      account_currency: "USD",
+      revenue_account: 15,
+      payout_account: 0,
+    });
+    const replay = await send("json", { payout: 0 });
+    expect(await replay.json()).toMatchObject({ ok: true, meta: { changes: 0 } });
+  });
+
+  it("explicit currency rewrites currency and recomputes account values from preserved amounts", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await seedFxRate("GBP", "USD", 1.3);
+    await send("json", { revenue: 10, payout: 5, cost: 1, currency: "EUR" });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 10,
+      payout: 5,
+      account_currency: "USD",
+      revenue_account: 12,
+      payout_account: 6,
+    });
+
+    const response = await send("json", { currency: "GBP" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 10,
+      payout: 5,
+      cost: 1,
+      currency: "GBP",
+      account_currency: "USD",
+      revenue_account: 13,
+      payout_account: 6.5,
+    });
+
+    const replay = await send("json", { currency: "GBP" });
+    expect(await replay.json()).toMatchObject({ ok: true, meta: { changes: 0 } });
+  });
+
+  it("currency change without an fx rate keeps account values null instead of mixing rates", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await send("json", { revenue: 10, payout: 5, currency: "EUR" });
+    const response = await send("json", { currency: "JPY" });
+    expect(response.status).toBe(200);
+    expect(await storedExtended()).toMatchObject({
+      revenue: 10,
+      payout: 5,
+      currency: "JPY",
+      account_currency: "USD",
+      revenue_account: null,
+      payout_account: null,
+    });
+  });
+
+  it("first write without monetary fields keeps defaults (0/0/0/USD)", async () => {
+    const response = await send("json", {});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: true, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 0,
+      payout: 0,
+      cost: 0,
+      currency: "USD",
+      account_currency: "USD",
+      revenue_account: 0,
+      payout_account: 0,
+      is_unique: 0,
+    });
+  });
+
+  it("first write defaults an absent currency to runtime.main.currency", async () => {
+    const runtime = await import("../lib/runtime-settings");
+    const settings = runtime.defaultRuntimeSettings();
+    settings.main.currency = "EUR";
+    env = {
+      ...env,
+      DOMAIN_CONFIG_CACHE: { get: async () => JSON.stringify(settings) },
+    } as unknown as Env;
+    const response = await send("json", { revenue: 10 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: true } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 10,
+      payout: 0,
+      cost: 0,
+      currency: "EUR",
+      account_currency: "EUR",
+      revenue_account: 10,
+      payout_account: 0,
+    });
+  });
+
+  it("amount alias update preserves unresent revenue/cost/currency", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await send("json", { revenue: 12.5, payout: 9, cost: 0.25, currency: "EUR" });
+    const response = await send("GET", { amount: "5.25" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 12.5,
+      payout: 5.25,
+      cost: 0.25,
+      currency: "EUR",
+      account_currency: "USD",
+      revenue_account: 15,
+      payout_account: 6.3,
+    });
+  });
+
+  it("invalid currency on update does not rewrite an existing valid currency", async () => {
+    await send("json", { revenue: 5, currency: "EUR" });
+    const response = await send("json", { currency: "EURO", payout: 7 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 1 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 5,
+      payout: 7,
+      cost: 0,
+      currency: "EUR",
+    });
+  });
+
+  it("whitespace-only monetary values are absent and do not clear existing amounts", async () => {
+    await seedFxRate("EUR", "USD", 1.2);
+    await send("json", { revenue: 12.5, payout: 9, cost: 0.25, currency: "EUR" });
+    const response = await send("json", { revenue: " ", payout: " ", cost: " " });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ ok: true, meta: { inserted: false, changes: 0 } });
+    expect(await storedExtended()).toMatchObject({
+      revenue: 12.5,
+      payout: 9,
+      cost: 0.25,
+      currency: "EUR",
+      account_currency: "USD",
+      revenue_account: 15,
+      payout_account: 10.8,
+    });
+  });
 });

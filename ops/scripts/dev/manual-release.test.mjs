@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { BYPASS_STAGE_REASON } from "./local-release-evidence.mjs";
 const release = await import("./manual-release.mjs").catch(() => ({}));
+const digest = (value) => createHash("sha256").update(value).digest("hex");
 const sha = "c".repeat(40),
   head = "a".repeat(40),
   tree = "b".repeat(40);
@@ -71,6 +74,8 @@ test("manual release uses local guarded deployment without Actions calls", async
   assert.equal(input?.identity.tree, tree);
   assert.equal(input?.identity.prNumber, 279);
   assert.match(input?.identity.message ?? "", /source=local/);
+  assert.equal(input?.proof.stage.mode, "local-remote");
+  assert.equal(input?.proof.evidenceMode, undefined);
   assert.ok(f.calls.every((c) => !["gh", "wrangler"].includes(c[0])));
 });
 for (const [name, patch] of [
@@ -110,8 +115,63 @@ test("bypass release skips evidence, keeps standard provenance and passes bypass
     input.identity.message,
     /^commit=[a-f0-9]{40} source=local pr=https:\/\/github\.com\/isuyee88\/keitaro-benchmark-cf\/pull\/279 release=[a-f0-9-]{36}$/,
   );
-  assert.equal(input.proof.stage.build.artifactSha256, "a".repeat(64));
-  assert.equal(input.proof.stage.business.mocked, false);
+  assert.equal(input.proof.evidenceMode, "bypass");
+  assert.deepEqual(input.proof.bypassReasons, reasons);
+  assert.equal(input.proof.build.artifactSha256, "a".repeat(64));
+  assert.deepEqual(input.proof.stage, { skipped: true, reason: BYPASS_STAGE_REASON });
+  assert.equal(input.proof.business, null);
+  assert.equal(input.proof.check, null);
+  assert.equal(input.proof.floorEvidenceSha256, null);
+  assert.equal(input.proof.trees.head, tree);
+  assert.equal(input.proof.trees.merge, tree);
+});
+
+test("bypass evidence is honest: no pass-shaped stage, gate check or synthetic floor digest", async () => {
+  const f = fixture();
+  await release.manualRelease({
+    ...f.options,
+    bypass: true,
+    buildArtifact: () => "a".repeat(64),
+    bypassReasons: ["operator explicitly passed --bypass"],
+  });
+  const proof = f.calls.find((c) => c[0] === "deploy")?.[1].proof;
+  const serialized = JSON.stringify(proof);
+  assert.ok(!serialized.includes('"status":0'), "bypass evidence must not contain pass-shaped status:0");
+  assert.ok(
+    !serialized.includes(digest("user-approved-gate-bypass")),
+    "bypass evidence must not contain the synthetic gate-bypass digest",
+  );
+  for (const forbidden of ['"mocked"', '"remoteBindings"', '"local-remote"', '"user-approved-gate-bypass"'])
+    assert.ok(!serialized.includes(forbidden), `bypass evidence must not contain ${forbidden}`);
+  assert.equal(proof.stage.mode, undefined);
+  assert.equal(proof.stage.build, undefined);
+  assert.equal(proof.stage.check, undefined);
+  assert.equal(proof.stage.business, undefined);
+});
+
+test("strict release rejects honest or legacy bypass-shaped evidence", async () => {
+  const honest = {
+    number: 279,
+    evidenceMode: "bypass",
+    bypassReasons: [],
+    mainSha: sha,
+    pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+    trees: { head: tree, merge: tree },
+    local: { sha: head, statuses: [] },
+    build: { artifactSha256: "a".repeat(64) },
+    stage: { skipped: true, reason: BYPASS_STAGE_REASON },
+    business: null,
+    check: null,
+    floorEvidenceSha256: null,
+  };
+  for (const [name, evidence] of [
+    ["honest bypass", honest],
+    ["legacy bypass", { ...proof(), evidenceMode: "bypass" }],
+  ]) {
+    const f = fixture({ evidence });
+    await assert.rejects(release.manualRelease(f.options), /Release blocked/, name);
+    assert.ok(!f.calls.some((c) => c[0] === "deploy"), name);
+  }
 });
 
 test("bypass release still requires a merged PR, matching tree and artifact hash", async () => {
@@ -150,6 +210,8 @@ test("bypass release still requires a merged PR, matching tree and artifact hash
   });
   const threeWayDeploy = threeWay.calls.find((c) => c[0] === "deploy");
   assert.equal(threeWayDeploy?.[1].proof.evidenceMode, "bypass");
+  assert.equal(threeWayDeploy?.[1].proof.trees.head, "0".repeat(40));
+  assert.equal(threeWayDeploy?.[1].proof.trees.merge, tree);
 });
 
 test("invalid release identity and failed git reads cannot deploy", async () => {

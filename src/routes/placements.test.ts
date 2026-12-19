@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest";
+import type { Env } from "../types";
+import { placements } from "./placements";
+
+function createAdminMockDb() {
+  const savedRules = new Map<string, Record<string, unknown>>();
+  const auditLogs: Array<Record<string, unknown>> = [];
+  const placementsMap = new Map<string, Record<string, unknown>>([
+    [
+      "c1:s-bot",
+      {
+        campaign_id: "c1",
+        site_id: "s-bot",
+        source_id: "taboola",
+        clicks: 80,
+        unique_clicks: 80,
+        interactive_visitors: 5,
+        total_active_dwell_ms: 80_000,
+        scroll_to_offer1_count: 2,
+        lp_clicks: 0,
+        conversions: 0,
+        spend: 18,
+        revenue: 0,
+        avg_payout: 30,
+        status: "blocked",
+        last_rule_tier: "L1",
+        last_triggered_at: 1700000000000,
+        updated_at: "2026-12-18T00:00:00Z",
+      },
+    ],
+  ]);
+  return {
+    prepare(sql: string) {
+      let bound: unknown[] = [];
+      const stmt = {
+        bind(...args: unknown[]) {
+          bound = args;
+          return stmt;
+        },
+        async run() {
+          if (sql.includes("INSERT INTO placement_stop_loss_rules")) {
+            savedRules.set(String(bound[0]), {
+              campaign_id: bound[0],
+              enabled: bound[1],
+              mode: bound[2],
+              l1_min_clicks: bound[3],
+              l1_max_avg_dwell_ms: bound[4],
+              l1_min_interactive_rate: bound[5],
+              l1_require_zero_lp_ctr: bound[6],
+              l2_min_clicks: bound[7],
+              l2_min_scroll_rate: bound[8],
+              l2_lp_ctr_ratio_below_avg: bound[9],
+              l2_action: bound[10],
+              l3_payout_multiplier: bound[11],
+              l3_default_payout: bound[12],
+              l3_min_age_hours: bound[13],
+              cooldown_ms: bound[14],
+              platform: bound[15],
+            });
+          }
+          if (sql.includes("UPDATE placement_stats")) {
+            const key = `${String(bound[0])}:${String(bound[1])}`;
+            const cur = placementsMap.get(key);
+            if (cur) {
+              cur.status = "active";
+              cur.last_rule_tier = null;
+              cur.last_triggered_at = null;
+            }
+          }
+          if (sql.includes("INSERT INTO placement_rule_audit_logs")) {
+            auditLogs.push({
+              id: bound[0],
+              campaign_id: bound[1],
+              site_id: bound[2],
+              tier: bound[3],
+              action: "unblock",
+            });
+          }
+          return { success: true, meta: { changes: 1 } };
+        },
+        async first() {
+          if (sql.includes("FROM placement_stop_loss_rules WHERE campaign_id = ?")) {
+            return savedRules.get(String(bound[0])) ?? null;
+          }
+          if (sql.includes("FROM placement_stats WHERE campaign_id = ? AND site_id = ?")) {
+            return placementsMap.get(`${String(bound[0])}:${String(bound[1])}`) ?? null;
+          }
+          return null;
+        },
+        async all() {
+          if (sql.includes("FROM placement_stop_loss_rules")) {
+            return { results: Array.from(savedRules.values()) };
+          }
+          if (sql.includes("FROM placement_stats")) {
+            return {
+              results: [
+                {
+                  campaign_id: "c1",
+                  site_id: "s-bot",
+                  source_id: "taboola",
+                  clicks: 80,
+                  unique_clicks: 80,
+                  interactive_visitors: 5,
+                  total_active_dwell_ms: 80_000,
+                  scroll_to_offer1_count: 2,
+                  lp_clicks: 0,
+                  conversions: 0,
+                  spend: 18,
+                  revenue: 0,
+                  avg_payout: 30,
+                  status: "active",
+                  last_rule_tier: null,
+                  last_triggered_at: null,
+                  updated_at: "2026-12-18T00:00:00Z",
+                },
+              ],
+            };
+          }
+          if (sql.includes("FROM placement_rule_audit_logs")) {
+            return { results: auditLogs };
+          }
+          return { results: [] };
+        },
+      };
+      return stmt;
+    },
+    async batch() {
+      return [];
+    },
+  };
+}
+
+describe("/api/admin/placements routes", () => {
+  it("lists stats, saves dynamic rules, runs dry-run evaluate, and returns audit logs", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+
+    const putRes = await placements.request(
+      "/rules/c1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          enabled: true,
+          mode: "semi_auto",
+          l1MinClicks: 50,
+          l1MaxAvgDwellMs: 3000,
+          l1MinInteractiveRate: 0.15,
+          platform: "taboola",
+        }),
+      },
+      env,
+    );
+    expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as { ok: boolean; rule: { campaignId: string; mode: string } };
+    expect(putJson.ok).toBe(true);
+    expect(putJson.rule.mode).toBe("semi_auto");
+
+    const statsRes = await placements.request("/stats?campaignId=c1", { method: "GET" }, env);
+    expect(statsRes.status).toBe(200);
+    const statsJson = (await statsRes.json()) as { items: Array<{ siteId: string; avgDwellMs: number }> };
+    expect(statsJson.items).toHaveLength(1);
+    expect(statsJson.items[0].avgDwellMs).toBe(1000);
+
+    const evalRes = await placements.request(
+      "/evaluate",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ campaignId: "c1" }) },
+      env,
+    );
+    expect(evalRes.status).toBe(200);
+    const evalJson = (await evalRes.json()) as {
+      ok: boolean;
+      dryRunMode: boolean;
+      matches: Array<{ tier: string; siteId: string }>;
+    };
+    expect(evalJson.dryRunMode).toBe(true);
+    expect(evalJson.matches).toHaveLength(1);
+    expect(evalJson.matches[0].tier).toBe("L1");
+
+    const auditRes = await placements.request("/audit?campaignId=c1", { method: "GET" }, env);
+    expect(auditRes.status).toBe(200);
+  });
+
+  it("rejects invalid rule payload with 400", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+    const res = await placements.request(
+      "/rules/c1",
+      { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "bad_mode" }) },
+      env,
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("unblocks a blocked placement and records an audit log", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+    const res = await placements.request(
+      "/unblock",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ campaignId: "c1", siteId: "s-bot", reason: "false positive" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { ok: boolean; status: string };
+    expect(json.ok).toBe(true);
+    expect(json.status).toBe("active");
+
+    const auditRes = await placements.request("/audit?campaignId=c1", { method: "GET" }, env);
+    const auditJson = (await auditRes.json()) as { items: Array<{ action: string }> };
+    expect(auditJson.items.some((i) => i.action === "unblock")).toBe(true);
+  });
+
+  it("returns 404 when unblocking an unknown placement", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+    const res = await placements.request(
+      "/unblock",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ campaignId: "c1", siteId: "s-missing" }),
+      },
+      env,
+    );
+    expect(res.status).toBe(404);
+  });
+});

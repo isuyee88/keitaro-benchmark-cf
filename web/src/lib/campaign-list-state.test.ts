@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  clearCampaignListFilters,
   DEFAULT_CAMPAIGN_LIST_STATE,
   fromRowPage,
+  hasActiveCampaignListFilters,
   parseCampaignListState,
   toRowPage,
   writeCampaignListState,
@@ -228,5 +230,77 @@ describe("row page conversion", () => {
     expect(parse("favourite=0").favourite).toBeUndefined();
     expect(parse("favourite=true").favourite).toBeUndefined();
     expect(parse("favourite=").favourite).toBeUndefined();
+  });
+});
+
+describe("#1539 URL filter helpers", () => {
+  it("detects whether any user-visible filter is active (sort/page/size/range are not filters)", () => {
+    const defaults = { ...DEFAULT_CAMPAIGN_LIST_STATE, page: 3, size: 100, sort: "id", order: "asc" as const };
+    expect(hasActiveCampaignListFilters(defaults)).toBe(false);
+    for (const patch of [
+      { q: "alpha" },
+      { state: "active" },
+      { group: "Group A" },
+      { source: "7" },
+      { network: "n1" },
+      { dns: "cloudflare" },
+      { clicks: "1" },
+      { landing: "42" },
+      { favourite: "1" },
+    ]) {
+      expect(hasActiveCampaignListFilters({ ...defaults, ...patch })).toBe(true);
+    }
+  });
+
+  it("clears only filters (keeps sort, page size and date range) and resets the page", () => {
+    const state: CampaignListState = {
+      ...DEFAULT_CAMPAIGN_LIST_STATE,
+      q: "alpha",
+      state: "active",
+      group: "Group A",
+      source: "7",
+      network: "n1",
+      dns: "cloudflare",
+      clicks: "1",
+      landing: "42",
+      favourite: "1",
+      page: 3,
+      size: 100,
+      sort: "id",
+      order: "asc",
+      range: "7d",
+      since: "",
+      until: "",
+    };
+    const cleared = clearCampaignListFilters(state);
+    expect(cleared.q).toBe("");
+    expect(cleared.state).toBe("");
+    expect(cleared.group).toBe("");
+    expect(cleared.source).toBe("");
+    expect(cleared.network).toBe("");
+    expect(cleared.dns).toBe("");
+    expect(cleared.clicks).toBeUndefined();
+    expect(cleared.landing).toBeUndefined();
+    expect(cleared.favourite).toBeUndefined();
+    expect(cleared.page).toBe(0);
+    expect(cleared.size).toBe(100);
+    expect(cleared.sort).toBe("id");
+    expect(cleared.order).toBe("asc");
+    expect(cleared.range).toBe("7d");
+    expect(hasActiveCampaignListFilters(cleared)).toBe(false);
+  });
+
+  it("keeps a dns deep-link through the canonical parse -> write round trip (#1539 no silent drop)", () => {
+    const params = new URLSearchParams("dns=cloudflare&q=Alpha&page=2&sort=id&order=asc");
+    const parsed = parseCampaignListState(params, { sorts, sizes, states });
+    const canonical = writeCampaignListState(params, parsed);
+    expect(canonical.get("dns")).toBe("cloudflare");
+    expect(canonical.get("q")).toBe("Alpha");
+    expect(canonical.get("page")).toBe("2");
+    expect(canonical.get("sort")).toBe("id");
+    expect(canonical.get("order")).toBe("asc");
+
+    const cleared = writeCampaignListState(canonical, clearCampaignListFilters(parsed));
+    expect(cleared.get("dns")).toBeNull();
   });
 });

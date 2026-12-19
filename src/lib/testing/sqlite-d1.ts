@@ -105,6 +105,23 @@ const MIGRATIONS = [
   "0082_external_api_keys.sql",
   "0083_v2_three_plane_foundation.sql",
   "0084_ip_index_d1.sql",
+  "0085_rum_vitals_hourly.sql",
+  "0086_landing_modular_content.sql",
+  "0087_landing_templates.sql",
+  // #1193 F11：CPV 成本账本（expand-only 新表；cpv 写 v2，其余仍写 0054 原表，读路径 UNION）。
+  "0088_cost_ledger_v2.sql",
+  "0089_offer_metadata_and_probe.sql",
+  "0090_campaign_offer_pool.sql",
+  "0091_landing_gate_policy.sql",
+  "0092_network_sync_config.sql",
+  // #1185：retention_runs 审计表 + conversion_click_context(captured_at) 清理索引（expand-only）。
+  "0093_retention_purge.sql",
+  // #1185 D4 F4：alarm_rules 作用域列（scope_type/campaign_id/offer_id）+ 作用域索引 + 默认规则 seed。
+  "0094_alarm_rules_scope.sql",
+  // #1554：媒体位行为遥测、去重索引、止损规则与审计日志表（expand-only）。
+  "0095_placement_telemetry_and_rules.sql",
+  // #1689 Phase 2 P1：小时粒度滚动时间窗表与 L3 转化延迟缓冲列（expand-only）。
+  "0096_placement_stats_hourly.sql",
 ];
 
 interface SqliteStatement {

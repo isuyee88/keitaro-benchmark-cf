@@ -1,18 +1,39 @@
-// cf-usage-baseline.mjs — read-only Cloudflare usage baseline for the tracker Worker.
+// cf-usage-baseline.mjs — read-only Cloudflare usage baseline + FinOps 3-tier projection for the tracker Worker.
 // node --use-env-proxy ops/scripts/dev/cf-usage-baseline.mjs [--days N] [--env production|preview]
+//   [--budget-usd N] [--budget-strict]
 // Auth: CLOUDFLARE_API_TOKEN (read access to Analytics/GraphQL, Workers, D1, AE SQL).
-// Output: one JSON object { window, usage: UsageSnapshot, costs: unitCosts(usage), missing, sources }.
-// Exit: 0 ok (missing metrics are listed, never fabricated), 1 request failure, 2 invalid arguments.
+// Output: one JSON object { window, usage, costs, costBreakdown, projection, budget, missing, sources }.
+//   projection = projectTiers(usage): 1M/10M/100M monthly clicks, fixed vs variable, free-inclusion breakpoints.
+//   fixedRatio values in CLASSIFICATION are estimates, not measured facts (see cf-usage-pricing.mjs).
+// Budget guardrail: --budget-usd N (or env CF_BUDGET_USD) compares every projected tier with N USD.
+//   Default is warning-only (stderr, exit 0); add --budget-strict to exit 3 when any tier exceeds.
+// Exit: 0 ok (missing metrics are listed, never fabricated), 1 request failure, 2 invalid arguments,
+//   3 a projected tier exceeds the budget under --budget-strict.
 import { readFileSync } from "node:fs";
 
-import { costBreakdown, unitCosts } from "./cf-usage-pricing.mjs";
+import { budgetGuardrail, costBreakdown, projectTiers, unitCosts } from "./cf-usage-pricing.mjs";
 
 const API = "https://api.cloudflare.com/client/v4";
 const args = process.argv.slice(2);
 const daysArg = args.includes("--days") ? Number(args[args.indexOf("--days") + 1]) : 7;
 const envArg = args.includes("--env") ? args[args.indexOf("--env") + 1] : "production";
-if (!Number.isInteger(daysArg) || daysArg < 1 || daysArg > 30 || !["production", "preview"].includes(envArg)) {
-  console.error("usage: node cf-usage-baseline.mjs [--days 1..30] [--env production|preview]");
+const budgetFlagIndex = args.indexOf("--budget-usd");
+const budgetRaw = budgetFlagIndex >= 0 ? args[budgetFlagIndex + 1] : process.env.CF_BUDGET_USD;
+const budgetFlagMissingValue = budgetFlagIndex >= 0 && (budgetRaw === undefined || budgetRaw.startsWith("--"));
+const budgetStrict = args.includes("--budget-strict");
+const budgetUsd = budgetRaw === undefined || budgetRaw === "" ? null : Number(budgetRaw);
+const usageLine =
+  "usage: node cf-usage-baseline.mjs [--days 1..30] [--env production|preview] [--budget-usd N] [--budget-strict]";
+if (
+  !Number.isInteger(daysArg) ||
+  daysArg < 1 ||
+  daysArg > 30 ||
+  !["production", "preview"].includes(envArg) ||
+  budgetFlagMissingValue ||
+  (budgetUsd !== null && (!Number.isFinite(budgetUsd) || budgetUsd < 0)) ||
+  (budgetStrict && budgetUsd === null)
+) {
+  console.error(usageLine);
   process.exit(2);
 }
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -198,6 +219,8 @@ const usage = {
   aeWrites,
   clicks,
 };
+const projection = projectTiers(usage);
+const budget = { ...budgetGuardrail(projection, budgetUsd), strict: budgetStrict };
 console.log(
   JSON.stringify(
     {
@@ -209,6 +232,8 @@ console.log(
       usage,
       costs: unitCosts(usage),
       costBreakdown: costBreakdown(usage), // 固定/变动拆分 + 按金额降序的 perMetric，便于 FinOps 决策
+      projection, // 1M/10M/100M 三档投影（fixedRatio 为估算；见 cf-usage-pricing.mjs）
+      budget, // --budget-usd / CF_BUDGET_USD 护栏；默认仅告警，--budget-strict 时超额 exit 3
       missing,
       sources: {
         workers: "workersInvocationsAdaptive",
@@ -222,3 +247,11 @@ console.log(
     2,
   ),
 );
+if (budget.configured && budget.exceeded) {
+  const first = projection.tiers.find((tier) => tier.clicksPerMonth === budget.firstExceededTier);
+  console.error(
+    `[budget] projected ${budget.firstExceededTier} clicks/month costs $${first?.totalUsd ?? "?"} > budget $${budget.budgetUsd}` +
+      ` (fixed $${first?.fixedUsd ?? 0} + variable $${first?.variableUsd ?? 0}); fixedRatio are estimates.`,
+  );
+  if (budgetStrict) process.exit(3);
+}

@@ -611,6 +611,7 @@ test("original upload validator rejects changed identity, artifacts, source or a
   assert.equal(validateOriginalUpload(input).installed.sha, f.sha);
   for (const mutate of [
     (r) => (r["release.json"].status = "success"),
+    (r) => (r["release.json"].evidenceMode = "bypass"),
     (r) => (r["release.json"].failedStep = "upload"),
     (r) => (r["upload-result.json"].completed = false),
     (r) => (r["do-lifecycle-plan.json"].baseLifecycleFingerprint = "0".repeat(64)),

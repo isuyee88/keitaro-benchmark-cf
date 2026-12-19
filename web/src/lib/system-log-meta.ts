@@ -28,6 +28,17 @@ export interface SystemLogView {
   retryTone: "ok" | "error" | "warn" | "muted";
 }
 
+export type LogLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function label(
+  t: LogLabelResolver | undefined,
+  key: string,
+  english: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`logs.system.${key}`, english, values) : english;
+}
+
 const EMPTY_META: SystemLogMeta = {
   direction: null,
   conversionId: null,
@@ -115,64 +126,80 @@ function isHttpFailure(status: number | null): boolean {
   return status != null && (status < 200 || status >= 300);
 }
 
-function retryScheduled(meta: SystemLogMeta) {
+function retryScheduled(meta: SystemLogMeta, t?: LogLabelResolver) {
   return {
-    label: meta.nextAttemptAt ? `Retry scheduled · ${meta.nextAttemptAt}` : "Retry scheduled",
+    label: meta.nextAttemptAt
+      ? label(t, "retryScheduledAt", `Retry scheduled · ${meta.nextAttemptAt}`, { at: meta.nextAttemptAt })
+      : label(t, "retryScheduled", "Retry scheduled"),
     tone: "warn" as const,
   };
 }
 
-function finalFailure(meta: SystemLogMeta) {
-  const why =
+function finalFailure(meta: SystemLogMeta, t?: LogLabelResolver) {
+  const why = meta.failureReason
+    ? meta.failureReason === "non_retryable_status"
+      ? label(t, "reasonNotRetryable", "not retryable")
+      : meta.failureReason === "max_attempts"
+        ? label(t, "reasonRetriesExhausted", "retries exhausted")
+        : meta.failureReason.replaceAll("_", " ")
+    : null;
+  const defaultWhy =
     meta.failureReason === "non_retryable_status"
       ? "not retryable"
       : meta.failureReason === "max_attempts"
         ? "retries exhausted"
         : meta.failureReason?.replaceAll("_", " ");
   return {
-    label: why ? `Final failure — ${why}` : "Final failure — no further automatic retry",
+    label: why
+      ? label(t, "finalFailure", `Final failure — ${defaultWhy ?? why}`, { why })
+      : label(t, "finalFailureNoRetry", "Final failure — no further automatic retry"),
     tone: "error" as const,
   };
 }
 
-function outboundRetry(meta: SystemLogMeta, status: number | null, error: string | null) {
+function outboundRetry(meta: SystemLogMeta, status: number | null, error: string | null, t?: LogLabelResolver) {
   if (meta.queueState === "delivered" || (meta.queueState === null && isHttpSuccess(status, error))) {
-    return { label: "Delivered", tone: "ok" as const };
+    return { label: label(t, "delivered", "Delivered"), tone: "ok" as const };
   }
   if (meta.queueState === "deferred" || meta.queueState === "lease_lost") {
-    return retryScheduled(meta);
+    return retryScheduled(meta, t);
   }
   if (meta.queueState === "failed" || meta.terminal === true) {
-    return finalFailure(meta);
+    return finalFailure(meta, t);
   }
   if (meta.retryable === true) {
-    return retryScheduled(meta);
+    return retryScheduled(meta, t);
   }
   if (error || isHttpFailure(status)) {
-    return { label: "Delivery failed", tone: "error" as const };
+    return { label: label(t, "deliveryFailed", "Delivery failed"), tone: "error" as const };
   }
   return { label: "—", tone: "muted" as const };
 }
 
-function inboundRetry(action: string, meta: SystemLogMeta) {
-  if (action === "inbound_ok" || meta.recorded === true) return { label: "Recorded", tone: "ok" as const };
-  if (action === "ignored") return { label: "Not recorded — ignored, no retry", tone: "error" as const };
+function inboundRetry(action: string, meta: SystemLogMeta, t?: LogLabelResolver) {
+  if (action === "inbound_ok" || meta.recorded === true)
+    return { label: label(t, "recorded", "Recorded"), tone: "ok" as const };
+  if (action === "ignored")
+    return { label: label(t, "ignored", "Not recorded — ignored, no retry"), tone: "error" as const };
   if (action === "inbound_error" || meta.retryable === true) {
-    return { label: "Not recorded — sender may retry", tone: "warn" as const };
+    return { label: label(t, "senderMayRetry", "Not recorded — sender may retry"), tone: "warn" as const };
   }
   if (action === "inbound_rejected" || meta.recorded === false) {
-    return { label: "Not recorded — no retry", tone: "error" as const };
+    return { label: label(t, "noRetry", "Not recorded — no retry"), tone: "error" as const };
   }
   return { label: "—", tone: "muted" as const };
 }
 
-export function deriveSystemLogView(row: {
-  action: string;
-  url: string | null;
-  status: number | null;
-  error: string | null;
-  metadata: string | null;
-}): SystemLogView {
+export function deriveSystemLogView(
+  row: {
+    action: string;
+    url: string | null;
+    status: number | null;
+    error: string | null;
+    metadata: string | null;
+  },
+  t?: LogLabelResolver,
+): SystemLogView {
   const meta = parseSystemLogMeta(row.metadata);
   const conversionId = meta.conversionId ?? queryValue(row.url, CONVERSION_QUERY_KEYS);
   const clickId = meta.clickId ?? queryValue(row.url, CLICK_QUERY_KEYS);
@@ -183,7 +210,7 @@ export function deriveSystemLogView(row: {
     : meta.destinationUrls.length > 0
       ? meta.destinationUrls.join("\n")
       : "—";
-  const retry = outbound ? outboundRetry(meta, row.status, row.error) : inboundRetry(row.action, meta);
+  const retry = outbound ? outboundRetry(meta, row.status, row.error, t) : inboundRetry(row.action, meta, t);
   return {
     requestUrl,
     destinationUrl,

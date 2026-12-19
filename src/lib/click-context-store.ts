@@ -158,7 +158,7 @@ export async function captureClickContext(
 ): Promise<ClickContextCapture> {
   try {
     const stub = await contextStub(env, context.clickId);
-    return await bounded(stub.putContext(context), 150);
+    return await bounded(stub.putContext(context), 2000);
   } catch {
     return { status: "unavailable" };
   }

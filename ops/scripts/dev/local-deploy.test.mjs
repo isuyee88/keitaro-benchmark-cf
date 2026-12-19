@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { deliveryProtocolSource } from "../ci/do-lifecycle.mjs";
+import { BYPASS_STAGE_REASON } from "./local-release-evidence.mjs";
 const local = await import("./local-deploy.mjs").catch(() => ({}));
+const syntheticBypassDigest = createHash("sha256").update("user-approved-gate-bypass").digest("hex");
 const sha = "a".repeat(40),
   tree = "b".repeat(40);
 const identity = {
@@ -122,6 +124,9 @@ test("bypass mode records the evidence mode while preserving every safety step",
   );
   assert.equal(result.evidenceMode, "bypass");
   assert.deepEqual(result.bypassReasons, ["user-approved"]);
+  assert.equal(result.stage, null);
+  assert.equal(result.floorEvidenceSha256, null);
+  assert.equal(Object.hasOwn(result, "stageMode"), false);
   assert.deepEqual(f.calls, [
     "lock",
     "prerequisites",
@@ -143,6 +148,18 @@ test("bypass mode records the evidence mode while preserving every safety step",
     "record",
     "unlock",
   ]);
+});
+
+test("bypass failure record honestly identifies the bypass mode and reasons", async () => {
+  const f = fixture({ fail: "upload", action: "manual" });
+  f.io.bypass = true;
+  await assert.rejects(
+    local.executeLocalDeploy({ identity: { ...identity, bypassReasons: ["user-approved"] }, proof: {} }, f.io),
+  );
+  const record = f.records.at(-1);
+  assert.equal(record.status, "failure");
+  assert.equal(record.evidenceMode, "bypass");
+  assert.deepEqual(record.bypassReasons, ["user-approved"]);
 });
 
 for (const fail of [
@@ -275,6 +292,7 @@ function adapterFixture(
     smoke = false,
     failRegister = false,
     bypass = false,
+    proofShape,
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "local-deploy-test-"));
@@ -458,39 +476,84 @@ function adapterFixture(
   });
   const head = "1".repeat(40),
     artifactSha256 = local.builtArtifactSha256(root);
-  const proof = smoke
-    ? {
-        number: identity.prNumber,
-        mainSha: sha,
-        pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
-        local: { sha: head, statuses: [{ context: "local/preflight", state: "success" }] },
-        trees: { head: tree, merge: tree },
-        receipt: {
-          version: 1,
-          head,
-          tree,
-          checks: ["lint", "typecheck", "unit", "scripts", "codex"].map((name) => ({ name, status: 0 })),
-        },
-        stage: {
-          version: 1,
-          mode: "local-remote",
-          head,
-          tree,
-          build: { status: 0, artifactSha256 },
-          bundle: { status: 0 },
-          check: { sha256: "d".repeat(64) },
-          business: {
-            environment: "remote",
-            sourceTree: tree,
-            remoteBindings: true,
-            mocked: false,
-            base: "http://127.0.0.1:8798",
-            evidenceSha256: "e".repeat(64),
-            checks: [{ name: "offline-test-synthetic-receipt", status: 0 }],
-          },
-        },
-      }
-    : { stage: { build: { artifactSha256 } } };
+  const honestBypassProof = {
+    number: identity.prNumber,
+    evidenceMode: "bypass",
+    bypassReasons: ["operator requested bypass"],
+    mainSha: sha,
+    pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+    trees: { head: tree, merge: tree },
+    local: { sha: head, statuses: [] },
+    build: { artifactSha256 },
+    stage: { skipped: true, reason: BYPASS_STAGE_REASON },
+    business: null,
+    check: null,
+    floorEvidenceSha256: null,
+  };
+  const legacyBypassProof = {
+    number: identity.prNumber,
+    evidenceMode: "bypass",
+    mainSha: sha,
+    pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+    trees: { head: tree, merge: tree },
+    local: { sha: head, statuses: [] },
+    stage: {
+      version: 1,
+      mode: "local-remote",
+      head,
+      tree,
+      build: { status: 0, artifactSha256 },
+      bundle: { status: 0 },
+      check: { sha256: "d".repeat(64) },
+      business: {
+        base: "http://127.0.0.1:8798",
+        environment: "remote",
+        sourceTree: tree,
+        remoteBindings: true,
+        mocked: false,
+        checks: [{ name: "user-approved-gate-bypass", status: 0 }],
+        evidenceSha256: "e".repeat(64),
+      },
+    },
+  };
+  const proof =
+    proofShape === "legacy-bypass"
+      ? legacyBypassProof
+      : proofShape === "bypass" || bypass
+        ? honestBypassProof
+        : smoke
+          ? {
+              number: identity.prNumber,
+              mainSha: sha,
+              pr: { state: "MERGED", mergeCommit: { oid: sha }, baseRefName: "main", headRefOid: head },
+              local: { sha: head, statuses: [{ context: "local/preflight", state: "success" }] },
+              trees: { head: tree, merge: tree },
+              receipt: {
+                version: 1,
+                head,
+                tree,
+                checks: ["lint", "typecheck", "unit", "scripts", "codex"].map((name) => ({ name, status: 0 })),
+              },
+              stage: {
+                version: 1,
+                mode: "local-remote",
+                head,
+                tree,
+                build: { status: 0, artifactSha256 },
+                bundle: { status: 0 },
+                check: { sha256: "d".repeat(64) },
+                business: {
+                  environment: "remote",
+                  sourceTree: tree,
+                  remoteBindings: true,
+                  mocked: false,
+                  base: "http://127.0.0.1:8798",
+                  evidenceSha256: "e".repeat(64),
+                  checks: [{ name: "offline-test-synthetic-receipt", status: 0 }],
+                },
+              },
+            }
+          : { stage: { build: { artifactSha256 } } };
   const floorDirectory = join(root, "common/local-releases", floorReleaseId);
   if (acceptedFloor) {
     mkdirSync(floorDirectory, { recursive: true });
@@ -568,7 +631,11 @@ test("real local adapter executes guarded release using injected transports with
 });
 
 test("real adapter completes bypass after-upload without a strict reader floor", async (t) => {
-  const f = adapterFixture(t, { bypass: true });
+  const f = adapterFixture(t, {
+    bypass: true,
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+  });
   const result = await local.executeLocalDeploy(
     { identity: { ...identity, bypassReasons: ["operator requested bypass"] }, proof: f.proof },
     f.io,
@@ -576,6 +643,101 @@ test("real adapter completes bypass after-upload without a strict reader floor",
   assert.equal(result.status, "success");
   assert.equal(result.evidenceMode, "bypass");
   assert.deepEqual(result.bypassReasons, ["operator requested bypass"]);
+  assert.equal(result.stage, null);
+  assert.equal(result.floorEvidenceSha256, null);
+  assert.equal(Object.hasOwn(result, "stageMode"), false);
+  const directory = join(f.root, "common/local-releases", identity.releaseId);
+  const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
+  const protocol = JSON.parse(readFileSync(join(directory, "delivery-protocol-plan.json"), "utf8"));
+  assert.equal(release.evidenceMode, "bypass");
+  assert.equal(release.stage, null);
+  assert.equal(release.floorEvidenceSha256, null);
+  assert.equal(Object.hasOwn(release, "stageMode"), false);
+  assert.equal(protocol.floorEvidenceSha256, null);
+  assert.ok(!JSON.stringify(release).includes('"status":0'));
+  assert.ok(!JSON.stringify(release).includes(syntheticBypassDigest));
+  assert.ok(!JSON.stringify(protocol).includes('"status":0'));
+  assert.ok(!JSON.stringify(protocol).includes(syntheticBypassDigest));
+});
+
+test("real adapter records default deployment-smoke bypass with honest skipped-stage verification", async (t) => {
+  const f = adapterFixture(t, {
+    bypass: true,
+    smoke: true,
+    baselineSha: "d".repeat(40),
+    baselineProtocol: { reader: 2, publisher: 1 },
+  });
+  delete f.env.AUTH_VARS_FILE;
+  delete f.env.SMOKE_CLICK_FIXTURE_FILE;
+  const result = await local.executeLocalDeploy(
+    { identity: { ...identity, bypassReasons: ["operator explicitly passed --bypass"] }, proof: f.proof },
+    f.io,
+  );
+  assert.equal(result.status, "success");
+  assert.equal(result.evidenceMode, "bypass");
+  const directory = join(f.root, "common/local-releases", identity.releaseId);
+  const read = (name) => JSON.parse(readFileSync(join(directory, name), "utf8"));
+  const release = read("release.json");
+  const verification = read("verification.json");
+  const source = read("local-source-evidence.json");
+  const protocol = read("delivery-protocol-plan.json");
+  assert.equal(release.evidenceMode, "bypass");
+  assert.equal(release.stage, null);
+  assert.equal(release.floorEvidenceSha256, null);
+  assert.equal(Object.hasOwn(release, "stageMode"), false);
+  assert.equal(protocol.floorEvidenceSha256, null);
+  assert.deepEqual(source, f.proof);
+  assert.equal(verification.evidenceMode, "bypass");
+  assert.equal(verification.profile, "deployment-smoke");
+  assert.equal(verification.passed, 4);
+  assert.equal(verification.source.stageSkipped, true);
+  assert.equal(verification.source.stageScriptSha256, null);
+  assert.equal(verification.source.evidenceMode, "bypass");
+  assert.equal(verification.source.stageHead, f.proof.pr.headRefOid);
+  assert.equal(verification.source.artifactSha256, f.proof.build.artifactSha256);
+  for (const [name, value] of [
+    ["release.json", release],
+    ["verification.json", verification],
+    ["local-source-evidence.json", source],
+    ["delivery-protocol-plan.json", protocol],
+  ]) {
+    const text = JSON.stringify(value);
+    assert.ok(!text.includes('"status":0'), `${name} must not contain pass-shaped status:0`);
+    assert.ok(!text.includes(syntheticBypassDigest), `${name} must not contain the synthetic gate-bypass digest`);
+    assert.ok(!text.includes('"local-remote"'), `${name} must not claim a local-remote stage`);
+  }
+  const proofText = JSON.stringify(source);
+  assert.ok(!proofText.includes('"mocked"'));
+  assert.ok(!proofText.includes('"remoteBindings"'));
+});
+
+test("bypass rejects the legacy pass-shaped proof before any remote call", async (t) => {
+  const f = adapterFixture(t, { bypass: true, smoke: true, proofShape: "legacy-bypass" });
+  await assert.rejects(local.executeLocalDeploy({ identity, proof: f.proof }, f.io), /honest skipped-stage evidence/);
+  assert.equal(
+    f.calls.some((call) => call.args[0].includes("wrangler.js")),
+    false,
+  );
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
+});
+
+test("strict deployment rejects bypass-shaped proof before any remote call", async (t) => {
+  const f = adapterFixture(t, { smoke: true, proofShape: "bypass" });
+  await assert.rejects(
+    local.executeLocalDeploy({ identity, proof: f.proof }, f.io),
+    /Verified build artifact required/,
+  );
+  assert.equal(
+    f.calls.some((call) => call.args[0].includes("wrangler.js")),
+    false,
+  );
+  assert.equal(
+    f.calls.some((call) => call.args[1] === "deploy"),
+    false,
+  );
 });
 
 test("real adapter blocks v2 publication until the deployed version has an accepted reader floor", async (t) => {
@@ -764,6 +926,7 @@ for (const defect of [
   "different restored deployment",
   "different successful floor",
   "different DO boundary",
+  "bypass failure archive",
 ]) {
   test(`real adapter rejects restored reader floor evidence with ${defect}`, async (t) => {
     const { f, next, releaseB, restored } = await restoredReaderFloorFixture(t);
@@ -777,7 +940,10 @@ for (const defect of [
       write("release.json", { ...record, recovery: { ...record.recovery, rollback: "unconfirmed" } });
     } else if (defect === "degraded restored health")
       write("rollback-health.json", { ...read("rollback-health.json"), status: "degraded" });
-    else {
+    else if (defect === "bypass failure archive") {
+      const record = read("release.json");
+      write("release.json", { ...record, evidenceMode: "bypass" });
+    } else {
       const proof = read("rollback-protocol.json");
       if (defect === "different restored deployment")
         proof.restored.deploymentId = "a1343320-4e60-4b18-9568-473f6e4c1990";

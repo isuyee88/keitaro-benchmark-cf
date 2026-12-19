@@ -1,6 +1,11 @@
+/**
+ * @module shared/import-conversions
+ * Row-level validation and deterministic conversion ID derivation for CSV/bulk conversion imports.
+ */
 // Pure import contract shared by browser preflight and server validation.
 import { normalizeCurrency, normalizeUnique, parseMoney } from "./conversion-input";
 
+/** Row-level validation error produced during conversion import. */
 export interface ImportError {
   /** 文件内数据行号（1 起，不含表头）。 */
   row: number;
@@ -9,6 +14,19 @@ export interface ImportError {
   message: string;
 }
 
+/** Optional i18n resolver for import validation error messages. */
+export type ImportLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function importMessage(
+  t: ImportLabelResolver | undefined,
+  key: string,
+  fallback: string,
+  values?: Record<string, unknown>,
+): string {
+  return t ? t(`importConversions.error.${key}`, fallback, values) : fallback;
+}
+
+/** Normalized and validated conversion record ready for persistence. */
 export interface ValidatedImportRecord {
   conversionId: string;
   clickId: string;
@@ -52,9 +70,13 @@ function str(v: unknown, max: number): string | null {
 }
 
 /** 单行校验；返回 record 或首条错误（每行只报一个字段，减少噪音）。 */
-export function validateImportRow(raw: unknown, row: number): { rec: ValidatedImportRecord } | { error: ImportError } {
+export function validateImportRow(
+  raw: unknown,
+  row: number,
+  t?: ImportLabelResolver,
+): { rec: ValidatedImportRecord } | { error: ImportError } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { error: { row, conversionId: "", message: "row must be an object" } };
+    return { error: { row, conversionId: "", message: importMessage(t, "rowNotObject", "row must be an object") } };
   }
   const r = raw as Record<string, unknown>;
   const parsedConversionId = str(r.conversionId, MAX_ID);
@@ -72,7 +94,7 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
         row,
         conversionId: parsedConversionId ?? "",
         field: "clickId",
-        message: "Click ID / Sub ID is required (max 512)",
+        message: importMessage(t, "clickIdRequired", "Click ID / Sub ID is required (max 512)"),
       },
     };
   }
@@ -86,31 +108,80 @@ export function validateImportRow(raw: unknown, row: number): { rec: ValidatedIm
     ["status", status],
   ] as const) {
     if (value === null) {
-      return { error: { row, conversionId, field, message: `${field} must be a string` } };
+      return {
+        error: {
+          row,
+          conversionId,
+          field,
+          message: importMessage(t, "fieldString", `${field} must be a string`, { field }),
+        },
+      };
     }
   }
   const revenueMissing =
     r.revenue === undefined || r.revenue === null || (typeof r.revenue === "string" && r.revenue.trim() === "");
   if (revenueMissing) {
-    return { error: { row, conversionId, field: "revenue", message: "revenue is required" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "revenue",
+        message: importMessage(t, "revenueRequired", "revenue is required"),
+      },
+    };
   }
   const revenue = parseMoney(r.revenue);
   const payout = parseMoney(r.payout);
   const cost = parseMoney(r.cost);
   // #346：负值合法（rejected 扣回对冲，Keitaro 口径），parseMoney 只挡非有限数与超界值。
   if (revenue === null)
-    return { error: { row, conversionId, field: "revenue", message: "revenue must be a finite number within ±1e12" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "revenue",
+        message: importMessage(t, "revenueFinite", "revenue must be a finite number within ±1e12"),
+      },
+    };
   if (payout === null)
-    return { error: { row, conversionId, field: "payout", message: "payout must be a finite number within ±1e12" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "payout",
+        message: importMessage(t, "payoutFinite", "payout must be a finite number within ±1e12"),
+      },
+    };
   if (cost === null)
-    return { error: { row, conversionId, field: "cost", message: "cost must be a finite number within ±1e12" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "cost",
+        message: importMessage(t, "costFinite", "cost must be a finite number within ±1e12"),
+      },
+    };
   const currency = normalizeCurrency(r.currency);
   if (currency === null) {
-    return { error: { row, conversionId, field: "currency", message: "currency must be ISO-4217 (3 letters)" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "currency",
+        message: importMessage(t, "currencyIso", "currency must be ISO-4217 (3 letters)"),
+      },
+    };
   }
   const isUnique = normalizeUnique(r.isUnique);
   if (isUnique === null) {
-    return { error: { row, conversionId, field: "isUnique", message: "isUnique must be boolean" } };
+    return {
+      error: {
+        row,
+        conversionId,
+        field: "isUnique",
+        message: importMessage(t, "uniqueBoolean", "isUnique must be boolean"),
+      },
+    };
   }
 
   return {

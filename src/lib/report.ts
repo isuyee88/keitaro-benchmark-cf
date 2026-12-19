@@ -11,10 +11,11 @@
 // index1=campaignId，blob2=offerId，blob3=flowId，blob4=landingId，blob5=sourceId，
 // blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
+import type { RumVitalsMetrics } from "../../shared/rum-contract";
 import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 import { utcOffsetMs } from "./time";
 
-export interface ReportRow {
+export interface ReportRow extends RumVitalsMetrics {
   campaignId: string;
   offerId: string;
   flowId: string | null;
@@ -230,6 +231,7 @@ export function summaryClicksQuery(
   untilISO?: string,
   campaignId?: string,
   dataset: ClickAeDataset = CLICK_AE_DATASETS.production,
+  offerId?: string,
 ): ReportQuery {
   const where = ["timestamp >= $since"];
   const params: Record<string, string> = { since: sinceISO };
@@ -240,14 +242,19 @@ export function summaryClicksQuery(
   if (campaignId) {
     where.push("index1 = $campaign");
     params.campaign = campaignId;
-  } else {
-    where.push(BLOCKED_INDEX_EXCLUSION);
   }
+  // #1185 D4 F4：offer 作用域成本按 blob2（AE offerId）过滤；未指定 campaign 时仍排除名单拦截点击。
+  if (offerId) {
+    where.push("blob2 = $offer");
+    params.offer = offerId;
+  }
+  if (!campaignId) where.push(BLOCKED_INDEX_EXCLUSION);
   const sql = `
 SELECT
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}`;
   return { sql, params };
@@ -332,7 +339,8 @@ SELECT
   ${shiftedBucketExpr(bucket, reportTimezone)} AS bucket,
   COUNT()               AS clicks,
   SUM(double1)          AS uniques,
-  SUM(double2)          AS cost
+  SUM(double2)          AS cost,
+  AVG(CASE WHEN double7 > 0 THEN double7 END) AS ttbAvg
 FROM ${clickAeTable(dataset)}
 WHERE ${where.join("\n  AND ")}
 GROUP BY bucket
@@ -534,7 +542,7 @@ export const DIM_D1_COL: Partial<Record<Dim, string>> = {
 };
 
 /** 多维度行：values 与请求 dims 顺序一致；指标与单维度报表同口径。 */
-export interface GroupedRow {
+export interface GroupedRow extends RumVitalsMetrics {
   values: string[];
   clicks: number;
   uniques: number;
@@ -578,6 +586,7 @@ export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Groupin
       ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
       ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
       ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
+      ...pickRumVitals(r),
     };
   });
 }
@@ -626,6 +635,7 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.revenueTrash == null ? {} : { revenueTrash: +r.revenueTrash || 0 }),
     ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
+    ...pickRumVitals(r),
   }));
 }
 
@@ -643,4 +653,17 @@ function optionalTypeMetrics(r: Record<string, unknown>) {
   return Object.fromEntries(
     ["sales", "leads", "rejected", "cpc"].filter((key) => r[key] != null).map((key) => [key, Number(r[key]) || 0]),
   );
+}
+
+const RUM_VITALS_FIELDS = ["ttfbP50", "ttfbP75", "lcpP75", "clsP75", "inpP75", "fcpP75", "rumSamples"] as const;
+
+function pickRumVitals(r: Record<string, unknown>): RumVitalsMetrics {
+  const out: RumVitalsMetrics = {};
+  for (const key of RUM_VITALS_FIELDS) {
+    if (r[key] != null) {
+      const val = Number(r[key]);
+      if (Number.isFinite(val)) out[key] = val;
+    }
+  }
+  return out;
 }

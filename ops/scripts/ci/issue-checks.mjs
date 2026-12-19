@@ -526,6 +526,130 @@ export const ISSUE_CHECKS = {
       },
     ],
   },
+  1641: {
+    title: "Mantine UI 区块升级：KPI/Web Vitals、日志详情 Drawer、空态/异常态与样式一致性",
+    checks: [
+      {
+        name: "Step 1：UI blocks 隔离层与主题令牌基线",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/baseline.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 2：KPI 格式化/环比极性与趋势摘要聚合",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/kpiStat.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Steps 2/5：UI blocks 组件（KpiStatCard / EmptyOrErrorState）",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/ui-blocks.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 2：Web Vitals 卡片模型与安全兜底",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/kpi-webperf.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 2：Trends 30 天/所选区间摘要（只求和可加指标）",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/ui-blocks/trends-summary.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 4：日志详情右侧 Drawer 的语义/焦点/长内容契约",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/detail-drawer-render.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 4：嵌套浮层（MultiSelect）Esc 让出决策",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/dialog-layer.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Step 5：报表错误态与空态分离 + 重置筛选",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/report-view-state.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Steps 3/5：日志长文本截断与完整值入口",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/log-cell-truncation.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "Steps 4/5：系统日志安全错误与详情 Drawer",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/system-log-errors.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "样式统一性：创建按钮尺寸、列控件图标与安全错误文案",
+        kind: "unit",
+        cmd: ["npx", "vitest", "run", "web/src/lib/style-uniformity-1641.test.ts", "-t", "#1641"],
+      },
+      {
+        name: "E2E：Dashboard Web Vitals 卡片与 Trends 摘要（1280/390）",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "--project=peripheral", "e2e/ui-1641-acceptance.spec.ts", "--grep", "#1641"],
+      },
+      {
+        name: "E2E：FilterDialog MultiSelect 嵌套 Esc 保留草稿",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "--project=audit", "e2e/overlay-contract.spec.ts", "--grep", "MultiSelect"],
+      },
+      {
+        name: "E2E：日志详情 Drawer（行点击/键盘/焦点）",
+        kind: "e2e",
+        cmd: [
+          "npx",
+          "playwright",
+          "test",
+          "--project=peripheral",
+          "e2e/log-details.spec.ts",
+          "--grep",
+          "row.click.and.keyboard",
+        ],
+      },
+      {
+        name: "E2E：日志详情 390px 视口与可访问性",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "--project=peripheral", "e2e/log-details.spec.ts", "--grep", "390px"],
+      },
+      {
+        name: "E2E：系统日志详情右侧 Drawer + Escape 焦点归还",
+        kind: "e2e",
+        cmd: [
+          "npx",
+          "playwright",
+          "test",
+          "--project=peripheral",
+          "e2e/maintenance-pagination.spec.ts",
+          "--grep",
+          "drawer",
+        ],
+      },
+      {
+        name: "E2E：移动端 7 个 KPI 卡片换行零横溢",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "--project=audit", "e2e/mobile.spec.ts", "--grep", "dashboard.KPIs"],
+      },
+      {
+        name: "E2E：Trends 工具栏 1280px 单行与控件可达",
+        kind: "e2e",
+        cmd: ["npx", "playwright", "test", "--project=audit", "e2e/trends-toolbar.spec.ts", "--grep", "1280px"],
+      },
+      {
+        name: "E2E：Create Report 0 行明确空态",
+        kind: "e2e",
+        cmd: [
+          "npx",
+          "playwright",
+          "test",
+          "--project=peripheral",
+          "e2e/create-report-page-state.spec.ts",
+          "--grep",
+          "明确空态",
+        ],
+      },
+    ],
+  },
 };
 
 /** 展示顺序（数字升序）；与 ISSUE_CHECKS keys 的一致性由 verify-issue.test.mjs 断言。 */

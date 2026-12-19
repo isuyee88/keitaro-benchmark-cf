@@ -5,6 +5,10 @@ import { test, expect, type Page } from "@playwright/test";
 import { E2E_TOKEN, mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
 import { mockEditorApi } from "./entity-editor-helpers";
 
+// 实体写请求 = 非 GET 且非 RUM 遥测（POST /api/rum 是浏览器性能上报，不是业务写）。
+const isEntityWrite = (method: string, url: string) =>
+  ["POST", "PUT", "PATCH", "DELETE"].includes(method) && new URL(url).pathname !== "/api/rum";
+
 const offers = Array.from({ length: 3 }, (_, i) => ({
   id: String(i + 1),
   name: `Offer ${i + 1}`,
@@ -40,7 +44,7 @@ async function setup(page: Page, me: Record<string, unknown>, mode: "mantine" | 
   );
   const writes: Array<{ method: string; url: string }> = [];
   page.on("request", (request) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
+    if (isEntityWrite(request.method(), request.url())) {
       writes.push({ method: request.method(), url: request.url() });
     }
   });
@@ -149,7 +153,7 @@ async function editorSetup(page: Page, me: Record<string, unknown>) {
   );
   const writes: Array<{ method: string; url: string }> = [];
   page.on("request", (request) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) {
+    if (isEntityWrite(request.method(), request.url())) {
       writes.push({ method: request.method(), url: request.url() });
     }
   });
@@ -357,7 +361,7 @@ for (const mode of ["mantine", "legacy"] as const) {
       const control = page.getByTestId(`row-${action}-1`);
       await expect(control).toBeEnabled();
       const unexpectedWrite = page
-        .waitForRequest((request) => request.method() === "POST", { timeout: 600 })
+        .waitForRequest((request) => isEntityWrite(request.method(), request.url()), { timeout: 600 })
         .then(
           () => true,
           () => false,

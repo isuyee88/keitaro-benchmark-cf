@@ -1,6 +1,10 @@
+/**
+ * @module web/src/pages/ClickLog
+ * Clicks log viewer with filtering, column ordering/sizing, sorting, pagination, and CSV/HTML export.
+ */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Group } from "@mantine/core";
+import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 import { readStorageJson, writeStorageJson } from "../lib/storage";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
@@ -10,9 +14,11 @@ import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
 import LogQuickFilterBar from "../components/LogQuickFilterBar";
 import { clickDetails } from "../lib/log-details";
+import { logCellText, logColumnLabel } from "../lib/log-columns";
 import { useLogDetails } from "../lib/use-log-details";
 import DimensionValue from "../components/DimensionValue";
 import EntityRefLink from "../components/EntityRefLink";
+import LogTextCell, { isCopyableLogColumn } from "../components/LogTextCell";
 import { dimensionKindForColumn } from "../lib/dimension-visuals";
 import { logEntityForColumn } from "../lib/entity-link";
 import { useLogQuery, useLogSearchInput } from "../lib/use-log-query";
@@ -56,6 +62,7 @@ import {
 
 type ClickLogSort = { key: ClickColumnKey; dir: "asc" | "desc" } | null;
 
+/** Clicks log page with URL-synced sorting, column visibility, and cursor/offset pagination. */
 export default function ClickLog() {
   const [params] = useSearchParams();
   const { search, hash } = useLocation();
@@ -70,7 +77,8 @@ export default function ClickLog() {
   const onSortChange = (next: ClickLogSort) => {
     const nextParams = appendLogSortParams(resetLogObservation(readLogLocation(search, hash)), next);
     nextParams.set("snapshot", new Date().toISOString());
-    void navigate(writeLogLocation(nextParams));
+    // 同 ConversionLog：排序切换换 queryKey 并重置分页，flushSync 避免过渡期内旧 handler 覆盖新 URL。
+    void navigate(writeLogLocation(nextParams), { flushSync: true });
   };
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
@@ -188,7 +196,12 @@ function ClickLogView({
         { onNotice: notify, rowLimitReached: result.truncated },
       );
     } catch (e) {
-      notify(`Export failed: ${(e as Error).message}`);
+      notify(
+        t("common.exportFailed", {
+          message: (e as Error).message,
+          defaultValue: `Export failed: ${(e as Error).message}`,
+        }),
+      );
     } finally {
       setExporting(false);
     }
@@ -205,10 +218,18 @@ function ClickLogView({
         idSearch: search || undefined,
       });
       notify(
-        `Server ${format.toUpperCase()} export downloaded (fixed columns, default date order; not added to export history).`,
+        t("logs.export.serverDone", {
+          format: format.toUpperCase(),
+          defaultValue: `Server ${format.toUpperCase()} export downloaded (fixed columns, default date order; not added to export history).`,
+        }),
       );
     } catch (e) {
-      notify(`Export failed: ${(e as Error).message}`);
+      notify(
+        t("common.exportFailed", {
+          message: (e as Error).message,
+          defaultValue: `Export failed: ${(e as Error).message}`,
+        }),
+      );
     } finally {
       setExporting(false);
     }
@@ -217,7 +238,7 @@ function ClickLogView({
   const qc = useQueryClient();
   const prefetchNext = () => {
     const d = query.data;
-    if (!d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
+    if (query.isFetching || !d?.hasMore || !log.canAdvance || log.error || !log.ready) return;
     const nextCursor = sort
       ? undefined
       : d.nextBefore
@@ -255,7 +276,7 @@ function ClickLogView({
 
   const next = () => {
     const d = query.data;
-    if (!d?.hasMore) return;
+    if (query.isFetching || !d?.hasMore) return;
     if (sort) {
       // #35：排序模式 = OFFSET 分页，页码即偏移，无需游标。
       log.next();
@@ -268,7 +289,7 @@ function ClickLogView({
 
   const logColumns: MantineLogColumn<(typeof rows)[number]>[] = visibleColumns.map((column) => ({
     key: column.key,
-    label: column.label,
+    label: logColumnLabel(column.key, column.label),
     width: estimateAutoColumnWidth(column.key, column.label, rows, (row) => String(column.value(row))),
     align: ["cost", "workerMs", "botScore", "ipScore", "httpStatus", "clientTcpRtt", "clientQuicRtt"].includes(
       column.key,
@@ -277,8 +298,10 @@ function ClickLogView({
       : "left",
     sortable: CLICK_SORTABLE_KEYS.includes(column.key),
     missing: column.missing,
+    interactive: !column.missing && Boolean(logEntityForColumn(column.key)),
     render: (row) => {
       const text = String(column.value(row));
+      const shown = logCellText(column.key, text);
       const entity = logEntityForColumn(column.key);
       if (!column.missing && entity) {
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
@@ -289,15 +312,13 @@ function ClickLogView({
         );
       }
       return column.missing ? (
-        <span title="Not collected for this click">—</span>
+        <span title={t("logs.column.notCollectedClick", { defaultValue: "Not collected for this click" })}>—</span>
       ) : dimensionKindForColumn(column.key) ? (
         <span className="block max-w-[280px] truncate" title={text}>
-          <DimensionValue kind={dimensionKindForColumn(column.key)!} value={text} />
+          <DimensionValue kind={dimensionKindForColumn(column.key)!} value={shown} />
         </span>
       ) : (
-        <span className="block max-w-[280px] truncate" title={text.length > 24 ? text : undefined}>
-          {text}
-        </span>
+        <LogTextCell text={text} display={shown} copyable={isCopyableLogColumn(column.key)} />
       );
     },
   }));
@@ -306,33 +327,39 @@ function ClickLogView({
   if (!log.ready) return null;
 
   return (
-    <section>
-      <header className="mb-3 flex flex-wrap items-center gap-2">
+    <section className="flex min-h-[calc(100vh-88px)] flex-col">
+      <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
         <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
-        <button
+        <Button
           type="button"
-          className="tc-btn h-[30px] shrink-0 px-2.5 text-xs"
+          variant="default"
+          size="xs"
+          className="shrink-0"
           onClick={() => setFiltersOpen(true)}
           data-testid="filters"
         >
-          Filters{filters.length > 0 ? ` (${filters.length})` : ""}
-        </button>
+          {t("logs.filters", { defaultValue: "Filters" })}
+          {filters.length > 0 ? ` (${filters.length})` : ""}
+        </Button>
         <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} />
-        <input
+        <TextInput
           type="search"
-          aria-label="Search clicks by ID"
+          size="xs"
+          aria-label={t("logs.searchClicksAria", { defaultValue: "Search clicks by ID" })}
           data-testid="clicks-search"
-          placeholder="Search ID…"
-          className="tc-input h-[30px] w-full text-xs sm:w-44"
+          placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
+          className="tc-log-search"
           value={searchInput}
           maxLength={MAX_LOG_SEARCH_LENGTH}
-          onChange={(e) => setSearchInput(e.target.value)}
+          onChange={(e) => setSearchInput(e.currentTarget.value)}
         />
-        <div className="ml-auto flex items-center gap-2">
-          <button
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <ActionIcon
             type="button"
-            aria-label="Refresh"
-            className="tc-btn tc-icon-btn"
+            variant="default"
+            size="input-xs"
+            aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
+            className="tc-icon-btn"
             disabled={query.isFetching}
             onClick={log.refresh}
           >
@@ -342,9 +369,13 @@ function ClickLogView({
               height={18}
               className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
             />
-          </button>
+          </ActionIcon>
           <ColumnPicker
-            columns={CLICK_COLUMNS.map((c) => ({ key: c.key, label: c.label, missing: c.missing }))}
+            columns={CLICK_COLUMNS.map((c) => ({
+              key: c.key,
+              label: logColumnLabel(c.key, c.label),
+              missing: c.missing,
+            }))}
             visible={visibleKeys}
             onToggle={toggleColumn}
             onChange={changeColumns}
@@ -364,16 +395,16 @@ function ClickLogView({
       )}
       {log.error && (
         <p className="mt-3 rounded border border-[var(--tc-danger-border)] bg-[var(--tc-danger-bg)] p-3 text-sm text-[var(--tc-neg)]">
-          Clicks failed: {log.error}
+          {t("logs.clicksFailed", { message: log.error, defaultValue: `Clicks failed: ${log.error}` })}
           {log.error && (
-            <button type="button" className="tc-btn ml-2" onClick={log.resetQuery}>
-              Reset query
-            </button>
+            <Button type="button" variant="default" size="xs" className="ml-2" onClick={log.resetQuery}>
+              {t("logs.resetQuery", { defaultValue: "Reset query" })}
+            </Button>
           )}
         </p>
       )}
 
-      <div className="mt-[11px]">
+      <div className="mt-[11px] flex-1">
         <MantineLogTable
           tableId="click-table"
           columns={logColumns}
@@ -389,17 +420,21 @@ function ClickLogView({
           firstColumnDetail={{
             open: details.open,
             disabled: Boolean(query.error || query.isFetching),
-            label: (row) => "View click details " + row.clickId,
+            label: (row) =>
+              t("logs.viewClickDetails", {
+                id: row.clickId,
+                defaultValue: "View click details " + row.clickId,
+              }),
           }}
           loading={query.isFetching}
           emptyText={
             query.isLoading || query.isFetching
-              ? "Loading…"
+              ? t("logs.empty.loading", { defaultValue: "Loading…" })
               : hasError
                 ? ""
                 : search || filters.length > 0
-                  ? "No clicks match the current query"
-                  : "No clicks"
+                  ? t("logs.empty.noClicksMatch", { defaultValue: "No clicks match the current query" })
+                  : t("logs.empty.noClicks", { defaultValue: "No clicks" })
           }
         />
       </div>
@@ -408,29 +443,35 @@ function ClickLogView({
         <Group gap="xs" mt="sm" data-testid="log-empty-actions">
           {search && (
             <Button variant="subtle" size="xs" data-testid="clear-search" onClick={() => log.applySearch("")}>
-              Clear search
+              {t("logs.clearSearch", { defaultValue: "Clear search" })}
             </Button>
           )}
           {filters.length > 0 && (
             <Button variant="subtle" size="xs" data-testid="clear-filters" onClick={() => log.apply([], dateRange)}>
-              Clear filters
+              {t("logs.clearFilters", { defaultValue: "Clear filters" })}
             </Button>
           )}
         </Group>
       )}
 
       <MantinePager
+        sticky
         pageSize={pageSize}
+        pageSizeOptions={[25, 50, 100]}
         onPageSize={log.setPageSize}
         from={rows.length === 0 ? 0 : page * pageSize + 1}
         to={page * pageSize + rows.length}
         hasPrev={page > 0}
-        hasNext={log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
+        hasNext={!query.isFetching && log.canAdvance && !log.error && log.ready && Boolean(query.data?.hasMore)}
         onPrev={log.previous}
         onNext={next}
         onPrefetchNext={prefetchNext}
         onExport={exportCsv}
-        exportLabel={exporting ? "Exporting…" : "Export matching rows"}
+        exportLabel={
+          exporting
+            ? t("logs.export.exporting", { defaultValue: "Exporting…" })
+            : t("logs.export.matching", { defaultValue: "Export matching rows" })
+        }
         exportDisabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
         exportExtra={
           <Group gap={4}>
@@ -438,21 +479,27 @@ function ClickLogView({
               variant="subtle"
               size="xs"
               data-testid="export-server-csv"
-              title="Every matching click with fixed server columns and default date order; not added to export history."
+              title={t("logs.export.serverHint", {
+                defaultValue:
+                  "Every matching click with fixed server columns and default date order; not added to export history.",
+              })}
               disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
               onClick={() => void exportServerStream("csv")}
             >
-              Server CSV (100k)
+              {t("logs.export.serverCsv", { defaultValue: "Server CSV (100k)" })}
             </Button>
             <Button
               variant="subtle"
               size="xs"
               data-testid="export-server-html"
-              title="Every matching click with fixed server columns and default date order; not added to export history."
+              title={t("logs.export.serverHint", {
+                defaultValue:
+                  "Every matching click with fixed server columns and default date order; not added to export history.",
+              })}
               disabled={rows.length === 0 || exporting || query.isFetching || Boolean(query.error)}
               onClick={() => void exportServerStream("html")}
             >
-              Server HTML
+              {t("logs.export.serverHtml", { defaultValue: "Server HTML" })}
             </Button>
           </Group>
         }
@@ -474,7 +521,14 @@ function ClickLogView({
         />
       )}
       {details.selected && (
-        <LogRecordDetails title="Click details" fields={clickDetails(details.selected)} onClose={details.close} />
+        <LogRecordDetails
+          title={t("logs.clickDetailsTitle", { defaultValue: "Click details" })}
+          fields={clickDetails(details.selected).map((field) => ({
+            ...field,
+            label: logColumnLabel(field.key, field.label),
+          }))}
+          onClose={details.close}
+        />
       )}
     </section>
   );

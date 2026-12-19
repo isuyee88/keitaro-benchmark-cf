@@ -1,11 +1,20 @@
 // StatusModal.tsx —— Maintenance → Status（参考为 800px 居中弹层）。
 // 数据来自 /api/admin/system/status；Workers 无磁盘/CPU/内存指标，故只展示真实可得的计数与组件状态。
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { apiFetch } from "../lib/api";
+import { formatNumber } from "../lib/display-format";
 import Modal from "./Modal";
 import TcDataTable from "./TcDataTable";
+
+type StatusLabelResolver = (key: string, defaultValue: string, values?: Record<string, unknown>) => string;
+
+function useStatusLabel(): StatusLabelResolver {
+  const { t } = useTranslation();
+  return (key, defaultValue, values) => t(key, defaultValue, values ?? {});
+}
 
 interface StatusPayload {
   ok: true;
@@ -63,26 +72,27 @@ function Line({ label, value }: { label: string; value: string | number }) {
 }
 
 function CockpitTable({ cockpit }: { cockpit?: CockpitPayload }) {
+  const tr = useStatusLabel();
   if (!cockpit?.campaigns?.length) return null;
   return (
     <>
-      <h3 className="mb-2 mt-5 text-lg font-medium">Campaign State Cost Cockpit</h3>
+      <h3 className="mb-2 mt-5 text-lg font-medium">{tr("statusModal.cockpitTitle", "Campaign State Cost Cockpit")}</h3>
       <TcDataTable
         rows={cockpit.campaigns.slice(0, 20)}
         getKey={(r) => r.campaignId}
-        emptyText="No active campaigns"
+        emptyText={tr("statusModal.noActiveCampaigns", "No active campaigns")}
         columns={[
-          { accessor: "name", title: "Campaign" },
-          { accessor: "tier", title: "Tier", width: 84 },
+          { accessor: "name", title: tr("statusModal.colCampaign", "Campaign") },
+          { accessor: "tier", title: tr("statusModal.colTier", "Tier"), width: 84 },
           {
             accessor: "estimatedDoPer1kClicks",
-            title: "Est DO/1k",
+            title: tr("statusModal.colEstDo", "Est DO/1k"),
             width: 96,
             render: (r) => `${r.estimatedDoPer1kClicks}`,
           },
           {
             accessor: "reasons",
-            title: "Basis",
+            title: tr("statusModal.colBasis", "Basis"),
             render: (r) => r.reasons.join(", "),
           },
         ]}
@@ -92,20 +102,28 @@ function CockpitTable({ cockpit }: { cockpit?: CockpitPayload }) {
 }
 
 function CockpitSummaryLines({ cockpit }: { cockpit?: CockpitPayload }) {
+  const tr = useStatusLabel();
   if (!cockpit) return null;
   return (
     <>
       <Line
-        label="Click state tiers"
-        value={`edge ${cockpit.tierSummary.edge} · tracked ${cockpit.tierSummary.tracked} · exact ${cockpit.tierSummary.exact}`}
+        label={tr("statusModal.clickStateTiers", "Click state tiers")}
+        value={tr("statusModal.tiersValue", "edge {{edge}} · tracked {{tracked}} · exact {{exact}}", {
+          edge: cockpit.tierSummary.edge,
+          tracked: cockpit.tierSummary.tracked,
+          exact: cockpit.tierSummary.exact,
+        })}
       />
       {cockpit.cacheTelemetry && (
         <Line
-          label="Isolate cache hit rate"
+          label={tr("statusModal.isolateCacheHitRate", "Isolate cache hit rate")}
           value={
             cockpit.cacheTelemetry.overallHitRate == null
-              ? "no samples yet"
-              : `${(cockpit.cacheTelemetry.overallHitRate * 100).toFixed(1)}% (target ${(cockpit.cacheTelemetry.targetHitRate * 100).toFixed(0)}%)`
+              ? tr("statusModal.noSamples", "no samples yet")
+              : tr("statusModal.cacheHitRate", "{{rate}}% (target {{target}}%)", {
+                  rate: (cockpit.cacheTelemetry.overallHitRate * 100).toFixed(1),
+                  target: (cockpit.cacheTelemetry.targetHitRate * 100).toFixed(0),
+                })
           }
         />
       )}
@@ -113,60 +131,97 @@ function CockpitSummaryLines({ cockpit }: { cockpit?: CockpitPayload }) {
   );
 }
 
-function StatusSummary({
+function RuntimeLines({ data, tr }: { data: StatusPayload; tr: StatusLabelResolver }) {
+  return (
+    <>
+      <Line label={tr("statusModal.trackerVersion", "Tracker version")} value={data.runtime.version} />
+      <Line label={tr("statusModal.environment", "Environment")} value={data.runtime.environment} />
+      <Line label={tr("statusModal.dbSchema", "DB schema")} value={data.runtime.schema} />
+      <Line label={tr("statusModal.serverTime", "Server time")} value={data.runtime.now} />
+    </>
+  );
+}
+
+function CounterLines({
   data,
   freshness,
-  cockpit,
+  tr,
 }: {
   data: StatusPayload;
   freshness?: RollupFreshnessPayload;
-  cockpit?: CockpitPayload;
+  tr: StatusLabelResolver;
 }) {
   return (
-    <div data-testid="status-panel">
-      <Line label="Tracker version" value={data.runtime.version} />
-      <Line label="Environment" value={data.runtime.environment} />
-      <Line label="DB schema" value={data.runtime.schema} />
-      <Line label="Server time" value={data.runtime.now} />
-      <Line label="Clicks (rolled)" value={data.counters.clicksRolled.toLocaleString()} />
-      <Line label="Unique clicks (rolled)" value={data.counters.uniquesRolled.toLocaleString()} />
+    <>
       <Line
-        label="Clicks (AE, 24h)"
-        value={data.counters.aeClicks24h == null ? "unreachable" : data.counters.aeClicks24h.toLocaleString()}
+        label={tr("statusModal.clicksRolled", "Clicks (rolled)")}
+        value={formatNumber(data.counters.clicksRolled)}
       />
-      <Line label="Conversions" value={data.counters.conversions.toLocaleString()} />
-      <Line label="Approved / Rejected" value={`${data.counters.approved} / ${data.counters.rejected}`} />
-      <Line label="Latest conversion" value={data.counters.latestConversionAt ?? "—"} />
-      <Line label="Rollup runs" value={`${data.counters.rollupOkRuns} OK / ${data.counters.rollupRuns} total`} />
-      <Line label="Last rollup hour" value={data.counters.lastRollupHour ?? "—"} />
-      <Line label="Last rollup update" value={data.counters.lastRollupUpdate ?? "—"} />
-      <Line label="Last rollup error" value={data.counters.lastRollupError ?? "none"} />
+      <Line
+        label={tr("statusModal.uniqueClicksRolled", "Unique clicks (rolled)")}
+        value={formatNumber(data.counters.uniquesRolled)}
+      />
+      <Line
+        label={tr("statusModal.aeClicks24h", "Clicks (AE, 24h)")}
+        value={
+          data.counters.aeClicks24h == null
+            ? tr("statusModal.unreachable", "unreachable")
+            : formatNumber(data.counters.aeClicks24h)
+        }
+      />
+      <Line label={tr("statusModal.conversions", "Conversions")} value={formatNumber(data.counters.conversions)} />
+      <Line
+        label={tr("statusModal.approvedRejected", "Approved / Rejected")}
+        value={`${data.counters.approved} / ${data.counters.rejected}`}
+      />
+      <Line
+        label={tr("statusModal.latestConversion", "Latest conversion")}
+        value={data.counters.latestConversionAt ?? "—"}
+      />
+      <Line
+        label={tr("statusModal.rollupRuns", "Rollup runs")}
+        value={tr("statusModal.rollupRunsValue", "{{ok}} OK / {{total}} total", {
+          ok: data.counters.rollupOkRuns,
+          total: data.counters.rollupRuns,
+        })}
+      />
+      <Line label={tr("statusModal.lastRollupHour", "Last rollup hour")} value={data.counters.lastRollupHour ?? "—"} />
+      <Line
+        label={tr("statusModal.lastRollupUpdate", "Last rollup update")}
+        value={data.counters.lastRollupUpdate ?? "—"}
+      />
+      <Line
+        label={tr("statusModal.lastRollupError", "Last rollup error")}
+        value={data.counters.lastRollupError ?? tr("statusModal.none", "none")}
+      />
       {freshness && (
         <Line
-          label="Rollup freshness SLO"
-          value={`${freshness.status.toUpperCase()} (${freshness.lagHours ?? "—"}h lag · SLO ≤${freshness.sloHours}h)`}
+          label={tr("statusModal.rollupFreshness", "Rollup freshness SLO")}
+          value={tr("statusModal.rollupFreshnessValue", "{{status}} ({{lag}}h lag · SLO ≤{{slo}}h)", {
+            status: freshness.status === "fresh" ? tr("statusModal.fresh", "FRESH") : tr("statusModal.stale", "STALE"),
+            lag: freshness.lagHours ?? "—",
+            slo: freshness.sloHours,
+          })}
         />
       )}
-      <CockpitSummaryLines cockpit={cockpit} />
-      <Line
-        label="Entities"
-        value={Object.entries(data.entities)
-          .filter(([k]) => k !== "asOf")
-          .map(([k, v]) => `${k} ${v}`)
-          .join(" · ")}
-      />
-      <CockpitTable cockpit={cockpit} />
-      <h3 className="mb-2 mt-5 text-lg font-medium">Components</h3>
+    </>
+  );
+}
+
+function ComponentsTable({ data, tr }: { data: StatusPayload; tr: StatusLabelResolver }) {
+  return (
+    <>
+      <h3 className="mb-2 mt-5 text-lg font-medium">{tr("statusModal.components", "Components")}</h3>
       <TcDataTable
         rows={data.components}
         getKey={(c) => c.name}
-        emptyText="No components"
+        emptyText={tr("statusModal.noComponents", "No components")}
         columns={[
-          { accessor: "name", title: "Name" },
-          { accessor: "detail", title: "Detail" },
+          { accessor: "name", title: tr("statusModal.colName", "Name") },
+          { accessor: "detail", title: tr("statusModal.colDetail", "Detail") },
           {
             accessor: "status",
-            title: "Status",
+            title: tr("statusModal.colStatus", "Status"),
             width: 180,
             render: (c) => (
               <span
@@ -182,12 +237,42 @@ function StatusSummary({
           },
         ]}
       />
+    </>
+  );
+}
+
+function StatusSummary({
+  data,
+  freshness,
+  cockpit,
+}: {
+  data: StatusPayload;
+  freshness?: RollupFreshnessPayload;
+  cockpit?: CockpitPayload;
+}) {
+  const tr = useStatusLabel();
+  return (
+    <div data-testid="status-panel">
+      <RuntimeLines data={data} tr={tr} />
+      <CounterLines data={data} freshness={freshness} tr={tr} />
+      <CockpitSummaryLines cockpit={cockpit} />
+      <Line
+        label={tr("statusModal.entities", "Entities")}
+        value={Object.entries(data.entities)
+          .filter(([k]) => k !== "asOf")
+          .map(([k, v]) => `${k} ${v}`)
+          .join(" · ")}
+      />
+      <CockpitTable cockpit={cockpit} />
+      <ComponentsTable data={data} tr={tr} />
     </div>
   );
 }
 
-export default function StatusModal({ onClose }: { onClose: () => void }) {
+/** Shared system status panel content used by both StatusPage and StatusModal. */
+export function StatusPanelContent() {
   const { t } = useTranslation();
+  const tr: StatusLabelResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});
   const q = useQuery({
     queryKey: ["system-status"],
     queryFn: () => apiFetch<StatusPayload>("/api/admin/system/status"),
@@ -205,14 +290,26 @@ export default function StatusModal({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <Modal title={t("shell.nav.Status")} onClose={onClose}>
-      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">Loading…</p>}
+    <>
+      {q.isLoading && <p className="text-sm text-[var(--tc-muted)]">{tr("statusModal.loading", "Loading…")}</p>}
       {q.error && (
-        <p role="alert" className="text-sm text-[var(--tc-neg)]">
-          Load failed: {(q.error as Error).message}
-        </p>
+        <div role="alert" className="space-y-2 text-sm text-[var(--tc-neg)]">
+          <p>{tr("statusModal.loadFailed", "Load failed: {{message}}", { message: (q.error as Error).message })}</p>
+          <Button size="xs" variant="default" onClick={() => void q.refetch()} loading={q.isFetching}>
+            {t("common.retry", { defaultValue: "Retry" })}
+          </Button>
+        </div>
       )}
       {q.data && <StatusSummary data={q.data} freshness={freshness.data} cockpit={cockpit.data} />}
+    </>
+  );
+}
+
+export default function StatusModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Modal title={t("shell.nav.Status")} onClose={onClose}>
+      <StatusPanelContent />
     </Modal>
   );
 }

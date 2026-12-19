@@ -1,8 +1,11 @@
-// CampaignLists.tsx —— Campaign 编辑器「Lists」面板（F7 #9）。
-// 结构化编辑黑/白名单规则，序列化为 JSON 写入 campaign 表单；
-// 前端预校验与后端同口径，存在错误时父组件禁用保存。
+/**
+ * @module web/src/components/CampaignLists
+ * Campaign 编辑器「Lists」面板（F7 #9）：结构化编辑黑/白名单规则并序列化为 JSON。
+ */
 import { useEffect, useRef, useState } from "react";
+import { ActionIcon, Button, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
+import { useTranslation } from "react-i18next";
 
 import { Icon } from "./icons";
 import TcDataTable from "./TcDataTable";
@@ -29,7 +32,11 @@ interface Props {
 
 const blankRule = (): ListRule => ({ type: "ip", value: "" });
 
+/** Campaign 黑/白名单与拦截跳转编辑器。 */
 export default function CampaignLists({ blacklist, whitelist, listMode, blockRedirect, onChange }: Props) {
+  const { t } = useTranslation();
+  const listLabel = (key: string, defaultValue: string, values?: Record<string, unknown>) =>
+    t(key, defaultValue, values ?? {});
   const [black, setBlack] = useState<ListRule[]>(() => parseRules(blacklist));
   const [white, setWhite] = useState<ListRule[]>(() => parseRules(whitelist));
   // 记住最近一次由本组件写出的 JSON，避免回写触发的 effect 把编辑中的行重置。
@@ -50,7 +57,7 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
     }
   }, [whitelist]);
 
-  const redirectErr = redirectError(blockRedirect);
+  const redirectErr = redirectError(blockRedirect, listLabel);
 
   const commit = (key: ListKey, rows: ListRule[]) => {
     const json = serializeRules(rows);
@@ -78,20 +85,20 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
           <h3 className="text-sm font-medium text-[var(--tc-text)]">{label}</h3>
           <p className="text-xs text-[var(--tc-muted)]">{hint}</p>
         </div>
-        <button
-          type="button"
+        <Button
+          variant="default"
+          size="xs"
           data-testid={`${key}-add`}
-          className="tc-btn"
           onClick={() => commit(key, [...rows, blankRule()])}
         >
-          Add rule
-        </button>
+          {t("campaignLists.addRule")}
+        </Button>
       </div>
       <div data-testid={`${key}-rules`}>
         <TcDataTable<ListRule & { __i: number }>
           rows={rows.map((rule, i) => ({ ...rule, __i: i }))}
           getKey={(rule) => String(rule.__i)}
-          emptyText="No rules."
+          emptyText={t("campaignLists.noRules")}
           resizableColumns
           storeColumnsKey="campaign-lists.columns.v1"
           columnToggleKey="campaign-lists.columns-visible.v1"
@@ -99,69 +106,64 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
             [
               {
                 accessor: "type",
-                title: "Type",
+                title: t("campaignLists.colType"),
                 width: 180,
                 render: (rule, i) => (
-                  <select
+                  // #1539：TcDataTable 会按表头客户端重排；编辑/删除必须用稳定原始索引 __i，而非显示索引 i。
+                  <NativeSelect
+                    size="xs"
                     data-testid={`${key}-row-${i}`}
-                    aria-label={`${label} rule ${i + 1} type`}
-                    className="tc-select w-full"
+                    aria-label={t("campaignLists.ruleTypeAria", { section: label, n: i + 1 })}
                     value={rule.type}
-                    onChange={(e) => updateRule(key, rows, i, { type: e.target.value as ListRule["type"] })}
-                  >
-                    {LIST_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(e) =>
+                      updateRule(key, rows, rule.__i, { type: e.currentTarget.value as ListRule["type"] })
+                    }
+                    data={LIST_TYPES.map((option) => ({
+                      value: option.value,
+                      label: t(`campaignLists.type.${option.value}`, { defaultValue: option.label }),
+                    }))}
+                  />
                 ),
               },
               {
                 accessor: "value",
-                title: "Value",
+                title: t("campaignLists.colValue"),
                 render: (rule, i) => {
-                  const error = ruleError(rule);
+                  const error = ruleError(rule, listLabel);
                   return (
                     <>
                       {rule.type === "ip_class" ? (
-                        <select
-                          aria-label={`${label} rule ${i + 1} value`}
-                          className="tc-select w-full"
+                        <NativeSelect
+                          size="xs"
+                          aria-label={t("campaignLists.ruleValueAria", { section: label, n: i + 1 })}
                           value={rule.value}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
-                        >
-                          <option value="">Choose a class…</option>
-                          {LIST_IP_CLASS_VALUES.map((value) => (
-                            <option key={value} value={value}>
-                              {value}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.currentTarget.value })}
+                          data={[
+                            { value: "", label: t("campaignLists.chooseClass") },
+                            ...LIST_IP_CLASS_VALUES.map((value) => ({ value, label: value })),
+                          ]}
+                        />
                       ) : rule.type === "country" ? (
-                        <select
-                          aria-label={`${label} rule ${i + 1} value`}
-                          className="tc-select w-full"
+                        <NativeSelect
+                          size="xs"
+                          aria-label={t("campaignLists.ruleValueAria", { section: label, n: i + 1 })}
                           value={rule.value.toUpperCase()}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
-                        >
-                          <option value="">Choose a country…</option>
-                          {rule.value && !COUNTRIES.some((c) => c.code === rule.value.toUpperCase()) && (
-                            <option value={rule.value.toUpperCase()}>{rule.value}</option>
-                          )}
-                          {COUNTRIES.map((c) => (
-                            <option key={c.code} value={c.code}>
-                              {c.name} ({c.code})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.currentTarget.value })}
+                          data={[
+                            { value: "", label: t("campaignLists.chooseCountry") },
+                            ...(rule.value && !COUNTRIES.some((c) => c.code === rule.value.toUpperCase())
+                              ? [{ value: rule.value.toUpperCase(), label: rule.value }]
+                              : []),
+                            ...COUNTRIES.map((c) => ({ value: c.code, label: `${c.name} (${c.code})` })),
+                          ]}
+                        />
                       ) : (
-                        <input
-                          aria-label={`${label} rule ${i + 1} value`}
-                          className="tc-input w-full"
+                        <TextInput
+                          size="xs"
+                          aria-label={t("campaignLists.ruleValueAria", { section: label, n: i + 1 })}
                           placeholder={LIST_TYPES.find((t) => t.value === rule.type)?.placeholder}
                           value={rule.value}
-                          onChange={(e) => updateRule(key, rows, i, { value: e.target.value })}
+                          onChange={(e) => updateRule(key, rows, rule.__i, { value: e.currentTarget.value })}
                         />
                       )}
                       {error && (
@@ -179,19 +181,20 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
                 width: 70,
                 render: (rule, i) => (
                   <div className="text-right">
-                    <button
-                      type="button"
-                      aria-label={`Remove ${label} rule ${i + 1}`}
-                      className="p-1 text-[var(--tc-muted)] hover:text-[var(--tc-text)]"
+                    <ActionIcon
+                      variant="subtle"
+                      color="gray"
+                      size="sm"
+                      aria-label={t("campaignLists.removeRuleAria", { section: label, n: i + 1 })}
                       onClick={() =>
                         commit(
                           key,
-                          rows.filter((_, j) => j !== i),
+                          rows.filter((_, j) => j !== rule.__i),
                         )
                       }
                     >
                       <Icon name="close" width={16} height={16} />
-                    </button>
+                    </ActionIcon>
                   </div>
                 ),
               },
@@ -205,53 +208,46 @@ export default function CampaignLists({ blacklist, whitelist, listMode, blockRed
   return (
     <div data-testid="campaign-lists" className="space-y-6">
       <p data-testid="click-filtering-help" className="text-sm text-[var(--tc-muted)]">
-        Filter incoming campaign clicks by IP/CIDR, country, User-Agent or referrer. These rules do not collect or
-        export resource lists for advertising networks.
+        {t("campaignLists.help")}
       </p>
       <section className="space-y-4">
         <div className="space-y-2">
-          <label className="block space-y-2 text-sm">
-            <span className="block text-[var(--tc-text)]">Priority when both lists match</span>
-            <select
-              aria-label="List mode"
-              data-testid="list-mode"
-              className="tc-select w-full"
-              value={listMode === "whitelist" ? "whitelist" : "blacklist"}
-              onChange={(e) => onChange("list_mode", e.target.value)}
-            >
-              <option value="blacklist">Blacklist wins</option>
-              <option value="whitelist">Whitelist wins</option>
-            </select>
-          </label>
-          <p className="text-xs text-[var(--tc-muted)]">
-            A non-empty whitelist always gates traffic: visitors not listed are blocked. Blocked clicks are never
-            counted in reports.
-          </p>
+          <NativeSelect
+            size="sm"
+            label={t("campaignLists.priority")}
+            aria-label={t("campaignLists.listModeAria")}
+            data-testid="list-mode"
+            value={listMode === "whitelist" ? "whitelist" : "blacklist"}
+            onChange={(e) => onChange("list_mode", e.currentTarget.value)}
+            data={[
+              { value: "blacklist", label: t("campaignLists.blacklistWins") },
+              { value: "whitelist", label: t("campaignLists.whitelistWins") },
+            ]}
+          />
+          <p className="text-xs text-[var(--tc-muted)]">{t("campaignLists.whitelistNote")}</p>
         </div>
-        <label className="block space-y-2 text-sm">
-          <span className="block text-[var(--tc-text)]">Blocked redirect URL (optional)</span>
-          <input
-            aria-label="Blocked redirect URL"
+        <div className="space-y-1.5">
+          <TextInput
+            size="sm"
+            label={t("campaignLists.blockedUrl")}
+            aria-label={t("campaignLists.blockedUrl")}
             data-testid="list-block-redirect"
-            className="tc-input w-full"
-            placeholder="https://blocked.example/"
+            placeholder={t("campaignLists.blockedUrlPlaceholder")}
             value={blockRedirect}
-            onChange={(e) => onChange("block_redirect", e.target.value)}
+            onChange={(e) => onChange("block_redirect", e.currentTarget.value)}
           />
           {redirectErr ? (
             <span role="alert" data-testid="block-redirect-error" className="block text-xs text-[var(--tc-neg)]">
               {redirectErr}
             </span>
           ) : (
-            <span className="block text-xs text-[var(--tc-muted)]">
-              Blocked clicks 302 here; leave empty to return 404.
-            </span>
+            <span className="block text-xs text-[var(--tc-muted)]">{t("campaignLists.blockedUrlHint")}</span>
           )}
-        </label>
+        </div>
       </section>
 
-      {section("blacklist", "Blacklist", black, "Block matching visitors.")}
-      {section("whitelist", "Whitelist", white, "Allow only matching visitors.")}
+      {section("blacklist", t("campaignLists.section.blacklist"), black, t("campaignLists.hint.blacklist"))}
+      {section("whitelist", t("campaignLists.section.whitelist"), white, t("campaignLists.hint.whitelist"))}
     </div>
   );
 }

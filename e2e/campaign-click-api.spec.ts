@@ -109,9 +109,12 @@ test("#135 Click API disables and revokes saved credentials without ordinary Sav
   await page.goto("/campaigns/1");
   const panel = page.getByTestId("campaign-click-api");
   await panel.getByRole("button", { name: "Disable Click API", exact: true }).click();
+  // #1546 起 disable/revoke 走共享危险操作确认框，确认后才发请求。
+  await page.getByTestId("confirm-accept").click();
   await expect(panel.getByRole("status", { name: "Click API status" })).toHaveText("Disabled");
   await expect(panel.getByRole("button", { name: "Disable Click API", exact: true })).toBeDisabled();
   await panel.getByRole("button", { name: "Revoke token", exact: true }).click();
+  await page.getByTestId("confirm-accept").click();
   await expect(panel.getByRole("button", { name: "Generate token", exact: true })).toBeEnabled();
   await expect(panel.getByRole("button", { name: "Revoke token", exact: true })).toBeDisabled();
   expect(control.actions).toEqual(["disable", "revoke"]);

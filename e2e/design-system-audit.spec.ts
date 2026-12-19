@@ -11,8 +11,12 @@ const ROUTES = [
   { path: "/trends", title: "Trends" },
 ];
 
+// #1541：补 320 CSS px 重排与 200% 缩放等效视口（1280×800 物理 → 640×400 CSS）。
 for (const vp of [
+  { name: "mobile-320", width: 320, height: 720 },
+  { name: "mobile-375", width: 375, height: 812 },
   { name: "mobile", width: 390, height: 844 },
+  { name: "zoom-200", width: 640, height: 400 },
   { name: "desktop", width: 1280, height: 800 },
 ]) {
   test(`#881 ${vp.name} (${vp.width}px): zero horizontal overflow & fluid page-title across core routes`, async ({
@@ -40,7 +44,7 @@ for (const vp of [
       });
       expect(metrics.scrollWidth, `Horizontal overflow on ${route.path}`).toBeLessThanOrEqual(metrics.innerWidth + 1);
       if (metrics.titleSize !== null) {
-        if (vp.name === "mobile") {
+        if (vp.name !== "desktop") {
           expect(metrics.titleSize).toBeGreaterThanOrEqual(21);
           expect(metrics.titleSize).toBeLessThanOrEqual(26);
         } else {

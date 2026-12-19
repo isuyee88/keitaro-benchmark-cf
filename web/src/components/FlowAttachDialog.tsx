@@ -1,12 +1,19 @@
+/**
+ * @module web/src/components/FlowAttachDialog
+ * Modal picker for attaching existing shared Flows to a Campaign.
+ */
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Checkbox, TextInput } from "@mantine/core";
 
 import Modal from "./Modal";
+import ConfirmDialog from "./ConfirmDialog";
 import TcDataTable from "./TcDataTable";
 import { listEntitiesPage, type EntityRow } from "../lib/entities";
 import { attachFlowToCampaigns } from "../lib/flow-associations";
 import { flowCampaignIds } from "../lib/flow-membership";
 import { refreshEntityCache } from "../lib/entity-cache";
+import { closeIntent } from "../lib/dialog-layer";
 
 /**
  * Attach existing shared Flows to the Campaign open in the editor.
@@ -35,6 +42,7 @@ export default function FlowAttachDialog({
   const [selected, setSelected] = useState<string[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
   const [result, setResult] = useState<{ attached: number; skipped: number } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const flowsQ = useQuery({
     queryKey: ["entities", "flows", "attach-picker", query, favouritesOnly],
@@ -97,8 +105,42 @@ export default function FlowAttachDialog({
     onError: (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
   });
 
+  const requestClose = () => {
+    const intent = closeIntent(attach.isPending, chosen.length > 0);
+    if (intent === "ignore") return;
+    if (intent === "confirm") {
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  };
+
   return (
-    <Modal title="Attach Flow" onClose={onClose}>
+    <Modal
+      title="Attach Flow"
+      onClose={requestClose}
+      closeDisabled={attach.isPending}
+      footer={
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="mr-auto text-sm text-[var(--tc-muted)]">{chosen.length} selected</span>
+          <Button type="button" variant="default" onClick={requestClose} disabled={attach.isPending}>
+            {result ? "Done" : "Cancel"}
+          </Button>
+          <Button
+            type="button"
+            data-testid="flow-attach-submit"
+            disabled={chosen.length === 0 || attach.isPending}
+            onClick={() => {
+              setResult(null);
+              setFailure(null);
+              attach.mutate(chosen);
+            }}
+          >
+            {attach.isPending ? "Attaching…" : "Attach selected"}
+          </Button>
+        </div>
+      }
+    >
       <div className="space-y-4">
         <p className="text-sm text-[var(--tc-muted)]">
           Shared Flows can be routed by several Campaigns. Attaching one links the same Flow to {campaignName}; editing
@@ -112,31 +154,29 @@ export default function FlowAttachDialog({
             setSelected([]);
           }}
         >
-          <label className="flex-1 space-y-1 text-sm">
-            <span className="block">Search Flows</span>
-            <input
-              className="tc-input w-full"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Name or Offer"
-              disabled={attach.isPending}
-            />
-          </label>
-          <label className="flex items-center gap-2 pb-2 text-sm">
-            <input
-              type="checkbox"
-              checked={favouritesOnly}
-              onChange={(event) => {
-                setFavouritesOnly(event.target.checked);
-                setSelected([]);
-              }}
-              disabled={attach.isPending}
-            />
-            Favourites only
-          </label>
-          <button type="submit" className="tc-btn" disabled={attach.isPending}>
+          <TextInput
+            label="Search Flows"
+            size="xs"
+            className="flex-1"
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+            placeholder="Name or Offer"
+            disabled={attach.isPending}
+          />
+          <Checkbox
+            label="Favourites only"
+            size="sm"
+            className="pb-1.5"
+            checked={favouritesOnly}
+            onChange={(event) => {
+              setFavouritesOnly(event.currentTarget.checked);
+              setSelected([]);
+            }}
+            disabled={attach.isPending}
+          />
+          <Button type="submit" variant="default" disabled={attach.isPending}>
             Search
-          </button>
+          </Button>
         </form>
 
         {flowsQ.isPending ? (
@@ -146,9 +186,9 @@ export default function FlowAttachDialog({
         ) : flowsQ.isError ? (
           <div role="alert" className="text-sm text-[var(--tc-danger)]">
             <p>{flowsQ.error.message}</p>
-            <button type="button" className="tc-btn mt-2" onClick={() => void flowsQ.refetch()}>
+            <Button type="button" variant="default" className="mt-2" onClick={() => void flowsQ.refetch()}>
               Retry Flows
-            </button>
+            </Button>
           </div>
         ) : rows.length === 0 ? (
           <p className="text-sm text-[var(--tc-muted)]">
@@ -170,8 +210,8 @@ export default function FlowAttachDialog({
                   const id = String(row.id);
                   const isAttached = attached.has(id);
                   return (
-                    <input
-                      type="checkbox"
+                    <Checkbox
+                      size="sm"
                       aria-label={`Select ${String(row.name ?? id)}`}
                       data-testid={`flow-attach-select-${id}`}
                       checked={selected.includes(id)}
@@ -218,27 +258,20 @@ export default function FlowAttachDialog({
             {failure}
           </p>
         )}
-
-        <div className="flex items-center justify-end gap-2 border-t border-[var(--tc-border)] pt-4">
-          <span className="mr-auto text-sm text-[var(--tc-muted)]">{chosen.length} selected</span>
-          <button type="button" className="tc-btn" onClick={onClose} disabled={attach.isPending}>
-            {result ? "Done" : "Cancel"}
-          </button>
-          <button
-            type="button"
-            className="tc-btn tc-btn-primary"
-            data-testid="flow-attach-submit"
-            disabled={chosen.length === 0 || attach.isPending}
-            onClick={() => {
-              setResult(null);
-              setFailure(null);
-              attach.mutate(chosen);
-            }}
-          >
-            {attach.isPending ? "Attaching…" : "Attach selected"}
-          </button>
-        </div>
       </div>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard selected flows?"
+        message={`${chosen.length} selected Flow${chosen.length === 1 ? "" : "s"} will not be attached. Close without attaching them?`}
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        tone="danger"
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onClose();
+        }}
+      />
     </Modal>
   );
 }

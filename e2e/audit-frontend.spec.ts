@@ -60,7 +60,8 @@ test("report refresh refetches applied filters even while draft grouping differs
   expect(requests[2].searchParams.get("dims")).toBe("offerId");
 });
 
-test("dashboard current and previous windows keep the same campaign across every request", async ({ page }) => {
+test("@smoke dashboard current and previous windows keep the same campaign across every request", async ({ page }) => {
+  await seedLocale(page, "en-US");
   await mockEntityApi(page);
   await page.route("**/api/admin/campaigns?**", (route) =>
     route.fulfill({ json: { ok: true, rows: [{ id: "audit-campaign", name: "Audit campaign" }] } }),
@@ -123,6 +124,8 @@ test("dashboard current and previous windows keep the same campaign across every
 
 for (const mode of ["later page failure", "limit exceeded"] as const) {
   test(`entity export rejects ${mode} without a partial CSV`, async ({ page }) => {
+    // #1549 follow-up：MantineEntityList 导出错误已双语化；本用例沿用英文锚点，固定 en-US。
+    await seedLocale(page, "en-US");
     await mockEntityApi(page);
     await page.route("**/api/report/over**", (route) => route.fulfill({ json: { ok: true, rows: [] } }));
     await page.route("**/api/admin/offers?**", (route) => {

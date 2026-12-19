@@ -7,6 +7,7 @@ import { click } from "./routes/click";
 import { clickApi } from "./routes/click-api";
 import { campaignClickApi } from "./routes/campaign-click-api";
 import { createCtaRouter, createHostedMiddlewareRouter, createLandingBridgeRouter } from "./routes/cta";
+import { landingGate } from "./routes/landing-gate";
 import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
 import { progressionCapture } from "./routes/progression-capture";
@@ -23,6 +24,7 @@ import { rum } from "./routes/rum";
 import { trackingLinks } from "./routes/tracking-links";
 import { auth } from "./routes/auth";
 import { entityRoutes } from "./routes/admin";
+import { adminNetworksSync } from "./routes/admin-networks-sync";
 import { settings } from "./routes/settings";
 import { users } from "./routes/users";
 import { maintenance } from "./routes/maintenance";
@@ -36,6 +38,8 @@ import { adminRum } from "./routes/admin/rum";
 import { alarmRules } from "./routes/alarm-rules";
 import { proposals } from "./routes/proposals";
 import { feishuCallback } from "./routes/feishu-callback";
+import { placementTelemetry } from "./routes/placement-telemetry";
+import { placements } from "./routes/placements";
 import { adminBranding, branding } from "./routes/branding";
 import { adminBootstrap, runtime } from "./routes/runtime";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
@@ -58,7 +62,9 @@ import { flowFavourites } from "./routes/flow-favourites";
 import { cost } from "./routes/cost";
 import { ipDbs } from "./routes/ip-dbs";
 import { flowCapabilities } from "./routes/flow-capabilities";
+import { createLandingTemplatesRouter } from "./modules/landings/template-routes";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
+import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
@@ -200,10 +206,12 @@ app.route("/click_api", clickApi);
 app.route("/c", click);
 app.route("/lp-redirect", createLandingBridgeRouter());
 app.route("/lp-go", createHostedMiddlewareRouter());
+app.route("/lp-gate", landingGate);
 // #543 K2 / #1194：Landing 站点资源公开服务（解包后按相对路径提供）。
 // 直访 HTML 与 /lp/<alias> 共用同一渲染器：Offer 宏按该 LP 所属 Campaign 的默认 Offer 展开，
 // CTA 指向 Campaign 点击入口 /c/<campaignId>（保留入站 query）——不再把发布契约的
 // 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
+app.route("/lp/media", createLandingMediaPublicRouter());
 app.route("/lp", createLandingSiteRouter());
 app.route(
   "/cta",
@@ -231,6 +239,7 @@ app.route("/api/runtime", runtime);
 app.route("/api/rum", rum);
 // #985 飞书交互审批回调必须挂在 /api/admin/* 之外，走独立 HMAC 签名与 5 分钟时间戳校验。
 app.route("/api/callbacks/feishu", feishuCallback);
+app.route("/t/e", placementTelemetry); // #1554 前端行为遥测采集端点（HMAC 验签 + Queue 削峰）
 // #1192 D6 F4：对外只读 REST API（/api/v1/*），每路由内自挂 API key 鉴权（read:overview），
 // 位于 /api/admin/* 守卫之外；返回非敏感只读汇总。
 app.route("/api/v1/overview", overview);
@@ -262,6 +271,7 @@ app.route("/api/admin/notifications", adminNotifications);
 app.route("/api/admin/rum", adminRum); // #1195 D9 F3：RUM 消费面只读概览（GET /api/admin/rum/summary）
 app.route("/api/admin/alarm-rules", alarmRules);
 app.route("/api/admin/proposals", proposals);
+app.route("/api/admin/placements", placements); // #1554 媒体位统计、L1/L2/L3 止损规则与审计
 app.route("/api/admin/integrations/capi", capi);
 app.route("/api/admin/archive", archive);
 app.route("/api/admin/exports", exports);
@@ -273,6 +283,8 @@ app.route("/api/admin/api-keys", apiKeys);
 app.route("/api/admin/slo", sloRouter);
 app.route("/api/admin/flow-capabilities", flowCapabilities);
 app.route("/__livecfg/serve", createLiveConfigServeRoute());
+app.route("/api/admin/landings/templates", createLandingTemplatesRouter());
+app.route("/api/admin/networks", adminNetworksSync);
 for (const name of ENTITY_NAMES) app.route(`/api/admin/${name}`, entityRoutes(name));
 
 async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): Promise<Response> {

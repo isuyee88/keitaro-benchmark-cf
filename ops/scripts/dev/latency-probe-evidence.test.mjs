@@ -7,6 +7,13 @@ import {
   strictProbePasses,
 } from "./latency-probe-evidence.mjs";
 
+test("a stricter client P95 threshold rejects its boundary and values below the default", () => {
+  assert.equal(strictProbePasses(200, 200, 149.999, 150), true);
+  assert.equal(strictProbePasses(200, 200, 150, 150), false);
+  assert.equal(strictProbePasses(200, 200, 180, 150), false);
+  assert.equal(strictProbePasses(200, 200, 180), true);
+});
+
 test("acceptance contract constants: P95 strictly below 200ms over at least 200 samples", () => {
   assert.equal(STRICT_P95_MS, 200);
   assert.equal(MIN_ACCEPTANCE_SAMPLES, 200);
