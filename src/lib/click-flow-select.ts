@@ -46,6 +46,20 @@ export function sortByPosition<T extends { position: number }>(items: readonly T
   return [...items].sort((a, b) => a.position - b.position || idOf(a).localeCompare(idOf(b)));
 }
 
+/** 按数值种子加权抽签（忽略 weight <= 0；total <= 0 时返回 null，避免全 0 权重产生 NaN）。 */
+export function pickWeightedByHash<T extends { weight: number }>(items: readonly T[], hash: number): T | null {
+  const active = items.filter((item) => item.weight > 0);
+  if (active.length === 0) return null;
+  const total = active.reduce((sum, item) => sum + item.weight, 0);
+  if (total <= 0) return null;
+  let r = (hash >>> 0) % total;
+  for (const item of active) {
+    if (r < item.weight) return item;
+    r -= item.weight;
+  }
+  return active[active.length - 1] ?? null;
+}
+
 /** 加权抽签（weight>0 过滤 + total 行走；调用方负责把候选集筛到有效子集）。 */
 export function pickWeightedItem<T extends { weight: number; position: number }>(
   items: readonly T[],
@@ -56,14 +70,7 @@ export function pickWeightedItem<T extends { weight: number; position: number }>
     items.filter((item) => item.weight > 0),
     idOf,
   );
-  if (active.length === 0) return null;
-  const total = active.reduce((sum, item) => sum + item.weight, 0);
-  let r = hash32(seed) % total;
-  for (const item of active) {
-    if (r < item.weight) return item;
-    r -= item.weight;
-  }
-  return active[active.length - 1];
+  return pickWeightedByHash(active, hash32(seed));
 }
 
 /** 等权随机抽签（忽略 weight；调用方负责筛选有效候选）。 */

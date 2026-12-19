@@ -53,6 +53,66 @@ export interface VisitorBundleStub {
   selectVisitorBundle(input: VisitorBundleBindingRequest): Promise<VisitorBundleBindingResult>;
 }
 
+export interface VisitorBindingPolicyContext {
+  /** Authenticated browser identity from visitorIdentity, shared by entry and CTA handlers. */
+  visitorKey: string;
+  /** Current Campaign policy epoch; handlers obtain policy/epoch from trusted configuration. */
+  generation: string;
+  flowId: string;
+  policy: string | null | undefined;
+  ttlSeconds?: number | null;
+  privacy: boolean;
+  trackingCookies: boolean;
+}
+
+export type VisitorTargetChoice = Omit<
+  VisitorBundleBindingRequest,
+  "visitorKey" | "generation" | "flowId" | "policy" | "ttlSeconds"
+>;
+
+export function resolveBindingPolicy(context: VisitorBindingPolicyContext): "sl" | "slo" | null {
+  if (!context.privacy || !context.trackingCookies) return null;
+  return context.policy === "sl" || context.policy === "slo" ? context.policy : null;
+}
+
+/** Shared SSOT for `selectVisitorBundle` dispatch with normalized TTL and optional pair fields. */
+export function dispatchVisitorBinding(
+  stub: VisitorBundleStub,
+  context: VisitorBindingPolicyContext,
+  policy: "sl" | "slo",
+  choice: VisitorTargetChoice,
+  flowIdOverride?: string,
+): Promise<VisitorBundleBindingResult> {
+  return stub.selectVisitorBundle({
+    visitorKey: context.visitorKey,
+    generation: context.generation,
+    flowId: flowIdOverride ?? context.flowId,
+    policy,
+    ttlSeconds: bindingTtlSeconds(context.ttlSeconds),
+    flowVersionId: choice.flowVersionId,
+    stage: choice.stage,
+    selectionStage: choice.selectionStage,
+    eligibleLandingIds: choice.eligibleLandingIds,
+    eligibleOfferIds: choice.eligibleOfferIds,
+    proposedLandingId: choice.proposedLandingId,
+    proposedOfferId: choice.proposedOfferId,
+    ...(choice.pairedRows === undefined ? {} : { pairedRows: choice.pairedRows }),
+    ...(choice.rowSeed === undefined ? {} : { rowSeed: choice.rowSeed }),
+  });
+}
+
+/** Policy-gated SSOT helper returning null when visitor binding is disabled. */
+export function bindVisitorTarget(
+  stub: VisitorBundleStub,
+  context: VisitorBindingPolicyContext,
+  choice: VisitorTargetChoice,
+  flowIdOverride?: string,
+): Promise<VisitorBundleBindingResult> | null {
+  const policy = resolveBindingPolicy(context);
+  if (!policy) return null;
+  return dispatchVisitorBinding(stub, context, policy, choice, flowIdOverride);
+}
+
 export function bindingTtlSeconds(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 31_536_000
     ? value

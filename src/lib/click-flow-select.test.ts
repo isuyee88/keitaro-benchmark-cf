@@ -12,6 +12,7 @@ import {
   hash32,
   pickRandom,
   pickWeighted,
+  pickWeightedByHash,
   visitorShardName,
 } from "./click-flow-select";
 import type { FlowConfig } from "./flow-config";
@@ -46,6 +47,22 @@ describe("click-flow-select", () => {
   it("pickWeighted returns null when no active flow has positive weight", () => {
     expect(pickWeighted([flow({ flowId: "a", weight: 0 })], "s")).toBeNull();
     expect(pickWeighted([flow({ flowId: "a", state: "inactive" })], "s")).toBeNull();
+  });
+
+  it("pickWeightedByHash returns null for empty or all-zero weight pools instead of NaN fallthrough", () => {
+    expect(pickWeightedByHash([], 42)).toBeNull();
+    expect(pickWeightedByHash([{ weight: 0 }, { weight: 0 }], 42)).toBeNull();
+    const nonPositive = [
+      { id: "a", weight: -1 },
+      { id: "b", weight: 0 },
+    ];
+    expect(pickWeightedByHash(nonPositive, 7)).toBeNull();
+    const items = [
+      { id: "a", weight: 0 },
+      { id: "b", weight: 3 },
+      { id: "c", weight: 1 },
+    ];
+    expect([0, 1, 2, 3, 4].map((h) => pickWeightedByHash(items, h)?.id)).toEqual(["b", "b", "b", "c", "b"]);
   });
 
   it("pickRandom ignores weight but skips inactive flows", () => {
