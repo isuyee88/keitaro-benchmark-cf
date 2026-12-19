@@ -171,7 +171,7 @@ function EntityHeaderRightTools({
           )}
         </div>
       )}
-      <Tooltip label={L("Refresh")}>
+      <Tooltip withinPortal label={L("Refresh")}>
         <ActionIcon
           variant="default"
           size={30}

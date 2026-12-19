@@ -33,7 +33,10 @@ function CopyLinkButton({ id, active, iconSize }: { id: string; active: boolean;
   };
   const copied = clipboard.copied;
   return (
-    <Tooltip label={copyError ?? (active ? (copied ? L("Copied") : L("Copy link")) : L("Copy link disabled"))}>
+    <Tooltip
+      withinPortal
+      label={copyError ?? (active ? (copied ? L("Copied") : L("Copy link")) : L("Copy link disabled"))}
+    >
       <ActionIcon
         size={iconSize}
         variant={copied ? "light" : "subtle"}
@@ -75,7 +78,7 @@ export function EntityNameActions({
     <Group gap={2} wrap="nowrap" className="tc-name-actions">
       {allowCopyLink && <CopyLinkButton id={id} active={row.state === "active"} iconSize={iconSize} />}
       {reportDim && (
-        <Tooltip label={L("View report")}>
+        <Tooltip withinPortal label={L("View report")}>
           <ActionIcon
             size={iconSize}
             variant="subtle"
@@ -91,6 +94,7 @@ export function EntityNameActions({
       )}
       {allowDuplicate && (
         <Tooltip
+          withinPortal
           label={
             duplicateBusy
               ? L("Duplicating…")
