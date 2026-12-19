@@ -4,6 +4,7 @@
  */
 import { Button, TextInput } from "@mantine/core";
 import type { FlowPoolEntry } from "../lib/flow-pools";
+import { EntityFavoritesBatchPicker } from "./FavoritesBatchPicker";
 import RelationSelect from "./RelationSelect";
 import { SliderNumberInput } from "./ui-blocks/barrel";
 
@@ -129,16 +130,31 @@ export default function FlowPoolEditor({
           onRemove={() => onChange(rows.filter((_, current) => current !== index))}
         />
       ))}
-      <Button
-        type="button"
-        variant="default"
-        size="xs"
-        aria-label={`Add ${label} to pool`}
-        disabled={rows.length >= 50}
-        onClick={() => onChange([...rows, { target: "", weight: 100, position: rows.length }])}
-      >
-        Add {label.toLowerCase()}
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="default"
+          size="xs"
+          aria-label={`Add ${label} to pool`}
+          disabled={rows.length >= 50}
+          onClick={() => onChange([...rows, { target: "", weight: 100, position: rows.length }])}
+        >
+          Add {label.toLowerCase()}
+        </Button>
+        <EntityFavoritesBatchPicker
+          kind={label === "Landing" ? "landings" : "offers"}
+          existingTargets={rows.map((r) => r.target)}
+          maxRemaining={Math.max(0, 50 - rows.length)}
+          onBatchAttach={(ids) => {
+            const nextRows = ids.map((target, idx) => ({
+              target,
+              weight: 100,
+              position: rows.length + idx,
+            }));
+            onChange([...rows, ...nextRows].slice(0, 50));
+          }}
+        />
+      </div>
     </fieldset>
   );
 }

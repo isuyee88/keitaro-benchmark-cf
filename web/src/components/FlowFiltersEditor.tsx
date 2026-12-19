@@ -21,6 +21,7 @@ import { fetchGeoProfiles, geoProfilesQueryKey } from "../lib/geo-profiles";
 import { countryProfileInsertion } from "../../../shared/countries";
 import type { FlowFilterDraftCount } from "../lib/flow-display";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
+import { FilterFavoritesPicker } from "./FavoritesBatchPicker";
 import {
   flowFilterCatalogLabel,
   flowFilterGroupLabel,
@@ -601,17 +602,20 @@ export default function FlowFiltersEditor({
               setInsertionError={setInsertionError}
             />
           ))}
-          <Button
-            size="xs"
-            variant="default"
-            type="button"
-            aria-label={tr("flowFilters.addFilterAria", "Add filter")}
-            data-testid="flow-filters-add"
-            disabled={draft.rows.length >= 50}
-            onClick={() => commit([...draft.rows, newRow()])}
-          >
-            {tr("flowFilters.addFilter", "Add filter")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="xs"
+              variant="default"
+              type="button"
+              aria-label={tr("flowFilters.addFilterAria", "Add filter")}
+              data-testid="flow-filters-add"
+              disabled={draft.rows.length >= 50}
+              onClick={() => commit([...draft.rows, newRow()])}
+            >
+              {tr("flowFilters.addFilter", "Add filter")}
+            </Button>
+            <FilterFavoritesPicker currentJson={value} onApplyPreset={(presetJson) => onChange(presetJson)} />
+          </div>
           <p className="text-xs text-[var(--tc-muted)]">
             {tr(
               "flowFilters.footer",

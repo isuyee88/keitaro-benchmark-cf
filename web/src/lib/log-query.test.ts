@@ -179,15 +179,18 @@ describe("log query URLs", () => {
     expect(readLogQuery(new URLSearchParams(), "clicks")).toEqual({
       dateRange: { kind: "preset", key: "24h" },
       filters: [],
-      pageSize: 25,
+      pageSize: 50,
       search: "",
     });
+    expect(readLogQuery(new URLSearchParams("size=25"), "clicks").pageSize).toBe(25);
+    expect(readLogQuery(new URLSearchParams("size=50"), "clicks").pageSize).toBe(50);
+    expect(readLogQuery(new URLSearchParams("size=100"), "clicks").pageSize).toBe(100);
   });
   it("uses a seven-day default only for conversion logs", () => {
     expect(readLogQuery(new URLSearchParams(), "conversions")).toEqual({
       dateRange: { kind: "preset", key: "7d" },
       filters: [],
-      pageSize: 25,
+      pageSize: 50,
       search: "",
     });
     expect(readLogQuery(new URLSearchParams("range=3d"), "conversions").dateRange).toEqual({
@@ -232,7 +235,7 @@ describe("#1538 unified log search state", () => {
     expect(readLogQuery(new URLSearchParams("q=tid-42"), "clicks")).toEqual({
       dateRange: { kind: "preset", key: "24h" },
       filters: [],
-      pageSize: 25,
+      pageSize: 50,
       search: "tid-42",
     });
     const edge = "x".repeat(MAX_LOG_SEARCH_LENGTH);
