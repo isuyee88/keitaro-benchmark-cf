@@ -53,7 +53,7 @@ vi.mock("./lib/retention", () => ({
   purgeRetention: mocks.purgeRetention,
 }));
 
-import { scheduled, queueHasLiveWork } from "./cron";
+import { scheduled, queueHasLiveWork, batchQueueHasLiveWork } from "./cron";
 import type { Env } from "./types";
 
 describe("scheduled worker tasks", () => {
@@ -553,5 +553,25 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it("batchQueueHasLiveWork：支持 db.batch 单次合并探测，异常时 fail-open 全返 true", async () => {
+    const batch = vi.fn(async (_stmts: unknown[]) => [
+      { results: [{ 1: 1 }] },
+      { results: [] },
+      { results: [{ 1: 1 }] },
+    ]);
+    const db = { prepare: vi.fn((sql: string) => ({ sql })), batch };
+    const res = await batchQueueHasLiveWork(db as any, ["SELECT 1 FROM a", "SELECT 1 FROM b", "SELECT 1 FROM c"]);
+    expect(batch).toHaveBeenCalledOnce();
+    expect(res).toEqual([true, false, true]);
+
+    const failingDb = {
+      prepare: vi.fn((sql: string) => ({ sql })),
+      batch: vi.fn(async () => {
+        throw new Error("d1 batch down");
+      }),
+    };
+    expect(await batchQueueHasLiveWork(failingDb as any, ["SELECT 1 FROM a", "SELECT 1 FROM b"])).toEqual([true, true]);
   });
 });

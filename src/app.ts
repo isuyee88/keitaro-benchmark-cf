@@ -96,6 +96,32 @@ const SPA_ROOT_MARKER = '<div id="root">';
 const INLINE_SCRIPT_SOURCE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
 const CF_INSIGHTS_SCRIPT = "https://static.cloudflareinsights.com";
 const CF_INSIGHTS_CONNECT = "https://cloudflareinsights.com";
+const CSP_CACHE_MAX_ENTRIES = 16;
+const cspHeaderCache = new Map<string, string>();
+
+const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
+const PROBE_EXTENSION_RE =
+  /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
+
+/**
+ * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如 `.php`/`.env`/`.md`/`/.git`/`/@id/`/`/wp-*`），
+ * 在进入 `env.ASSETS.fetch()` 与 `hydrateSpaHtml()` 之前直接 404，避免把探测流量放大成 KV + SHA-256 开销。
+ */
+export function isLikelyProbeNotFoundPath(pathname: string): boolean {
+  const lower = pathname.toLowerCase();
+  if (ALLOWED_STATIC_ROOT_FILES.has(lower) || isAssetPath(pathname)) return false;
+  if (
+    lower.startsWith("/.git") ||
+    lower.startsWith("/.env") ||
+    lower.startsWith("/@id/") ||
+    lower.startsWith("/wp-") ||
+    lower.includes("/.git/") ||
+    lower.includes("/.env")
+  ) {
+    return true;
+  }
+  return PROBE_EXTENSION_RE.test(lower);
+}
 
 async function sha256Base64(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -105,7 +131,7 @@ async function sha256Base64(text: string): Promise<string> {
   return btoa(binary).replace(/=+$/, "");
 }
 
-function cspForHtml(html: string, hashes: string[]): string {
+function cspForHtml(_html: string, hashes: string[]): string {
   const scriptSrc = ["'self'", ...hashes.map((hash) => `'sha256-${hash}'`), CF_INSIGHTS_SCRIPT].join(" ");
   return [
     "default-src 'self'",
@@ -121,6 +147,22 @@ function cspForHtml(html: string, hashes: string[]): string {
   ].join("; ");
 }
 
+async function resolveSpaCspHeader(html: string): Promise<string> {
+  const scripts: string[] = [];
+  for (const match of html.matchAll(INLINE_SCRIPT_SOURCE)) scripts.push(match[1]);
+  const cacheKey = scripts.join("\0");
+  const cached = cspHeaderCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const hashes = await Promise.all(scripts.map((src) => sha256Base64(src)));
+  const header = cspForHtml(html, hashes);
+  if (cspHeaderCache.size >= CSP_CACHE_MAX_ENTRIES) {
+    const oldestKey = cspHeaderCache.keys().next().value;
+    if (oldestKey !== undefined) cspHeaderCache.delete(oldestKey);
+  }
+  cspHeaderCache.set(cacheKey, header);
+  return header;
+}
+
 function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     await next();
@@ -132,9 +174,7 @@ function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
     const html = await res.text();
     const headers = new Headers(res.headers);
     if (html.includes(SPA_ROOT_MARKER)) {
-      const hashes: string[] = [];
-      for (const match of html.matchAll(INLINE_SCRIPT_SOURCE)) hashes.push(await sha256Base64(match[1]));
-      headers.set("Content-Security-Policy", cspForHtml(html, hashes));
+      headers.set("Content-Security-Policy", await resolveSpaCspHeader(html));
       if (!headers.has("X-Frame-Options")) headers.set("X-Frame-Options", "DENY");
       if (!headers.has("Referrer-Policy")) headers.set("Referrer-Policy", "same-origin");
       if (!headers.has("X-Content-Type-Options")) headers.set("X-Content-Type-Options", "nosniff");
@@ -326,7 +366,9 @@ async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): P
 // Host 策略设置的 X-Robots-Tag 不会自动继承到 ASSETS 响应，这里显式复制（#147 安全语义）。
 app.notFound(async (c) => {
   const path = new URL(c.req.url).pathname;
-  if (isServicePath(path) || path === "/api") return c.json({ ok: false, status: 404 }, 404);
+  if (isServicePath(path) || path === "/api" || isLikelyProbeNotFoundPath(path)) {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
   const policy = c.get("hostPolicy");
   if (policy?.matched && policy.served && !policy.adminDashboardAllowed && !isAssetPath(path))
     return c.json({ ok: false, status: 404 }, 404);
