@@ -10,6 +10,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import ColumnPicker from "../components/ColumnPicker";
+import PageHeader from "../components/PageHeader";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
 import LogQuickFilterBar from "../components/LogQuickFilterBar";
@@ -328,8 +329,51 @@ function ClickLogView({
 
   return (
     <section className="flex min-h-[calc(100vh-88px)] flex-col">
-      <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.clicksLog", "Clicks log")}</h1>
+      <PageHeader
+        title={t("pageTitle.clicksLog", "Clicks log")}
+        className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2"
+        titleClassName="!mb-0 mr-2 shrink-0"
+        actionsClassName="ml-auto flex shrink-0 items-center gap-2"
+        actions={
+          <>
+            <ActionIcon
+              type="button"
+              variant="default"
+              size="input-xs"
+              aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
+              className="tc-icon-btn"
+              disabled={query.isFetching}
+              onClick={log.refresh}
+            >
+              <Icon
+                name="refresh"
+                width={18}
+                height={18}
+                className={
+                  query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"
+                }
+              />
+            </ActionIcon>
+            <ColumnPicker
+              columns={CLICK_COLUMNS.map((c) => ({
+                key: c.key,
+                label: logColumnLabel(c.key, c.label),
+                missing: c.missing,
+              }))}
+              visible={visibleKeys}
+              onToggle={toggleColumn}
+              onChange={changeColumns}
+              onReorder={columns.reorder}
+              onReset={() => {
+                setColumnState({ source: columnSource, visible: DEFAULT_CLICK_COLUMNS });
+                saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
+                onColsChange(DEFAULT_CLICK_COLUMNS);
+                columns.reset(DEFAULT_CLICK_COLUMNS);
+              }}
+            />
+          </>
+        }
+      >
         <Button
           type="button"
           variant="default"
@@ -353,42 +397,7 @@ function ClickLogView({
           maxLength={MAX_LOG_SEARCH_LENGTH}
           onChange={(e) => setSearchInput(e.currentTarget.value)}
         />
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <ActionIcon
-            type="button"
-            variant="default"
-            size="input-xs"
-            aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
-            className="tc-icon-btn"
-            disabled={query.isFetching}
-            onClick={log.refresh}
-          >
-            <Icon
-              name="refresh"
-              width={18}
-              height={18}
-              className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
-            />
-          </ActionIcon>
-          <ColumnPicker
-            columns={CLICK_COLUMNS.map((c) => ({
-              key: c.key,
-              label: logColumnLabel(c.key, c.label),
-              missing: c.missing,
-            }))}
-            visible={visibleKeys}
-            onToggle={toggleColumn}
-            onChange={changeColumns}
-            onReorder={columns.reorder}
-            onReset={() => {
-              setColumnState({ source: columnSource, visible: DEFAULT_CLICK_COLUMNS });
-              saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
-              onColsChange(DEFAULT_CLICK_COLUMNS);
-              columns.reset(DEFAULT_CLICK_COLUMNS);
-            }}
-          />
-        </div>
-      </header>
+      </PageHeader>
 
       {!log.error && (
         <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />

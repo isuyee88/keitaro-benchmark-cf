@@ -10,6 +10,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 
 import ColumnPicker from "../components/ColumnPicker";
+import PageHeader from "../components/PageHeader";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import EntityRefLink from "../components/EntityRefLink";
 import LogTextCell, { isCopyableLogColumn } from "../components/LogTextCell";
@@ -345,8 +346,51 @@ function ConversionLogView({
 
   return (
     <section className="flex min-h-[calc(100vh-88px)] flex-col">
-      <header className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="page-title !mb-0 mr-2 shrink-0">{t("pageTitle.conversionsLog", "Conversions log")}</h1>
+      <PageHeader
+        title={t("pageTitle.conversionsLog", "Conversions log")}
+        className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2"
+        titleClassName="!mb-0 mr-2 shrink-0"
+        actionsClassName="ml-auto flex shrink-0 items-center gap-2"
+        actions={
+          <>
+            <ActionIcon
+              type="button"
+              variant="default"
+              size="input-xs"
+              aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
+              className="tc-icon-btn"
+              disabled={query.isFetching}
+              onClick={log.refresh}
+            >
+              <Icon
+                name="refresh"
+                width={18}
+                height={18}
+                className={
+                  query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"
+                }
+              />
+            </ActionIcon>
+            <ColumnPicker
+              columns={CONVERSION_COLUMNS.map((c) => ({
+                key: c.key,
+                label: logColumnLabel(c.key, c.label),
+                missing: c.missing,
+              }))}
+              visible={visibleKeys}
+              onToggle={toggleColumn}
+              onChange={changeColumns}
+              onReorder={columns.reorder}
+              onReset={() => {
+                setColumnState({ source: columnSource, visible: DEFAULT_CONVERSION_COLUMNS });
+                saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
+                onColsChange(DEFAULT_CONVERSION_COLUMNS);
+                columns.reset(DEFAULT_CONVERSION_COLUMNS);
+              }}
+            />
+          </>
+        }
+      >
         <Button
           type="button"
           variant="default"
@@ -370,42 +414,7 @@ function ConversionLogView({
           maxLength={MAX_LOG_SEARCH_LENGTH}
           onChange={(e) => setSearchInput(e.currentTarget.value)}
         />
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <ActionIcon
-            type="button"
-            variant="default"
-            size="input-xs"
-            aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
-            className="tc-icon-btn"
-            disabled={query.isFetching}
-            onClick={log.refresh}
-          >
-            <Icon
-              name="refresh"
-              width={18}
-              height={18}
-              className={query.isFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
-            />
-          </ActionIcon>
-          <ColumnPicker
-            columns={CONVERSION_COLUMNS.map((c) => ({
-              key: c.key,
-              label: logColumnLabel(c.key, c.label),
-              missing: c.missing,
-            }))}
-            visible={visibleKeys}
-            onToggle={toggleColumn}
-            onChange={changeColumns}
-            onReorder={columns.reorder}
-            onReset={() => {
-              setColumnState({ source: columnSource, visible: DEFAULT_CONVERSION_COLUMNS });
-              saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
-              onColsChange(DEFAULT_CONVERSION_COLUMNS);
-              columns.reset(DEFAULT_CONVERSION_COLUMNS);
-            }}
-          />
-        </div>
-      </header>
+      </PageHeader>
 
       {!log.error && (
         <QueryErrorNotice scope="log" error={query.error} fetching={query.isFetching} onRetry={() => query.refetch()} />
