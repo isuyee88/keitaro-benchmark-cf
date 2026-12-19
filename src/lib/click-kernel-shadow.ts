@@ -55,10 +55,26 @@ function defaultEmit(event: ClickKernelShadowEvent): void {
   console.log(JSON.stringify(event));
 }
 
+const shadowBundleCache = new WeakMap<
+  object,
+  { campaignId: string; bundle: ReturnType<typeof compileBundleFromLiveConfig> }
+>();
+
+function getOrCompileShadowBundle(
+  campaignId: string,
+  liveConfig: NonNullable<LiveConfig>,
+): ReturnType<typeof compileBundleFromLiveConfig> {
+  const cached = shadowBundleCache.get(liveConfig as object);
+  if (cached && cached.campaignId === campaignId) return cached.bundle;
+  const bundle = compileBundleFromLiveConfig(campaignId, "shadow", liveConfig);
+  shadowBundleCache.set(liveConfig as object, { campaignId, bundle });
+  return bundle;
+}
+
 export function runClickKernelShadowCompare(opts: RunClickKernelShadowInput): ShadowDecisionDiff | null {
   try {
     if (!opts.liveConfig?.campaign) return null;
-    const bundle = compileBundleFromLiveConfig(opts.campaignId, "shadow", opts.liveConfig);
+    const bundle = getOrCompileShadowBundle(opts.campaignId, opts.liveConfig);
 
     const shadow = evaluateClickKernel(bundle, {
       clickId: opts.clickId,
