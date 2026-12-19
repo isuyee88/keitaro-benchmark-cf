@@ -176,14 +176,23 @@ async function fetchOriginContext({ repo, token, prNum, headSha }) {
   return { prBody, prTitle, commitMessage };
 }
 
-async function collectFailedJobs({ repo, token, runId }) {
-  if (!token || !runId) return [];
+/**
+ * Detect ghost workflow failures that never executed any job (e.g., action_required
+ * runs triggered by bot merge-base updates and later closed as failure on PR merge).
+ */
+export function isGhostEmptyFailure({ conclusion, totalJobs, fetched = true } = {}) {
+  return conclusion !== "success" && fetched === true && totalJobs === 0;
+}
+
+async function collectRunJobSummary({ repo, token, runId }) {
+  if (!token || !runId) return { fetched: false, totalJobs: 0, failedJobs: [] };
   try {
     const res = await ghFetch(`https://api.github.com/repos/${repo}/actions/runs/${runId}/jobs?per_page=100`, token);
-    if (!res.ok) return [];
+    if (!res.ok) return { fetched: false, totalJobs: 0, failedJobs: [] };
     const data = await res.json();
-    const failed = (data.jobs || []).filter((j) => j.conclusion === "failure").slice(0, 5);
-    const results = [];
+    const allJobs = Array.isArray(data.jobs) ? data.jobs : [];
+    const failed = allJobs.filter((j) => j.conclusion === "failure").slice(0, 5);
+    const failedJobs = [];
     for (const job of failed) {
       const failedSteps = (job.steps || []).filter((s) => s.conclusion === "failure").map((s) => s.name);
       let excerpt = "";
@@ -196,7 +205,7 @@ async function collectFailedJobs({ repo, token, runId }) {
       } catch {
         // ignore individual job log failure
       }
-      results.push({
+      failedJobs.push({
         id: job.id,
         name: job.name,
         htmlUrl: job.html_url,
@@ -204,9 +213,9 @@ async function collectFailedJobs({ repo, token, runId }) {
         excerpt,
       });
     }
-    return results;
+    return { fetched: true, totalJobs: allJobs.length, failedJobs };
   } catch {
-    return [];
+    return { fetched: false, totalJobs: 0, failedJobs: [] };
   }
 }
 
@@ -318,7 +327,17 @@ async function main() {
   const agentOrigin = parseAgentOrigin({ prBody, prTitle, commitMessage, headBranch });
   console.log(`Detected agent_origin=${agentOrigin}, prNum=${prNum}, conclusion=${conclusion}`);
 
-  const failedJobs = conclusion !== "success" ? await collectFailedJobs({ repo, token, runId }) : [];
+  const jobSummary =
+    conclusion !== "success"
+      ? await collectRunJobSummary({ repo, token, runId })
+      : { fetched: false, totalJobs: 0, failedJobs: [] };
+  if (isGhostEmptyFailure({ conclusion, totalJobs: jobSummary.totalJobs, fetched: jobSummary.fetched })) {
+    console.log(
+      `Skipping ghost failure run ${runId} (${workflowName}): 0 jobs executed (likely action_required / bot merge-base cleanup).`,
+    );
+    return;
+  }
+  const failedJobs = jobSummary.failedJobs;
 
   // If origin is Gemini and CI failed on a PR, post the extracted error log directly as a new PR comment
   // so Gemini can read it via public/PR comments after receiving the email notification.
