@@ -125,8 +125,7 @@ function compareBytes(a: number[], b: number[]): number {
   return 0;
 }
 
-function ipMatch(value: string, rule: string): boolean {
-  const address = ipaddr.process(value);
+function ipMatchParsed(address: ipaddr.IPv4 | ipaddr.IPv6, rule: string): boolean {
   if (rule.includes("/")) {
     const cidr = ipaddr.parseCIDR(rule);
     // Edge inputs normalize mapped IPv6 to IPv4; use the equivalent IPv4 prefix too.
@@ -188,10 +187,6 @@ function timeMatch(currentMinute: number, range: string): boolean {
 
 function textMatch(value: string, desired: string, row: FlowFilterRow): boolean {
   if (desired === "@empty") return value === "";
-  if (row.match === "regex") {
-    const compiled = getCompiledFilterRegex(desired);
-    return compiled ? compiled.test(value) : false;
-  }
   if (row.match === "mask") return filterMaskMatches(value, desired);
   if (row.match === "contains") return value.toLowerCase().includes(desired.toLowerCase());
   return value.toLowerCase() === desired.toLowerCase();
@@ -284,11 +279,22 @@ function numberHits(row: FlowFilterRow, value: string): BranchHint {
 }
 
 function ipHits(row: FlowFilterRow, value: string): BranchHint {
+  let address: ipaddr.IPv4 | ipaddr.IPv6;
   try {
-    return { hits: row.values.map((wanted) => ipMatch(value, wanted)) };
+    address = ipaddr.process(value);
   } catch {
     return { unavailable: "input_unavailable" };
   }
+  const hits: boolean[] = [];
+  for (const wanted of row.values) {
+    try {
+      hits.push(ipMatchParsed(address, wanted));
+    } catch {
+      console.warn({ event: "flow_filter_invalid_ip_rule", rule: wanted });
+      return { unavailable: "invalid_configuration" };
+    }
+  }
+  return { hits };
 }
 
 function regexHits(row: FlowFilterRow, value: string, dependencies: FlowFilterDependencies): BranchHint {

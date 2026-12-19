@@ -501,4 +501,28 @@ describe("flow_filter_unavailable AE telemetry (#1190 D4 F3)", () => {
       resetFlowFilterUnavailableWarnCacheForTest();
     }
   });
+
+  it("#1746 PR 2.2a: splits invalid IP rule from invalid request IP", () => {
+    const badRule = evaluateFlowFilters(
+      {
+        version: 2,
+        mode: "AND",
+        rows: [{ type: "ip", mode: "IS", values: ["10.0.0.1/99"], match: "exact", valueMode: "OR" }],
+      },
+      normalizeClickInput({ url: new URL("https://track.test/c/t"), ip: "203.0.113.5", now: 0 }),
+    );
+    expect(badRule.state).toBe("unavailable");
+    expect(badRule.rows[0].reason).toBe("invalid_configuration");
+
+    const badInput = evaluateFlowFilters(
+      {
+        version: 2,
+        mode: "AND",
+        rows: [{ type: "ip", mode: "IS", values: ["203.0.113.0/24"], match: "exact", valueMode: "OR" }],
+      },
+      normalizeClickInput({ url: new URL("https://track.test/c/t"), ip: "not-an-ip", now: 0 }),
+    );
+    expect(badInput.state).toBe("unavailable");
+    expect(badInput.rows[0].reason).toBe("input_unavailable");
+  });
 });
