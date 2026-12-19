@@ -68,7 +68,9 @@ test("#295 Source status choices survive a failed save, reopen and explicit clea
   await scope.getByRole("checkbox", { name: "Sale", exact: true }).check();
   await scope.getByRole("checkbox", { name: "Lead", exact: true }).check();
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect(page.getByTestId("entity-form-error")).toContainText("Source save unavailable");
+  const formError = page.getByTestId("entity-form-error");
+  await expect(formError).toContainText("Server error. Please try again later.");
+  await expect(formError).not.toContainText("Source save unavailable");
   await expect(scope.getByRole("checkbox", { name: "Sale", exact: true })).toBeChecked();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Scoped Source");
   await page.getByRole("button", { name: "Create", exact: true }).click();
