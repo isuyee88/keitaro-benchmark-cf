@@ -175,45 +175,51 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
 
   // #682 E2：低优先级巡检任务降频至每 5 分钟（若存在未完成的 repair pending 也可在整 5 分槽收敛）。
+  // 互不依赖的快照修复与 live-config 预热并行执行，压低 */5 Cron 单次 wall time。
   if (fiveMinuteSlot) {
-    try {
-      const repair = await repairRuntimeSnapshots(env, { limit: 10 });
-      if (repair.failed > 0) {
-        console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
-      } else if (repair.repaired > 0) {
-        console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
-      }
-    } catch {
-      console.warn(
-        JSON.stringify({
-          event: "runtime-snapshot-repair",
-          cron: controller.cron,
-          error: "snapshot-repair-unavailable",
-        }),
-      );
-    }
-
-    // #perf-P0-B：预热 active Campaign 的 live-config 到 KV + Cache API + L1 快照，
-    // 消除真实点击回源 D1 的冷击尾部（实测 cfgSrc=d1 的 workerMs p50=1076ms / p95=2152ms）。
-    // 开关 CONFIG_PREWARM_ENABLED=off 可停；单个 Campaign 失败只计数，不阻断后续任务。
-    try {
-      const prewarmed = await runWithTimeout(
-        prewarmActiveCampaignConfigs(env),
-        cronTaskTimeoutMs(env),
-        "live-config-prewarm",
-      );
-      if (prewarmed.attempted > 0) {
-        console.log(JSON.stringify({ event: "live-config-prewarm", cron: controller.cron, ...prewarmed }));
-      }
-    } catch (e) {
-      console.warn(
-        JSON.stringify({
-          event: "live-config-prewarm",
-          cron: controller.cron,
-          error: e instanceof Error ? e.message : String(e),
-        }),
-      );
-    }
+    await Promise.allSettled([
+      (async () => {
+        try {
+          const repair = await repairRuntimeSnapshots(env, { limit: 10 });
+          if (repair.failed > 0) {
+            console.warn(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+          } else if (repair.repaired > 0) {
+            console.log(JSON.stringify({ event: "runtime-snapshot-repair", cron: controller.cron, ...repair }));
+          }
+        } catch {
+          console.warn(
+            JSON.stringify({
+              event: "runtime-snapshot-repair",
+              cron: controller.cron,
+              error: "snapshot-repair-unavailable",
+            }),
+          );
+        }
+      })(),
+      // #perf-P0-B：预热 active Campaign 的 live-config 到 KV + Cache API + L1 快照，
+      // 消除真实点击回源 D1 的冷击尾部（实测 cfgSrc=d1 的 workerMs p50=1076ms / p95=2152ms）。
+      // 开关 CONFIG_PREWARM_ENABLED=off 可停；单个 Campaign 失败只计数，不阻断后续任务。
+      (async () => {
+        try {
+          const prewarmed = await runWithTimeout(
+            prewarmActiveCampaignConfigs(env),
+            cronTaskTimeoutMs(env),
+            "live-config-prewarm",
+          );
+          if (prewarmed.attempted > 0) {
+            console.log(JSON.stringify({ event: "live-config-prewarm", cron: controller.cron, ...prewarmed }));
+          }
+        } catch (e) {
+          console.warn(
+            JSON.stringify({
+              event: "live-config-prewarm",
+              cron: controller.cron,
+              error: e instanceof Error ? e.message : String(e),
+            }),
+          );
+        }
+      })(),
+    ]);
   }
 
   // A2（task-13）每日完整性对账：UTC 04:15 跑一次（真实 */5 槽；旧 04:17 永不触发，#1185），只读查询（conversions/outbox/AE vs rollup），
@@ -305,90 +311,94 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  // #682 E2：IP 库更新检查降频至每 5 分钟（源更新频率为天/周级，无需每分钟轮询 D1）。
+  // #682 E2：IP 库更新 / 流量源同步 / CAPI 自动投递 / 实体计数快照均降频至每 5 分钟且互不依赖，
+  // 通过 Promise.allSettled 并行执行，避免多路 D1/KV/外部 I/O 串行累加拖慢 */5 Cron wall time。
   if (fiveMinuteSlot) {
-    try {
-      const ipdb = await runIpDbUpdatesDue(env, nowMs);
-      if (ipdb?.length) console.log(JSON.stringify({ event: "ipdb-update", cron: controller.cron, results: ipdb }));
-    } catch (e) {
-      console.log(
-        JSON.stringify({
-          event: "ipdb-update",
-          cron: controller.cron,
-          error: e instanceof Error ? e.message : String(e),
-        }),
-      );
-    }
-
-    // 流量源成本 & 联盟 Offer 定时自动同步：前置 1 行索引探活，未开启定时同步时 0 KV / 0 外部调用。
-    if (
-      await queueHasLiveWork(
-        env.DB,
-        "SELECT 1 FROM sync_jobs WHERE enabled = 1 AND kind IN ('source_cost', 'network_offers') LIMIT 1",
-      )
-    ) {
-      try {
-        const synced = await runWithTimeout(runDueConnectorSyncs(env, nowMs), CRON_TASK_TIMEOUT_MS, "connector-sync");
-        if (synced.attempted > 0) {
-          console.log(JSON.stringify({ event: "connector-sync", cron: controller.cron, ...synced }));
-        }
-      } catch (e) {
-        console.warn(
-          JSON.stringify({
-            event: "connector-sync",
-            cron: controller.cron,
-            error: e instanceof Error ? e.message : String(e),
-          }),
-        );
-      }
-    }
-
-    // #1188 F8-P1：CAPI 转化自动投递（每 5 分钟）。读取 CAPI 配置，对每个启用平台执行
-    // runCapiDispatch——成功后游标前移（=标记已投递），失败游标不动，由下一次 cron 有界重试
-    // （单次内 CAPI_MAX_ATTEMPTS=2，不无限）。无启用平台 → 空转（0 外部调用）。手动 /dispatch 端点半点不碰。
-    if (env.DB) {
-      try {
-        const capiSummaries = await runCapiAutoDispatch(env, { now: () => nowMs });
-        if (capiSummaries.length > 0) {
+    await Promise.allSettled([
+      (async () => {
+        try {
+          const ipdb = await runIpDbUpdatesDue(env, nowMs);
+          if (ipdb?.length) console.log(JSON.stringify({ event: "ipdb-update", cron: controller.cron, results: ipdb }));
+        } catch (e) {
           console.log(
+            JSON.stringify({
+              event: "ipdb-update",
+              cron: controller.cron,
+              error: e instanceof Error ? e.message : String(e),
+            }),
+          );
+        }
+      })(),
+      // 流量源成本 & 联盟 Offer 定时自动同步：前置 1 行索引探活，未开启定时同步时 0 KV / 0 外部调用。
+      (async () => {
+        if (
+          !(await queueHasLiveWork(
+            env.DB,
+            "SELECT 1 FROM sync_jobs WHERE enabled = 1 AND kind IN ('source_cost', 'network_offers') LIMIT 1",
+          ))
+        )
+          return;
+        try {
+          const synced = await runWithTimeout(runDueConnectorSyncs(env, nowMs), CRON_TASK_TIMEOUT_MS, "connector-sync");
+          if (synced.attempted > 0) {
+            console.log(JSON.stringify({ event: "connector-sync", cron: controller.cron, ...synced }));
+          }
+        } catch (e) {
+          console.warn(
+            JSON.stringify({
+              event: "connector-sync",
+              cron: controller.cron,
+              error: e instanceof Error ? e.message : String(e),
+            }),
+          );
+        }
+      })(),
+      // #1188 F8-P1：CAPI 转化自动投递（每 5 分钟）。
+      (async () => {
+        if (!env.DB) return;
+        try {
+          const capiSummaries = await runCapiAutoDispatch(env, { now: () => nowMs });
+          if (capiSummaries.length > 0) {
+            console.log(
+              JSON.stringify({
+                event: "capi-autodispatch",
+                cron: controller.cron,
+                at: new Date(nowMs).toISOString(),
+                summaries: capiSummaries,
+              }),
+            );
+          }
+        } catch (e) {
+          console.warn(
             JSON.stringify({
               event: "capi-autodispatch",
               cron: controller.cron,
               at: new Date(nowMs).toISOString(),
-              summaries: capiSummaries,
+              error: e instanceof Error ? e.message : String(e),
             }),
           );
         }
-      } catch (e) {
-        console.warn(
-          JSON.stringify({
-            event: "capi-autodispatch",
-            cron: controller.cron,
-            at: new Date(nowMs).toISOString(),
-            error: e instanceof Error ? e.message : String(e),
-          }),
-        );
-      }
-    }
-  }
-
-  // #974(S1) 每 5 分钟刷新一次管理端实体计数快照（app_meta），避免 /api/admin/system/status 每次请求跑 7×COUNT(*)。
-  if (fiveMinuteSlot && env.DB) {
-    try {
-      await runWithTimeout(
-        refreshEntityCountsSnapshot(env.DB, new Date(nowMs).toISOString()),
-        CRON_TASK_TIMEOUT_MS,
-        "entity-counts-snapshot",
-      );
-    } catch (e) {
-      console.warn(
-        JSON.stringify({
-          event: "entity-counts-snapshot",
-          cron: controller.cron,
-          error: e instanceof Error ? e.message : String(e),
-        }),
-      );
-    }
+      })(),
+      // #974(S1) 每 5 分钟刷新一次管理端实体计数快照（app_meta），避免 /api/admin/system/status 每次请求跑 7×COUNT(*)。
+      (async () => {
+        if (!env.DB) return;
+        try {
+          await runWithTimeout(
+            refreshEntityCountsSnapshot(env.DB, new Date(nowMs).toISOString()),
+            CRON_TASK_TIMEOUT_MS,
+            "entity-counts-snapshot",
+          );
+        } catch (e) {
+          console.warn(
+            JSON.stringify({
+              event: "entity-counts-snapshot",
+              cron: controller.cron,
+              error: e instanceof Error ? e.message : String(e),
+            }),
+          );
+        }
+      })(),
+    ]);
   }
 
   // #1196 P1-y：每 5 分钟（utcMin % 5 === 0）评估指标告警，依赖 cooldown KV 防重复通知。
