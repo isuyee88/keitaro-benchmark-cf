@@ -10,6 +10,7 @@ import FlowFavouriteInsert from "../../components/FlowFavouriteInsert";
 import FlowProgressionSummary from "../../components/FlowProgressionSummary";
 import { Icon } from "../../components/icons";
 import type { CampaignFlowAssociationPatch } from "../../lib/flow-associations";
+import { safeErrorMessage } from "../../lib/safe-error";
 import { nowMs } from "./constants";
 import type { EditorConfirmState, FlowStatsRange } from "./types";
 
@@ -158,7 +159,7 @@ function FlowsEmptyOrError({
   if (flowsError) {
     return (
       <div role="alert" className="mt-4 text-sm text-[var(--tc-danger)]">
-        <p>{flowsError.message}</p>
+        <p>{safeErrorMessage(flowsError, "Could not load flows.")}</p>
         <Button type="button" variant="default" className="mt-2" onClick={() => void refetchFlows()}>
           Retry flows
         </Button>
