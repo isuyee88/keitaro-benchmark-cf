@@ -7,7 +7,7 @@
 import { executeBatch, prepareStmt, queryOne } from "../../infra/db";
 import type { Env } from "../../types";
 import { visibleFlowIdsSql as visibleFlowIds } from "../flow-visibility";
-import { readCampaignEpoch, readLiveConfigVersion } from "../live-config-cache";
+import { liveConfigCacheTtlSeconds, readCampaignEpoch, readLiveConfigVersion } from "../live-config-cache";
 import type { FlowDeliveryVersion } from "../runtime-delivery-versions";
 import { TieredCache } from "../tiered-cache";
 import { defaultPrivacy, defaultTrackingCookies, primary, settingAllowed, storage } from "./helpers";
@@ -104,8 +104,9 @@ export async function loadDeliverySideEffectControlsCached(
     }
     const fresh = await loadDeliverySideEffectControls(env.DB, campaignId);
     if (fresh.status !== "partial") {
+      const ttl = liveConfigCacheTtlSeconds(env);
       try {
-        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
+        await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: ttl });
       } catch {
         // KV 写失败不阻断返回
       }
@@ -175,8 +176,9 @@ export async function loadCurrentFlowCached(env: Env, version: FlowDeliveryVersi
       }
       const fresh = await currentFlow(env.DB, version);
       if (fresh !== null) {
+        const ttl = liveConfigCacheTtlSeconds(env);
         try {
-          await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: 300 });
+          await kv.put(cacheKey, JSON.stringify(fresh), { expirationTtl: ttl });
         } catch {
           // KV 写失败不阻断返回
         }

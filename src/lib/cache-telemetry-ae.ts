@@ -18,23 +18,29 @@ export interface CacheOutcomeRecord {
   at: number;
 }
 
-/** 编码为 AE datapoint（indexes=[命名空间, layer]；doubles=[at]；blobs=[outcome, cohort]）。 */
+/** 编码为 AE datapoint（单 index `[命名空间]` 满足 Cloudflare AE 限制；doubles=[at]；blobs=[outcome, cohort, layer]）。 */
 export function encodeCacheOutcomePoint(record: CacheOutcomeRecord) {
   return {
-    indexes: [CACHE_TELEMETRY_INDEX, record.layer],
+    indexes: [CACHE_TELEMETRY_INDEX],
     doubles: [record.at],
-    blobs: [record.outcome, record.cohort],
+    blobs: [record.outcome, record.cohort, record.layer],
   };
 }
 
 /** 非阻塞写一条缓存判定点到 AE；dataset 缺失/无 writeDataPoint 时静默跳过（不拖累热路径）。
- *  **绝不抛出**：写失败/编码异常都被吞掉（telemetry 是 best-effort，永远不得破坏点击热路径）。 */
+ *  **绝不抛出**：写失败/编码异常记录结构化告警后吞掉（telemetry 是 best-effort，永远不得破坏点击热路径）。 */
 export function writeCacheOutcomePoint(ae: AnalyticsEngineDataset | undefined, record: CacheOutcomeRecord): void {
   if (!ae || typeof ae.writeDataPoint !== "function") return;
   try {
     ae.writeDataPoint(encodeCacheOutcomePoint(record));
-  } catch {
-    /* 遥测写入失败/数据集未供应：静默丢弃，绝不向上抛出导致 503。 */
+  } catch (err) {
+    console.warn(
+      JSON.stringify({
+        event: "cache_telemetry_ae_write_failed",
+        layer: record.layer,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 }
 
