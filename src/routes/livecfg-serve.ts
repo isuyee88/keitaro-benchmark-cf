@@ -1,29 +1,17 @@
-// livecfg-serve.ts —— 受保护 live-config CDN 投递端点（用于"CDN 顶层"性能探针与渐变灰度）。
+// livecfg-serve.ts —— 受保护 live-config CDN 投递端点（Smart Tiered Cache 上级节点快照源）。
 //
-// 目的：让 `live-config` JSON 能经 Cloudflare CDN 缓存（Cache Everything + Tiered Cache，父层跨 colo 命中），
-// 从而把"冷 colo 首读"从回中心 KV/D1（~300-625ms）降到就近父层命中（~30-80ms）。
-// 渐进披露：端点默认对业务零影响（读取路径未接），仅提供跨 colo 探测与灰度测试入口；
-// 鉴权：`?t=<token>`，token = base64url(HMAC-SHA256(CLICK_TOKEN_SECRET, "livecfg-serve:" + campaignId)).slice(0,16)，
-// 防被爬/滥用；响应带长 `cache-control` 以让 Cache Rule 缓存整 URL。
+// 目的：让 `live-config` JSON 能经 Cloudflare CDN 缓存（Cache Rule + Smart Tiered Cache，父层跨 colo 命中），
+// 从而把"冷 colo 首读"从回中心 KV/D1（~300-850ms）降到就近父层命中（~25-120ms）。
+// 支持 `?format=snapshot` 返回 `{ version, token, config }` 信封，供冷 colo 直接回填本地 L1/L0。
+// 鉴权：`?t=<token>`，token = base64url(HMAC-SHA256(CLICK_TOKEN_SECRET, "livecfg-serve:" + campaignId)).slice(0,16)。
 import { Hono } from "hono";
 import type { Env } from "../types";
-import { readLiveClickConfigCached } from "../lib/live-config-cache";
+import { readLiveClickConfigCached, readLiveClickConfigSnapshot } from "../lib/live-config-cache";
+import { liveConfigServeToken } from "../lib/livecfg-serve-token";
 
-function b64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
+export { liveConfigServeToken };
 
-export async function liveConfigServeToken(secret: string, campaignId: string): Promise<string> {
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "sign",
-  ]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`livecfg-serve:${campaignId}`)));
-  return b64url(sig.slice(0, 16));
-}
+const SERVE_CACHE_CONTROL = "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400";
 
 export function createLiveConfigServeRoute() {
   const app = new Hono<{ Bindings: Env }>();
@@ -33,13 +21,26 @@ export function createLiveConfigServeRoute() {
     if (!c.env.CLICK_TOKEN_SECRET) return c.json({ ok: false }, 503);
     const expected = await liveConfigServeToken(c.env.CLICK_TOKEN_SECRET, campaignId);
     if (c.req.query("t") !== expected) return c.json({ ok: false }, 403);
+    const isSnapshot = c.req.query("format") === "snapshot";
+    if (isSnapshot) {
+      const snapshot = await readLiveClickConfigSnapshot(c.env, campaignId, "primary");
+      if (!snapshot) return c.json({ ok: false }, 404);
+      return new Response(JSON.stringify(snapshot), {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": SERVE_CACHE_CONTROL,
+          "x-livecfg-format": "snapshot",
+        },
+      });
+    }
     const config = await readLiveClickConfigCached(c.env, campaignId, "primary");
     if (!config) return c.json({ ok: false }, 404);
     return new Response(JSON.stringify(config), {
       status: 200,
       headers: {
         "content-type": "application/json; charset=utf-8",
-        "cache-control": "public, max-age=86400, s-maxage=86400, stale-while-revalidate=86400",
+        "cache-control": SERVE_CACHE_CONTROL,
       },
     });
   });

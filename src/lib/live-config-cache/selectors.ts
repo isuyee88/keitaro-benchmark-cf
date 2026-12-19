@@ -111,6 +111,40 @@ export async function readCampaignEpochAuthoritative(env: Env, campaignId: strin
   }
 }
 
+/**
+ * 绕过 isolate memo 读全局版本，但在配置了 `CONFIG_SELECTOR_EDGE_TTL_SEC` 时复用 KV 边缘缓存。
+ * 供后台 L1 重验使用，避免无变更期间持续触发跨区无缓存 KV 裸读。
+ */
+export async function readVersionEdgeCached(env: Env): Promise<string | null> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return null;
+  try {
+    const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+    const raw =
+      edgeTtl > 0 ? await cache.get(liveConfigVersionKey, { cacheTtl: edgeTtl }) : await cache.get(liveConfigVersionKey);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 绕过 isolate memo 读 Campaign 代次，但在配置了 `CONFIG_SELECTOR_EDGE_TTL_SEC` 时复用 KV 边缘缓存。
+ * 供后台 L1 重验使用，避免无变更期间持续触发跨区无缓存 KV 裸读。
+ */
+export async function readCampaignEpochEdgeCached(env: Env, campaignId: string): Promise<string | null | undefined> {
+  const cache = kv(env);
+  if (!cache || typeof cache.get !== "function") return undefined;
+  try {
+    const edgeTtl = selectorEdgeCacheTtlSeconds(env);
+    const key = liveConfigEpochKey(campaignId);
+    const raw = edgeTtl > 0 ? await cache.get(key, { cacheTtl: edgeTtl }) : await cache.get(key);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return undefined;
+  }
+}
+
 async function fetchCampaignEpochFromKv(
   env: Env,
   campaignId: string,

@@ -10,6 +10,7 @@ import {
   configL1SnapshotTtlSeconds,
   configSelectorMemoMs,
   contentKvCacheTtlSeconds,
+  selectorEdgeCacheTtlSeconds,
 } from "../env-tuning";
 import { loadLiveClickConfig } from "../live-click-config";
 import {
@@ -28,7 +29,7 @@ import {
   memoSet,
   setVersionMemo,
 } from "./memo-state";
-import { readCampaignEpochAuthoritative, readVersionForInvalidation } from "./selectors";
+import { readCampaignEpochEdgeCached, readVersionEdgeCached } from "./selectors";
 import { isLiveConfig, parseConfig, readApiJson } from "./ttl-and-codecs";
 import {
   epochScopedApiUrl,
@@ -66,7 +67,9 @@ export function scheduleL1Revalidation(
   const existing = l1RevalidationInFlight.get(campaignId);
   if (existing) return existing;
   const now = Date.now();
-  if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, configSelectorMemoMs(env))) return null;
+  const edgeIntervalMs = selectorEdgeCacheTtlSeconds(env) * 1000;
+  const throttleMs = Math.max(configSelectorMemoMs(env), edgeIntervalMs);
+  if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, throttleMs)) return null;
   l1RevalidatedAt.set(campaignId, now);
   const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot)
     .catch((): L1RevalidationOutcome => "changed")
@@ -147,9 +150,9 @@ async function revalidateL1Selector(
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
 ): Promise<L1RevalidationOutcome> {
   const revisionAtStart = getEpochRevision();
-  const version = await readVersionForInvalidation(env);
+  const version = await readVersionEdgeCached(env);
   if (version === null) return "unavailable";
-  const token = await readCampaignEpochAuthoritative(env, campaignId);
+  const token = await readCampaignEpochEdgeCached(env, campaignId);
   if (token === undefined) return "unavailable";
   if (version === snapshot.version && token === snapshot.token) return "unchanged";
   if (getEpochRevision() !== revisionAtStart) return "changed";
@@ -203,7 +206,7 @@ export function serveL1Snapshot(
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
   defer: DeferTask,
-  source: "l1" | "kv" = "l1",
+  source: "l1" | "cache" | "kv" = "l1",
 ): LiveConfig {
   const now = Date.now();
   setVersionMemo({ at: now, value: snapshot.version });
@@ -211,7 +214,7 @@ export function serveL1Snapshot(
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
   const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
   const commitSnapshot = (): Promise<void> | null =>
-    source === "kv"
+    source === "kv" || source === "cache"
       ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config)
       : refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot);
   if (revalidation) {
