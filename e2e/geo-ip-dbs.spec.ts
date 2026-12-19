@@ -350,7 +350,8 @@ test("#1547 两键保存部分失败：明确告知 ip_dbs 已保存、保留 re
 
   const alert = page.getByRole("alert").filter({ hasText: "IP database settings were saved" });
   await expect(alert).toBeVisible();
-  await expect(alert).toContainText("reputation write failed");
+  await expect(alert).toContainText("Server error. Please try again later.");
+  await expect(alert).not.toContainText("reputation write failed");
   await expect(alert).toContainText("retry Save");
   expect(h.state.saves.filter((s) => s.key === "ip_dbs")).toHaveLength(1);
   expect(h.repSaves).toHaveLength(1);

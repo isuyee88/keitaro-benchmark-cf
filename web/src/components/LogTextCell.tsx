@@ -91,7 +91,30 @@ export default function LogTextCell({ text, display, copyable = false }: LogText
         className="shrink-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
         onClick={handleCopy}
       >
-        <span className="text-[11px] leading-none">{copied ? "✓" : "⧉"}</span>
+        {copied ? (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            className="h-3 w-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+          >
+            <path d="M3 8.5 6.5 12 13 4.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            className="h-3 w-3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          >
+            <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.25" />
+            <path d="M10.5 5.5V3.75A1.25 1.25 0 0 0 9.25 2.5H3.75A1.25 1.25 0 0 0 2.5 3.75v5.5A1.25 1.25 0 0 0 3.75 10.5H5.5" />
+          </svg>
+        )}
       </ActionIcon>
     </span>
   );
