@@ -5,6 +5,7 @@ import {
   buildErrorCommentBody,
   cleanLogLine,
   extractFailureExcerpt,
+  isGhostEmptyFailure,
   parseAgentOrigin,
   redactSecrets,
 } from "./ci-agent-dispatch.mjs";
@@ -65,4 +66,12 @@ test("buildErrorCommentBody formats markdown with marker and failed job", () => 
   assert.ok(body.includes("<!-- agent-ci-error-log -->"));
   assert.ok(body.includes("e2e (playwright, shard 1/4)"));
   assert.ok(body.includes("Error: timeout"));
+});
+
+test("isGhostEmptyFailure filters only confirmed zero-job failure runs", () => {
+  assert.equal(isGhostEmptyFailure({ conclusion: "failure", totalJobs: 0, fetched: true }), true);
+  assert.equal(isGhostEmptyFailure({ conclusion: "action_required", totalJobs: 0, fetched: true }), true);
+  assert.equal(isGhostEmptyFailure({ conclusion: "failure", totalJobs: 0, fetched: false }), false);
+  assert.equal(isGhostEmptyFailure({ conclusion: "failure", totalJobs: 2, fetched: true }), false);
+  assert.equal(isGhostEmptyFailure({ conclusion: "success", totalJobs: 0, fetched: true }), false);
 });
