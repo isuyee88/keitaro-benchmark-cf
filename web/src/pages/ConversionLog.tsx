@@ -12,7 +12,7 @@ import { ActionIcon, Button, Group, TextInput } from "@mantine/core";
 import ColumnPicker from "../components/ColumnPicker";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import EntityRefLink from "../components/EntityRefLink";
-import LogTextCell from "../components/LogTextCell";
+import LogTextCell, { isCopyableLogColumn } from "../components/LogTextCell";
 import ToneValue from "../components/ToneValue";
 import StatusBadge from "../components/StatusBadge";
 import { logEntityForColumn } from "../lib/entity-link";
@@ -304,7 +304,12 @@ function ConversionLogView({
       const entity = logEntityForColumn(column.key);
       if (!column.missing && entity) {
         const id = String((row as unknown as Record<string, unknown>)[column.key] ?? "");
-        return <EntityRefLink entity={entity} id={id} label={column.value(row)} />;
+        const label = column.value(row);
+        return (
+          <span className="block max-w-[280px] truncate" title={String(label)}>
+            <EntityRefLink entity={entity} id={id} label={label} />
+          </span>
+        );
       }
       const text = String(column.value(row));
       if (column.missing) {
@@ -330,7 +335,9 @@ function ConversionLogView({
                 : stateKey;
         return <StatusBadge state={badgeState} label={logCellText(column.key, text)} />;
       }
-      return <LogTextCell text={text} display={logCellText(column.key, text)} />;
+      return (
+        <LogTextCell text={text} display={logCellText(column.key, text)} copyable={isCopyableLogColumn(column.key)} />
+      );
     },
   }));
 
