@@ -36,6 +36,7 @@ export {
   readCampaignEpoch,
   readLiveConfigVersion,
   readOfferEpoch,
+  readVersionForInvalidation,
 } from "./live-config-cache/selectors";
 
 export { readLiveClickConfigCached } from "./live-config-cache/config-reader";
@@ -48,6 +49,7 @@ export {
   prewarmCursorKey,
   readPrewarmCursor,
   writePrewarmCursor,
+  type PrewarmCampaignLiveConfigOptions,
 } from "./live-config-cache/prewarm";
 
 export {

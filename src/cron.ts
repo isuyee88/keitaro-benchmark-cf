@@ -2,7 +2,7 @@
 // 调度：wrangler.jsonc `triggers.crons`（UTC）。Cron 在整点后触发，汇总「最近 N 个完整小时」，
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
-import { queryOne } from "./infra/db";
+import { executeBatch, prepareStmt, queryOne } from "./infra/db";
 import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
 import { computeRollupFreshness } from "./routes/admin-rollup";
 import {
@@ -80,12 +80,44 @@ export async function queueHasLiveWork(
   }
 }
 
+/**
+ * 批量轻量索引探测：用单次 `db.batch()` 合并多个只读 `LIMIT 1` 探针，把 Cron 顶部的多次串行 D1 往返
+ * 压成 1 次；当测试替身未实现 `batch` 时并行回退到 `queueHasLiveWork`；`batch` 异常时 fail-open 返回全 `true`。
+ */
+export async function batchQueueHasLiveWork(db: D1Database | undefined, sqls: readonly string[]): Promise<boolean[]> {
+  if (sqls.length === 0) return [];
+  if (!db || typeof (db as { prepare?: unknown }).prepare !== "function") return sqls.map(() => true);
+  if (typeof (db as { batch?: unknown }).batch === "function") {
+    try {
+      const results = await executeBatch(
+        db,
+        sqls.map((sql) => prepareStmt(db, sql)),
+      );
+      return sqls.map((_, i) => {
+        const entry = results[i] as { results?: unknown[] } | undefined;
+        return Array.isArray(entry?.results) ? entry.results.length > 0 : true;
+      });
+    } catch {
+      return sqls.map(() => true);
+    }
+  }
+  return Promise.all(sqls.map((sql) => queueHasLiveWork(db, sql)));
+}
+
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
   const utcMin = new Date(nowMs).getUTCMinutes();
   const hasRealDb = Boolean(env.DB && typeof (env.DB as { prepare?: unknown }).prepare === "function");
-  // #753-C3：队列类任务前置轻量索引探测——空队列直接跳过主查询（0 全表扫描），有活或探测失败才执行。
-  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM conversion_context_jobs WHERE state = 'pending' LIMIT 1")) {
+  // #753-C3：队列类任务前置轻量索引探测——1 次 db.batch 合并 5 个 LIMIT 1 探针，空队列直接跳过主查询。
+  const [hasConversionJobs, hasPostbackOutbox, hasMonitoringTasks, hasPendingMutations, hasPendingPublications] =
+    await batchQueueHasLiveWork(env.DB, [
+      "SELECT 1 FROM conversion_context_jobs WHERE state = 'pending' LIMIT 1",
+      "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1",
+      "SELECT 1 FROM monitoring_tasks WHERE state = 'active' LIMIT 1",
+      "SELECT 1 FROM flow_runtime_mutations WHERE publication_state = 'pending' LIMIT 1",
+      "SELECT 1 FROM flow_campaign_publications WHERE generation <> published_generation LIMIT 1",
+    ]);
+  if (hasConversionJobs) {
     try {
       const contexts = await drainConversionContexts(env);
       if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
@@ -105,7 +137,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
     }
   }
-  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM postback_outbox WHERE state IN ('pending','in_flight') LIMIT 1")) {
+  if (hasPostbackOutbox) {
     try {
       const outbox = await drainPostbackOutbox(env.DB, {
         macroContextFallback: createAeMacroContextResolver(env),
@@ -139,7 +171,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
 
   const fiveMinuteSlot = !hasRealDb || utcMin % 5 === 0;
 
-  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM monitoring_tasks WHERE state = 'active' LIMIT 1")) {
+  if (hasMonitoringTasks) {
     try {
       const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
       if (monitoring.attempted > 0) {
@@ -152,16 +184,7 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     }
   }
 
-  if (
-    (await queueHasLiveWork(
-      env.DB,
-      "SELECT 1 FROM flow_runtime_mutations WHERE publication_state = 'pending' LIMIT 1",
-    )) ||
-    (await queueHasLiveWork(
-      env.DB,
-      "SELECT 1 FROM flow_campaign_publications WHERE generation <> published_generation LIMIT 1",
-    ))
-  ) {
+  if (hasPendingMutations || hasPendingPublications) {
     try {
       const publication = await drainFlowRuntimePublications(env);
       if (publication.attempted > 0) {

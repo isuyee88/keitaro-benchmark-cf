@@ -14,7 +14,15 @@
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
 import { configPrewarmActiveWindowHours, configPrewarmEnabled, configPrewarmMaxCampaigns } from "./env-tuning";
-import { prewarmCampaignLiveConfig, readPrewarmCursor, writePrewarmCursor } from "./live-config-cache";
+import {
+  prewarmCampaignLiveConfig,
+  readPrewarmCursor,
+  readVersionForInvalidation,
+  writePrewarmCursor,
+} from "./live-config-cache";
+
+/** 单轮 Cron 预热并发上限：既把 50 个 Campaign 的串行墙钟压缩 ~5x，又避免打爆 D1/KV 并发配额。 */
+const PREWARM_CONCURRENCY = 5;
 
 export interface PrewarmResult {
   /** 本轮扫描到的 active Campaign 数（受 max 限制）。 */
@@ -149,15 +157,33 @@ export async function prewarmActiveCampaignConfigs(
     await writePrewarmCursor(env, null);
   }
   result.attempted = ids.length;
-  for (const campaignId of ids) {
-    try {
-      const outcome = await prewarmCampaignLiveConfig(env, campaignId);
-      if (outcome === "written") result.warmed += 1;
-      else if (outcome === "failed") result.failed += 1;
-      else result.skipped += 1;
-    } catch {
-      result.failed += 1;
-    }
+  if (ids.length === 0) return result;
+  const version = await readVersionForInvalidation(env);
+  if (!version) {
+    result.skipped = ids.length;
+    return result;
   }
+  let nextIndex = 0;
+  const workerCount = Math.min(PREWARM_CONCURRENCY, ids.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < ids.length) {
+        const campaignId = ids[nextIndex];
+        nextIndex += 1;
+        if (!campaignId) continue;
+        try {
+          const outcome = await prewarmCampaignLiveConfig(env, campaignId, {
+            version,
+            skipIfKvPresent: true,
+          });
+          if (outcome === "written") result.warmed += 1;
+          else if (outcome === "failed") result.failed += 1;
+          else result.skipped += 1;
+        } catch {
+          result.failed += 1;
+        }
+      }
+    }),
+  );
   return result;
 }

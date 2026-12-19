@@ -217,4 +217,40 @@ describe("prewarmActiveCampaignConfigs", () => {
     expect(queryAllMock.mock.calls[1][2]).toEqual([2]);
     expect(kv.store.has(prewarmCursorKey)).toBe(false);
   });
+
+  it("事件驱动 KV 降写：当前代次 KV 键已存在时跳过 D1 回源与 KV 写入；代次变更后立即重新预热", async () => {
+    const store = new Map<string, string>([[liveConfigVersionKey, "vA"]]);
+    const getSpy = vi.fn(async (k: string) => store.get(k) ?? null);
+    const putSpy = vi.fn(async (k: string, v: string) => {
+      store.set(k, v);
+    });
+    const env = {
+      DB: {},
+      DOMAIN_CONFIG_CACHE: { get: getSpy, put: putSpy, delete: async (k: string) => void store.delete(k) },
+    } as unknown as Env;
+    queryAllMock.mockResolvedValue([{ id: 61 }, { id: 64 }, { id: 67 }]);
+
+    // 第 1 轮：冷 KV → 正常预热 3 个 Campaign，全局 version 仅读 1 次
+    const first = await prewarmActiveCampaignConfigs(env);
+    expect(first).toEqual({ attempted: 3, warmed: 3, failed: 0, skipped: 0 });
+    expect(loadLiveClickConfigMock).toHaveBeenCalledTimes(3);
+    const versionReads = getSpy.mock.calls.filter(([k]) => k === liveConfigVersionKey).length;
+    expect(versionReads).toBe(1);
+
+    // 第 2 轮：配置未变（同 version/epoch 下 KV 键已存在）→ 0 次 D1 回源、0 次 KV put
+    loadLiveClickConfigMock.mockClear();
+    putSpy.mockClear();
+    const second = await prewarmActiveCampaignConfigs(env);
+    expect(second).toEqual({ attempted: 3, warmed: 0, failed: 0, skipped: 3 });
+    expect(loadLiveClickConfigMock).not.toHaveBeenCalled();
+    expect(putSpy).not.toHaveBeenCalled();
+
+    // 第 3 轮：配置发生变更（全局 version 推进为 vB）→ 自动识别新代次并重新预热
+    store.set(liveConfigVersionKey, "vB");
+    resetLiveConfigCacheMemos();
+    const third = await prewarmActiveCampaignConfigs(env);
+    expect(third).toEqual({ attempted: 3, warmed: 3, failed: 0, skipped: 0 });
+    expect(loadLiveClickConfigMock).toHaveBeenCalledTimes(3);
+    expect(putSpy).toHaveBeenCalled();
+  });
 });
