@@ -16,6 +16,11 @@ import {
 import { loadLiveClickConfig } from "../live-click-config";
 import { parseL1Snapshot, readL1Snapshot, writeL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
 import { fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
+import {
+  publishLiveConfigManifest,
+  publishLiveConfigTieredSnapshot,
+  resolveLiveConfigTieredOrigin,
+} from "../livecfg-serve-token";
 import { scheduleSwrRefresh } from "../tiered-cache";
 import { seedL1Snapshot, serveL1Snapshot } from "./l1-revalidation";
 import {
@@ -68,11 +73,13 @@ function fillConfigCache(a: FillConfigArgs): void {
     const snap: LiveConfigL1Snapshot<LiveConfig> = { version: a.version, token: a.token, config: a.config };
     tasks.push(
       writeL1Snapshot<LiveConfig>(a.campaignId, a.cacheBase, snap, configL1SnapshotTtlSeconds(a.env)).catch(() => {}),
+      publishLiveConfigTieredSnapshot(a.env, a.campaignId, snap).catch(() => false),
+      publishLiveConfigManifest(a.env, a.version, { [a.campaignId]: a.token }).catch(() => false),
     );
-    if (cache && typeof cache.put === "function") {
+    if (!resolveLiveConfigTieredOrigin(a.env) && cache && typeof cache.put === "function") {
       tasks.push(
         cache
-          .put(liveConfigLatestKey(a.campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds })
+          .put(liveConfigLatestKey(a.campaignId), JSON.stringify(snap), { expirationTtl: kvTtlSeconds })
           .catch(() => {}),
       );
     }
@@ -197,7 +204,7 @@ async function trySnapshotFastPath(
     return { snapshot, source: "l1" };
   }
   const tieredStarted = observe ? performance.now() : 0;
-  const tieredSnap = await fetchTieredLiveConfigSnapshot(env, campaignId, cacheBase);
+  const tieredSnap = await fetchTieredLiveConfigSnapshot(env, campaignId);
   const tieredUsable = isSnapshotUsable(state, tieredSnap);
   if (tieredUsable && tieredSnap) {
     observe?.("cache_api", "hit", undefined, performance.now() - tieredStarted);
@@ -205,6 +212,7 @@ async function trySnapshotFastPath(
     observe?.("epoch", "l1", tieredSnap.token);
     return { snapshot: tieredSnap, source: "cache" };
   }
+  if (resolveLiveConfigTieredOrigin(env)) return null;
   return tryLatestKvSnapshot(env, campaignId, state, observe);
 }
 
@@ -410,10 +418,26 @@ export async function readLiveClickConfigSnapshot(
   readMode: HotPathReadMode = "primary",
 ): Promise<LiveConfigL1Snapshot<LiveConfig> | null> {
   if (!campaignId) return null;
-  const config = await readLiveClickConfigCached(env, campaignId, readMode);
-  if (!config) return null;
   const state = captureSelectorState(env, campaignId, undefined);
   const resolved = await resolveAuthoritativeSelectors(env, campaignId, state, undefined, undefined);
   if (!resolved) return null;
+  const { memoKey, kvKey } = epochScopedNames(resolved.version, resolved.token, campaignId);
+  const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
+  const apiUrl = epochScopedApiUrl(resolved.version, resolved.token, campaignId, cacheBase);
+  const tier = await tryContentCacheTiers(
+    env,
+    campaignId,
+    resolved.version,
+    resolved.token,
+    memoKey,
+    apiUrl,
+    kvKey,
+    cacheBase,
+    undefined,
+    undefined,
+    undefined,
+  );
+  const config = tier.hit ? tier.config : await defaultLoader(env.DB, campaignId, readMode);
+  if (!config) return null;
   return { version: resolved.version, token: resolved.token, config };
 }

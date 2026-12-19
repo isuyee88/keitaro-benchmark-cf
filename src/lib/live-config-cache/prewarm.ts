@@ -9,7 +9,12 @@ import { publishClickKernelBundle } from "../click-kernel-store";
 import { configL1SnapshotEnabled, configL1SnapshotTtlSeconds, contentKvCacheTtlSeconds } from "../env-tuning";
 import { loadLiveClickConfig } from "../live-click-config";
 import { writeL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
-import { purgeLiveConfigServeUrl } from "../livecfg-serve-token";
+import {
+  publishLiveConfigManifest,
+  publishLiveConfigTieredSnapshot,
+  purgeLiveConfigTieredUrls,
+  resolveLiveConfigTieredOrigin,
+} from "../livecfg-serve-token";
 import { bumpEpochRevision, clearMemosOnBump, memoSet } from "./memo-state";
 import { readCampaignEpoch, readVersionForInvalidation } from "./selectors";
 import { contentWriteTtlSeconds, liveConfigCacheTtlSeconds, writeApiJson } from "./ttl-and-codecs";
@@ -99,8 +104,12 @@ export async function bumpLiveConfigVersion(env: Env, options: BumpLiveConfigVer
     console.warn({ event: "livecfg_cache_version_bump_failed", caller, reason });
     clearMemosOnBump(null);
   }
+  if (bumped) {
+    await publishLiveConfigManifest(env, token).catch(() => false);
+    await purgeLiveConfigTieredUrls(env).catch(() => false);
+  }
   if (bumped && env.DB) {
-    // 方案 2 兜底（2026-12-09）：全局/fallback bump 后 fire-and-forget 预热全部 active campaign 到 KV。
+    // 方案 2 兜底（2026-12-09）：全局/fallback bump 后 fire-and-forget 预热全部 active campaign。
     // 动态 import 以断开 live-config-prewarm → 本模块的循环依赖。
     void import("../live-config-prewarm").then((m) => m.prewarmActiveCampaignConfigs(env)).catch(() => {});
   }
@@ -147,12 +156,17 @@ export async function prewarmCampaignConfig(
       const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
       writeTasks.push(
         writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
-        // latest 快照 key 不含 version/epoch：保持基础 config TTL（不可套用 contentWriteTtlSeconds）。
-        cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: ttlSeconds }),
+        publishLiveConfigTieredSnapshot(env, campaignId, snap).catch(() => false),
+        publishLiveConfigManifest(env, version, { [campaignId]: token }).catch(() => false),
       );
+      if (!resolveLiveConfigTieredOrigin(env)) {
+        writeTasks.push(
+          cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: kvTtlSeconds }),
+        );
+      }
     }
     await Promise.all(writeTasks);
-    void purgeLiveConfigServeUrl(env, campaignId).catch(() => false);
+    await purgeLiveConfigTieredUrls(env, [campaignId]).catch(() => false);
     return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */

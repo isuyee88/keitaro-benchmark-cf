@@ -9,7 +9,7 @@ import { prepareStmt } from "../../infra/db";
 import type { Env } from "../../types";
 import { flowCampaignReferencesSql } from "../flow-visibility";
 import { deleteL1Snapshot } from "../live-config-l1";
-import { purgeLiveConfigServeUrl } from "../livecfg-serve-token";
+import { publishLiveConfigManifest, purgeLiveConfigTieredUrls } from "../livecfg-serve-token";
 import { deleteCampaignMemoEntries, landingEpochMemo, offerEpochMemo, setVersionMemo } from "./memo-state";
 import { bumpLiveConfigVersion, prewarmCampaignConfig } from "./prewarm";
 import { bumpCampaignEpochWithToken, bumpEntityEpoch, readVersionForInvalidation } from "./selectors";
@@ -54,12 +54,16 @@ async function invalidateCampaigns(env: Env, campaignIds: string[], caller: stri
     );
   } else {
     const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
-    await Promise.all(
-      prewarmTargets.flatMap(({ campaignId }) => [
-        deleteL1Snapshot(campaignId, cacheBase),
-        purgeLiveConfigServeUrl(env, campaignId).catch(() => false),
-      ]),
-    );
+    const epochPatch: Record<string, string | null> = {};
+    for (const { campaignId, token } of prewarmTargets) epochPatch[campaignId] = token;
+    await Promise.all([
+      ...prewarmTargets.map(({ campaignId }) => deleteL1Snapshot(campaignId, cacheBase)),
+      ...(version !== null ? [publishLiveConfigManifest(env, version, epochPatch).catch(() => false)] : []),
+    ]);
+    await purgeLiveConfigTieredUrls(
+      env,
+      prewarmTargets.map(({ campaignId }) => campaignId),
+    ).catch(() => false);
   }
 }
 

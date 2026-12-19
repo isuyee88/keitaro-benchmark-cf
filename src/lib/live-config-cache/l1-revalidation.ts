@@ -29,6 +29,8 @@ import {
   memoSet,
   setVersionMemo,
 } from "./memo-state";
+import { fetchTieredLiveConfigManifest, fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
+import { publishLiveConfigTieredSnapshot, resolveLiveConfigTieredOrigin } from "../livecfg-serve-token";
 import { readCampaignEpochEdgeCached, readVersionEdgeCached } from "./selectors";
 import { isLiveConfig, parseConfig, readApiJson } from "./ttl-and-codecs";
 import {
@@ -68,7 +70,9 @@ export function scheduleL1Revalidation(
   if (existing) return existing;
   const now = Date.now();
   const edgeIntervalMs = selectorEdgeCacheTtlSeconds(env) * 1000;
-  const throttleMs = Math.max(configSelectorMemoMs(env), edgeIntervalMs);
+  const throttleMs = resolveLiveConfigTieredOrigin(env)
+    ? configSelectorMemoMs(env)
+    : Math.max(configSelectorMemoMs(env), edgeIntervalMs);
   if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, throttleMs)) return null;
   l1RevalidatedAt.set(campaignId, now);
   const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot)
@@ -90,7 +94,7 @@ async function readFreshLatestForRevalidation(
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") return null;
   try {
-    const raw = await cache.get(liveConfigLatestKey(campaignId));
+    const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
     const latest = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
     if (latest && latest.version === version && latest.token === token) return latest.config;
   } catch {
@@ -143,6 +147,23 @@ async function fetchConfigForRevalidation(
   return fallback ? { config: fallback, latestFresh: false } : null;
 }
 
+async function readCurrentSelectorsForRevalidation(
+  env: Env,
+  campaignId: string,
+): Promise<{ version: string; token: string | null; fromTiered: boolean } | null> {
+  if (resolveLiveConfigTieredOrigin(env)) {
+    const manifest = await fetchTieredLiveConfigManifest(env);
+    if (manifest) {
+      return { version: manifest.version, token: manifest.epochs[campaignId] ?? null, fromTiered: true };
+    }
+  }
+  const version = await readVersionEdgeCached(env);
+  if (version === null) return null;
+  const token = await readCampaignEpochEdgeCached(env, campaignId);
+  if (token === undefined) return null;
+  return { version, token, fromTiered: false };
+}
+
 async function revalidateL1Selector(
   env: Env,
   campaignId: string,
@@ -150,10 +171,9 @@ async function revalidateL1Selector(
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
 ): Promise<L1RevalidationOutcome> {
   const revisionAtStart = getEpochRevision();
-  const version = await readVersionEdgeCached(env);
-  if (version === null) return "unavailable";
-  const token = await readCampaignEpochEdgeCached(env, campaignId);
-  if (token === undefined) return "unavailable";
+  const current = await readCurrentSelectorsForRevalidation(env, campaignId);
+  if (!current) return "unavailable";
+  const { version, token, fromTiered } = current;
   if (version === snapshot.version && token === snapshot.token) return "unchanged";
   if (getEpochRevision() !== revisionAtStart) return "changed";
 
@@ -162,8 +182,12 @@ async function revalidateL1Selector(
   epochMemo.set(campaignId, { token, at: changedAt });
   await deleteL1Snapshot(campaignId, cacheBase);
 
-  const fetched = await fetchConfigForRevalidation(env, campaignId, cacheBase, version, token);
-  if (!fetched?.latestFresh) {
+  const tieredSnap = fromTiered ? await fetchTieredLiveConfigSnapshot(env, campaignId) : null;
+  const tieredFresh = tieredSnap && tieredSnap.version === version && tieredSnap.token === token;
+  const fetched = tieredFresh
+    ? { config: tieredSnap.config, latestFresh: true }
+    : await fetchConfigForRevalidation(env, campaignId, cacheBase, version, token);
+  if (!fromTiered && !fetched?.latestFresh) {
     const cache = kv(env);
     if (cache && typeof cache.delete === "function") {
       await cache.delete(liveConfigLatestKey(campaignId)).catch(() => {});
@@ -175,12 +199,11 @@ async function revalidateL1Selector(
   setVersionMemo({ at: doneAt, value: version });
   epochMemo.set(campaignId, { token, at: doneAt });
   memoSet(epochScopedNames(version, token, campaignId).memoKey, fetched.config);
-  await writeL1Snapshot<LiveConfig>(
-    campaignId,
-    cacheBase,
-    { version, token, config: fetched.config },
-    configL1SnapshotTtlSeconds(env),
-  );
+  const freshSnap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config: fetched.config };
+  await Promise.all([
+    writeL1Snapshot<LiveConfig>(campaignId, cacheBase, freshSnap, configL1SnapshotTtlSeconds(env)),
+    ...(tieredFresh ? [] : [publishLiveConfigTieredSnapshot(env, campaignId, freshSnap).catch(() => false)]),
+  ]);
   return "changed";
 }
 

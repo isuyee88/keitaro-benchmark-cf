@@ -47,6 +47,8 @@
   "workers_dev": true,
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
+    "LIVECFG_TIERED_ORIGIN": "https://cfg.isuyee.com",
+    "CF_ZONE_ID": "12a2e6ec48886c155720137cc99f9565",
     "LANDING_DELIVERY_PUBLISHER": "1",
     // #881 Phase 3：管理端边缘首屏预注入（内联 window.__DSH_INITIAL__，含 currency/timezone/品牌元数据）。
     // 默认开，显著减少首屏 /api/runtime/*、/api/branding 串行请求；回退=在控制台把本变量改为 false（无需重发）。
@@ -90,7 +92,7 @@
     // 且与「低更新频率、可容忍旧值」前提一致。回滚=改回 0 或删掉本行。
     "CONFIG_SELECTOR_EDGE_TTL_SEC": "30",
     // Cron live-config 定时预热（#perf-P0-B）：消除真实点击回源 D1 的冷击尾部。off 停止定时预热。
-    "CONFIG_PREWARM_ENABLED": "on",
+    "CONFIG_PREWARM_ENABLED": "off",
     "CONFIG_PREWARM_MAX_CAMPAIGNS": "50",
     // Cron 预热活跃窗口（小时）：默认 24，允许 0..720（0=全量 active）；只预热近期有点击/转化或最近更新的 active campaign，削减无流量空写 KV。
     "CONFIG_PREWARM_ACTIVE_WINDOW_HOURS": "24",
