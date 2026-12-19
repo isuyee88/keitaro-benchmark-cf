@@ -149,4 +149,41 @@ describe("#194 export history pagination", () => {
     expect(response.status).toBe(200);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
+
+  it("records created_by from JWT sub on POST and supports ?created_by= filtering (#1198 F9)", async () => {
+    const analystAuth = `Bearer ${(await signJwt("analyst-alice", SECRET)).token}`;
+    const postAdmin = await app.request(
+      "/api/admin/exports",
+      {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json" },
+        body: JSON.stringify({ fileName: "admin-report.csv", format: "csv", content: "a,b\r\n1,2\r\n" }),
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as any,
+    );
+    expect(postAdmin.status).toBe(201);
+    const adminBody = (await postAdmin.json()) as { row: { created_by: string; file_name: string } };
+    expect(adminBody.row.created_by).toBe("admin");
+
+    const postAnalyst = await app.request(
+      "/api/admin/exports",
+      {
+        method: "POST",
+        headers: { authorization: analystAuth, "content-type": "application/json" },
+        body: JSON.stringify({ fileName: "alice-report.csv", format: "csv", content: "c,d\r\n3,4\r\n" }),
+      },
+      { DB, ADMIN_JWT_SECRET: SECRET } as any,
+    );
+    expect(postAnalyst.status).toBe(201);
+    const analystBody = (await postAnalyst.json()) as { row: { created_by: string } };
+    expect(analystBody.row.created_by).toBe("analyst-alice");
+
+    const filtered = await list("created_by=analyst-alice");
+    expect(filtered.total).toBe(1);
+    expect(filtered.rows.map((r) => r.file_name)).toEqual(["alice-report.csv"]);
+    expect((filtered.rows[0] as unknown as { created_by: string }).created_by).toBe("analyst-alice");
+
+    const bad = await call(`/api/admin/exports?created_by=${"x".repeat(129)}`);
+    expect(bad.status).toBe(400);
+  });
 });

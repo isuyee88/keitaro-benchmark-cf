@@ -122,6 +122,8 @@ const MIGRATIONS = [
   "0095_placement_telemetry_and_rules.sql",
   // #1689 Phase 2 P1：小时粒度滚动时间窗表与 L3 转化延迟缓冲列（expand-only）。
   "0096_placement_stats_hourly.sql",
+  // #1198 D12 F9：exported_reports 创建者归属列与索引（expand-only）。
+  "0097_exported_reports_created_by.sql",
 ];
 
 interface SqliteStatement {
