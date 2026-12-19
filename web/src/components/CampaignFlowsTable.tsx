@@ -192,6 +192,17 @@ function FlowActionsCell(props: FlowActionsCellProps) {
   );
 }
 
+function renderFlowTarget(id: unknown, name: unknown) {
+  if (id == null || id === "") return "—";
+  const label = typeof name === "string" ? name.trim() : "";
+  const text = label ? `${label} (#${String(id)})` : `#${String(id)}`;
+  return (
+    <span className="block max-w-[180px] truncate" title={text}>
+      {text}
+    </span>
+  );
+}
+
 function buildConfigColumns(
   props: CampaignFlowsTableProps,
   tr: CampaignFlowsLabelResolver,
@@ -212,11 +223,15 @@ function buildConfigColumns(
         </span>
       ),
     },
-    { accessor: "offer_id", title: tr("campaignFlows.col.offer", "Offer"), render: (f) => String(f.offer_id ?? "—") },
+    {
+      accessor: "offer_id",
+      title: tr("campaignFlows.col.offer", "Offer"),
+      render: (f) => renderFlowTarget(f.offer_id, f.offer_name),
+    },
     {
       accessor: "landing_id",
       title: tr("campaignFlows.col.landing", "Landing page"),
-      render: (f) => String(f.landing_id ?? "—"),
+      render: (f) => renderFlowTarget(f.landing_id, f.landing_name),
     },
     {
       accessor: "is_default",
@@ -343,36 +358,12 @@ function buildStateColumns(
 }
 
 function buildActionColumns(props: CampaignFlowsTableProps): DataTableColumn<Record<string, unknown>>[] {
-  const {
-    associationBusy,
-    progressionFlowId,
-    clonePending,
-    archivePending,
-    onToggleProgression,
-    onOpenEdit,
-    onClone,
-    onDetach,
-    onArchive,
-  } = props;
   return [
     {
       accessor: "actions",
       title: "",
       sortable: false,
-      render: (f) => (
-        <FlowActionsCell
-          f={f}
-          busy={associationBusy === String(f.id)}
-          progressionFlowId={progressionFlowId}
-          clonePending={clonePending}
-          archivePending={archivePending}
-          onToggleProgression={onToggleProgression}
-          onOpenEdit={onOpenEdit}
-          onClone={onClone}
-          onDetach={onDetach}
-          onArchive={onArchive}
-        />
-      ),
+      render: (f) => <FlowActionsCell {...props} f={f} busy={props.associationBusy === String(f.id)} />,
     },
   ];
 }
@@ -388,6 +379,10 @@ export default function CampaignFlowsTable(props: CampaignFlowsTableProps) {
         getKey={(f) => String(f.id)}
         emptyText={tr("campaignFlows.empty", "There are no flows yet.")}
         testId="campaign-flows"
+        pinFirst
+        resizableColumns
+        storeColumnsKey="campaign-flows-v1"
+        columnToggleKey="campaign-flows-cols-v1"
         rowClassName={(f) => (String(f.state ?? "active") !== "active" ? "opacity-50" : undefined)}
         columns={[...buildConfigColumns(props, tr), ...buildStateColumns(props, tr), ...buildActionColumns(props)]}
       />
