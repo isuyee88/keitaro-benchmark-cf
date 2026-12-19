@@ -11,6 +11,7 @@ import type { CampaignFlowAssociationPatch } from "../../lib/flow-associations";
 import type { FlowCountState, FlowFilterDraftCount } from "../../lib/flow-display";
 import type { FlowPoolEntry } from "../../lib/flow-pools";
 import type { parseRulesResult } from "../../lib/lists";
+import { safeErrorMessage } from "../../lib/safe-error";
 import type { useFlowCreation } from "../../lib/use-flow-creation";
 import { CampaignEditorTopBar } from "./CampaignEditorTopBar";
 import { CampaignFlowsPanel } from "./CampaignFlowsPanel";
@@ -235,7 +236,7 @@ export function CampaignEditorSection(props: CampaignEditorSectionProps) {
         <h1 className="sr-only">{singular} 编辑器</h1>
         {Boolean(err) && !qIsError && (
           <p role="alert" data-testid="entity-form-error" className="mb-3 text-sm text-[var(--tc-neg)]">
-            {(err as Error).message}
+            {safeErrorMessage(err)}
           </p>
         )}
         <CampaignEditorTopBar {...props} />
