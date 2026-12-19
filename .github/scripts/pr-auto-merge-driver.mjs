@@ -291,6 +291,17 @@ export async function runAutoMerge({
 
     // 仅 action=merge 且 allow=true 才允许合并；block/未知一律 fail-closed。
     if (decision.action !== "merge" || decision.allow !== true) {
+      // 上游 pull_request CI 已失败并告警时，首轮 block 不重复抛红，避免 main 上产生双倍 pr-auto-merge 失败噪音（CI-B2）；
+      // 复验轮（attempt > 1）仍 fail-closed 抛错，确保 update-branch 后的回归必被告警。
+      if (
+        attempt === 1 &&
+        workflowRun.event === "pull_request" &&
+        workflowRun.conclusion === "failure" &&
+        decision.action === "block"
+      ) {
+        log(`::warning::Auto-merge skipped (upstream CI already failed): ${decision.reason}`);
+        return { outcome: "skip", reason: decision.reason };
+      }
       throw new Error(`Auto-merge blocked: ${decision.reason}`);
     }
     const headToMerge = pr.head?.sha;
