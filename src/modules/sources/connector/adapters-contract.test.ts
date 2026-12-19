@@ -681,7 +681,11 @@ describe("#1193 F2 成本适配器 mock 契约", () => {
     expect(exchanges).toBe(1);
     expect(reports).toBe(2);
     const exchange = calls.find((c) => c.url.includes("/oauth/access_token"))!;
-    const decoded = decodeURIComponent(exchange.url);
+    expect(exchange.method).toBe("POST");
+    expect(exchange.url).not.toContain("client_secret");
+    expect(exchange.url).not.toContain("fb_exchange_token");
+    expect(exchange.headers["content-type"]).toContain("application/x-www-form-urlencoded");
+    const decoded = decodeURIComponent(exchange.body ?? "");
     expect(decoded).toContain("grant_type=fb_exchange_token");
     expect(decoded).toContain("client_id=app-id");
     expect(decoded).toContain("client_secret=app-secret");
