@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
-import { clickPhaseSegments, collectClickMark, flowMatches } from "./click";
-import { toFlowConfig } from "../lib/flow-config";
+import { clickPhaseSegments, collectClickMark } from "./click";
+import { normalizeClickInput } from "../lib/click-input";
+import { matchesNormalizedFlow } from "../lib/flow-filter-match";
+import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import { liveConfigCacheKey, liveConfigVersionKey, resetLiveConfigCacheMemos } from "../lib/live-config-cache";
@@ -1964,7 +1966,31 @@ describe("#347 stream 层：isUniqueBatch 批判定 + AE d5", () => {
 });
 
 describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_selection 快照", () => {
-  // 直测求值器纯函数（flowMatches export）；请求级接线（预取门控/计数/回退）由末两条用例覆盖。
+  // 直测求值器纯函数（matchesNormalizedFlow）；请求级接线（预取门控/计数/回退）由末两条用例覆盖。
+  const evalFlow = (
+    flow: FlowConfig,
+    d: { country: string; device: string; subId: string; keyword: string },
+    sourceId: string,
+    unique = true,
+    clicks24h: Map<string, number> | null = null,
+  ) => {
+    const input = normalizeClickInput({
+      url: new URL("https://input.example/"),
+      cf: { country: d.country },
+      sourceFallback: sourceId,
+    });
+    const avail = (value: string) => ({ state: "available" as const, value });
+    const values = {
+      ...input.values,
+      device: avail(d.device),
+      subid: avail(d.subId),
+      keyword: avail(d.keyword),
+    };
+    const counts = clicks24h
+      ? new Map([...clicks24h].map(([id, value]) => [id, { per_hour: 0, rolling_24h: value, all_time: value }]))
+      : null;
+    return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
+  };
   const baseFlow = {
     flowId: "f-1",
     campaignId: "camp-1",
@@ -1980,36 +2006,36 @@ describe("#138 过滤器 per-row IS NOT（__negate）+ Limit clicks + offer_sele
 
   it("__negate：country IS NOT US → US 不匹配、DE 匹配", () => {
     const f = { ...baseFlow, filters: '{"__negate":["country"],"country":["US"]}' };
-    expect(flowMatches(f, dims, "", true)).toBe(false);
-    expect(flowMatches(f, { ...dims, country: "DE" }, "", true)).toBe(true);
+    expect(evalFlow(f, dims, "", true)).toBe(false);
+    expect(evalFlow(f, { ...dims, country: "DE" }, "", true)).toBe(true);
   });
 
   it("__negate 与正向条 AND 组合：IS US + IS NOT keyword vpn", () => {
     const f = { ...baseFlow, filters: '{"__negate":["keyword"],"country":["US"],"keyword":["vpn"]}' };
-    expect(flowMatches(f, { ...dims, keyword: "vpn-offer" }, "", true)).toBe(false);
-    expect(flowMatches(f, { ...dims, keyword: "shoes" }, "", true)).toBe(true);
-    expect(flowMatches(f, { ...dims, country: "DE", keyword: "shoes" }, "", true)).toBe(false);
+    expect(evalFlow(f, { ...dims, keyword: "vpn-offer" }, "", true)).toBe(false);
+    expect(evalFlow(f, { ...dims, keyword: "shoes" }, "", true)).toBe(true);
+    expect(evalFlow(f, { ...dims, country: "DE", keyword: "shoes" }, "", true)).toBe(false);
   });
 
   it("存量 uniqueness hack 回归：values ['false'] 仍表 IS NOT（老访客才命中）", () => {
     const f = { ...baseFlow, filters: '{"uniqueness":["false"]}' };
-    expect(flowMatches(f, dims, "", false)).toBe(true);
-    expect(flowMatches(f, dims, "", true)).toBe(false);
+    expect(evalFlow(f, dims, "", false)).toBe(true);
+    expect(evalFlow(f, dims, "", true)).toBe(false);
   });
 
   it("limit_clicks：未达上限命中，达上限或计数不可用不命中（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["100"]}' };
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 99]]))).toBe(true);
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 100]]))).toBe(false);
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 150]]))).toBe(false);
+    expect(evalFlow(f, dims, "", true, new Map([["f-1", 99]]))).toBe(true);
+    expect(evalFlow(f, dims, "", true, new Map([["f-1", 100]]))).toBe(false);
+    expect(evalFlow(f, dims, "", true, new Map([["f-1", 150]]))).toBe(false);
     // 不可用计数不能伪装成 0 或被 IS NOT 反转为匹配。
-    expect(flowMatches(f, dims, "", true, null)).toBe(false);
-    expect(flowMatches(f, dims, "", true)).toBe(false);
+    expect(evalFlow(f, dims, "", true, null)).toBe(false);
+    expect(evalFlow(f, dims, "", true)).toBe(false);
   });
 
   it("limit_clicks 非法阈值拒绝该 Flow（#190）", () => {
     const f = { ...baseFlow, filters: '{"limit_clicks":["0"]}' };
-    expect(flowMatches(f, dims, "", true, new Map([["f-1", 999]]))).toBe(false);
+    expect(evalFlow(f, dims, "", true, new Map([["f-1", 999]]))).toBe(false);
   });
 
   it("toFlowConfig：offer_selection 缺省/界外收敛 before_click；after_click 透传", () => {

@@ -6,11 +6,9 @@ import type { IpReputation } from "../../shared/ip-reputation";
 import type { ClickAnalyticsRow } from "./ae";
 import { evaluateBotEvidence, type BotEvidenceSettings, type BotEvidenceSource } from "./bot-evidence";
 import type { CampaignConfig } from "./campaign-config";
-import { normalizeClickInput, type NormalizedClickInput } from "./click-input";
+import type { NormalizedClickInput } from "./click-input";
 import type { ClickRequestContext } from "./click-request-context";
 import { resolveClickCost as resolveClickCostModel } from "./cost-model";
-import type { FlowConfig } from "./flow-config";
-import { matchesNormalizedFlow } from "./click-legacy-snapshots";
 import { ipReputationContext } from "./ip-reputation";
 import { resolveAliasParam, type RuntimeSettings } from "./runtime-settings";
 import type { BotSettings } from "./settings";
@@ -56,31 +54,6 @@ export function botEvidenceSettingsFrom(bots: BotSettings): BotEvidenceSettings 
     trustedAsnList: bots.trustedAsnList,
     trustedIpList: bots.trustedIpList,
   };
-}
-
-export function flowMatches(
-  flow: FlowConfig,
-  dims: { country: string; device: string; subId: string; keyword: string },
-  sourceId: string,
-  unique = true,
-  flowClicksToday: Map<string, number> | null = null,
-): boolean {
-  const input = normalizeClickInput({
-    url: new URL("https://input.example/"),
-    cf: { country: dims.country },
-    sourceFallback: sourceId,
-  });
-  const available = (value: string) => ({ state: "available" as const, value });
-  const values = {
-    ...input.values,
-    device: available(dims.device),
-    subid: available(dims.subId),
-    keyword: available(dims.keyword),
-  };
-  const counts = flowClicksToday
-    ? new Map([...flowClicksToday].map(([id, value]) => [id, { per_hour: value, rolling_24h: value, all_time: value }]))
-    : null;
-  return matchesNormalizedFlow(flow, { ...input, values }, unique, counts);
 }
 
 export function resolveClickCost(
