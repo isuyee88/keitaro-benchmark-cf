@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 
 import { HELP_MENU, HELP_TOPICS, type HelpTopic } from "../lib/help";
 
-import Modal from "./Modal";
+import TcDetailDrawer from "./TcDetailDrawer";
 
 /** #474：帮助主题 → 既有导航标签键（复用 shell.nav / ui 键，避免重复文案）。
  * 正文段落仍由 lib/help.ts 提供（不在本包写集），本包只收口菜单标签与弹层标题。 */
@@ -93,16 +93,13 @@ function HelpPanel({
     };
   }, [returnFocus]);
   return (
-    <Modal title={`${t("shell.help")} · ${title}`} onClose={onClose}>
-      <div
-        data-testid="help-panel-body"
-        className="max-h-[70dvh] space-y-3 overflow-y-auto pr-1 text-sm text-[var(--tc-text)]"
-      >
+    <TcDetailDrawer title={`${t("shell.help")} · ${title}`} onClose={onClose}>
+      <div data-testid="help-panel-body" className="space-y-3 pr-1 text-sm text-[var(--tc-text)]">
         {content.paragraphs.map((paragraph, index) => (
           <p key={paragraph}>{t(`help.${topic}.p${index + 1}`, { defaultValue: paragraph })}</p>
         ))}
       </div>
-    </Modal>
+    </TcDetailDrawer>
   );
 }
 
