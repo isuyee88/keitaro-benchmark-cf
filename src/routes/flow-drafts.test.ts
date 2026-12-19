@@ -450,7 +450,7 @@ describe("independent Flow drafts (#242)", () => {
     expect((await call("DELETE", `/api/admin/flows/${row.id}`)).status).toBe(200);
     if (kind === "retention") {
       DB.raw.prepare("UPDATE flows SET archived_at=? WHERE id=?").run("2000-01-01T00:00:00Z", row.id);
-      expect((await call("GET", "/api/admin/archive?entity=flows")).status).toBe(200);
+      expect((await call("POST", "/api/admin/archive/purge-expired")).status).toBe(200);
     } else {
       expect((await call("DELETE", "/api/admin/archive")).status).toBe(200);
     }
