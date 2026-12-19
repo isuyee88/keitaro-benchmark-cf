@@ -17,6 +17,7 @@ import {
 } from "../lib/flow-favourite-insert";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { closeIntent } from "../lib/dialog-layer";
+import { safeErrorMessage } from "../lib/safe-error";
 
 /** Button and modal picker for inserting a shared favourite Flow into a Campaign. */
 export default function FlowFavouriteInsert({
@@ -184,7 +185,7 @@ export default function FlowFavouriteInsert({
                 </p>
               ) : catalogue.isError ? (
                 <div role="alert" className="text-sm text-[var(--tc-danger)]">
-                  <p>{catalogue.error.message}</p>
+                  <p>{safeErrorMessage(catalogue.error, "Could not load favourite flows.")}</p>
                   <Button
                     type="button"
                     variant="default"
@@ -275,7 +276,7 @@ export default function FlowFavouriteInsert({
               </div>
               {failure && (
                 <p role="alert" className="text-sm text-[var(--tc-danger)]">
-                  {failure.message}
+                  {safeErrorMessage(failure.message, "Could not insert favourite flow.")}
                 </p>
               )}
             </div>
