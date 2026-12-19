@@ -3,17 +3,17 @@
  * Inline "Create Flow" modal dialog rendered inside CampaignEditorSection.
  */
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { ActionIcon, Button, Checkbox, NativeSelect, Radio, TextInput, Textarea } from "@mantine/core";
+import { Checkbox, NativeSelect, Radio, TextInput, Textarea } from "@mantine/core";
 import EntityModal from "../../components/EntityModal";
 import FlowCreationRecovery from "../../components/FlowCreationRecovery";
 import FlowFiltersEditor from "../../components/FlowFiltersEditor";
 import FlowMonitoringDrafts, { type MonitoringDraft } from "../../components/FlowMonitoringDrafts";
-import { Icon } from "../../components/icons";
 import type { FlowSchemaMode } from "../../../../shared/flow-schema";
 import { flowStatusLabel, type FlowCountState, type FlowFilterDraftCount } from "../../lib/flow-display";
 import type { FlowPoolEntry } from "../../lib/flow-pools";
 import { flowSchemaFormError } from "../../lib/flow-schema-form";
 import type { useFlowCreation } from "../../lib/use-flow-creation";
+import { InlineFlowModalFooter, InlineFlowModalHeader } from "./CampaignInlineFlowModalChrome";
 import { EditorTabButton } from "./EditorSharedUi";
 import { FlowSchemaFields } from "./FlowSchemaFields";
 import type { FlowForm, FlowRowEntry } from "./types";
@@ -299,28 +299,15 @@ function InlineFlowTabBar({
   );
 }
 
-function InlineFlowModalHeader({
-  flowCloseBlocked,
-  onRequestClose,
-}: {
-  flowCloseBlocked: boolean;
-  onRequestClose: () => void;
-}) {
-  return (
-    <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
-      <h2 className="min-w-0 truncate text-[18px] font-medium">Create Flow</h2>
-      <ActionIcon
-        variant="default"
-        size="input-sm"
-        aria-label="Close"
-        disabled={flowCloseBlocked}
-        className="min-h-[44px] min-w-[44px] shrink-0 sm:min-h-0 sm:min-w-0"
-        onClick={onRequestClose}
-      >
-        <Icon name="close" width={18} height={18} />
-      </ActionIcon>
-    </header>
-  );
+function resolveApplyBlockReason(
+  flowName: string,
+  newFlowRulesError: string,
+  schemaError: string | null | undefined,
+): string | null {
+  if (!flowName.trim()) return "Enter a Flow name in Main before applying.";
+  if (newFlowRulesError) return newFlowRulesError;
+  if (schemaError) return schemaError;
+  return null;
 }
 
 export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
@@ -347,13 +334,8 @@ export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
     landingPool: newLandingPool,
     offerPool: newOfferPool,
   });
-  const applyDisabled =
-    creation.isPending ||
-    creation.locked ||
-    Boolean(newFlowRulesError) ||
-    Boolean(schemaError) ||
-    !flowForm.name.trim();
-
+  const applyBlockReason = resolveApplyBlockReason(flowForm.name, newFlowRulesError, schemaError);
+  const applyDisabled = creation.isPending || creation.locked || Boolean(applyBlockReason);
   return (
     <EntityModal
       open
@@ -378,21 +360,15 @@ export function CampaignInlineFlowModal(props: CampaignInlineFlowModalProps) {
         monitoringCount={monitoringDrafts.length}
       />
       <InlineFlowModalBody {...props} />
-      <footer className="flex justify-end gap-2 border-t border-[var(--tc-border)] px-6 py-4">
-        <Button type="button" variant="default" disabled={flowCloseBlocked} onClick={onRequestClose}>
-          Cancel
-        </Button>
-        <Button
-          variant="action-primary"
-          type="button"
-          disabled={applyDisabled}
-          onClick={() => {
-            if (!newFlowRulesError) onCreateFlow();
-          }}
-        >
-          {creation.isPending ? "Applying…" : "Apply"}
-        </Button>
-      </footer>
+      <InlineFlowModalFooter
+        applyBlockReason={applyBlockReason}
+        applyDisabled={applyDisabled}
+        creation={creation}
+        flowCloseBlocked={flowCloseBlocked}
+        newFlowRulesError={newFlowRulesError}
+        onRequestClose={onRequestClose}
+        onCreateFlow={onCreateFlow}
+      />
     </EntityModal>
   );
 }

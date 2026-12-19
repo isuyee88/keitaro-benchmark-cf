@@ -84,19 +84,14 @@ function LandingEditorHeader({
             Log
           </Button>
         )}
-        <a
-          className="tc-link inline-flex items-center gap-1 text-sm"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open(entityHelpTopic(name));
-          }}
+        <Button
+          type="button"
+          variant="subtle"
+          size="xs"
+          leftSection={<Icon name="external" width={14} height={14} />}
+          onClick={() => help.open(entityHelpTopic(name))}
         >
-          <Icon name="external" width={14} height={14} />
           Documentation
-        </a>
-        <Button type="button" variant="default" onClick={onClose}>
-          Cancel
         </Button>
         <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={onRequestSave}>
           {savePending ? "Saving…" : isNew ? "Create" : "Save"}

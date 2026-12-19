@@ -174,9 +174,10 @@ test("cache P2 detach retires detail before reopening the remaining Campaign", a
   });
   await expect(editor.getByLabel("Flow name", { exact: true })).toHaveValue("Alpha Shared");
   await editor.getByRole("button", { name: "← Back", exact: true }).click();
-  const detachBtn = page.getByTestId("campaign-flow-detach-10");
-  await detachBtn.scrollIntoViewIfNeeded();
-  await detachBtn.click();
+  const moreBtn = page.getByTestId("campaign-flow-more-10");
+  await moreBtn.scrollIntoViewIfNeeded();
+  await moreBtn.click();
+  await page.getByTestId("campaign-flow-detach-10").click();
   const detach = page
     .getByRole("dialog")
     .filter({ has: page.getByRole("heading", { name: "Detach flow", exact: true }) });

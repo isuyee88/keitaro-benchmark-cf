@@ -3,7 +3,8 @@
  * #676 / #719 从 EntityEditor.tsx 拆出 Campaign Flows 表，
  * 收敛至 Mantine 9 TcDataTable（同时减轻 EntityEditor.tsx 单文件体积）。
  */
-import { Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
+import { useState } from "react";
+import { ActionIcon, Button, Checkbox, Group, Menu, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
 import { useTranslation } from "react-i18next";
 import FlowFavouriteButton from "./FlowFavouriteButton";
@@ -49,6 +50,7 @@ function FlowNumericCell({
   disabled: boolean;
   onCommit: (next: number) => void;
 }) {
+  const [invalid, setInvalid] = useState(false);
   return (
     <TextInput
       key={`${String(value)}`}
@@ -61,13 +63,28 @@ function FlowNumericCell({
       max={10000}
       step={1}
       disabled={disabled}
+      error={invalid}
       defaultValue={String(value ?? "")}
+      onChange={() => {
+        if (invalid) setInvalid(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.currentTarget.value = String(value ?? 0);
+          setInvalid(false);
+          e.currentTarget.blur();
+        }
+      }}
       onBlur={(e) => {
         const next = Number(e.currentTarget.value);
         if (!e.currentTarget.value.trim() || !Number.isInteger(next) || next < 0 || next > 10000) {
           e.currentTarget.value = String(value ?? 0);
+          setInvalid(true);
           return;
         }
+        setInvalid(false);
         if (next === Number(value)) return;
         onCommit(next);
       }}
@@ -75,18 +92,7 @@ function FlowNumericCell({
   );
 }
 
-function FlowActionsCell({
-  f,
-  busy,
-  progressionFlowId,
-  clonePending,
-  archivePending,
-  onToggleProgression,
-  onOpenEdit,
-  onClone,
-  onDetach,
-  onArchive,
-}: {
+interface FlowActionsCellProps {
   f: Record<string, unknown>;
   busy: boolean;
   progressionFlowId: string | null;
@@ -97,59 +103,91 @@ function FlowActionsCell({
   onClone: (flow: Record<string, unknown>) => void;
   onDetach: (flowId: string, flowName: string) => void;
   onArchive: (flowId: string, flowName: string) => void;
+}
+
+function FlowMoreMenu({
+  f,
+  id,
+  name,
+  busy,
+  clonePending,
+  archivePending,
+  tr,
+  onClone,
+  onDetach,
+  onArchive,
+}: Pick<
+  FlowActionsCellProps,
+  "f" | "busy" | "clonePending" | "archivePending" | "onClone" | "onDetach" | "onArchive"
+> & {
+  id: string;
+  name: string;
+  tr: CampaignFlowsLabelResolver;
 }) {
+  return (
+    <Menu position="bottom-end" withinPortal>
+      <Menu.Target>
+        <ActionIcon
+          variant="subtle"
+          size="sm"
+          aria-label={tr("campaignFlows.action.moreAria", "More actions for {{name}}", { name })}
+          data-testid={`campaign-flow-more-${f.id}`}
+        >
+          ⋯
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item data-testid={`campaign-flow-clone-${f.id}`} disabled={clonePending} onClick={() => onClone(f)}>
+          {tr("campaignFlows.action.clone", "Clone")}
+        </Menu.Item>
+        <Menu.Divider />
+        <Menu.Item
+          color="red"
+          data-testid={`campaign-flow-detach-${f.id}`}
+          disabled={busy}
+          onClick={() => onDetach(id, name)}
+        >
+          {tr("campaignFlows.action.detach", "Detach")}
+        </Menu.Item>
+        <Menu.Item
+          color="red"
+          data-testid={`campaign-flow-archive-${f.id}`}
+          disabled={archivePending}
+          onClick={() => onArchive(id, name)}
+        >
+          {tr("campaignFlows.action.archive", "Archive")}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function FlowActionsCell(props: FlowActionsCellProps) {
   const { t } = useTranslation();
   const tr: CampaignFlowsLabelResolver = (key, defaultValue, values) => t(key, defaultValue, values ?? {});
-  const id = String(f.id);
-  const name = String(f.name ?? f.id);
+  const id = String(props.f.id);
+  const name = String(props.f.name ?? props.f.id);
   return (
-    <Group gap={4} justify="flex-end" wrap="wrap">
+    <Group gap={4} justify="flex-end" wrap="nowrap">
       <Button
         variant="subtle"
         size="compact-xs"
         aria-label={tr("campaignFlows.action.progressionAria", "Progression for {{name}}", { name })}
-        aria-expanded={progressionFlowId === id}
-        data-testid={`campaign-flow-progression-${f.id}`}
-        onClick={() => onToggleProgression(id)}
+        aria-expanded={props.progressionFlowId === id}
+        data-testid={`campaign-flow-progression-${props.f.id}`}
+        onClick={() => props.onToggleProgression(id)}
       >
         {tr("campaignFlows.action.progression", "LP/Offer")}
       </Button>
       <Button
         variant="subtle"
         size="compact-xs"
-        data-testid={`campaign-flow-edit-${f.id}`}
-        onClick={() => onOpenEdit(id)}
+        data-testid={`campaign-flow-edit-${props.f.id}`}
+        onClick={() => props.onOpenEdit(id)}
       >
         {tr("campaignFlows.action.edit", "Edit")}
       </Button>
-      <Button
-        variant="subtle"
-        size="compact-xs"
-        data-testid={`campaign-flow-clone-${f.id}`}
-        disabled={clonePending}
-        onClick={() => onClone(f)}
-      >
-        {tr("campaignFlows.action.clone", "Clone")}
-      </Button>
-      <Button
-        variant="subtle"
-        size="compact-xs"
-        data-testid={`campaign-flow-detach-${f.id}`}
-        disabled={busy}
-        onClick={() => onDetach(id, name)}
-      >
-        {tr("campaignFlows.action.detach", "Detach")}
-      </Button>
-      <Button
-        variant="subtle"
-        color="red"
-        size="compact-xs"
-        data-testid={`campaign-flow-archive-${f.id}`}
-        disabled={archivePending}
-        onClick={() => onArchive(id, name)}
-      >
-        {tr("campaignFlows.action.archive", "Archive")}
-      </Button>
+      <FlowMoreMenu {...props} id={id} name={name} tr={tr} />
     </Group>
   );
 }
