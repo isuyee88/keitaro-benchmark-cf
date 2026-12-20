@@ -2,7 +2,7 @@
 // 保持极薄：只做装配，不放业务逻辑。
 import { app } from "./app";
 import { scheduled } from "./cron";
-import { handlePlacementTelemetryQueue } from "./lib/placement-telemetry";
+import { dispatchQueueBatch } from "./lib/queue-dispatch";
 import { UniqueShard } from "./durable/UniqueShard";
 import { ClickContextShard } from "./durable/ClickContextShard";
 import { GlobalUniqueShard } from "./durable/GlobalUniqueShard";
@@ -11,7 +11,7 @@ import { IpdbSnapshot } from "./entrypoints/ipdb-snapshot";
 export default {
   fetch: app.fetch,
   scheduled,
-  queue: handlePlacementTelemetryQueue,
+  queue: dispatchQueueBatch,
 };
 
 // DO 类必须在入口导出（wrangler 要求），供 UNIQUE_DO / CLICK_CONTEXT_DO / GLOBAL_UNIQUE_DO binding 实例化。
