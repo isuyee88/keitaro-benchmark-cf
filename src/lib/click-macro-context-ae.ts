@@ -14,22 +14,8 @@
  * @module lib/click-macro-context-ae
  */
 import type { Env } from "../types";
-import { clickAeDataset, clickAeTable } from "./ae-dataset";
+import { fetchClickSnapshotRowsFromAe, safeJsonObject } from "./click-snapshot-ae";
 import type { PostbackMacroContext } from "./postback-macros";
-import { queryReport } from "./report";
-
-/** AE 回溯窗口（天）：覆盖归因窗口上限（90 天），确保历史转化也能补回唯一 ID。 */
-const AE_LOOKBACK_DAYS = 90;
-
-function safeJsonObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "string" || value.length === 0) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -63,28 +49,7 @@ export async function fetchClickMacroContextsFromAe(
   clickIds: readonly (string | null | undefined)[],
 ): Promise<Map<string, PostbackMacroContext>> {
   const out = new Map<string, PostbackMacroContext>();
-  if (!env.ANALYTICS_SQL) return out;
-  const ids = [...new Set(clickIds.filter((id): id is string => Boolean(id)))].slice(0, 100);
-  if (!ids.length) return out;
-  const since = new Date(Date.now() - AE_LOOKBACK_DAYS * 24 * 3600_000).toISOString();
-  const params: Record<string, string> = { since };
-  const slots = ids.map((id, index) => {
-    params[`id${index}`] = id;
-    return `$id${index}`;
-  });
-  const rows = await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, {
-    sql: `SELECT
-            blob1 AS clickId,
-            blob14 AS subId1,
-            blob15 AS subId2,
-            blob16 AS subId3,
-            blob17 AS subId4,
-            blob18 AS subId5,
-            blob20 AS ctx
-          FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-          WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")}) LIMIT 500`,
-    params,
-  });
+  const rows = await fetchClickSnapshotRowsFromAe(env, clickIds);
   for (const row of rows) {
     const clickId = text(row.clickId);
     if (!clickId || out.has(clickId)) continue;
