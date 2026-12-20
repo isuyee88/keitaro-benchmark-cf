@@ -103,3 +103,15 @@ jobs:
             backup-out/backup-summary.json
           retention-days: 30
           if-no-files-found: warn
+
+      - name: Notify Cloudflare CI Origin Router on backup failure (#1749 P2)
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
+          WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          WORKFLOW_NAME: D1 Backup
+          CONCLUSION: failure
+          HEAD_BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node .github/scripts/ci-agent-dispatch.mjs
