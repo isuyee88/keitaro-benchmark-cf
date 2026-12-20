@@ -1,59 +1,43 @@
 /**
- * src/core/click-kernel/snapshot.ts —— Phase 3 单键编译快照 Schema 与编译器（0 D1 耦合）。
+ * src/core/click-kernel/snapshot.ts —— Phase 3 单键编译快照 Schema 与编译器（0 D1 耦合、0 zod）。
  */
-import { z } from "zod";
-import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
 import type { FlowConfig } from "../../lib/flow-config";
+import {
+  CLICK_KERNEL_BUNDLE_VERSION,
+  safeParseClickKernelBundle,
+  safeParseClickKernelFlow,
+  safeParseClickKernelFlowRow,
+  safeParseClickKernelOffer,
+  type ClickKernelBundle,
+  type ClickKernelFlow,
+  type ClickKernelFlowRow,
+  type ClickKernelOffer,
+  type SafeParseResult,
+} from "./snapshot-parse";
 
-export const CLICK_KERNEL_BUNDLE_VERSION = 1 as const;
+export {
+  CLICK_KERNEL_BUNDLE_VERSION,
+  type ClickKernelBundle,
+  type ClickKernelFlow,
+  type ClickKernelFlowRow,
+  type ClickKernelOffer,
+};
 
-export const clickKernelOfferSchema = z.object({
-  offerId: z.string().min(1).max(128),
-  url: z.string().min(1).max(2048),
-  status: z.string().min(1).max(32),
-  redirectType: z.enum(["301", "302", "meta", "js", "remote", "formsubmit", "curl"]).default("302"),
-  capped: z.boolean().default(false),
-});
-export type ClickKernelOffer = z.infer<typeof clickKernelOfferSchema>;
+function makeSchema<T>(safeParse: (value: unknown) => SafeParseResult<T>) {
+  return {
+    safeParse,
+    parse(value: unknown): T {
+      const parsed = safeParse(value);
+      if (!parsed.success) throw parsed.error;
+      return parsed.data;
+    },
+  };
+}
 
-export const clickKernelFlowRowSchema = z.object({
-  landingId: z.string().nullable(),
-  offerId: z.string().nullable(),
-  weight: z.number().finite().min(0),
-  position: z.number().int().min(0),
-});
-export type ClickKernelFlowRow = z.infer<typeof clickKernelFlowRowSchema>;
-
-export const clickKernelFlowSchema = z.object({
-  flowId: z.string().min(1).max(128),
-  isDefault: z.union([z.literal(0), z.literal(1), z.literal(2)]),
-  state: z.string().min(1).max(32),
-  position: z.number().int().min(0),
-  weight: z.number().finite().min(0),
-  filters: z.string().nullable(),
-  offerId: z.string().nullable(),
-  landingId: z.string().nullable(),
-  directUrl: z.string().nullable(),
-  actionType: z.enum(FLOW_ACTION_TYPES).nullable(),
-  actionPayload: z.string().nullable(),
-  collectClicks: z.boolean().default(true),
-  rows: z.array(clickKernelFlowRowSchema).default([]),
-});
-export type ClickKernelFlow = z.infer<typeof clickKernelFlowSchema>;
-
-export const clickKernelBundleSchema = z.object({
-  v: z.literal(CLICK_KERNEL_BUNDLE_VERSION),
-  campaignId: z.string().min(1).max(128),
-  epoch: z.string().min(1).max(128),
-  compiledAt: z.string().min(1).max(64),
-  state: z.string().min(1).max(32),
-  flowRotation: z.enum(["weighted", "sequential", "random"]).default("weighted"),
-  defaultOfferId: z.string().nullable().default(null),
-  defaultSourceId: z.string().default(""),
-  offers: z.record(z.string(), clickKernelOfferSchema),
-  flows: z.array(clickKernelFlowSchema),
-});
-export type ClickKernelBundle = z.infer<typeof clickKernelBundleSchema>;
+export const clickKernelOfferSchema = makeSchema(safeParseClickKernelOffer);
+export const clickKernelFlowRowSchema = makeSchema(safeParseClickKernelFlowRow);
+export const clickKernelFlowSchema = makeSchema(safeParseClickKernelFlow);
+export const clickKernelBundleSchema = makeSchema(safeParseClickKernelBundle);
 
 export interface CompileClickKernelInput {
   campaignId: string;
