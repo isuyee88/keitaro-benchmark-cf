@@ -420,7 +420,7 @@ export async function resolveClickUniqueness(
   );
   uState.unique = doRes.unique;
   uState.streamPerFlow = doRes.streamPerFlow;
-  if (!globalUniqueDoEnabled(env)) {
+  if (!globalUniqueDoEnabled(env) && !state.options.onDecision) {
     Object.assign(uState, {
       globalUnique: null,
       globalUniqueResolved: true,
