@@ -10,7 +10,7 @@ import { computeVisitorCode } from "../../lib/click-flow-select";
 import { createFlagshipProvider } from "../../lib/click-kernel-canary";
 import { resolveIpAsnLists } from "../../lib/flagship-ip-lists";
 import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";
-import { botIpdbSyncBudgetMs } from "../../lib/env-tuning";
+import { botIpdbSyncBudgetMs, clickRawContextMode } from "../../lib/env-tuning";
 import { classifyClickIp, lookupMobileCarrier, prefetchIpReputation } from "../../lib/ip-reputation-lookup";
 import { ipdbFlatReadEnabled, loadFlatIpSnapshot, type FlatSnapshotLoadResult } from "../../lib/ipdb-flat-cache";
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../../shared/ip-reputation";
@@ -60,12 +60,13 @@ export function startT0IpPrefetch(state: ClickRuntimeState, ip: string): T0IpPre
         return null;
       });
   };
+  const deferUntilRules = clickRawContextMode(env) === "off";
   const t0IpPrefetch =
-    env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
+    !deferUntilRules && env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, state.observeIpdb)
       : null;
   const t0FlatPrefetch =
-    flatModeCandidate && lastKnownIpReputationEnabled !== false
+    !deferUntilRules && flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   return { flatModeCandidate, t0IpPrefetch, t0FlatPrefetch, trackFlatLoad };
@@ -153,19 +154,20 @@ function startRawIpdbTask(
   ip: string,
   runtime: RuntimeSettings,
   t0Handle: T0IpPrefetchHandle,
+  effectiveEnabled: boolean,
 ): { rawIpdbTask: Promise<IpReputation | null>; flatMode: boolean; ipPrefetch: PrefetchedIpReputation | null } {
   const { env, c, input, cacheBase, defer, timingOn, workerExports } = state;
   const settings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
-  const flatMode = settings.enabled && t0Handle.flatModeCandidate;
+  const flatMode = effectiveEnabled && t0Handle.flatModeCandidate;
   const flatSnapshotPromise = flatMode
     ? (t0Handle.t0FlatPrefetch ?? t0Handle.trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer)))
     : null;
   const ipPrefetch =
-    settings.enabled && !flatMode
+    effectiveEnabled && !flatMode
       ? (t0Handle.t0IpPrefetch ?? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, state.observeIpdb))
       : null;
 
-  const rawIpdbTask: Promise<IpReputation | null> = settings.enabled
+  const rawIpdbTask: Promise<IpReputation | null> = effectiveEnabled
     ? timed(timingOn, c, "ipdb", () =>
         classifyClickIp(env, {
           ip,
@@ -181,9 +183,9 @@ function startRawIpdbTask(
       ).catch(() => null)
     : Promise.resolve(null);
 
-  state.ipReputationSettled = !settings.enabled;
+  state.ipReputationSettled = !effectiveEnabled;
   state.pendingRawIpdbTask = rawIpdbTask;
-  if (settings.enabled) {
+  if (effectiveEnabled) {
     void rawIpdbTask.then((rep) => {
       state.ipdbSettledAt = performance.now();
       state.settledIpReputation = rep;
@@ -237,6 +239,24 @@ function startMobileCarrierTask(
  * @param t0Handle Prefetch handle created at `t0`.
  * @returns Tasks and flags for downstream awaiting and telemetry.
  */
+function resolveIpReputationFlags(
+  state: ClickRuntimeState,
+  runtime: RuntimeSettings,
+  entryCampaignCfg: CampaignConfig | null,
+  entryFlows: FlowConfig[],
+) {
+  const { env, options, hasExecutionCtx } = state;
+  const settings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
+  lastKnownIpReputationEnabled = settings.enabled;
+  const waitsForRouting = !settings.observeOnly && hasEntryIpClassConsumer(entryCampaignCfg, entryFlows);
+  const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
+  const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
+  const needsBackgroundEnrichment = clickRawContextMode(env) !== "off";
+  const effectiveEnabled =
+    settings.enabled && (waitsForRouting || waitsForBot || waitsForExecution || needsBackgroundEnrichment);
+  return { waitsForRouting, waitsForBot, waitsForExecution, effectiveEnabled };
+}
+
 export function startIpReputationAndCarrier(
   state: ClickRuntimeState,
   ip: string,
@@ -246,21 +266,22 @@ export function startIpReputationAndCarrier(
   entryFlows: FlowConfig[],
   t0Handle: T0IpPrefetchHandle,
 ): IpReputationTasks {
-  const { env, options, hasExecutionCtx } = state;
-  const settings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
-  lastKnownIpReputationEnabled = settings.enabled;
-  state.ipReputationEnabledForClick = settings.enabled;
+  const { env } = state;
+  const { waitsForRouting, waitsForBot, waitsForExecution, effectiveEnabled } = resolveIpReputationFlags(
+    state,
+    runtime,
+    entryCampaignCfg,
+    entryFlows,
+  );
+  state.ipReputationEnabledForClick = effectiveEnabled;
 
-  const { rawIpdbTask, flatMode, ipPrefetch } = startRawIpdbTask(state, ip, runtime, t0Handle);
-  const waitsForRouting = !settings.observeOnly && hasEntryIpClassConsumer(entryCampaignCfg, entryFlows);
-  const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
-  const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
+  const { rawIpdbTask, flatMode, ipPrefetch } = startRawIpdbTask(state, ip, runtime, t0Handle, effectiveEnabled);
   const botBudgetMs = botIpdbSyncBudgetMs(env);
   const botBudgeted = waitsForBot && botBudgetMs > 0 && !waitsForRouting && !waitsForExecution;
   const needsSyncIpReputation = waitsForExecution || waitsForRouting || (waitsForBot && !botBudgeted);
 
   state.ipdbWaitMode = computeIpdbWaitMode(
-    settings.enabled,
+    effectiveEnabled,
     waitsForRouting,
     waitsForBot,
     botBudgeted,
@@ -268,11 +289,11 @@ export function startIpReputationAndCarrier(
   );
   state.needsSyncIpReputationForClick = needsSyncIpReputation;
 
-  const ipdbBudgetStartedAt = botBudgeted && settings.enabled ? performance.now() : undefined;
+  const ipdbBudgetStartedAt = botBudgeted && effectiveEnabled ? performance.now() : undefined;
   const waitBundle = buildIpdbWaitTask(
     state,
     rawIpdbTask,
-    settings.enabled,
+    effectiveEnabled,
     botBudgeted,
     botBudgetMs,
     needsSyncIpReputation,
@@ -280,13 +301,13 @@ export function startIpReputationAndCarrier(
   const { entryUsesOperatorFilter, mobileCarrierTask } = startMobileCarrierTask(
     state,
     entryFlows,
-    settings.enabled,
+    effectiveEnabled,
     flatMode,
     ipPrefetch,
   );
 
   return {
-    ipReputationEnabled: settings.enabled,
+    ipReputationEnabled: effectiveEnabled,
     needsSyncIpReputation,
     botBudgeted,
     ipdbBudgetStartedAt,

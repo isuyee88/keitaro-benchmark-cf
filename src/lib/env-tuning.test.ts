@@ -13,6 +13,7 @@ import {
   cronTaskTimeoutMs,
   flowCapExhaustedMemoMs,
   flowClickCountTtlMs,
+  globalUniqueDoEnabled,
   ipdbAsnMissingTtlSeconds,
   ipdbBucketCacheTtlSeconds,
   ipdbGenerationTtlSeconds,
@@ -232,5 +233,13 @@ describe("D-C first-batch cache TTL env vars", () => {
       conversion_status_history: 180,
       click_stats_hourly: 365,
     });
+  });
+  it("globalUniqueDoEnabled defaults true and disables on off/false/0", () => {
+    expect(globalUniqueDoEnabled()).toBe(true);
+    expect(globalUniqueDoEnabled({})).toBe(true);
+    expect(globalUniqueDoEnabled({ GLOBAL_UNIQUE_DO_MODE: "on" })).toBe(true);
+    expect(globalUniqueDoEnabled({ GLOBAL_UNIQUE_DO_MODE: "off" })).toBe(false);
+    expect(globalUniqueDoEnabled({ GLOBAL_UNIQUE_DO_MODE: " FALSE " })).toBe(false);
+    expect(globalUniqueDoEnabled({ GLOBAL_UNIQUE_DO_MODE: "0" })).toBe(false);
   });
 });

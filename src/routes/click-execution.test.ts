@@ -456,4 +456,42 @@ describe("shared click execution", () => {
       void name;
     },
   );
+
+  it("skips GLOBAL_UNIQUE_DO when GLOBAL_UNIQUE_DO_MODE=off on bindVisitors clicks without onDecision", async () => {
+    const f = setup({}, { version: 1 }, {}, { withDecision: false, dryRun: false });
+    f.env.GLOBAL_UNIQUE_DO_MODE = "off";
+    f.values.set(
+      "campaign:1",
+      JSON.stringify({
+        campaignId: "1",
+        state: "active",
+        sendQueryParams: true,
+        cookiesTtl: 3600,
+        bindVisitors: "sl",
+      }),
+    );
+    const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: true });
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ isUnique: globalIsUnique }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    const res = await f.run();
+    expect(res.status).toBe(302);
+    expect(globalIsUnique).not.toHaveBeenCalled();
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0);
+  });
+
+  it("still resolves GLOBAL_UNIQUE_DO when GLOBAL_UNIQUE_DO_MODE=off if onDecision is requested", async () => {
+    const f = setup({}, { version: 1 }, {}, { withDecision: true, dryRun: false });
+    f.env.GLOBAL_UNIQUE_DO_MODE = "off";
+    const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: true });
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ isUnique: globalIsUnique }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    const res = await f.run();
+    expect(res.status).toBe(302);
+    expect(globalIsUnique).toHaveBeenCalledTimes(1);
+    expect(f.observe.mock.calls[0][0].globalUnique).toBe(true);
+  });
 });

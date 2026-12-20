@@ -11,11 +11,13 @@ import { matchBlockingRule } from "../../lib/list-rules";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { mergeUniquenessState, signUniquenessCookieHeader } from "../../lib/uniqueness-cookie";
 import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "../../lib/click-visitor-history";
+import { globalShardName } from "../../lib/uniqueness";
 import type {
   ClickDimensions,
   ClickRuntimeState,
   ClickUniquenessState,
   FlowSelectionResult,
+  GlobalUniqueShardStub,
   RuntimeSettings,
 } from "./types";
 
@@ -226,4 +228,27 @@ export function preCheckNonIpBlockRule(
       subId3: params.get("sub_id_3") ?? params.get("sub3") ?? undefined,
     },
   );
+}
+
+/**
+ * Builds the lazy `GLOBAL_UNIQUE_DO` check closure for an inbound click.
+ */
+export function createGlobalUniqueChecker(
+  env: Env,
+  ip: string,
+  ua: string,
+  colo: unknown,
+  ttlMs: number | undefined,
+): () => Promise<boolean | null> {
+  return () =>
+    env.GLOBAL_UNIQUE_DO
+      ? (
+          env.GLOBAL_UNIQUE_DO.get(
+            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua, String(colo ?? ""), env.UNIQUE_SCOPE)),
+          ) as unknown as GlobalUniqueShardStub
+        )
+          .isUnique(ip, ua, { ttlMs })
+          .then((result) => result.isUnique)
+          .catch(() => null)
+      : Promise.resolve(null);
 }

@@ -7,6 +7,7 @@
 import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import { isClickKernelShadowEnabled, runClickKernelShadowCompare } from "../../lib/click-kernel-shadow";
+import { globalUniqueDoEnabled } from "../../lib/env-tuning";
 import { parseFlowBotUaPatterns, matchesFlowBotUa } from "../../lib/flow-bot-ua";
 import { resolveFlowTarget } from "../../../shared/flow-schema";
 import { markSelectedFlowsSeen } from "./uniqueness-cookies";
@@ -248,7 +249,13 @@ function resolveFinalBotAndGlobalUnique(
   }
   ctx.isBotFinal = isBotFinal;
   if (state.options.onDecision) return uniqueness.resolveGlobalUnique().then(() => undefined);
-  if (uniqueness.unique && !uniqueness.shortCircuitedByCookie && state.env.GLOBAL_UNIQUE_DO) {
+  if (
+    uniqueness.unique &&
+    !uniqueness.shortCircuitedByCookie &&
+    !uniqueness.globalUniqueResolved &&
+    globalUniqueDoEnabled(state.env) &&
+    state.env.GLOBAL_UNIQUE_DO
+  ) {
     uniqueness.globalUnique = true;
     state.defer(uniqueness.globalUniquePromise.catch(() => null));
   }

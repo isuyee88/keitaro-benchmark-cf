@@ -153,6 +153,7 @@ export interface Env {
   FLOW_CAP_FAIL_CLOSED?: string; // Flow limit_clicks DO 异常时是否强制 fail-closed（on/1/true 开启）
   OFFER_CAPACITY_CACHE_TTL_SEC?: string; // Offer 容量缓存独立 TTL（秒，5..300；未设时回退 CLICK_CONFIG_CACHE_TTL）
   CLICK_RAW_CONTEXT_MODE?: string; // 7 天 ClickContextShard 诊断原始上下文采集模式：on（默认）|sample（10%）|off
+  GLOBAL_UNIQUE_DO_MODE?: string; // 全局唯一性 DO 开关：on（默认）|off（禁用跨区 GLOBAL_UNIQUE_DO RPC）
   /** #1033 一键回滚开关：设为 exact 时强制所有点击走 exact 档；未设/auto 按 Campaign state_policy 派生。 */
   CLICK_STATE_MODE?: string;
   /** #perf 容量判定边缘缓存开关：默认开；设为 off/0/false 立即回退逐击 D1（一键回滚）。 */

@@ -9,15 +9,14 @@ import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { classifyCampaignClickTier } from "../../lib/click-state-tier";
-import { clickStateModeOverride } from "../../lib/env-tuning";
+import { clickStateModeOverride, globalUniqueDoEnabled } from "../../lib/env-tuning";
 import { flowUsesUniquenessFilter, visitorShardName } from "../../lib/click-flow-select";
-import { globalShardName } from "../../lib/uniqueness";
 import {
   evaluateUniquenessCookie,
   readUniquenessCookie,
   type UniquenessCookieState,
 } from "../../lib/uniqueness-cookie";
-import { preCheckNonIpBlockRule } from "./uniqueness-cookies";
+import { createGlobalUniqueChecker, preCheckNonIpBlockRule } from "./uniqueness-cookies";
 import { isLikelyBot } from "../../lib/dimensions";
 import { isConfiguredBot } from "../../lib/runtime-settings";
 import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";
@@ -25,7 +24,6 @@ import type {
   ClickDimensions,
   ClickRuntimeState,
   ClickUniquenessState,
-  GlobalUniqueShardStub,
   RuntimeSettings,
   UniqueBatchResult,
   UniqueStub,
@@ -380,13 +378,10 @@ export async function resolveClickUniqueness(
     globalUnique: null,
     globalUniquePromise: Promise.resolve(null),
     globalUniqueResolved: false,
-    resolveGlobalUnique: async () => {
-      if (!uState.globalUniqueResolved) {
-        uState.globalUniqueResolved = true;
-        uState.globalUnique = await uState.globalUniquePromise;
-      }
-      return uState.globalUnique;
-    },
+    resolveGlobalUnique: async () =>
+      uState.globalUniqueResolved
+        ? uState.globalUnique
+        : ((uState.globalUniqueResolved = true), (uState.globalUnique = await uState.globalUniquePromise)),
     uniqueStub: null,
     cookieState: { c: {}, o: {}, f: {} },
     preEvaluatedCookieState: preflight.preEvaluatedCookieState,
@@ -406,9 +401,7 @@ export async function resolveClickUniqueness(
 
   if (await tryShortCircuitFromCookie(state, preflight, entryPayload, uState)) return uState;
   if (preflight.canSkipUniquenessDo) {
-    uState.unique = true;
-    uState.globalUnique = null;
-    uState.globalUniqueResolved = true;
+    Object.assign(uState, { unique: true, globalUnique: null, globalUniqueResolved: true });
     collectClickSpan(c, "unique-src:cookie-only", 0);
     return uState;
   }
@@ -425,17 +418,15 @@ export async function resolveClickUniqueness(
   );
   uState.unique = doRes.unique;
   uState.streamPerFlow = doRes.streamPerFlow;
-  const checkGlobalUnique = (): Promise<boolean | null> =>
-    env.GLOBAL_UNIQUE_DO
-      ? (
-          env.GLOBAL_UNIQUE_DO.get(
-            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua, String(colo ?? ""), env.UNIQUE_SCOPE)),
-          ) as unknown as GlobalUniqueShardStub
-        )
-          .isUnique(ip, ua, { ttlMs: preflight.entryTtlMs })
-          .then((result) => result.isUnique)
-          .catch(() => null)
-      : Promise.resolve(null);
+  if (!globalUniqueDoEnabled(env) && !state.options.onDecision) {
+    Object.assign(uState, {
+      globalUnique: null,
+      globalUniqueResolved: true,
+      globalUniquePromise: Promise.resolve(null),
+    });
+    return uState;
+  }
+  const checkGlobalUnique = createGlobalUniqueChecker(env, ip, ua, colo, preflight.entryTtlMs);
   uState.globalUniquePromise = uState.unique
     ? timed(timingOn, c, "global-unique", checkGlobalUnique)
     : Promise.resolve(false);

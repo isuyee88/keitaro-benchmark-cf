@@ -407,4 +407,50 @@ describe("IP reputation at the real click boundary", () => {
     const ctx = JSON.parse(point.blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
   });
+
+  it("skips IPDB flat snapshot and KV reads when CLICK_RAW_CONTEXT_MODE=off and no ip_class/bot rules apply", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (task: Promise<unknown>) => deferred.push(task),
+      passThroughOnException: () => {},
+      exports: { IpdbSnapshot: { fetch: fetchMock } },
+    } as unknown as ExecutionContext;
+    const get = vi.fn(async () => null);
+    const result = await hit({
+      ip: "45.142.26.2",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat", CLICK_RAW_CONTEXT_MODE: "off" },
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(result.host).toBe("matched.example");
+    await Promise.all(deferred);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("still runs IPDB when CLICK_RAW_CONTEXT_MODE=off if flow has ip_class rules", async () => {
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (task: Promise<unknown>) => deferred.push(task),
+      passThroughOnException: () => {},
+    } as unknown as ExecutionContext;
+    const filters = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "ip_class", values: ["vpn"], mode: "IS", valueMode: "OR" }],
+    });
+    const result = await hit({
+      ip: "45.142.26.2",
+      filters,
+      env: { CLICK_RAW_CONTEXT_MODE: "off" },
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(result.host).toBe("matched.example");
+    await Promise.all(deferred);
+    const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
+    expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true });
+  });
 });
