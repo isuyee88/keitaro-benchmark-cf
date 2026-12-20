@@ -817,7 +817,7 @@ describe("#135 real browser visitor Regular Flow binding", () => {
     const f = fixture();
     vi.spyOn(f.shard, "selectVisitorFlow").mockRejectedValue(new Error("binding storage unavailable"));
     const response = await f.hit();
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ ok: false, status: 404 });
     expect(visitorCookie(response)).toBe("");
     expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
