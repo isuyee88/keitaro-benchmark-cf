@@ -9,15 +9,15 @@ import { hotPathSession } from "../../infra/db";
 import { hash32, pickWeightedByHash, sortByPosition } from "../click-flow-select";
 import type { CtaDeliveryTokenPayload } from "../cta-token";
 import { prepareRuntimeOfferResponse, RuntimeStorageError } from "../independent-runtime";
-import { mainSettingsSchema, privacySettingsSchema } from "../settings";
+import { DEFAULT_ALLOW_COLLECTING_DATA, DEFAULT_TRACKING_COOKIES } from "../settings-defaults";
 import type { VisitorPairedRow } from "../visitor-binding";
 import type { CurrentFlow, DeliveryRuntimeResult, Pair } from "./types";
 
-/** Default `allowCollectingData` flag from privacy settings schema. */
-export const defaultPrivacy = privacySettingsSchema.parse({}).allowCollectingData;
+/** Default `allowCollectingData` flag from privacy settings defaults. */
+export const defaultPrivacy = DEFAULT_ALLOW_COLLECTING_DATA;
 
-/** Default `trackingCookies` flag from main settings schema. */
-export const defaultTrackingCookies = mainSettingsSchema.parse({}).trackingCookies;
+/** Default `trackingCookies` flag from main settings defaults. */
+export const defaultTrackingCookies = DEFAULT_TRACKING_COOKIES;
 
 /** Returns a hot-path D1 session when `withSession` is available on `db`. */
 export const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);

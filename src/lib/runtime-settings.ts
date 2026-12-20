@@ -7,46 +7,35 @@ import { stripControlChars } from "./control-chars";
 import { readKvTextStrict, writeKvText } from "../infra/cache";
 import { queryAll } from "../infra/db";
 import {
-  botSettingsSchema,
-  conversionTypesSchema,
-  customMetricsSchema,
-  defaultSettings,
-  ipReputationSchema,
-  mainSettingsSchema,
-  mergeStoredSettings,
-  postbackSettingsSchema,
-  privacySettingsSchema,
-  systemSettingsSchema,
+  defaultBotSettings,
+  defaultConversionTypes,
+  defaultIpReputationSettings,
+  defaultMainSettings,
+  defaultPostbackAliases,
+  defaultPrivacySettings,
+  defaultSystemSettings,
   type BotSettings,
-  type ConsentMode,
   type ConversionType,
-  type ConversionTypes,
-  type IpMode,
   type MainSettings,
   type PostbackAliases,
+  type PrivacySettings,
+  type RuntimeCustomMetric,
   type SystemSettings,
-} from "./settings";
+} from "./settings-defaults";
+import {
+  parseBotSettingsSection,
+  parseConversionTypesSection,
+  parseCustomMetricsSection,
+  parseIpReputationSection,
+  parseMainSettingsSection,
+  parsePostbackAliasesSection,
+  parsePrivacySettingsSection,
+  parseSystemSettingsSection,
+} from "./runtime-settings-parsers";
 import type { IpReputationSettings } from "../../shared/ip-reputation";
-import type { z } from "zod";
 import { matchesConfiguredUa } from "../../shared/bot-ua";
 
-export interface PrivacySettings {
-  allowCollectingData: boolean;
-  ipMode?: IpMode;
-  consentMode?: ConsentMode;
-  honorGpc?: boolean;
-}
-
-/** #14：报表页可消费的自定义指标定义（公式由客户端 shared/custom-metrics.ts 求值）。 */
-export interface RuntimeCustomMetric {
-  id: string;
-  name: string;
-  formula: string;
-  format: "number" | "money" | "percent";
-  decimals: number;
-  /** #48 Highlighting：条件格式规则（规则求值见 shared/custom-metrics.ts highlightTone）。 */
-  highlighting: Array<{ op: "<" | "<=" | ">" | ">="; threshold: number; tone: "neg" | "pos" }>;
-}
+export type { PrivacySettings, RuntimeCustomMetric };
 
 export interface RuntimeSettings {
   version: 1;
@@ -70,42 +59,42 @@ export function runtimeSettingsKey(env: Env): string {
 export function defaultRuntimeSettings(): RuntimeSettings {
   return {
     version: 1,
-    main: defaultSettings("main") as MainSettings,
-    postbackAliases: (defaultSettings("postback") as { aliases: PostbackAliases }).aliases,
-    bots: defaultSettings("bots") as BotSettings,
-    ipReputation: defaultSettings("ip_reputation") as IpReputationSettings,
-    system: defaultSettings("system") as SystemSettings,
-    privacy: defaultSettings("privacy") as PrivacySettings,
-    conversionTypes: (defaultSettings("conversion_types") as ConversionTypes).items,
-    customMetrics: (defaultSettings("custom_metrics") as { items: RuntimeCustomMetric[] }).items,
+    main: defaultMainSettings(),
+    postbackAliases: defaultPostbackAliases(),
+    bots: defaultBotSettings(),
+    ipReputation: defaultIpReputationSettings(),
+    system: defaultSystemSettings(),
+    privacy: defaultPrivacySettings(),
+    conversionTypes: defaultConversionTypes(),
+    customMetrics: [],
   };
 }
 
-/** 单段校验失败只回落该段默认值，不让一处坏数据拖垮整份运行时配置。 */
-function parseSection<T>(schema: z.ZodType<T>, value: unknown, fallback: T): T {
-  const parsed = schema.safeParse(value);
-  return parsed.success ? parsed.data : fallback;
-}
-
 export function buildRuntimeSettings(rows: Array<{ key: string; value: string }>): RuntimeSettings {
-  const merged = mergeStoredSettings(rows);
+  const byKey = new Map<string, unknown>();
+  for (const row of rows) {
+    try {
+      byKey.set(row.key, JSON.parse(row.value));
+    } catch {
+      /* 单行损坏：保留默认值 */
+    }
+  }
   const fallback = defaultRuntimeSettings();
+  const postbackRow = byKey.get("postback");
+  const postbackAliasesRaw =
+    postbackRow && typeof postbackRow === "object" && !Array.isArray(postbackRow)
+      ? (postbackRow as { aliases?: unknown }).aliases
+      : undefined;
   return {
     version: 1,
-    main: parseSection(mainSettingsSchema, merged.main, fallback.main),
-    postbackAliases: parseSection(postbackSettingsSchema, merged.postback, {
-      aliases: fallback.postbackAliases,
-    }).aliases,
-    bots: parseSection(botSettingsSchema, merged.bots, fallback.bots),
-    ipReputation: parseSection(ipReputationSchema, merged.ip_reputation, fallback.ipReputation),
-    system: parseSection(systemSettingsSchema, merged.system, fallback.system),
-    privacy: parseSection(privacySettingsSchema, merged.privacy, fallback.privacy),
-    conversionTypes: parseSection(conversionTypesSchema, merged.conversion_types, {
-      items: fallback.conversionTypes,
-    }).items,
-    customMetrics: parseSection(customMetricsSchema, merged.custom_metrics, {
-      items: fallback.customMetrics,
-    }).items,
+    main: parseMainSettingsSection(byKey.get("main"), fallback.main),
+    postbackAliases: parsePostbackAliasesSection(postbackAliasesRaw, fallback.postbackAliases),
+    bots: parseBotSettingsSection(byKey.get("bots"), fallback.bots),
+    ipReputation: parseIpReputationSection(byKey.get("ip_reputation"), fallback.ipReputation),
+    system: parseSystemSettingsSection(byKey.get("system"), fallback.system),
+    privacy: parsePrivacySettingsSection(byKey.get("privacy"), fallback.privacy),
+    conversionTypes: parseConversionTypesSection(byKey.get("conversion_types"), fallback.conversionTypes),
+    customMetrics: parseCustomMetricsSection(byKey.get("custom_metrics"), fallback.customMetrics),
   };
 }
 
@@ -123,32 +112,14 @@ export async function loadRuntimeSettings(env: Env): Promise<RuntimeSettings> {
         typeof parsed.privacy === "object" &&
         Object.hasOwn(parsed.privacy, "allowCollectingData") &&
         typeof parsed.privacy.allowCollectingData === "boolean",
-      main: parseSection(mainSettingsSchema, parsed.main, fallback.main),
-      postbackAliases: parseSection(
-        postbackSettingsSchema,
-        { aliases: parsed.postbackAliases },
-        {
-          aliases: fallback.postbackAliases,
-        },
-      ).aliases,
-      bots: parseSection(botSettingsSchema, parsed.bots, fallback.bots),
-      ipReputation: parseSection(ipReputationSchema, parsed.ipReputation, fallback.ipReputation),
-      system: parseSection(systemSettingsSchema, parsed.system, fallback.system),
-      privacy: parseSection(privacySettingsSchema, parsed.privacy, fallback.privacy),
-      conversionTypes: parseSection(
-        conversionTypesSchema,
-        { items: parsed.conversionTypes },
-        {
-          items: fallback.conversionTypes,
-        },
-      ).items,
-      customMetrics: parseSection(
-        customMetricsSchema,
-        { items: parsed.customMetrics },
-        {
-          items: fallback.customMetrics,
-        },
-      ).items,
+      main: parseMainSettingsSection(parsed.main, fallback.main),
+      postbackAliases: parsePostbackAliasesSection(parsed.postbackAliases, fallback.postbackAliases),
+      bots: parseBotSettingsSection(parsed.bots, fallback.bots),
+      ipReputation: parseIpReputationSection(parsed.ipReputation, fallback.ipReputation),
+      system: parseSystemSettingsSection(parsed.system, fallback.system),
+      privacy: parsePrivacySettingsSection(parsed.privacy, fallback.privacy),
+      conversionTypes: parseConversionTypesSection({ items: parsed.conversionTypes }, fallback.conversionTypes),
+      customMetrics: parseCustomMetricsSection({ items: parsed.customMetrics }, fallback.customMetrics),
     };
   } catch (e) {
     console.warn("[settings] runtime settings read failed; using defaults", e);

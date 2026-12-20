@@ -8,7 +8,7 @@ import { executeSql, queryAll, queryOne } from "../infra/db";
 import { readKvJson } from "../infra/cache";
 import { adminClaimsOf } from "../lib/auth";
 import { writeAuditLogs } from "../lib/admin-logs";
-import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings";
+import { effectiveArchiveRetentionDays, DEFAULT_ARCHIVE_RETENTION_DAYS } from "../lib/settings-defaults";
 import {
   ENTITY_NAMES,
   type EntityName,
