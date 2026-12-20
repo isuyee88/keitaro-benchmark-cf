@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
-import { fetchTieredLiveConfigManifest, fetchTieredLiveConfigSnapshot } from "./livecfg-serve-fetch";
+import {
+  fetchTieredLiveConfigManifest,
+  fetchTieredLiveConfigSnapshot,
+  TIERED_FETCH_TIMEOUT_MS,
+} from "./livecfg-serve-fetch";
 import {
   buildLiveConfigManifestUrl,
   buildLiveConfigTieredUrl,
@@ -111,6 +115,7 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
     expect(pickLiveConfigTieredOrigin(env, "NA")).toBe("https://cfg-us.isuyee.com");
     expect(pickLiveConfigTieredOrigin(env, "SA")).toBe("https://cfg-us.isuyee.com");
     expect(pickLiveConfigTieredOrigin(env)).toBe("https://cfg-us.isuyee.com");
+    expect(TIERED_FETCH_TIMEOUT_MS).toBeGreaterThanOrEqual(1500);
 
     const snap = {
       version: "v2",

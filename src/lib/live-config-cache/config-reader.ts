@@ -120,8 +120,7 @@ function captureSelectorState(env: Env, campaignId: string, defer: DeferTask | u
 function isSnapshotUsable(state: SelectorState, snap: LiveConfigL1Snapshot<LiveConfig> | null): boolean {
   if (!snap || getEpochRevision() !== state.revisionAtRead) return false;
   if (state.memoVersionValid && (state.versionValue === null || snap.version !== state.versionValue)) return false;
-  if (state.epochFresh && state.cachedEpochToken !== snap.token) return false;
-  return true;
+  return !state.epochFresh || state.cachedEpochToken === snap.token;
 }
 
 async function tryMemoFastPath(
@@ -196,7 +195,10 @@ async function tryTieredSnapshot(
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
   const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
-  if (!isSnapshotUsable(state, snap) || !snap) return null;
+  if (!isSnapshotUsable(state, snap) || !snap) {
+    observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);
+    return null;
+  }
   observe?.("cache_api", "hit", undefined, performance.now() - started);
   observe?.("version", "l1", snap.version);
   observe?.("epoch", "l1", snap.token);
@@ -293,7 +295,7 @@ async function readFromCacheApiOrKv(
     observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
     if (hit) {
       memoSet(memoKey, hit);
-      seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer);
+      seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer, true);
       onSource?.("kv");
       recordCacheOutcome("live-config", "hit", "kv");
       return { hit: true, config: hit };

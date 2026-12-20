@@ -17,7 +17,11 @@ import {
 import { isLiveConfig } from "./live-config-cache/ttl-and-codecs";
 import type { LiveConfig } from "./live-config-cache/types";
 
-const TIERED_FETCH_TIMEOUT_MS = 800;
+/**
+ * Cold cross-continent Tiered Cache fills (e.g. SA/GRU -> WNAM cfg-us) can take 900-1300ms;
+ * 1500ms avoids premature aborts that would otherwise fall back to 3 KV reads (~1360ms total).
+ */
+export const TIERED_FETCH_TIMEOUT_MS = 1500;
 
 async function fetchTieredJson(url: string): Promise<unknown> {
   const init: RequestInit & { cf?: Record<string, unknown> } = {
