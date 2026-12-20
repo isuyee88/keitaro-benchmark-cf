@@ -1,6 +1,6 @@
 /**
  * @module cron/five-minute-tasks
- * @description Parallel periodic Cron runners (`*/5`, `*/15`, and daily UTC 04:15 reconciliation).
+ * @description Parallel periodic Cron runners (every 5m, 15m, and daily UTC 04:15 reconciliation).
  * Consolidates previously sequential barriers into a single `Promise.allSettled` wave so
  * periodic Cron wallTime P99 scales with `max(T_i)` instead of `sum(T_i)`.
  */
@@ -322,7 +322,7 @@ async function runPlacementStopLossTask(ctx: PeriodicCronContext): Promise<void>
 }
 
 /**
- * Executes all due periodic Cron tasks (`*/5`, `*/15`, and daily UTC 04:15) in a single parallel wave.
+ * Executes all due periodic Cron tasks (every 5m, 15m, and daily UTC 04:15) in a single parallel wave.
  */
 export async function runPeriodicCronTasks(ctx: PeriodicCronContext): Promise<void> {
   const tasks: Promise<void>[] = [];
