@@ -10,6 +10,7 @@ export const LANDING_SCHEMA_FILES = Object.freeze([
   "shared/progression-constants.ts",
   "shared/progression-contract.ts",
   "shared/progression-report-metadata.ts",
+  "shared/progression-report-validators.ts",
   "shared/progression-report-contract.ts",
   "shared/click-id.ts",
 ]);
