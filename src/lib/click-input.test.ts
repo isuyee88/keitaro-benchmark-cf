@@ -239,7 +239,7 @@ describe("one normalized click input", () => {
     });
   });
 
-  it("falls back to ua-parser-js for device_model, os_version and browser_version", () => {
+  it("extracts SamsungBrowser version and Android model without ua-parser-js", () => {
     const input = normalizeClickInput({
       url: new URL("https://track.test/c/t"),
       headers: new Headers({
@@ -260,6 +260,29 @@ describe("one normalized click input", () => {
       }),
     });
     expect(frozen.values.device_model).toMatchObject({ state: "unavailable" });
+    expect(frozen.values.browser_version).toEqual({ state: "available", value: "124.0.0.0" });
+
+    // iOS Safari & Windows Edge version extraction without ua-parser-js
+    const ios = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      headers: new Headers({
+        "user-agent":
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+      }),
+    });
+    expect(ios.values.device_model).toEqual({ state: "available", value: "iPhone" });
+    expect(ios.values.os_version).toEqual({ state: "available", value: "17.5.1" });
+    expect(ios.values.browser_version).toEqual({ state: "available", value: "17.5" });
+
+    const edge = normalizeClickInput({
+      url: new URL("https://track.test/c/t"),
+      headers: new Headers({
+        "user-agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.2535.67",
+      }),
+    });
+    expect(edge.values.os_version).toEqual({ state: "available", value: "10.0" });
+    expect(edge.values.browser_version).toEqual({ state: "available", value: "125.0.2535.67" });
   });
 
   it("recognizes camelCase and common aliases for external_id, ad_campaign_id, and creative_id", () => {
