@@ -498,6 +498,44 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(getObjectDetails).toHaveBeenCalledTimes(1);
   });
 
+  it("isolates TieredCache instances per Flagship binding via WeakMap and shares Singleflight across concurrent cold timeouts", async () => {
+    const gateA = deferredFlag();
+    const getA = vi.fn(() => gateA.promise) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const getB = vi.fn(async () => ({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: ["99"] },
+      reason: "static",
+    })) as unknown as FlagshipBindingLike["getObjectDetails"];
+    const envA = { FLAGS: { getObjectDetails: getA }, CLICK_KERNEL_MODE: "off" };
+    const envB = { FLAGS: { getObjectDetails: getB }, CLICK_KERNEL_MODE: "off" };
+
+    // Two concurrent cold requests on binding A both time out to fallback, sharing 1 Singleflight call.
+    const [t1, t2] = await Promise.all([
+      resolveRuntimeClickKernelFlags({ env: envA, campaignId: "59", host: "h", country: "US", flagTimeoutMs: 10 }),
+      resolveRuntimeClickKernelFlags({ env: envA, campaignId: "59", host: "h", country: "US", flagTimeoutMs: 10 }),
+    ]);
+    expect(t1.source).toBe("fallback");
+    expect(t2.source).toBe("fallback");
+    expect(getA).toHaveBeenCalledTimes(1);
+
+    // Distinct binding B is isolated via WeakMap and resolves independently.
+    const resB = await resolveRuntimeClickKernelFlags({ env: envB, campaignId: "59", host: "h", country: "US" });
+    expect(resB.source).toBe("flagship");
+    expect(resB.flags.blockedOfferIds).toEqual(["99"]);
+    expect(getB).toHaveBeenCalledTimes(1);
+
+    // Once binding A finishes in background, its TieredCache L0 serves the flagship result without leaking to/from B.
+    gateA.resolve({
+      flagKey: "click-kernel-routing",
+      value: { mode: "canary", canaryCampaignIds: ["59"], blockedOfferIds: ["11"] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const resA = await resolveRuntimeClickKernelFlags({ env: envA, campaignId: "59", host: "h", country: "US" });
+    expect(resA.source).toBe("flagship");
+    expect(resA.flags.blockedOfferIds).toEqual(["11"]);
+    expect(getA).toHaveBeenCalledTimes(1);
+  });
+
   it("compiles the bundle locally from liveConfig on a cold isolate without paying a KV read (#1510)", async () => {
     const live = makeLiveConfig()!;
     const kv = {
