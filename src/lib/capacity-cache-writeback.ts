@@ -20,13 +20,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { queryOne } from "../infra/db";
 import { offerCapacityDay, resolveCapacityOffer } from "./offer-capacity";
 import { capacityCacheTtlMs, primeCapacityMemo, type CapacityOffer } from "./offer-capacity-cache";
-import {
-  commitOfferEpoch,
-  readLiveConfigVersion,
-  readOfferEpoch,
-  capacityCacheKey,
-  liveConfigCacheTtlSeconds,
-} from "./live-config-cache";
+import { commitOfferEpoch, readLiveConfigVersion, readOfferEpoch, capacityCacheKey } from "./live-config-cache";
 import { liveConfigApiCache } from "./livecfg-cache-store";
 import type { Env } from "../types";
 
@@ -196,7 +190,7 @@ export async function writeCapacityCache(
   const finalEpoch = bumped ? targetEpoch : currentEpoch;
   primeCapacityMemo(version, finalEpoch, offerId, entry);
   const apiUrl = capacityApiUrl(version, finalEpoch, offerId, resolveCacheBase(env, cacheBase));
-  await putApiSnapshot(apiUrl, serialized, Math.max(60, liveConfigCacheTtlSeconds(env)));
+  await putApiSnapshot(apiUrl, serialized, Math.max(60, Math.ceil(capacityCacheTtlMs(env) / 1000)));
   return { bumped, epoch: finalEpoch };
 }
 

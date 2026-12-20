@@ -6,7 +6,7 @@
 
 import type { FlowConfig } from "../../lib/flow-config";
 import { parseFlowFilters } from "../../../shared/flow-filters";
-import { flowCapExhaustedMemoMs } from "../../lib/env-tuning";
+import { flowCapExhaustedMemoMs, flowCapFailClosed } from "../../lib/env-tuning";
 import { emitFlowCapUnavailablePoint } from "../../lib/flow-cap-telemetry";
 import type { ClickRuntimeState, UniqueStub } from "./types";
 
@@ -83,8 +83,9 @@ export async function reserveFlowCap(
   const stub = env.UNIQUE_DO
     ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
     : null;
+  const failClosed = usedDegradedCounts || flowCapFailClosed(env);
   if (!stub || typeof stub.reserveFlowClick !== "function") {
-    return { reached: usedDegradedCounts, reservationId: null };
+    return { reached: failClosed, reservationId: null };
   }
 
   const capMemoTtl = hasExecutionCtx ? flowCapExhaustedMemoMs(env) : 0;
@@ -100,14 +101,14 @@ export async function reserveFlowCap(
       reservationId: reservation.admitted ? (reservation.reservationId ?? null) : null,
     };
   } catch (error) {
-    console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, error: String(error) });
+    console.warn({ event: "flow_cap_unavailable", flowId: flow.flowId, failClosed, error: String(error) });
     emitFlowCapUnavailablePoint(env.CACHE_AE, {
       campaignId,
       flowId: flow.flowId,
       reason: "reserve_unavailable",
       at: Date.now(),
     });
-    return { reached: usedDegradedCounts, reservationId: null };
+    return { reached: failClosed, reservationId: null };
   }
 }
 

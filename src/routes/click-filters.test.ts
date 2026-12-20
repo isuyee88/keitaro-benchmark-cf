@@ -438,6 +438,20 @@ describe("full Flow filters at the real click boundary", () => {
     expect(capPoints[0].indexes).toEqual([FLOW_CAP_TELEMETRY_INDEX, "reserve_unavailable"]);
     expect(capPoints[0].blobs).toEqual(["1", "1"]);
   });
+
+  it("#1746 PR 2.2b: fails closed on DO error when FLOW_CAP_FAIL_CLOSED is enabled", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const filters = config([row("limit_clicks", ["10"], { mode: "IS", window: "per_hour" })]);
+    const reserve = vi.fn().mockRejectedValue(new Error("DO down"));
+    const result = await hit(filters, {
+      reserve,
+      envOverrides: { FLOW_CAP_FAIL_CLOSED: "true" },
+    });
+    expect(result.host).toBe("fallback.example");
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "flow_cap_unavailable", flowId: "1", failClosed: true }),
+    );
+  });
 });
 
 describe("real request input matrix at the click boundary (issue #190)", () => {
