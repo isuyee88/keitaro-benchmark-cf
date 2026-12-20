@@ -1,0 +1,130 @@
+name: backup-restore-drill
+
+# #1749 Phase 2（P0）：每周定时 D1 备份自动恢复演练（仅限独立 SCRATCH D1，绝不触碰生产库）+ 失败告警闭环。
+#
+# 流程：每周日 04:00 UTC（错开每日 02:30 UTC 的 backup.yml）或手动 workflow_dispatch 触发 →
+# 从私有 R2 桶 keitaro-d1-backups 拉取目标日期备份 → sha256/字节数完整性校验 →
+# 导入独立 SCRATCH D1（强制 keitaro-restore-drill-* 前缀 + 非生产 ID 双重守卫）→
+# 逐表核对行数、d1_migrations 条数与 approvedRevenue 与 metadata.json 基线 100% 一致 →
+# 失败时经 ci-origin-router 推送飞书告警。
+#
+# Owner 一次性准备：
+#   1) 创建独立演练库：wrangler d1 create keitaro-restore-drill-weekly
+#   2) 在 GitHub 仓库 Settings → Secrets and variables → Actions 配置：
+#      - Variable `D1_RESTORE_DRILL_DB` = keitaro-restore-drill-weekly（必须以 keitaro-restore-drill- 开头）
+#      - Secret/Variable `D1_RESTORE_DRILL_DB_ID` = <上述演练库 UUID>
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      backup_date:
+        description: "要演练的备份日期 YYYY-MM-DD（留空默认当天 UTC）"
+        required: false
+        type: string
+      scratch_db:
+        description: "独立 SCRATCH D1 库名（须以 keitaro-restore-drill- 开头；留空读 vars.D1_RESTORE_DRILL_DB）"
+        required: false
+        type: string
+      scratch_db_id:
+        description: "独立 SCRATCH D1 UUID（留空读 secrets/vars.D1_RESTORE_DRILL_DB_ID）"
+        required: false
+        type: string
+
+concurrency:
+  group: d1-restore-drill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  restore-drill:
+    name: D1 R2 backup → Scratch D1 restore drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      D1_BACKUP_BUCKET: keitaro-d1-backups
+      SCRATCH_DB: ${{ inputs.scratch_db || vars.D1_RESTORE_DRILL_DB }}
+      SCRATCH_DB_ID: ${{ inputs.scratch_db_id || secrets.D1_RESTORE_DRILL_DB_ID || vars.D1_RESTORE_DRILL_DB_ID }}
+      BACKUP_DATE_INPUT: ${{ inputs.backup_date }}
+      DRILL_OUT_DIR: restore-drill-out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Preflight credentials & scratch D1 target (fail-closed)
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::缺少仓库 secrets CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID。"
+            exit 1
+          fi
+          if [ -z "$SCRATCH_DB" ] || [ -z "$SCRATCH_DB_ID" ]; then
+            echo "::error::缺少独立演练库配置 D1_RESTORE_DRILL_DB / D1_RESTORE_DRILL_DB_ID。Owner action：执行 wrangler d1 create keitaro-restore-drill-weekly 并将名称与 UUID 填入仓库 Actions Variables/Secrets。"
+            exit 1
+          fi
+          if [[ "$SCRATCH_DB" != keitaro-restore-drill-* ]]; then
+            echo "::error::防误操作守卫拒绝执行：SCRATCH_DB ($SCRATCH_DB) 必须以 keitaro-restore-drill- 开头，严禁指向生产或预发库。"
+            exit 1
+          fi
+          BACKUP_DATE="${BACKUP_DATE_INPUT:-$(date -u +%Y-%m-%d)}"
+          echo "backup_date=$BACKUP_DATE" >> "$GITHUB_OUTPUT"
+          echo "preflight ok: backup_date=$BACKUP_DATE scratch_db=$SCRATCH_DB"
+
+      - name: Run Scratch D1 restore drill & baseline verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$DRILL_OUT_DIR"
+          node ops/scripts/prod/d1-restore-drill.mjs \
+            --date "${{ steps.preflight.outputs.backup_date }}" \
+            --scratch-db "$SCRATCH_DB" \
+            --scratch-db-id "$SCRATCH_DB_ID" \
+            --work-dir "$DRILL_OUT_DIR" > "$DRILL_OUT_DIR/drill-report.json"
+
+      - name: Publish restore drill summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## D1 Scratch Restore Drill"
+            echo ""
+            if [ -f "$DRILL_OUT_DIR/drill-report.json" ]; then
+              node --input-type=module -e '
+                import { readFileSync } from "node:fs";
+                const r = JSON.parse(readFileSync(process.env.DRILL_OUT_DIR + "/drill-report.json", "utf8"));
+                console.log("- pass: " + Boolean(r.pass));
+                console.log("- date: " + (r.date || "?"));
+                console.log("- scratchDb: " + (r.scratch?.databaseName || "?"));
+                console.log("- mismatches: " + (Array.isArray(r.mismatches) ? r.mismatches.length : "?"));
+              '
+            else
+              echo "- status: FAILED before drill-report.json was produced (see job logs)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload restore drill report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: d1-restore-drill-report-${{ github.run_id }}
+          path: restore-drill-out/drill-report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Notify Cloudflare CI Origin Router on restore drill failure (#1749 P2)
+        if: failure()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
+          WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
+          WORKFLOW_NAME: D1 Restore Drill
+          CONCLUSION: failure
+          HEAD_BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node .github/scripts/ci-agent-dispatch.mjs
