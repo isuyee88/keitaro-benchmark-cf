@@ -4,11 +4,11 @@ import { visitorShardName } from "./click-flow-select";
 import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
 import { independentVisitorBinding } from "./independent-visitor-binding";
-import { mainSettingsSchema, privacySettingsSchema } from "./settings";
+import { DEFAULT_ALLOW_COLLECTING_DATA, DEFAULT_TRACKING_COOKIES } from "./settings-defaults";
 import { visitorIdentity, VISITOR_COOKIE_NAME, type VisitorBundleStub } from "./visitor-binding";
 
-const defaultPrivacy = privacySettingsSchema.parse({}).allowCollectingData;
-const defaultTrackingCookies = mainSettingsSchema.parse({}).trackingCookies;
+const defaultPrivacy = DEFAULT_ALLOW_COLLECTING_DATA;
+const defaultTrackingCookies = DEFAULT_TRACKING_COOKIES;
 const PRIMARY_READ_TIMEOUT_MS = 1000;
 interface BindingAuthority {
   id: string | number;

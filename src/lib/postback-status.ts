@@ -1,5 +1,5 @@
 import { POSTBACK_STATUSES } from "../../shared/postback-statuses";
-import { normalizeConversionStatus, type ConversionType } from "./settings";
+import { normalizeConversionStatus, type ConversionType } from "./settings-defaults";
 
 const MAX_TRAINING_VALUE_LENGTH = 1024;
 const MAX_TRAINING_TOKENS = 50;

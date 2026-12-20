@@ -1,5 +1,5 @@
 import { normalizeStatus } from "./conversion";
-import { normalizeConversionStatus, type ConversionType } from "./settings";
+import { normalizeConversionStatus, type ConversionType } from "./settings-defaults";
 
 /** Match the stored conversion_type; unknown legacy types keep their existing Source delivery behavior. */
 export function sourcePostbackEnabled(status: string | undefined, types: ConversionType[]): boolean {

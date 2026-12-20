@@ -6,7 +6,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 import { normalizeStatus } from "./conversion";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
-import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings";
+import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings-defaults";
 import { offerCapacityEffect } from "../../shared/conversion-capacity";
 import { conversionContextJobStatement } from "./conversion-context";
 import { offerCapacityDay } from "./offer-capacity";
