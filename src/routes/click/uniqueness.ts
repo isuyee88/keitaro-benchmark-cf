@@ -4,7 +4,7 @@
  * @module routes/click/uniqueness
  */
 
-import type { Ct3TokenPayload } from "../../types";
+import type { Ct3TokenPayload, Env } from "../../types";
 import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
@@ -347,6 +347,26 @@ async function tryShortCircuitFromCookie(
   return true;
 }
 
+function createGlobalUniqueChecker(
+  env: Env,
+  ip: string,
+  ua: string,
+  colo: unknown,
+  ttlMs: number,
+): () => Promise<boolean | null> {
+  return () =>
+    env.GLOBAL_UNIQUE_DO
+      ? (
+          env.GLOBAL_UNIQUE_DO.get(
+            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua, String(colo ?? ""), env.UNIQUE_SCOPE)),
+          ) as unknown as GlobalUniqueShardStub
+        )
+          .isUnique(ip, ua, { ttlMs })
+          .then((result) => result.isUnique)
+          .catch(() => null)
+      : Promise.resolve(null);
+}
+
 /**
  * Resolves campaign, stream, and global uniqueness using cookie short-circuiting or Durable Objects.
  *
@@ -428,17 +448,7 @@ export async function resolveClickUniqueness(
     });
     return uState;
   }
-  const checkGlobalUnique = (): Promise<boolean | null> =>
-    env.GLOBAL_UNIQUE_DO
-      ? (
-          env.GLOBAL_UNIQUE_DO.get(
-            env.GLOBAL_UNIQUE_DO.idFromName(globalShardName(ip, ua, String(colo ?? ""), env.UNIQUE_SCOPE)),
-          ) as unknown as GlobalUniqueShardStub
-        )
-          .isUnique(ip, ua, { ttlMs: preflight.entryTtlMs })
-          .then((result) => result.isUnique)
-          .catch(() => null)
-      : Promise.resolve(null);
+  const checkGlobalUnique = createGlobalUniqueChecker(env, ip, ua, colo, preflight.entryTtlMs);
   uState.globalUniquePromise = uState.unique
     ? timed(timingOn, c, "global-unique", checkGlobalUnique)
     : Promise.resolve(false);
