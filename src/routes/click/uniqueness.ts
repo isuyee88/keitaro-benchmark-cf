@@ -380,13 +380,10 @@ export async function resolveClickUniqueness(
     globalUnique: null,
     globalUniquePromise: Promise.resolve(null),
     globalUniqueResolved: false,
-    resolveGlobalUnique: async () => {
-      if (!uState.globalUniqueResolved) {
-        uState.globalUniqueResolved = true;
-        uState.globalUnique = await uState.globalUniquePromise;
-      }
-      return uState.globalUnique;
-    },
+    resolveGlobalUnique: async () =>
+      uState.globalUniqueResolved
+        ? uState.globalUnique
+        : ((uState.globalUniqueResolved = true), (uState.globalUnique = await uState.globalUniquePromise)),
     uniqueStub: null,
     cookieState: { c: {}, o: {}, f: {} },
     preEvaluatedCookieState: preflight.preEvaluatedCookieState,
@@ -406,9 +403,7 @@ export async function resolveClickUniqueness(
 
   if (await tryShortCircuitFromCookie(state, preflight, entryPayload, uState)) return uState;
   if (preflight.canSkipUniquenessDo) {
-    uState.unique = true;
-    uState.globalUnique = null;
-    uState.globalUniqueResolved = true;
+    Object.assign(uState, { unique: true, globalUnique: null, globalUniqueResolved: true });
     collectClickSpan(c, "unique-src:cookie-only", 0);
     return uState;
   }
@@ -425,10 +420,12 @@ export async function resolveClickUniqueness(
   );
   uState.unique = doRes.unique;
   uState.streamPerFlow = doRes.streamPerFlow;
-  if (!globalUniqueDoEnabled(env) && !state.options.onDecision) {
-    uState.globalUnique = null;
-    uState.globalUniqueResolved = true;
-    uState.globalUniquePromise = Promise.resolve(null);
+  if (!globalUniqueDoEnabled(env)) {
+    Object.assign(uState, {
+      globalUnique: null,
+      globalUniqueResolved: true,
+      globalUniquePromise: Promise.resolve(null),
+    });
     return uState;
   }
   const checkGlobalUnique = (): Promise<boolean | null> =>

@@ -239,15 +239,12 @@ function startMobileCarrierTask(
  * @param t0Handle Prefetch handle created at `t0`.
  * @returns Tasks and flags for downstream awaiting and telemetry.
  */
-export function startIpReputationAndCarrier(
+function resolveIpReputationFlags(
   state: ClickRuntimeState,
-  ip: string,
-  ua: string,
   runtime: RuntimeSettings,
   entryCampaignCfg: CampaignConfig | null,
   entryFlows: FlowConfig[],
-  t0Handle: T0IpPrefetchHandle,
-): IpReputationTasks {
+) {
   const { env, options, hasExecutionCtx } = state;
   const settings = runtime.ipReputation ?? DEFAULT_IP_REPUTATION_SETTINGS;
   lastKnownIpReputationEnabled = settings.enabled;
@@ -257,6 +254,25 @@ export function startIpReputationAndCarrier(
   const needsBackgroundEnrichment = clickRawContextMode(env) !== "off";
   const effectiveEnabled =
     settings.enabled && (waitsForRouting || waitsForBot || waitsForExecution || needsBackgroundEnrichment);
+  return { waitsForRouting, waitsForBot, waitsForExecution, effectiveEnabled };
+}
+
+export function startIpReputationAndCarrier(
+  state: ClickRuntimeState,
+  ip: string,
+  ua: string,
+  runtime: RuntimeSettings,
+  entryCampaignCfg: CampaignConfig | null,
+  entryFlows: FlowConfig[],
+  t0Handle: T0IpPrefetchHandle,
+): IpReputationTasks {
+  const { env } = state;
+  const { waitsForRouting, waitsForBot, waitsForExecution, effectiveEnabled } = resolveIpReputationFlags(
+    state,
+    runtime,
+    entryCampaignCfg,
+    entryFlows,
+  );
   state.ipReputationEnabledForClick = effectiveEnabled;
 
   const { rawIpdbTask, flatMode, ipPrefetch } = startRawIpdbTask(state, ip, runtime, t0Handle, effectiveEnabled);
