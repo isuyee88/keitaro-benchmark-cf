@@ -456,4 +456,27 @@ describe("shared click execution", () => {
       void name;
     },
   );
+
+  it("skips GLOBAL_UNIQUE_DO when GLOBAL_UNIQUE_DO_MODE=off even on bindVisitors clicks", async () => {
+    const f = setup({}, { version: 1 }, { GLOBAL_UNIQUE_DO_MODE: "off" }, { withDecision: false, dryRun: false });
+    f.values.set(
+      "campaign:1",
+      JSON.stringify({
+        campaignId: "1",
+        state: "active",
+        sendQueryParams: true,
+        cookiesTtl: 3600,
+        bindVisitors: "sl",
+      }),
+    );
+    const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: true });
+    f.env.GLOBAL_UNIQUE_DO = {
+      idFromName: (name: string) => name,
+      get: () => ({ isUnique: globalIsUnique }),
+    } as unknown as Env["GLOBAL_UNIQUE_DO"];
+    const res = await f.run();
+    expect(res.status).toBe(302);
+    expect(globalIsUnique).not.toHaveBeenCalled();
+    expect(f.writeDataPoint.mock.calls[0][0].doubles[5]).toBe(0);
+  });
 });

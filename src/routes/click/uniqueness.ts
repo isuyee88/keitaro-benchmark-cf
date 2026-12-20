@@ -9,7 +9,7 @@ import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { classifyCampaignClickTier } from "../../lib/click-state-tier";
-import { clickStateModeOverride } from "../../lib/env-tuning";
+import { clickStateModeOverride, globalUniqueDoEnabled } from "../../lib/env-tuning";
 import { flowUsesUniquenessFilter, visitorShardName } from "../../lib/click-flow-select";
 import { globalShardName } from "../../lib/uniqueness";
 import {
@@ -425,6 +425,12 @@ export async function resolveClickUniqueness(
   );
   uState.unique = doRes.unique;
   uState.streamPerFlow = doRes.streamPerFlow;
+  if (!globalUniqueDoEnabled(env) && !state.options.onDecision) {
+    uState.globalUnique = null;
+    uState.globalUniqueResolved = true;
+    uState.globalUniquePromise = Promise.resolve(null);
+    return uState;
+  }
   const checkGlobalUnique = (): Promise<boolean | null> =>
     env.GLOBAL_UNIQUE_DO
       ? (

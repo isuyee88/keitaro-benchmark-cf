@@ -118,7 +118,8 @@
     "CRON_TASK_TIMEOUT_MS": "20000",
     "CAPACITY_HIGH_WATERMARK_TTL_SEC": "15",
     "FLOW_CAP_EXHAUSTED_MEMO_MS": "5000",
-    "CLICK_RAW_CONTEXT_MODE": "on",
+    "CLICK_RAW_CONTEXT_MODE": "off",
+    "GLOBAL_UNIQUE_DO_MODE": "off",
     "FLOW_CLICK_COUNT_TTL_MS": "5000",
     // IPDB 代际指针缓存 TTL（秒）：默认 86400（24 小时），允许 5..604800；同时作用于 isolate memo 与 KV 边缘缓存（上限 86400s）。
     "IPDB_GENERATION_TTL_SEC": "86400",
@@ -319,6 +320,8 @@
       "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
       "BOT_IPDB_SYNC_BUDGET_MS": "80",
       "CLICK_IPDB_READ_MODE": "flat",
+      "CLICK_RAW_CONTEXT_MODE": "off",
+      "GLOBAL_UNIQUE_DO_MODE": "off",
     },
     // #1749 Phase 1：Preview 解绑生产 Flagship app_id，未绑定 FLAGS 时自动降级读取 previews.vars。
     "d1_databases": [

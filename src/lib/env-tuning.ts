@@ -263,6 +263,14 @@ export function clickRawContextMode(env?: Partial<Pick<Env, "CLICK_RAW_CONTEXT_M
   return "on";
 }
 
+/** 13b. 全局唯一性 DO（GLOBAL_UNIQUE_DO）开关：默认开；设为 off/false/0 跳过跨区 global 去重 RPC。 */
+export function globalUniqueDoEnabled(env?: Partial<Pick<Env, "GLOBAL_UNIQUE_DO_MODE">>): boolean {
+  const raw = String(env?.GLOBAL_UNIQUE_DO_MODE ?? "on")
+    .trim()
+    .toLowerCase();
+  return !(raw === "off" || raw === "false" || raw === "0");
+}
+
 /** #D-C 首批：Flow 点击计数缓存 TTL（ms，默认 5000）。 */
 export function flowClickCountTtlMs(env?: Partial<Pick<Env, "FLOW_CLICK_COUNT_TTL_MS">>): number {
   const tuned = getRuntimeTunablesSync()?.flowClickCountTtlMs;
