@@ -235,26 +235,26 @@ function checkAvailableState(summary: ProgressionSummary): boolean {
   );
 }
 
-function checkNonAvailableState(summary: ProgressionSummary): boolean {
-  const { capture, metrics, coverage } = summary;
-  const values = Object.values(metrics);
-  if (values.some((m) => m.value !== null || m.reason === null || m.reason === "zero_denominator")) return false;
-  if (capture.state === "not_enabled") {
-    return (
-      capture.generation === null &&
-      capture.evidence === null &&
-      summary.queryState === "not_queried" &&
-      coverage.coveredIntervals.length === 0 &&
-      values.every((m) => m.reason === "capture_not_enabled") &&
-      coverage.missingIntervals.every((i) => i.reason === "capture_not_enabled")
-    );
-  }
-  if (capture.state === "unavailable") {
-    return (
-      summary.queryState === "unavailable" &&
-      values.every((m) => PROGRESSION_UNAVAILABLE_REASONS.some((r) => r === m.reason))
-    );
-  }
+function checkNotEnabledState(
+  summary: ProgressionSummary,
+  values: ProgressionSummary["metrics"][keyof ProgressionSummary["metrics"]][],
+): boolean {
+  const { capture, coverage } = summary;
+  return (
+    capture.generation === null &&
+    capture.evidence === null &&
+    summary.queryState === "not_queried" &&
+    coverage.coveredIntervals.length === 0 &&
+    values.every((m) => m.reason === "capture_not_enabled") &&
+    coverage.missingIntervals.every((i) => i.reason === "capture_not_enabled")
+  );
+}
+
+function checkPendingOrPartialState(
+  summary: ProgressionSummary,
+  values: ProgressionSummary["metrics"][keyof ProgressionSummary["metrics"]][],
+): boolean {
+  const { capture, coverage } = summary;
   if (capture.generation === null || capture.evidence === null) return false;
   if (capture.state === "pending") {
     return (
@@ -270,6 +270,19 @@ function checkNonAvailableState(summary: ProgressionSummary): boolean {
   );
 }
 
+function checkNonAvailableState(summary: ProgressionSummary): boolean {
+  const values = Object.values(summary.metrics);
+  if (values.some((m) => m.value !== null || m.reason === null || m.reason === "zero_denominator")) return false;
+  if (summary.capture.state === "not_enabled") return checkNotEnabledState(summary, values);
+  if (summary.capture.state === "unavailable") {
+    return (
+      summary.queryState === "unavailable" &&
+      values.every((m) => PROGRESSION_UNAVAILABLE_REASONS.some((r) => r === m.reason))
+    );
+  }
+  return checkPendingOrPartialState(summary, values);
+}
+
 function checkSummaryInvariants(summary: ProgressionSummary): boolean {
   if (Date.parse(summary.requestedRange.until) > Date.parse(summary.checkedAt)) return false;
   if (summary.dataAsOf !== null && Date.parse(summary.dataAsOf) > Date.parse(summary.checkedAt)) return false;
@@ -283,27 +296,39 @@ function checkSummaryInvariants(summary: ProgressionSummary): boolean {
   return summary.capture.state === "available" ? checkAvailableState(summary) : checkNonAvailableState(summary);
 }
 
-function parseSummaryHeader(raw: Record<string, unknown>): boolean {
-  const literalsOk =
+function hasSummaryLiterals(raw: Record<string, unknown>): boolean {
+  return (
     raw.version === PROGRESSION_REPORT_VERSION &&
     raw.schema === PROGRESSION_SCHEMA &&
     raw.basis === "server-response-prepared-v1" &&
     raw.population === "instrumented-v2" &&
-    raw.timeAxis === "analytics-engine-timestamp";
-  const queryOk =
+    raw.timeAxis === "analytics-engine-timestamp"
+  );
+}
+
+function hasSummaryQueryMeta(raw: Record<string, unknown>): boolean {
+  return (
     typeof raw.queryState === "string" &&
     QUERY_STATES.has(raw.queryState) &&
     (raw.source === null || raw.source === "ae") &&
     isReportTime(raw.checkedAt) &&
     (raw.dataAsOf === null || isReportTime(raw.dataAsOf)) &&
-    typeof raw.stale === "boolean";
-  const samplingOk =
-    isRecord(raw.sampling) &&
-    hasExactKeys(raw.sampling, SAMPLING_KEYS) &&
-    raw.sampling.mode === "adaptive" &&
-    raw.sampling.weighting === "automatic" &&
-    raw.sampling.exact === false;
-  return literalsOk && queryOk && samplingOk;
+    typeof raw.stale === "boolean"
+  );
+}
+
+function hasSummarySampling(raw: unknown): boolean {
+  return (
+    isRecord(raw) &&
+    hasExactKeys(raw, SAMPLING_KEYS) &&
+    raw.mode === "adaptive" &&
+    raw.weighting === "automatic" &&
+    raw.exact === false
+  );
+}
+
+function parseSummaryHeader(raw: Record<string, unknown>): boolean {
+  return hasSummaryLiterals(raw) && hasSummaryQueryMeta(raw) && hasSummarySampling(raw.sampling);
 }
 
 function parseSummaryMetrics(raw: unknown): ProgressionSummary["metrics"] | null {
