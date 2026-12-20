@@ -326,8 +326,30 @@ async function loadConfigSingleflight(
   return config;
 }
 
+async function fillFreshConfig(
+  a: Omit<FillConfigArgs, "config"> & { readMode: HotPathReadMode; loader: LiveConfigLoader },
+  observe: ObserveConfigCache | undefined,
+  onSource: ((source: LiveConfigCacheSource) => void) | undefined,
+): Promise<LiveConfig> {
+  const tierHit = await readFromCacheApiOrKv(
+    a.env,
+    a.campaignId,
+    a.version,
+    a.token,
+    a.memoKey,
+    a.apiUrl,
+    a.kvKey,
+    a.cacheBase,
+    a.defer,
+    observe,
+    onSource,
+  );
+  if (tierHit.hit) return tierHit.config;
+  return loadConfigSingleflight(a, observe, onSource);
+}
+
 /**
- * 读 live-config：L1 快照（冷 isolate 快路径）→ 单键 KV latest（L1 miss）→ 版本/代次选择器 → config memo
+ * 读 live-config：L1 快照（冷 isolate 快路径）→ 三区 R2 Smart Tiered Cache → 单键 KV latest（L1 miss）→ 版本/代次选择器 → config memo
  * → Cache API → KV(仅 miss) → D1。版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
  *
  * @param env - Worker environment bindings.
@@ -383,22 +405,8 @@ export async function readLiveClickConfigCached(
   const revisionAtFill = getEpochRevision();
   const { memoKey, kvKey } = epochScopedNames(resolved.version, resolved.token, campaignId);
   const apiUrl = epochScopedApiUrl(resolved.version, resolved.token, campaignId, cacheBase);
-  const fillFresh = async (): Promise<LiveConfig> => {
-    const tierHit = await readFromCacheApiOrKv(
-      env,
-      campaignId,
-      resolved.version,
-      resolved.token,
-      memoKey,
-      apiUrl,
-      kvKey,
-      cacheBase,
-      defer,
-      observe,
-      onSource,
-    );
-    if (tierHit.hit) return tierHit.config;
-    return loadConfigSingleflight(
+  const fillFresh = (): Promise<LiveConfig> =>
+    fillFreshConfig(
       {
         env,
         version: resolved.version,
@@ -416,7 +424,6 @@ export async function readLiveClickConfigCached(
       observe,
       onSource,
     );
-  };
   const memo = memoGet(memoKey, ttlMs, swrMs, observe);
   if (memo) {
     onSource?.("memo");
