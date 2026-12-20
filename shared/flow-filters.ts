@@ -9,7 +9,6 @@ export {
   type InboundAliases,
   type InboundAliasInput,
 } from "./inbound-parameters";
-import { z } from "zod";
 import * as ipaddr from "ipaddr.js";
 import { IP_CLASS_FILTER_VALUES } from "./ip-reputation";
 
@@ -410,21 +409,126 @@ export function flowFilterRegexError(pattern: string, t?: FlowFilterResolver): s
   return null;
 }
 
-const rowSchema = z
-  .object({
-    type: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
-    values: z.array(z.string().max(2048)).max(50),
-    mode: z.enum(["IS", "IS_NOT"]).default("IS"),
-    valueMode: z.enum(["AND", "OR"]).default("OR"),
-    match: z.enum(["exact", "contains", "mask", "regex", "gt", "gte", "lt", "lte", "neq"]).optional(),
-    parameter: z
-      .string()
-      .regex(/^[A-Za-z0-9_.~-]{1,64}$/)
-      .optional(),
-    window: z.enum(LIMIT_CLICKS_WINDOWS).optional(),
-    timezone: z.string().max(64).optional(),
-  })
-  .strict();
+interface RawFlowFilterRow {
+  type: string;
+  values: string[];
+  mode: FilterMode;
+  valueMode: FilterRelation;
+  match?: FilterMatch;
+  parameter?: string;
+  window?: LimitClicksWindow;
+  timezone?: string;
+}
+
+type FlowFilterIssue = { path: string; message: string };
+
+const ROW_TYPE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const ROW_PARAM_RE = /^[A-Za-z0-9_.~-]{1,64}$/;
+const VALID_FILTER_MATCHES = new Set<string>(["exact", "contains", "mask", "regex", "gt", "gte", "lt", "lte", "neq"]);
+const VALID_LIMIT_WINDOWS = new Set<string>(LIMIT_CLICKS_WINDOWS);
+const VALID_V2_KEYS = new Set(["version", "mode", "rows"]);
+const VALID_ROW_KEYS = new Set(["type", "values", "mode", "valueMode", "match", "parameter", "window", "timezone"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function unknownKeyIssues(obj: Record<string, unknown>, allowed: Set<string>, path: string): FlowFilterIssue[] {
+  const unknown = Object.keys(obj).filter((k) => !allowed.has(k));
+  if (unknown.length === 0) return [];
+  return [{ path, message: `Unrecognized key(s) in object: ${unknown.map((k) => `'${k}'`).join(", ")}` }];
+}
+
+const VALID_FILTER_MODES = new Set<string>(["IS", "IS_NOT"]);
+const VALID_FILTER_RELATIONS = new Set<string>(["AND", "OR"]);
+
+function checkOptionalSet(
+  raw: Record<string, unknown>,
+  key: string,
+  allowed: Set<string>,
+  prefix: string,
+  message: string,
+  issues: FlowFilterIssue[],
+): void {
+  const val = raw[key];
+  if (val !== undefined && (typeof val !== "string" || !allowed.has(val))) {
+    issues.push({ path: `${prefix}.${key}`, message });
+  }
+}
+
+function validateRowOptionals(raw: Record<string, unknown>, prefix: string, issues: FlowFilterIssue[]): void {
+  checkOptionalSet(raw, "mode", VALID_FILTER_MODES, prefix, "Invalid option: expected 'IS' or 'IS_NOT'", issues);
+  checkOptionalSet(raw, "valueMode", VALID_FILTER_RELATIONS, prefix, "Invalid option: expected 'AND' or 'OR'", issues);
+  checkOptionalSet(raw, "match", VALID_FILTER_MATCHES, prefix, "Invalid match operator", issues);
+  checkOptionalSet(raw, "window", VALID_LIMIT_WINDOWS, prefix, "Invalid limit_clicks window", issues);
+  if (raw.parameter !== undefined && (typeof raw.parameter !== "string" || !ROW_PARAM_RE.test(raw.parameter))) {
+    issues.push({ path: `${prefix}.parameter`, message: "Invalid parameter name" });
+  }
+  if (raw.timezone !== undefined && (typeof raw.timezone !== "string" || raw.timezone.length > 64)) {
+    issues.push({ path: `${prefix}.timezone`, message: "Invalid timezone string" });
+  }
+}
+
+function validateRawRow(
+  raw: unknown,
+  index: number,
+): { ok: true; value: RawFlowFilterRow } | { ok: false; issues: FlowFilterIssue[] } {
+  const prefix = `rows.${index}`;
+  if (!isPlainRecord(raw)) {
+    return { ok: false, issues: [{ path: prefix, message: "Invalid input: expected object" }] };
+  }
+  const issues = unknownKeyIssues(raw, VALID_ROW_KEYS, prefix);
+  if (typeof raw.type !== "string" || !ROW_TYPE_RE.test(raw.type)) {
+    issues.push({ path: `${prefix}.type`, message: "Invalid filter type" });
+  }
+  if (
+    !Array.isArray(raw.values) ||
+    raw.values.length > 50 ||
+    !raw.values.every((v) => typeof v === "string" && v.length <= 2048)
+  ) {
+    issues.push({ path: `${prefix}.values`, message: "Invalid filter values array" });
+  }
+  validateRowOptionals(raw, prefix, issues);
+  if (issues.length > 0) return { ok: false, issues };
+  return {
+    ok: true,
+    value: {
+      type: raw.type as string,
+      values: raw.values as string[],
+      mode: (raw.mode as FilterMode | undefined) ?? "IS",
+      valueMode: (raw.valueMode as FilterRelation | undefined) ?? "OR",
+      ...(raw.match !== undefined ? { match: raw.match as FilterMatch } : {}),
+      ...(raw.parameter !== undefined ? { parameter: raw.parameter as string } : {}),
+      ...(raw.window !== undefined ? { window: raw.window as LimitClicksWindow } : {}),
+      ...(raw.timezone !== undefined ? { timezone: raw.timezone as string } : {}),
+    },
+  };
+}
+
+function validateV2FlowFilters(
+  object: Record<string, unknown>,
+): { ok: true; mode: FilterRelation; rows: RawFlowFilterRow[] } | { ok: false; issues: FlowFilterIssue[] } {
+  const issues = unknownKeyIssues(object, VALID_V2_KEYS, "");
+  if (object.version !== 2) issues.push({ path: "version", message: "Invalid input: expected 2" });
+  if (object.mode !== undefined && object.mode !== "AND" && object.mode !== "OR") {
+    issues.push({ path: "mode", message: "Invalid option: expected 'AND' or 'OR'" });
+  }
+  if (!Array.isArray(object.rows)) {
+    issues.push({ path: "rows", message: "Invalid input: expected array" });
+    return { ok: false, issues };
+  }
+  if (object.rows.length > 50) {
+    issues.push({ path: "rows", message: "Too big: expected array to have <=50 items" });
+  }
+  const rows: RawFlowFilterRow[] = [];
+  for (let i = 0; i < object.rows.length; i++) {
+    const parsedRow = validateRawRow(object.rows[i], i);
+    if (!parsedRow.ok) issues.push(...parsedRow.issues);
+    else rows.push(parsedRow.value);
+  }
+  if (issues.length > 0) return { ok: false, issues };
+  return { ok: true, mode: (object.mode as FilterRelation | undefined) ?? "AND", rows };
+}
 
 /**
  * Validates a single `FlowFilterRow` and returns a localized error message or `null`.
@@ -504,7 +608,7 @@ export function flowFilterRowError(row: FlowFilterRow, t?: FlowFilterResolver): 
   return null;
 }
 
-function normalizedRow(raw: z.infer<typeof rowSchema>, legacy: boolean): FlowFilterRow {
+function normalizedRow(raw: RawFlowFilterRow, legacy: boolean): FlowFilterRow {
   const type = canonicalFilterType(raw.type);
   return {
     ...raw,
@@ -556,25 +660,23 @@ export function parseFlowFilters(input: unknown, t?: FlowFilterResolver): FlowFi
   }
   const object = value as Record<string, unknown>;
   if (Object.prototype.hasOwnProperty.call(object, "version")) {
-    const parsed = z
-      .object({ version: z.literal(2), mode: z.enum(["AND", "OR"]).default("AND"), rows: z.array(rowSchema).max(50) })
-      .strict()
-      .safeParse(object);
-    if (!parsed.success)
+    const parsed = validateV2FlowFilters(object);
+    if (!parsed.ok) {
       return {
         ok: false,
         reason: "invalid_configuration",
-        issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
+        issues: parsed.issues,
       };
+    }
     // Removed sub_id_11..30 rows are dropped on read so stored Flows stay editable.
-    const rows = parsed.data.rows
+    const rows = parsed.rows
       .filter((row) => !isRemovedSubIdKey(canonicalFilterType(row.type)))
       .map((row) => normalizedRow(row, false));
     for (let i = 0; i < rows.length; i++) {
       const error = flowFilterRowError(rows[i], t);
       if (error) return fail(`rows.${i}`, error);
     }
-    return { ok: true, source: "v2", config: { version: 2, mode: parsed.data.mode, rows }, warnings: [] };
+    return { ok: true, source: "v2", config: { version: 2, mode: parsed.mode, rows }, warnings: [] };
   }
   if (Object.keys(object).length > 52) return fail("", err("tooManyLegacy", "too many legacy filters"));
   if (object.__mode !== undefined && object.__mode !== "AND" && object.__mode !== "OR")
