@@ -140,8 +140,8 @@ function listLiveConfigPurgeOrigins(env: Env): string[] {
 }
 
 function listLiveConfigBuckets(env: Env): R2Bucket[] {
-  const regional = [env.LIVECFG_R2_US, env.LIVECFG_R2_EU, env.LIVECFG_R2_AP].filter(
-    (b): b is R2Bucket => Boolean(b && typeof b.put === "function"),
+  const regional = [env.LIVECFG_R2_US, env.LIVECFG_R2_EU, env.LIVECFG_R2_AP].filter((b): b is R2Bucket =>
+    Boolean(b && typeof b.put === "function"),
   );
   if (regional.length > 0) return regional;
   return env.LANDING_MEDIA && typeof env.LANDING_MEDIA.put === "function" ? [env.LANDING_MEDIA] : [];

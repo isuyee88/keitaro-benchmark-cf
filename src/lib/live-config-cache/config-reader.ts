@@ -362,7 +362,16 @@ export async function readLiveClickConfigCached(
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent);
     if (snapFast)
-      return serveL1Snapshot(env, campaignId, cacheBase, snapFast.snapshot, onSource, defer, snapFast.source, continent);
+      return serveL1Snapshot(
+        env,
+        campaignId,
+        cacheBase,
+        snapFast.snapshot,
+        onSource,
+        defer,
+        snapFast.source,
+        continent,
+      );
   }
 
   const resolved = await resolveAuthoritativeSelectors(env, campaignId, state, defer, observe);
