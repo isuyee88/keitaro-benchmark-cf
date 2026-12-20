@@ -9,7 +9,7 @@
  */
 
 import type { D1Database } from "@cloudflare/workers-types";
-import { executeSql, queryOne } from "../infra/db";
+import { executeSql, queryAll, queryOne } from "../infra/db";
 import type { CapiPlatform } from "./capi/types";
 
 export const POSTBACK_ANOMALY_STATE_KEY = "postback_anomaly_state";
@@ -42,10 +42,12 @@ export interface HourlyConversionAnomalyResult {
 
 export interface CapiCircuitBreakerState {
   pausedPlatforms: Partial<Record<CapiPlatform, { pausedAt: string; until: string; reason: string; failures: number }>>;
+  failureStreaks?: Partial<Record<CapiPlatform, number>>;
 }
 
 export const DEFAULT_CAPI_CIRCUIT_STATE: CapiCircuitBreakerState = {
   pausedPlatforms: {},
+  failureStreaks: {},
 };
 
 /** Evaluates single-hour conversion volume and revenue spikes (refunds never trigger spikes). */
@@ -79,14 +81,15 @@ export async function readCapiCircuitBreakerState(db: D1Database): Promise<CapiC
     const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = ?", [
       CAPI_CIRCUIT_BREAKER_KEY,
     ]);
-    if (!row?.value) return { pausedPlatforms: {} };
+    if (!row?.value) return { pausedPlatforms: {}, failureStreaks: {} };
     const parsed = JSON.parse(row.value) as CapiCircuitBreakerState;
     return {
       pausedPlatforms:
         parsed?.pausedPlatforms && typeof parsed.pausedPlatforms === "object" ? parsed.pausedPlatforms : {},
+      failureStreaks: parsed?.failureStreaks && typeof parsed.failureStreaks === "object" ? parsed.failureStreaks : {},
     };
   } catch {
-    return { pausedPlatforms: {} };
+    return { pausedPlatforms: {}, failureStreaks: {} };
   }
 }
 
@@ -122,17 +125,23 @@ export async function recordCapiDispatchOutcome(
   const threshold = options.failureThreshold ?? DEFAULT_CAPI_CONSECUTIVE_FAILURE_THRESHOLD;
   const cooldownMs = options.cooldownMs ?? DEFAULT_CAPI_PAUSE_COOLDOWN_MS;
   const state = await readCapiCircuitBreakerState(db);
+  const streaks = state.failureStreaks ?? {};
 
   if (ok) {
-    if (state.pausedPlatforms[platform]) {
+    const hadState = Boolean(state.pausedPlatforms[platform] || streaks[platform]);
+    if (hadState) {
       delete state.pausedPlatforms[platform];
+      delete streaks[platform];
+      state.failureStreaks = streaks;
       await writeCapiCircuitBreakerState(db, state);
     }
     return { paused: false, consecutiveFailures: 0, state };
   }
 
-  const prevFailures = options.consecutiveFailures ?? 0;
+  const prevFailures = options.consecutiveFailures ?? streaks[platform] ?? 0;
   const nextFailures = prevFailures + 1;
+  streaks[platform] = nextFailures;
+  state.failureStreaks = streaks;
   if (nextFailures >= threshold) {
     const pausedAt = new Date(nowMs).toISOString();
     const until = new Date(nowMs + cooldownMs).toISOString();
@@ -146,5 +155,43 @@ export async function recordCapiDispatchOutcome(
     return { paused: true, consecutiveFailures: nextFailures, state };
   }
 
+  await writeCapiCircuitBreakerState(db, state);
   return { paused: false, consecutiveFailures: nextFailures, state };
+}
+
+/** Queries the previous complete UTC hour of conversions per network and returns triggered spike anomalies. */
+export async function checkRecentHourlyConversionAnomalies(
+  db: D1Database,
+  nowMs: number,
+  options: { spikeCountThreshold?: number; spikeRevenueThreshold?: number } = {},
+): Promise<HourlyConversionAnomalyResult[]> {
+  const hourEndMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
+  const hourStartMs = hourEndMs - 3_600_000;
+  const startIso = new Date(hourStartMs).toISOString();
+  const endIso = new Date(hourEndMs).toISOString();
+  const hourBucket = startIso.slice(0, 13);
+
+  const rows = await queryAll<{ network_id: string | null; conv_count: number; total_revenue: number }>(
+    db,
+    `SELECT o.network_id AS network_id, COUNT(*) AS conv_count, COALESCE(SUM(c.revenue), 0) AS total_revenue
+     FROM conversions c
+     LEFT JOIN offers o ON CAST(o.id AS TEXT) = c.offer_id
+     WHERE c.created_at >= ? AND c.created_at < ?
+     GROUP BY o.network_id`,
+    [startIso, endIso],
+  );
+
+  const triggered: HourlyConversionAnomalyResult[] = [];
+  for (const row of rows) {
+    const result = evaluateHourlyConversionAnomaly({
+      networkId: row.network_id ?? null,
+      hourBucket,
+      conversionCount: Number(row.conv_count ?? 0),
+      revenueAmount: Number(row.total_revenue ?? 0),
+      spikeCountThreshold: options.spikeCountThreshold,
+      spikeRevenueThreshold: options.spikeRevenueThreshold,
+    });
+    if (result.triggered) triggered.push(result);
+  }
+  return triggered;
 }
