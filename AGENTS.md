@@ -61,7 +61,7 @@
 1. **基础设施单一入口**：D1 只走 `src/infra/db/`（禁裸 `.prepare/.batch/.withSession`）；KV 与边缘缓存只走 `src/infra/cache/`（禁直调 KV binding）。
 2. **管理端守卫与 CSP**：`/api/admin/*` 仅允许在 `src/app.ts` 经 `requireAdmin` 全局挂载；CSP 内联脚本用内容哈希，禁 `unsafe-inline`。
 3. **点击 `/c` 302 零同步查库**：热路径禁同步查 D1 / AE，`src/core/click-kernel/` 禁 import D1 / `infra/db` / `live-click-config`；写操作走 `c.executionCtx.waitUntil()`；目标客户端首跳 **P95 < 200ms**。
-4. **单一配置 TTL**：路由、Landing HTML、Offer 容量共用 `CLICK_CONFIG_CACHE_TTL`（支持 Flagship 热调），禁新增平行 TTL 开关。
+4. **单一配置 TTL（容量计数已解耦）**：路由与 Landing HTML 共用 `CLICK_CONFIG_CACHE_TTL`（支持 Flagship 热调）；Offer Cap / 实时容量计数按 #1746 已解耦出长 TTL 缓存以防超帽，禁为非容量配置新增平行 TTL 开关。
 5. **存储演进红线**：D1 迁移 expand-only（只增不删改，不可回滚）；已上线 DO 类名禁改；`worker-configuration.d.ts` 禁手改。
 6. **账本原子性**：转化 + 归因 + 出站 postback outbox 必须同批原子写（`|A−F| = 0`）；**金额允许负值**（退款扣回），禁加非负校验。
 7. **前端原语与新增行门禁**：统一 Mantine 9 Token + `TcDataTable` 单一列状态源；新增 diff 行禁 `.tc-btn/.tc-select/.tc-input/.tc-modal` 与手写 `fixed inset-0`（改用 `Modal`/`Drawer`），新增交互控件显式尺寸 `>= 36px` 且零横向溢出。
@@ -108,5 +108,5 @@
 
 ## 8 · 文档治理与核心索引
 
-- **防漂移**：依赖任何机制断言前**先核源码**；易变状态（现存偏差、排期、已废弃历史）以源码与 GitHub Issues 为准，不硬编码进 `AGENTS.md`。新文档必入 [`docs/README.md`](docs/README.md)，删改清断链；旧文档顶置「已过时→新证据」横幅；评审入 `docs/reviews/<date>-<scope>/`（带 `文件:行号`）。
+- **防漂移与单一排期真源（SSOT）**：依赖任何机制断言前**先核源码**；**GitHub Issues 为唯一需求、评审与排期 SSOT**（本地 `.agents/agile-todo.md` 仅为当前 Sprint 执行指针，不得与 Issue 结论冲突），易变状态不硬编码进 `AGENTS.md`。新文档必入 [`docs/README.md`](docs/README.md)，删改清断链；旧文档顶置「已过时→新证据」横幅；评审入 `docs/reviews/<date>-<scope>/`（带 `文件:行号`）。
 - **核心入口**：[`README.md`](README.md) · [`docs/acceptance-contract.md`](docs/acceptance-contract.md) · [`ops/runbook/local-release.md`](ops/runbook/local-release.md) · [`docs/local-fixture-development.md`](docs/local-fixture-development.md) · [`docs/local-remote-development.md`](docs/local-remote-development.md) · [`docs/module-delivery-plan.md`](docs/module-delivery-plan.md) · [`docs/README.md`](docs/README.md)。
