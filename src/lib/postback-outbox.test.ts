@@ -559,8 +559,8 @@ describe("#640 bounded outbox scope (import batch)", () => {
       expect(attempted.attempted).toBeLessThan(5); // 预算不使其当次全部送出
       expect(attempted.deferred).toBeGreaterThan(0); // 剩余 HTTP 预算在 deadline 时耗尽
       expect(attempted.delivered).toBe(0);
-      // Cron（大预算、默认时钟）恢复全部任务到 delivered，无项滞留 fatal。
-      const cronTotal = await drainPostbackOutbox(db);
+      // Cron（大预算、越过 30s 退避窗口）恢复全部任务到 delivered，无项滞留 fatal。
+      const cronTotal = await drainPostbackOutbox(db, { now: () => t + 35_000 });
       expect(cronTotal.attempted).toBe(5);
       expect(
         await db.prepare("SELECT COUNT(*) AS n FROM postback_outbox WHERE state='delivered'").first(),
@@ -749,6 +749,31 @@ describe("drain resolves deferred postback macros from click context", () => {
       expect(fetchMock).not.toHaveBeenCalled();
       const row = await db.prepare("SELECT state,last_error FROM postback_outbox").first();
       expect(row).toMatchObject({ state: "pending", last_error: "postback_unknown_macro" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("#1746 PR 2.6a: budget-deferred rows advance available_at and record budget_deferred", async () => {
+    const db = await createTestD1();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await writeConversion(db, conversion, [delivery]);
+      const base = (await db.prepare("SELECT MIN(available_at) AS a FROM postback_outbox").first()) as { a: string };
+      const baseMs = Date.parse(String(base.a));
+      let t = baseMs;
+      const first = await drainPostbackOutbox(db, { now: () => (t += 200), budgetMs: 250 });
+      expect(first).toMatchObject({ attempted: 1, deferred: 1, delivered: 0 });
+      const row = (await db
+        .prepare("SELECT state, attempts, last_error, available_at FROM postback_outbox")
+        .first()) as { state: string; attempts: number; last_error: string; available_at: string };
+      expect(row).toMatchObject({ state: "pending", attempts: 0, last_error: "budget_deferred" });
+      expect(Date.parse(row.available_at)).toBeGreaterThanOrEqual(baseMs + 30_000);
+      expect(first.results[0].nextAttemptAt).toBe(row.available_at);
+      const immediate = await drainPostbackOutbox(db, { now: () => t + 1_000, budgetMs: 5_000 });
+      expect(immediate.attempted).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       db.close();
     }
