@@ -33,6 +33,7 @@ function createShadowDecisionReporter(
   campaignCfg: CampaignConfig | null,
   selectedFlow: FlowConfig | undefined,
   isBotFinal: boolean,
+  canaryActive: boolean,
 ): ReportDecisionFn {
   const { state, entryPayload, live, clickId, privacyCollectionAllowed, uniqueness, normalizedInput } = ctx;
   return (value) => {
@@ -50,7 +51,7 @@ function createShadowDecisionReporter(
       isBot: isBotFinal,
       cookiesTtlSeconds: campaignCfg?.cookiesTtl ?? null,
     });
-    if (!state.options.dryRun && isClickKernelShadowEnabled(state.env)) {
+    if (!state.options.dryRun && !canaryActive && isClickKernelShadowEnabled(state.env)) {
       const legacyOutcome = resolveLegacyShadowOutcome(value.type, selectedFlow, value.offerId);
       state.defer(
         Promise.resolve().then(() => {
@@ -305,7 +306,13 @@ export async function runDecisionAndDeliveryPhase(
     }
     const entryCost = parents.length ? 0 : ctx.clickCost;
     const globalUniqueBit = uniqueness.globalUnique === true ? 1 : 0;
-    const reportDecision = createShadowDecisionReporter(ctx, campaignCfg, selectedFlow, ctx.isBotFinal);
+    const reportDecision = createShadowDecisionReporter(
+      ctx,
+      campaignCfg,
+      selectedFlow,
+      ctx.isBotFinal,
+      Boolean(terminal.kernelRoute),
+    );
     const observedParents = writeParentTransferClicks(ctx, parents, globalUniqueBit, streamUniqueFor);
     return await dispatchTerminalDelivery(
       ctx,

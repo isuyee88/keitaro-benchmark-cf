@@ -66,15 +66,10 @@ export function historyAuthorized(controls: DeliverySideEffectControls | null, f
 async function tryKernelCanarySelection(
   ctx: ClickDecisionContext,
   payload: Ct3TokenPayload,
-  campaignCfg: CampaignConfig | null,
   flows: FlowConfig[],
-  tokenOffer: OfferRecord | null,
-  boundFlow: FlowConfig | undefined,
   cookieRecentVisits: FlowRecentVisits | undefined,
   bundleEpoch: string | null | undefined,
-  capped: ReadonlySet<string>,
-): Promise<FlowSelectionResult | null> {
-  if (boundFlow || capped.size || payload.flowId) return null;
+): Promise<Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute"> | null> {
   const { state, clickId, normalizedInput, uniqueness } = ctx;
   const { env, c, configReads, liveConfigsByCampaign } = state;
   const canary = await trySelectFlowWithClickKernelFromKv({
@@ -92,17 +87,10 @@ async function tryKernelCanarySelection(
       country: normalizedInput.values.country?.state === "available" ? normalizedInput.values.country.value : undefined,
     },
   });
-  if (!canary) return null;
+  if (!canary || (canary.selectedFlow && flowRuntimeUnavailable(canary.selectedFlow))) return null;
   collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
   return {
-    payload,
-    campaignCfg,
-    flows,
-    tokenOffer,
-    boundFlow,
     selectedFlow: canary.selectedFlow,
-    capReservationId: null,
-    historyAllowed: canary.selectedFlow?.collectClicks !== false,
     kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
   };
 }
@@ -395,18 +383,24 @@ export async function selectFlowForCampaign(
   capped: ReadonlySet<string> = new Set(),
 ): Promise<FlowSelectionResult> {
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
-  const canaryResult = await tryKernelCanarySelection(
-    ctx,
-    payload,
-    campaignCfg,
-    flows,
-    tokenOffer,
-    boundFlow,
-    cookieRecentVisits,
-    bundleEpoch,
-    capped,
-  );
-  if (canaryResult) return canaryResult;
+  const canary =
+    !boundFlow && !capped.size && !payload.flowId
+      ? await tryKernelCanarySelection(ctx, payload, flows, cookieRecentVisits, bundleEpoch)
+      : null;
+  if (canary) {
+    return {
+      payload,
+      campaignCfg,
+      flows,
+      tokenOffer,
+      boundFlow,
+      selectedFlow: canary.selectedFlow,
+      capReservationId: null,
+      historyAllowed:
+        canary.selectedFlow?.collectClicks !== false && ctx.privacyCollectionAllowed && runtime.main.trackingCookies,
+      kernelRoute: canary.kernelRoute,
+    };
+  }
 
   const degradedFlowIds = new Set<string>();
   const { selectedFlow, hasV2, sideEffectControls } = await selectTerminalFlowCandidate(
