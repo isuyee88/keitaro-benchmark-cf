@@ -277,10 +277,21 @@ jobs:
         run: |
           mkdir -p .ci-e2e-report
           set +e
-          FLOW_LOCAL_FIXTURE=1 npx playwright test --project=chromium --retries=2 > .ci-e2e-report/e2e.log 2>&1
-          rc=$?
+          FLOW_LOCAL_FIXTURE=1 npx playwright test --project=chromium --retries=2 2>&1 | tee .ci-e2e-report/e2e.log
+          rc=${PIPESTATUS[0]}
           set -e
           exit "$rc"
+
+      - name: Upload Playwright failure report & traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: async-e2e-failure-${{ github.run_id }}
+          path: |
+            .ci-e2e-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Follow-up alert on real E2E failure (PR Comment / Webhook)
         if: failure()
