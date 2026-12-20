@@ -41,6 +41,7 @@ async function loadLiveConfigFromD1(
         cacheBase,
         defer,
         observe: observeConfig(configReads),
+        continent: (c.req.raw as Request & { cf?: { continent?: string } }).cf?.continent,
       }).load(campaignId),
     );
     if (cfgRead.source === "none" && cfgRead.reason !== "binding_missing") {

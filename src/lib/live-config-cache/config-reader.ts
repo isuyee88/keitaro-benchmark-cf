@@ -192,9 +192,10 @@ async function tryTieredSnapshot(
   campaignId: string,
   state: SelectorState,
   observe: ObserveConfigCache | undefined,
+  continent?: string,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
-  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId);
+  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
   if (!isSnapshotUsable(state, snap) || !snap) return null;
   observe?.("cache_api", "hit", undefined, performance.now() - started);
   observe?.("version", "l1", snap.version);
@@ -208,6 +209,7 @@ async function trySnapshotFastPath(
   cacheBase: string | undefined,
   state: SelectorState,
   observe: ObserveConfigCache | undefined,
+  continent?: string,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
   const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
@@ -218,8 +220,8 @@ async function trySnapshotFastPath(
     observe?.("epoch", "l1", snapshot.token);
     return { snapshot, source: "l1" };
   }
-  const tiered = await tryTieredSnapshot(env, campaignId, state, observe);
-  if (tiered || resolveLiveConfigTieredOrigin(env)) return tiered;
+  const tiered = await tryTieredSnapshot(env, campaignId, state, observe, continent);
+  if (tiered || resolveLiveConfigTieredOrigin(env, continent)) return tiered;
   return tryLatestKvSnapshot(env, campaignId, state, observe);
 }
 
@@ -347,6 +349,7 @@ export async function readLiveClickConfigCached(
   cacheBase?: string,
   defer?: DeferTask,
   observe?: ObserveConfigCache,
+  continent?: string,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
   const state = captureSelectorState(env, campaignId, defer);
@@ -357,9 +360,9 @@ export async function readLiveClickConfigCached(
   if (memoFast.hit) return memoFast.config;
 
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
-    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe);
+    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent);
     if (snapFast)
-      return serveL1Snapshot(env, campaignId, cacheBase, snapFast.snapshot, onSource, defer, snapFast.source);
+      return serveL1Snapshot(env, campaignId, cacheBase, snapFast.snapshot, onSource, defer, snapFast.source, continent);
   }
 
   const resolved = await resolveAuthoritativeSelectors(env, campaignId, state, defer, observe);

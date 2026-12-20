@@ -4,6 +4,7 @@
  * Uses a 10-minute edge cache (`max-age=600`) when DB is idle (zero KV R/W on hot/cold reads)
  * and immediate Cloudflare Zone Cache Purge on DB writes (<=10s global freshness).
  */
+import type { R2Bucket } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
 export const TIERED_CACHE_TTL_SEC = 600;
@@ -82,19 +83,68 @@ function parseHttpsHostname(raw: string): string | null {
   }
 }
 
-/**
- * Resolves the dedicated external R2/CDN Smart Tiered Cache origin (`LIVECFG_TIERED_ORIGIN`).
- * Never falls back to `TRACKER_ORIGIN` and rejects any origin sharing its hostname so the
- * Worker can never trigger same-zone self-fetch `522` / `bypass` loops.
- */
-export function resolveLiveConfigTieredOrigin(env: Env): string | null {
-  const raw = (env.LIVECFG_TIERED_ORIGIN ?? "").replace(/\/$/, "").trim();
+function sanitizeTieredOrigin(env: Env, rawValue: string | undefined): string | null {
+  const raw = (rawValue ?? "").replace(/\/$/, "").trim();
   if (!raw || /^(off|false|0)$/i.test(raw)) return null;
   const host = parseHttpsHostname(raw);
   if (!host || isDisallowedHost(host)) return null;
   const trackerHost = parseHttpsHostname((env.TRACKER_ORIGIN ?? "").trim());
   if (trackerHost && host === trackerHost) return null;
   return raw;
+}
+
+export interface LiveConfigTieredOrigins {
+  us: string | null;
+  eu: string | null;
+  ap: string | null;
+  fallback: string | null;
+}
+
+export function resolveLiveConfigTieredOrigins(env: Env): LiveConfigTieredOrigins {
+  return {
+    us: sanitizeTieredOrigin(env, env.LIVECFG_TIERED_ORIGIN_US),
+    eu: sanitizeTieredOrigin(env, env.LIVECFG_TIERED_ORIGIN_EU),
+    ap: sanitizeTieredOrigin(env, env.LIVECFG_TIERED_ORIGIN_AP),
+    fallback: sanitizeTieredOrigin(env, env.LIVECFG_TIERED_ORIGIN),
+  };
+}
+
+/**
+ * Picks the nearest regional R2 Smart Tiered Cache origin based on `request.cf.continent`:
+ * - EU / AF -> WEUR (`cfg-eu`)
+ * - AS / OC -> APAC (`cfg-ap`)
+ * - NA / SA / default -> WNAM (`cfg-us`)
+ */
+export function pickLiveConfigTieredOrigin(env: Env, continent?: string): string | null {
+  const o = resolveLiveConfigTieredOrigins(env);
+  const c = (continent ?? "").trim().toUpperCase();
+  if (c === "EU" || c === "AF") return o.eu ?? o.fallback ?? o.us ?? o.ap;
+  if (c === "AS" || c === "OC") return o.ap ?? o.fallback ?? o.us ?? o.eu;
+  return o.us ?? o.fallback ?? o.eu ?? o.ap;
+}
+
+/**
+ * Resolves the dedicated external R2/CDN Smart Tiered Cache origin.
+ * Never falls back to `TRACKER_ORIGIN` and rejects any origin sharing its hostname so the
+ * Worker can never trigger same-zone self-fetch `522` / `bypass` loops.
+ */
+export function resolveLiveConfigTieredOrigin(env: Env, continent?: string): string | null {
+  return pickLiveConfigTieredOrigin(env, continent);
+}
+
+function listLiveConfigPurgeOrigins(env: Env): string[] {
+  const o = resolveLiveConfigTieredOrigins(env);
+  const regional = [o.us, o.eu, o.ap].filter((x): x is string => Boolean(x));
+  if (regional.length > 0) return [...new Set(regional)];
+  return o.fallback ? [o.fallback] : [];
+}
+
+function listLiveConfigBuckets(env: Env): R2Bucket[] {
+  const regional = [env.LIVECFG_R2_US, env.LIVECFG_R2_EU, env.LIVECFG_R2_AP].filter(
+    (b): b is R2Bucket => Boolean(b && typeof b.put === "function"),
+  );
+  if (regional.length > 0) return regional;
+  return env.LANDING_MEDIA && typeof env.LANDING_MEDIA.put === "function" ? [env.LANDING_MEDIA] : [];
 }
 
 export function parseLiveConfigManifest(raw: unknown): LiveConfigTieredManifest | null {
@@ -111,46 +161,50 @@ export function parseLiveConfigManifest(raw: unknown): LiveConfigTieredManifest 
 }
 
 /**
- * Publishes `{ version, token, config }` JSON into R2 (`LANDING_MEDIA`) under the signed path
- * served by `LIVECFG_TIERED_ORIGIN` so cold colos read through Smart Tiered Cache.
+ * Publishes `{ version, token, config }` JSON concurrently into all configured regional R2 buckets
+ * (or legacy `LANDING_MEDIA` when regional bindings are absent).
  */
 export async function publishLiveConfigTieredSnapshot(
   env: Env,
   campaignId: string,
   snapshot: unknown,
 ): Promise<boolean> {
-  const bucket = env.LANDING_MEDIA;
+  const buckets = listLiveConfigBuckets(env);
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  if (!bucket || typeof bucket.put !== "function" || !secret || !campaignId) return false;
+  if (buckets.length === 0 || !secret || !campaignId) return false;
   try {
     const token = await liveConfigServeToken(secret, campaignId);
-    await bucket.put(liveConfigR2ObjectKey(campaignId, token), JSON.stringify(snapshot), {
+    const key = liveConfigR2ObjectKey(campaignId, token);
+    const payload = JSON.stringify(snapshot);
+    const opts = {
       httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
-    });
-    return true;
+    };
+    const results = await Promise.allSettled(buckets.map((bucket) => bucket.put(key, payload, opts)));
+    return results.some((r) => r.status === "fulfilled");
   } catch {
     return false;
   }
 }
 
 /**
- * Publishes or updates the global version/epoch manifest in R2 so active colos revalidate
- * against Edge Cache (zero KV reads) and detect DB updates within <=10s after purge.
+ * Publishes or updates the global version/epoch manifest concurrently in all configured regional R2 buckets
+ * so active colos revalidate against Edge Cache (zero KV reads) and detect DB updates within <=10s after purge.
  */
 export async function publishLiveConfigManifest(
   env: Env,
   version: string,
   epochPatch?: Record<string, string | null>,
 ): Promise<boolean> {
-  const bucket = env.LANDING_MEDIA;
+  const buckets = listLiveConfigBuckets(env);
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  if (!bucket || typeof bucket.put !== "function" || !secret || !version) return false;
+  if (buckets.length === 0 || !secret || !version) return false;
   try {
     const token = await liveConfigServeToken(secret, MANIFEST_SCOPE);
     const key = liveConfigManifestObjectKey(token);
     let epochs: Record<string, string> = {};
-    if (epochPatch && typeof bucket.get === "function") {
-      const existing = await bucket.get(key);
+    const reader = buckets.find((b) => typeof b.get === "function");
+    if (epochPatch && reader) {
+      const existing = await reader.get(key);
       if (existing) {
         const parsed = parseLiveConfigManifest(await existing.json());
         if (parsed && parsed.version === version) epochs = { ...parsed.epochs };
@@ -161,10 +215,12 @@ export async function publishLiveConfigManifest(
       }
     }
     const manifest: LiveConfigTieredManifest = { version, epochs, updatedAt: Date.now() };
-    await bucket.put(key, JSON.stringify(manifest), {
+    const payload = JSON.stringify(manifest);
+    const opts = {
       httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
-    });
-    return true;
+    };
+    const results = await Promise.allSettled(buckets.map((bucket) => bucket.put(key, payload, opts)));
+    return results.some((r) => r.status === "fulfilled");
   } catch {
     return false;
   }
@@ -216,34 +272,48 @@ async function resolveZoneId(env: Env, origin: string, apiToken: string): Promis
 }
 
 /**
- * Purges the version manifest and any affected campaign snapshot URLs from Cloudflare Edge /
- * Smart Tiered Cache in Free-plan-compatible batches of 30. Best-effort; never throws.
+ * Purges the version manifest and any affected campaign snapshot URLs across all configured
+ * regional origins concurrently in Free-plan-compatible batches of 30. Best-effort; never throws.
  */
 export async function purgeLiveConfigTieredUrls(env: Env, campaignIds: string[] = []): Promise<boolean> {
   const apiToken = extractCfApiToken(env);
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  const tieredOrigin = resolveLiveConfigTieredOrigin(env);
-  if (!apiToken || !secret || !tieredOrigin) return false;
+  const origins = listLiveConfigPurgeOrigins(env);
+  if (!apiToken || !secret || origins.length === 0) return false;
   try {
-    const zoneId = await resolveZoneId(env, tieredOrigin, apiToken);
+    const zoneId = await resolveZoneId(env, origins[0], apiToken);
     if (!zoneId) return false;
     const manifestToken = await liveConfigServeToken(secret, MANIFEST_SCOPE);
-    const files: string[] = [buildLiveConfigManifestUrl(tieredOrigin, manifestToken)];
-    for (const cid of [...new Set(campaignIds.filter(Boolean))]) {
-      const tok = await liveConfigServeToken(secret, cid);
-      files.push(buildLiveConfigTieredUrl(tieredOrigin, cid, tok));
+    const uniqueCids = [...new Set(campaignIds.filter(Boolean))];
+    const campaignTokens = await Promise.all(
+      uniqueCids.map(async (cid) => ({ cid, tok: await liveConfigServeToken(secret, cid) })),
+    );
+    const files: string[] = [];
+    for (const origin of origins) {
+      files.push(buildLiveConfigManifestUrl(origin, manifestToken));
+      for (const { cid, tok } of campaignTokens) {
+        files.push(buildLiveConfigTieredUrl(origin, cid, tok));
+      }
     }
-    let allOk = true;
+    const batches: string[][] = [];
     for (let i = 0; i < files.length; i += 30) {
-      const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/purge_cache`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
-        body: JSON.stringify({ files: files.slice(i, i + 30) }),
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!res.ok) allOk = false;
+      batches.push(files.slice(i, i + 30));
     }
-    return allOk;
+    const results = await Promise.all(
+      batches.map(async (batch) => {
+        const res = await fetch(
+          `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/purge_cache`,
+          {
+            method: "POST",
+            headers: { authorization: `Bearer ${apiToken}`, "content-type": "application/json" },
+            body: JSON.stringify({ files: batch }),
+            signal: AbortSignal.timeout(3000),
+          },
+        );
+        return res.ok;
+      }),
+    );
+    return results.every(Boolean);
   } catch {
     return false;
   }
