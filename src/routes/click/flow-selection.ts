@@ -65,6 +65,7 @@ export function historyAuthorized(controls: DeliverySideEffectControls | null, f
 
 async function tryKernelCanarySelection(
   ctx: ClickDecisionContext,
+  runtime: RuntimeSettings,
   payload: Ct3TokenPayload,
   campaignCfg: CampaignConfig | null,
   flows: FlowConfig[],
@@ -93,6 +94,7 @@ async function tryKernelCanarySelection(
     },
   });
   if (!canary) return null;
+  if (canary.selectedFlow && flowRuntimeUnavailable(canary.selectedFlow)) return null;
   collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
   return {
     payload,
@@ -102,7 +104,8 @@ async function tryKernelCanarySelection(
     boundFlow,
     selectedFlow: canary.selectedFlow,
     capReservationId: null,
-    historyAllowed: canary.selectedFlow?.collectClicks !== false,
+    historyAllowed:
+      canary.selectedFlow?.collectClicks !== false && ctx.privacyCollectionAllowed && runtime.main.trackingCookies,
     kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
   };
 }
@@ -397,6 +400,7 @@ export async function selectFlowForCampaign(
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
   const canaryResult = await tryKernelCanarySelection(
     ctx,
+    runtime,
     payload,
     campaignCfg,
     flows,

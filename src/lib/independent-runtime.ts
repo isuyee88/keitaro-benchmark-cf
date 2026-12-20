@@ -11,7 +11,7 @@ import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
 import { writeProgressionEvent } from "./progression-ae";
 import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../shared/progression-contract";
-import { INBOUND_PARAMETER_KEYS } from "../../shared/inbound-parameters";
+import { validateDeliveryMacros } from "./landing-delivery/helpers";
 import { campaignSignedOutboundParams } from "./runtime-outbound";
 import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
@@ -126,18 +126,7 @@ async function eligibleIds(db: D1Database, kind: "landing" | "offer", ids: reado
 }
 
 function checkedMacros(input: CtaTokenPayload["macros"]): Record<string, string> {
-  const entries = Object.entries(input);
-  if (
-    entries.some(
-      ([key, value]) => !INBOUND_PARAMETER_KEYS.includes(key) || typeof value !== "string" || value.length > 512,
-    ) ||
-    new TextEncoder().encode(JSON.stringify(input)).length > 4096
-  )
-    throw new Error("Invalid runtime macros");
-  const cost = input.cost;
-  if (cost !== undefined && (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) || !Number.isFinite(Number(cost))))
-    throw new Error("Invalid runtime macros");
-  return Object.fromEntries(entries as [string, string][]);
+  return validateDeliveryMacros(input, "Invalid runtime macros");
 }
 
 function outbound(
