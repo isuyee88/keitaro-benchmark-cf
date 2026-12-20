@@ -196,7 +196,10 @@ async function tryTieredSnapshot(
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
   const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
-  if (!isSnapshotUsable(state, snap) || !snap) return null;
+  if (!isSnapshotUsable(state, snap) || !snap) {
+    observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);
+    return null;
+  }
   observe?.("cache_api", "hit", undefined, performance.now() - started);
   observe?.("version", "l1", snap.version);
   observe?.("epoch", "l1", snap.token);
@@ -294,6 +297,9 @@ async function readFromCacheApiOrKv(
     if (hit) {
       memoSet(memoKey, hit);
       seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer);
+      if (defer && configL1SnapshotEnabled(env) && resolveLiveConfigTieredOrigin(env)) {
+        defer(publishLiveConfigTieredSnapshot(env, campaignId, { version, token, config: hit }).catch(() => false));
+      }
       onSource?.("kv");
       recordCacheOutcome("live-config", "hit", "kv");
       return { hit: true, config: hit };
