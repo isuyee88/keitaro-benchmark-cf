@@ -458,7 +458,8 @@ describe("shared click execution", () => {
   );
 
   it("skips GLOBAL_UNIQUE_DO when GLOBAL_UNIQUE_DO_MODE=off on bindVisitors clicks without onDecision", async () => {
-    const f = setup({}, { version: 1 }, { GLOBAL_UNIQUE_DO_MODE: "off" }, { withDecision: false, dryRun: false });
+    const f = setup({}, { version: 1 }, {}, { withDecision: false, dryRun: false });
+    f.env.GLOBAL_UNIQUE_DO_MODE = "off";
     f.values.set(
       "campaign:1",
       JSON.stringify({
@@ -481,7 +482,8 @@ describe("shared click execution", () => {
   });
 
   it("still resolves GLOBAL_UNIQUE_DO when GLOBAL_UNIQUE_DO_MODE=off if onDecision is requested", async () => {
-    const f = setup({}, { version: 1 }, { GLOBAL_UNIQUE_DO_MODE: "off" }, { withDecision: true, dryRun: false });
+    const f = setup({}, { version: 1 }, {}, { withDecision: true, dryRun: false });
+    f.env.GLOBAL_UNIQUE_DO_MODE = "off";
     const globalIsUnique = vi.fn().mockResolvedValue({ isUnique: true });
     f.env.GLOBAL_UNIQUE_DO = {
       idFromName: (name: string) => name,

@@ -238,7 +238,7 @@ export function createGlobalUniqueChecker(
   ip: string,
   ua: string,
   colo: unknown,
-  ttlMs: number,
+  ttlMs: number | undefined,
 ): () => Promise<boolean | null> {
   return () =>
     env.GLOBAL_UNIQUE_DO
