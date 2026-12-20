@@ -160,6 +160,27 @@ export function auditWranglerConfig(config, migrationFiles = []) {
     observability: Boolean(config.observability?.enabled),
   };
 
+  // 6. Edge Security & Preview Isolation (#1749 Phase 1)
+  if (config.workers_dev !== false) {
+    issues.push("EdgeSecurity: 生产必须显式设置 workers_dev: false（防止绕过自定义域 WAF）");
+  }
+  if (prodVars.TRACKER_ORIGIN && prevVars.TRACKER_ORIGIN && prodVars.TRACKER_ORIGIN === prevVars.TRACKER_ORIGIN) {
+    issues.push(`PreviewIsolation: preview.vars.TRACKER_ORIGIN 与生产相同 (${prevVars.TRACKER_ORIGIN})`);
+  }
+  const prodFlagshipIds = new Set((config.flagship || []).map((f) => f.app_id).filter(Boolean));
+  for (const pf of previews.flagship || []) {
+    if (pf.app_id && prodFlagshipIds.has(pf.app_id)) {
+      issues.push(`PreviewIsolation: preview.flagship app_id 与生产冲突 (${pf.app_id})`);
+    }
+  }
+  const prodRateLimitIds = new Set((config.ratelimits || []).map((r) => String(r.namespace_id || "")).filter(Boolean));
+  for (const pr of previews.ratelimits || []) {
+    const nsId = String(pr.namespace_id || "");
+    if (nsId && prodRateLimitIds.has(nsId)) {
+      issues.push(`PreviewIsolation: preview.ratelimits ${pr.name} namespace_id 与生产冲突 (${nsId})`);
+    }
+  }
+
   return { ok: issues.length === 0, issues, summary };
 }
 

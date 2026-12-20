@@ -43,8 +43,8 @@
   // 注意：staging 与 prod 是同一 Worker（单 worker + ENVIRONMENT var），
   // 任何一次 deploy 都会同时影响 workers.dev 与 p.isuyee.com——发布时务必用 prod 入口。
   "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
-  // 保留 workers.dev 入口用于 staging 冒烟/回滚对照；绑定自定义域后 wrangler 默认会关掉它。
-  "workers_dev": true,
+  // #1749 Phase 1：生产仅经自定义域 p.isuyee.com 接入 WAF，关闭 workers.dev 防绕过自定义域防护。
+  "workers_dev": false,
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
     "LIVECFG_TIERED_ORIGIN": "https://cfg.isuyee.com",
@@ -309,7 +309,7 @@
     },
     "vars": {
       "ENVIRONMENT": "preview",
-      "TRACKER_ORIGIN": "https://p.isuyee.com",
+      // #1749 Phase 1：Preview 不硬编码生产 TRACKER_ORIGIN，留空由请求 origin 动态解析。
       "LANDING_DELIVERY_PUBLISHER": "1",
       "RUM_SUMMARY_WINDOW_HOURS": "24",
       "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
@@ -320,12 +320,7 @@
       "BOT_IPDB_SYNC_BUDGET_MS": "80",
       "CLICK_IPDB_READ_MODE": "flat",
     },
-    "flagship": [
-      {
-        "binding": "FLAGS",
-        "app_id": "0a29bf26-ab16-48b5-8143-da4c7a57c94d",
-      },
-    ],
+    // #1749 Phase 1：Preview 解绑生产 Flagship app_id，未绑定 FLAGS 时自动降级读取 previews.vars。
     "d1_databases": [
       {
         "binding": "DB",
@@ -370,24 +365,24 @@
     "ratelimits": [
       {
         "name": "POSTBACK_RATE_LIMITER",
-        "namespace_id": "1001",
+        "namespace_id": "2001",
         "simple": { "limit": 600, "period": 60 },
       },
       {
         "name": "ADMIN_RATE_LIMITER",
-        "namespace_id": "1002",
+        "namespace_id": "2002",
         "simple": { "limit": 10, "period": 60 },
       },
       {
         // #1195 /api/rum 低流量限流：宽松阈值，防打爆；客户端另有节流+合并。
         "name": "RUM_RATE_LIMITER",
-        "namespace_id": "1003",
+        "namespace_id": "2003",
         "simple": { "limit": 600, "period": 60 },
       },
       {
         // #1607 /api/admin/* 写面限流（POST/PUT/PATCH/DELETE）：按管理员身份分桶，防失控脚本刷写 D1/KV。
         "name": "ADMIN_WRITE_RATE_LIMITER",
-        "namespace_id": "1004",
+        "namespace_id": "2004",
         "simple": { "limit": 600, "period": 60 },
       },
     ],
