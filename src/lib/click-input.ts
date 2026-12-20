@@ -1,5 +1,4 @@
 import * as ipaddr from "ipaddr.js";
-import { UAParser } from "ua-parser-js";
 import {
   FLOW_FILTER_CATALOG,
   INBOUND_PARAMETER_KEYS,
@@ -97,36 +96,35 @@ function readAliases(
     : { aliases: {}, warnings: [`invalid_aliases:${label}`] };
 }
 
-type ParsedUaResult = ReturnType<UAParser["getResult"]>;
+const BROWSER_VERSION_PATTERNS: readonly RegExp[] = [
+  /(?:EdgA?|EdgiOS)\/([\d.]+)/i,
+  /(?:OPR|Opera)\/([\d.]+)/i,
+  /(?:SamsungBrowser|UCBrowser|Vivaldi|YaBrowser)\/([\d.]+)/i,
+  /(?:Firefox|FxiOS)\/([\d.]+)/i,
+  /(?:Chrome|CriOS|Chromium)\/([\d.]+)/i,
+  /Version\/([\d.]+).*Safari/i,
+];
 
-function browserVersion(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
-  for (const expression of [
-    /(?:EdgA?|EdgiOS)\/([\d.]+)/i,
-    /(?:OPR|Opera)\/([\d.]+)/i,
-    /(?:Firefox|FxiOS)\/([\d.]+)/i,
-    /(?:Chrome|CriOS|Chromium)\/([\d.]+)/i,
-    /Version\/([\d.]+).*Safari/i,
-  ]) {
+function browserVersion(ua: string): ClickInputValue {
+  for (const expression of BROWSER_VERSION_PATTERNS) {
     const value = expression.exec(ua)?.[1];
     if (value) return available(value.slice(0, 64));
   }
-  const fallback = parsed?.().browser.version;
-  if (fallback) return available(clean(fallback, 64));
   return unavailable("not_identified");
 }
 
-function osVersion(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
-  for (const expression of [
-    /(?:iPhone|CPU(?: iPhone)?) OS ([\d_]+)/i,
-    /Android[ /]([\d.]+)/i,
-    /Windows NT ([\d.]+)/i,
-    /Mac OS X[ /]([\d_]+)/i,
-  ]) {
+const OS_VERSION_PATTERNS: readonly RegExp[] = [
+  /(?:iPhone|CPU(?: iPhone)?) OS ([\d_]+)/i,
+  /Android[ /]([\d.]+)/i,
+  /Windows NT ([\d.]+)/i,
+  /Mac OS X[ /]([\d_]+)/i,
+];
+
+function osVersion(ua: string): ClickInputValue {
+  for (const expression of OS_VERSION_PATTERNS) {
     const value = expression.exec(ua)?.[1];
     if (value) return available(value.replace(/_/g, ".").slice(0, 64));
   }
-  const fallback = parsed?.().os.version;
-  if (fallback) return available(clean(fallback, 64));
   return unavailable("not_identified");
 }
 
@@ -140,7 +138,7 @@ function isValidDeviceToken(token: string | undefined): token is string {
   return Boolean(token && !/^wv$/i.test(token) && !/^K$/i.test(token.trim()));
 }
 
-function deviceModel(ua: string, parsed?: () => ParsedUaResult): ClickInputValue {
+function deviceModel(ua: string): ClickInputValue {
   for (const [pattern, label] of DEVICE_UA_PATTERNS) {
     if (pattern.test(ua)) return available(label);
   }
@@ -148,13 +146,6 @@ function deviceModel(ua: string, parsed?: () => ParsedUaResult): ClickInputValue
     ua,
   )?.[1];
   if (isValidDeviceToken(android)) return available(clean(android, 128));
-  const device = parsed?.().device;
-  const model = device?.model?.trim();
-  if (isValidDeviceToken(model)) {
-    const vendor = device?.vendor?.trim();
-    const label = vendor && !model.toLowerCase().startsWith(vendor.toLowerCase()) ? `${vendor} ${model}` : model;
-    return available(clean(label, 128));
-  }
   return unavailable("not_identified");
 }
 
@@ -239,19 +230,17 @@ function populateClientDimensions(
   sourceValue: string,
 ): void {
   const ua = clean(options.headers?.get("user-agent") ?? "");
-  let cachedUa: ParsedUaResult | undefined;
-  const parsedUa = () => (cachedUa ??= new UAParser(ua).getResult());
   const referrer = clean(options.headers?.get("referer") ?? "");
   const bot = options.isBot ?? isLikelyBot(ua);
   values.user_agent = available(ua);
   values.device = bot ? available("bot") : ua ? available(parseDevice(ua)) : unavailable();
-  values.device_model = deviceModel(ua, parsedUa);
+  values.device_model = deviceModel(ua);
   const os = parseOs(ua);
   const browser = parseBrowser(ua);
   values.os = os === "other" ? unavailable("not_identified") : available(os);
   values.browser = browser === "other" ? unavailable("not_identified") : available(browser);
-  values.os_version = osVersion(ua, parsedUa);
-  values.browser_version = browserVersion(ua, parsedUa);
+  values.os_version = osVersion(ua);
+  values.browser_version = browserVersion(ua);
   values.bot = available(String(bot));
   values.referrer = available(referrer);
   values.empty_referrer = available(String(!referrer));
