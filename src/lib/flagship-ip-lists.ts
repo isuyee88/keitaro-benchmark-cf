@@ -12,7 +12,6 @@
  *  - Flagship 不可用/超时/返回非法结构 → fail-safe 回落 envFallback（现状 KV 名单语义）；
  *  - generation 字段与索引代际对齐，供分类器做「旧名单配新桶」的守卫。
  */
-import { z } from "zod";
 import type { FlagshipProviderPort } from "../core/click-kernel/flags";
 
 export const IPDB_ASN_LISTS_FLAG_KEY = "ipdb-asn-lists";
@@ -21,14 +20,60 @@ export const IPDB_ASN_LISTS_TIMEOUT_MS = 50;
 /** ASN 名单是全局 flag、不做 targeting 分桶；campaignId 必填仅为满足端口契约，用哨兵值。 */
 const IPDB_ASN_LISTS_CONTEXT = { campaignId: "__ipdb_lists__" };
 
+export interface IpAsnLists {
+  generation: string;
+  hosting: number[];
+  vpn: number[];
+}
+
+type SafeParseResult<T> = { success: true; data: T } | { success: false; error: Error };
+
+function parseAsnList(raw: unknown, field: string): { ok: true; value: number[] } | { ok: false; error: Error } {
+  if (raw === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(raw) || raw.length > 10_000) {
+    return { ok: false, error: new Error(`Invalid ${field}`) };
+  }
+  for (const item of raw) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 1) {
+      return { ok: false, error: new Error(`Invalid ${field} entry`) };
+    }
+  }
+  return { ok: true, value: [...raw] };
+}
+
+function safeParseIpAsnLists(value: unknown): SafeParseResult<IpAsnLists> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { success: false, error: new Error("ipAsnLists must be an object") };
+  }
+  const rec = value as Record<string, unknown>;
+  const rawGen = rec.generation === undefined ? "" : rec.generation;
+  if (typeof rawGen !== "string" || rawGen.length > 128) {
+    return { success: false, error: new Error("Invalid ipAsnLists.generation") };
+  }
+  const hosting = parseAsnList(rec.hosting, "hosting");
+  if (!hosting.ok) return { success: false, error: hosting.error };
+  const vpn = parseAsnList(rec.vpn, "vpn");
+  if (!vpn.ok) return { success: false, error: vpn.error };
+  return {
+    success: true,
+    data: {
+      generation: rawGen,
+      hosting: hosting.value,
+      vpn: vpn.value,
+    },
+  };
+}
+
 /** ASN 名单最小结构：generation 与 ipdb:idx:gen 对齐；空字符串表示「无有效名单」（fallback 态），
  * 调用方（classifyClickIp）会因 generation 不匹配而忽略名单。hosting/vpn 为 AS 号数组。 */
-export const ipAsnListsSchema = z.object({
-  generation: z.string().max(128).default(""),
-  hosting: z.array(z.number().int().positive()).max(10_000).default([]),
-  vpn: z.array(z.number().int().positive()).max(10_000).default([]),
-});
-export type IpAsnLists = z.infer<typeof ipAsnListsSchema>;
+export const ipAsnListsSchema = {
+  safeParse: safeParseIpAsnLists,
+  parse(value: unknown): IpAsnLists {
+    const parsed = safeParseIpAsnLists(value);
+    if (!parsed.success) throw parsed.error;
+    return parsed.data;
+  },
+};
 
 export const DEFAULT_IP_ASN_LISTS: IpAsnLists = { generation: "", hosting: [], vpn: [] };
 
