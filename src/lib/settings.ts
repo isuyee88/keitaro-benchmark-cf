@@ -12,7 +12,7 @@ import {
 import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputationSettings } from "../../shared/ip-reputation";
 import { BOT_UA_RULE_LIMIT, BOT_SETTINGS_BYTE_LIMIT, validateUaRules } from "../../shared/bot-ua";
 import { isValidMiddlewareTemplate } from "./redirection-middleware";
-import { middlewareRoutingRulesSchema } from "../../shared/middleware-routing";
+import { middlewareRoutingRulesSchema } from "../../shared/middleware-routing-schema";
 
 import { CUSTOM_METRIC_MAX_LENGTH, HIGHLIGHT_RULES_MAX, formulaError } from "../../shared/custom-metrics";
 import { cloneBuiltinTemplates } from "./builtin-templates";

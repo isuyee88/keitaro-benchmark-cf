@@ -1,54 +1,23 @@
-import { z } from "zod";
 import { canonicalJson, runtimeVersionDigest } from "./runtime-version-codec";
+import {
+  invalidRuntimeVersion,
+  isHash,
+  isId,
+  parseFlow,
+  parseFlowRow,
+  parseLanding,
+  type FlowRow,
+  type FlowRuntimeVersion,
+  type FlowRuntimeVersionInput,
+  type LandingRow,
+  type LandingRuntimeVersion,
+} from "./runtime-version-parse";
 import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 
+export type { FlowRuntimeVersion, FlowRuntimeVersionInput, LandingRuntimeVersion };
+
 const encoder = new TextEncoder();
-const id = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
-const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const weight = z.number().int().min(0).max(10000);
-const position = z.number().int().min(0).max(10000);
-const landingEntry = z.strictObject({ landingId: id, landingVersionId: hash, weight, position });
-const offerEntry = z.strictObject({ offerId: id, weight, position });
-const flowSchema = z.strictObject({
-  v: z.literal(1),
-  campaignId: id,
-  flowId: id,
-  schemaRevision: id,
-  offerSelection: z.enum(["before_click", "after_click"]),
-  landingPool: z
-    .array(landingEntry)
-    .max(50)
-    .refine((pool) => new Set(pool.map((entry) => entry.landingId)).size === pool.length),
-  offerPool: z
-    .array(offerEntry)
-    .max(50)
-    .refine((pool) => new Set(pool.map((entry) => entry.offerId)).size === pool.length),
-});
-const ctaSchema = z.strictObject({ kind: z.literal("anchor_href"), placeholder: z.literal("{offer}") });
-const landingSchema = z.strictObject({
-  v: z.literal(1),
-  landingId: id,
-  contentHash: hash,
-  html: z.string().max(1_048_576),
-  cta: ctaSchema,
-});
-export type FlowRuntimeVersionInput = z.infer<typeof flowSchema>;
-export type FlowRuntimeVersion = FlowRuntimeVersionInput & { flowVersionId: string };
-export type LandingRuntimeVersion = z.infer<typeof landingSchema>;
-
-function invalid(): never {
-  throw new Error("Invalid runtime version");
-}
-
-/** Only strict runtime fields participate; input property order is irrelevant. */
-function parseFlow(input: unknown): FlowRuntimeVersionInput {
-  const parsed = flowSchema.safeParse(input);
-  return parsed.success ? parsed.data : invalid();
-}
+const invalid = invalidRuntimeVersion;
 
 // Identify only an explicit anchor href placeholder. This lexer never rewrites
 // the document. Delivery must use HTMLRewriter's actual `a[href]` element handler.
@@ -252,56 +221,14 @@ export function hasControlledLandingCta(html: string): boolean {
   return encoder.encode(html).length <= 1_048_576 && hasCta(html);
 }
 
-interface LandingRow {
-  landing_id: string;
-  content_hash: string;
-  html: string;
-  cta_json: string;
-}
-interface FlowRow {
-  flow_id: string;
-  flow_version_id: string;
-  schema_revision: string;
-  payload_json: string;
-}
-
-function parseLanding(row: LandingRow): LandingRuntimeVersion {
-  try {
-    const parsed = landingSchema.safeParse({
-      v: 1,
-      landingId: row.landing_id,
-      contentHash: row.content_hash,
-      html: row.html,
-      cta: JSON.parse(row.cta_json),
-    });
-    return parsed.success ? parsed.data : invalid();
-  } catch {
-    return invalid();
-  }
-}
-
-function parseFlowRow(row: FlowRow): FlowRuntimeVersion {
-  try {
-    const payload = parseFlow(JSON.parse(row.payload_json));
-    if (payload.flowId !== row.flow_id || payload.schemaRevision !== row.schema_revision) invalid();
-    if (!hash.safeParse(row.flow_version_id).success) invalid();
-    return { ...payload, flowVersionId: row.flow_version_id };
-  } catch {
-    return invalid();
-  }
-}
-
 /** Returns null for historical/paired HTML that has no explicit controlled CTA. */
 export async function saveLandingRuntimeVersion(
   db: D1Database,
   input: { landingId: string; html: string },
 ): Promise<LandingRuntimeVersion | null> {
-  if (
-    !id.safeParse(input.landingId).success ||
-    typeof input.html !== "string" ||
-    encoder.encode(input.html).length > 1_048_576
-  )
+  if (!isId(input.landingId) || typeof input.html !== "string" || encoder.encode(input.html).length > 1_048_576) {
     invalid();
+  }
   if (!hasCta(input.html)) return null;
   const contentHash = await runtimeVersionDigest(input.html);
   const cta = { kind: "anchor_href" as const, placeholder: "{offer}" as const };
@@ -328,7 +255,7 @@ export async function loadLandingRuntimeVersion(
   landingId: string,
   contentHash: string,
 ): Promise<LandingRuntimeVersion | null> {
-  if (!id.safeParse(landingId).success || !hash.safeParse(contentHash).success) invalid();
+  if (!isId(landingId) || !isHash(contentHash)) invalid();
   const row = await queryOne<LandingRow>(
     db,
     "SELECT landing_id,content_hash,html,cta_json FROM runtime_landing_versions WHERE landing_id=? AND content_hash=?",
@@ -370,7 +297,7 @@ export async function loadFlowRuntimeVersion(
   flowId: string,
   flowVersionId: string,
 ): Promise<FlowRuntimeVersion | null> {
-  if (!id.safeParse(flowId).success || !hash.safeParse(flowVersionId).success) invalid();
+  if (!isId(flowId) || !isHash(flowVersionId)) invalid();
   const row = await queryOne<FlowRow>(
     db,
     "SELECT flow_id,flow_version_id,schema_revision,payload_json FROM runtime_flow_versions WHERE flow_id=? AND flow_version_id=?",

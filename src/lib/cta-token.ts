@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { SUB_ID_COUNT, isRemovedSubIdKey } from "../../shared/inbound-parameters";
 
 export const CTA_TOKEN_MAX_LENGTH = 8192;
@@ -11,17 +10,11 @@ const externalDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true 
 const externalKeySalt = "track:external-landing-cta:key:v2";
 const externalKeyInfo = "track:external-landing-cta:aes-256-gcm:v2";
 const externalAudienceDomain = "track:external-landing-cta:v2\n";
-const internalId = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/);
-const sourceId = z
-  .string()
-  .max(128)
-  .refine((value) => value === "" || internalId.safeParse(value).success);
-const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const timestamp = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const INTERNAL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+const HASH_RE = /^[a-f0-9]{64}$/;
+const UUID_RE =
+  /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+const COST_RE = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const macroNames = [
   "source",
   "keyword",
@@ -31,20 +24,86 @@ const macroNames = [
   "creative_id",
   "ad_campaign_id",
   ...Array.from({ length: SUB_ID_COUNT }, (_, i) => `sub_id_${i + 1}`),
-] as [string, ...string[]];
-const macroNameSet = new Set(macroNames);
-// Check original own keys before Zod builds a new record; special prototype
-// keys must be rejected, rather than silently discarded during normalization.
-// Tokens issued before the 10-slot cap may still carry sub_id_11..30: accept and drop them.
-const macroInput = z
-  .custom<Partial<Record<string, string>>>(
-    (value) =>
-      value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      Object.keys(value).every((name) => macroNameSet.has(name) || isRemovedSubIdKey(name)),
-  )
-  .transform((value) => Object.fromEntries(Object.entries(value).filter(([name]) => !isRemovedSubIdKey(name))));
+] as const;
+const macroNameSet = new Set<string>(macroNames);
+
+interface CtaPayloadBase {
+  purpose: "landing-cta";
+  aud: string;
+  campaignId: string;
+  flowId: string;
+  schemaRevision: string;
+  flowVersionId: string;
+  landingId: string;
+  landingVersionId: string;
+  rootClickId: string;
+  nonce: string;
+  stage: "before_click" | "after_click";
+  chosenOfferId?: string;
+  sourceId: string;
+  macros: Partial<Record<string, string>>;
+  privacy: boolean;
+  collectClicks: boolean;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+/** The nonce identifies a Landing capability; it is not a replay ledger. */
+export interface CtaTokenPayload extends CtaPayloadBase {
+  v: 1;
+}
+/** Delivery v2 binds the allocation mode as well as its immutable configuration. */
+export interface CtaDeliveryTokenPayload extends CtaPayloadBase {
+  v: 2;
+  mode: "paired" | "independent";
+}
+
+const BASE_KEYS = [
+  "purpose",
+  "aud",
+  "campaignId",
+  "flowId",
+  "schemaRevision",
+  "flowVersionId",
+  "landingId",
+  "landingVersionId",
+  "rootClickId",
+  "nonce",
+  "stage",
+  "chosenOfferId",
+  "sourceId",
+  "macros",
+  "privacy",
+  "collectClicks",
+  "issuedAt",
+  "expiresAt",
+];
+const V1_KEYS = new Set(["v", ...BASE_KEYS]);
+const V2_KEYS = new Set(["v", "mode", ...BASE_KEYS]);
+
+const isInternalId = (v: unknown): v is string =>
+  typeof v === "string" && v.length >= 1 && v.length <= 128 && INTERNAL_ID_RE.test(v);
+const isHash = (v: unknown): v is string => typeof v === "string" && HASH_RE.test(v);
+const isTimestamp = (v: unknown): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+const isValidAud = (v: unknown): v is string => typeof v === "string" && v.length <= 2048 && validOrigin(v);
+const isValidSourceId = (v: unknown): v is string =>
+  typeof v === "string" && v.length <= 128 && (v === "" || isInternalId(v));
+const isValidStage = (stage: unknown, offerId: unknown): stage is "before_click" | "after_click" =>
+  (stage === "before_click" || stage === "after_click") &&
+  (offerId === undefined || isInternalId(offerId)) &&
+  (stage === "before_click") === (offerId !== undefined);
+const isValidTiming = (issuedAt: unknown, expiresAt: unknown): boolean =>
+  isTimestamp(issuedAt) &&
+  isTimestamp(expiresAt) &&
+  expiresAt > issuedAt &&
+  expiresAt - issuedAt <= CTA_TOKEN_MAX_TTL_SECONDS;
+const isValidCoreIds = (o: Record<string, unknown>): boolean =>
+  [o.campaignId, o.flowId, o.schemaRevision, o.landingId, o.rootClickId].every(isInternalId) &&
+  isHash(o.flowVersionId) &&
+  isHash(o.landingVersionId) &&
+  typeof o.nonce === "string" &&
+  UUID_RE.test(o.nonce);
 
 function validOrigin(value: string): boolean {
   try {
@@ -61,50 +120,68 @@ function validOrigin(value: string): boolean {
   }
 }
 
-const payloadFields = {
-  purpose: z.literal("landing-cta"),
-  aud: z.string().max(2048).refine(validOrigin),
-  campaignId: internalId,
-  flowId: internalId,
-  schemaRevision: internalId,
-  flowVersionId: hash,
-  landingId: internalId,
-  landingVersionId: hash,
-  rootClickId: internalId,
-  nonce: z.uuid(),
-  stage: z.enum(["before_click", "after_click"]),
-  chosenOfferId: internalId.optional(),
-  sourceId,
-  macros: macroInput.pipe(z.partialRecord(z.enum(macroNames), z.string().max(512))).refine((values) => {
-    if (encoder.encode(JSON.stringify(values)).length > 4096) return false;
-    const cost = values.cost;
-    return (
-      cost === undefined ||
-      (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) && Number.isFinite(Number(cost)) && Number(cost) >= 0)
-    );
-  }),
-  privacy: z.boolean(),
-  collectClicks: z.boolean(),
-  issuedAt: timestamp,
-  expiresAt: timestamp,
-};
-const validLifetime = (p: { issuedAt: number; expiresAt: number }) =>
-  p.expiresAt > p.issuedAt && p.expiresAt - p.issuedAt <= CTA_TOKEN_MAX_TTL_SECONDS;
-const validSelection = (p: { stage: "before_click" | "after_click"; chosenOfferId?: string }) =>
-  p.stage === "before_click" ? p.chosenOfferId !== undefined : p.chosenOfferId === undefined;
-const payloadSchema = z
-  .strictObject({ v: z.literal(1), ...payloadFields })
-  .refine(validLifetime)
-  .refine(validSelection);
-const deliveryPayloadSchema = z
-  .strictObject({ v: z.literal(2), mode: z.enum(["paired", "independent"]), ...payloadFields })
-  .refine(validLifetime)
-  .refine(validSelection);
+function parseMacros(raw: unknown): Partial<Record<string, string>> | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Partial<Record<string, string>> = {};
+  for (const [name, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (isRemovedSubIdKey(name)) continue;
+    if (!macroNameSet.has(name)) return null;
+    if (val === undefined) continue;
+    if (typeof val !== "string" || val.length > 512) return null;
+    out[name] = val;
+  }
+  if (encoder.encode(JSON.stringify(out)).length > 4096) return null;
+  const cost = out.cost;
+  if (cost !== undefined && (!COST_RE.test(cost) || !Number.isFinite(Number(cost)) || Number(cost) < 0)) return null;
+  return out;
+}
 
-/** The nonce identifies a Landing capability; it is not a replay ledger. */
-export type CtaTokenPayload = z.infer<typeof payloadSchema>;
-/** Delivery v2 binds the allocation mode as well as its immutable configuration. */
-export type CtaDeliveryTokenPayload = z.infer<typeof deliveryPayloadSchema>;
+function parsePayloadBase(obj: Record<string, unknown>): CtaPayloadBase | null {
+  const { aud, stage, chosenOfferId, sourceId, issuedAt, expiresAt, privacy, collectClicks } = obj;
+  if (obj.purpose !== "landing-cta" || !isValidAud(aud) || !isValidStage(stage, chosenOfferId)) return null;
+  if (!isValidSourceId(sourceId) || typeof privacy !== "boolean" || typeof collectClicks !== "boolean") return null;
+  if (!isValidTiming(issuedAt, expiresAt) || !isValidCoreIds(obj)) return null;
+  const macros = parseMacros(obj.macros);
+  if (!macros) return null;
+  const base: CtaPayloadBase = {
+    purpose: "landing-cta",
+    aud,
+    campaignId: obj.campaignId as string,
+    flowId: obj.flowId as string,
+    schemaRevision: obj.schemaRevision as string,
+    flowVersionId: obj.flowVersionId as string,
+    landingId: obj.landingId as string,
+    landingVersionId: obj.landingVersionId as string,
+    rootClickId: obj.rootClickId as string,
+    nonce: obj.nonce as string,
+    stage,
+    sourceId,
+    macros,
+    privacy,
+    collectClicks,
+    issuedAt: issuedAt as number,
+    expiresAt: expiresAt as number,
+  };
+  if (chosenOfferId !== undefined) base.chosenOfferId = chosenOfferId as string;
+  return base;
+}
+
+function parseV1Payload(raw: unknown): CtaTokenPayload | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 1 || !Object.keys(obj).every((k) => V1_KEYS.has(k))) return null;
+  const base = parsePayloadBase(obj);
+  return base ? { v: 1, ...base } : null;
+}
+
+function parseV2Payload(raw: unknown): CtaDeliveryTokenPayload | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.v !== 2 || (obj.mode !== "paired" && obj.mode !== "independent")) return null;
+  if (!Object.keys(obj).every((k) => V2_KEYS.has(k))) return null;
+  const base = parsePayloadBase(obj);
+  return base ? { v: 2, mode: obj.mode, ...base } : null;
+}
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -154,12 +231,12 @@ function withoutRemovedSubIdMacros(raw: unknown): unknown {
 async function signPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload>(
   payload: T,
   secret: string,
-  schema: z.ZodType<T>,
+  parse: (raw: unknown) => T | null,
   version: 1 | 2,
 ): Promise<string> {
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success || !validSecret(secret)) throw new Error("Invalid CTA");
-  const body = toBase64(encoder.encode(canonical(parsed.data)));
+  const parsed = parse(payload);
+  if (!parsed || !validSecret(secret)) throw new Error("Invalid CTA");
+  const body = toBase64(encoder.encode(canonical(parsed)));
   const signature = new Uint8Array(
     await crypto.subtle.sign("HMAC", await key(secret, "sign"), encoder.encode(DOMAINS[version] + body)),
   );
@@ -238,7 +315,7 @@ async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload
   current: string,
   previous: string,
   options: { audience: string; now?: number },
-  schema: z.ZodType<T>,
+  parse: (raw: unknown) => T | null,
   version: 1 | 2,
 ): Promise<T | null> {
   const now = tokenPrelude(token, options.audience, options.now);
@@ -252,9 +329,8 @@ async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload
     if (!(await hmacMatchesAny(current, previous, encoder.encode(DOMAINS[version] + parts[1]), signature))) return null;
     const json = decoder.decode(body);
     const raw: unknown = JSON.parse(json);
-    const parsed = schema.safeParse(raw);
-    if (!parsed.success) return null;
-    const payload = parsed.data;
+    const payload = parse(raw);
+    if (!payload) return null;
     if (
       // Schema output must equal the signed body; the only tolerated difference is the removal
       // of sub_id_11..30 macros carried by tokens issued before the 10-slot cap (TTL <= 24h).
@@ -270,7 +346,7 @@ async function verifyPayload<T extends CtaTokenPayload | CtaDeliveryTokenPayload
 
 /** Sign validated v1 references with the original wire format and signing domain. */
 export async function signCtaToken(payload: CtaTokenPayload, secret: string): Promise<string> {
-  return signPayload(payload, secret, payloadSchema, 1);
+  return signPayload(payload, secret, parseV1Payload, 1);
 }
 
 /** All malformed, unauthenticated, wrong-audience and expired v1 tokens return null. */
@@ -280,12 +356,12 @@ export async function verifyCtaToken(
   previous: string,
   options: { audience: string; now?: number },
 ): Promise<CtaTokenPayload | null> {
-  return verifyPayload(token, current, previous, options, payloadSchema, 1);
+  return verifyPayload(token, current, previous, options, parseV1Payload, 1);
 }
 
 /** Sign delivery v2 references; this does not authorize an arbitrary destination URL. */
 export async function signCtaDeliveryToken(payload: CtaDeliveryTokenPayload, secret: string): Promise<string> {
-  return signPayload(payload, secret, deliveryPayloadSchema, 2);
+  return signPayload(payload, secret, parseV2Payload, 2);
 }
 
 /** Delivery capabilities never fall back to the v1 schema or signing domain. */
@@ -295,7 +371,7 @@ export async function verifyCtaDeliveryToken(
   previous: string,
   options: { audience: string; now?: number },
 ): Promise<CtaDeliveryTokenPayload | null> {
-  return verifyPayload(token, current, previous, options, deliveryPayloadSchema, 2);
+  return verifyPayload(token, current, previous, options, parseV2Payload, 2);
 }
 
 async function externalKey(secret: string, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
@@ -316,9 +392,9 @@ async function externalKey(secret: string, usage: "encrypt" | "decrypt"): Promis
 
 /** Encrypt complete v2 context for an external Landing; its URL still carries a bearer capability. */
 export async function encryptExternalCtaToken(payload: CtaDeliveryTokenPayload, secret: string): Promise<string> {
-  const parsed = deliveryPayloadSchema.safeParse(payload);
-  if (!parsed.success || !validSecret(secret)) throw new Error("Invalid CTA");
-  const plaintext = encoder.encode(canonical(parsed.data));
+  const parsed = parseV2Payload(payload);
+  if (!parsed || !validSecret(secret)) throw new Error("Invalid CTA");
+  const plaintext = encoder.encode(canonical(parsed));
   // cte2 + separators + 16 base64url IV characters; ciphertext includes the 16-byte GCM tag.
   if (22 + Math.ceil(((plaintext.length + 16) * 4) / 3) > CTA_TOKEN_MAX_LENGTH) throw new Error("Invalid CTA");
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -328,7 +404,7 @@ export async function encryptExternalCtaToken(payload: CtaDeliveryTokenPayload, 
         name: "AES-GCM",
         iv,
         tagLength: 128,
-        additionalData: encoder.encode(externalAudienceDomain + parsed.data.aud),
+        additionalData: encoder.encode(externalAudienceDomain + parsed.aud),
       },
       await externalKey(secret, "encrypt"),
       plaintext,
@@ -355,9 +431,8 @@ export async function decryptExternalCtaToken(
     const plaintext = await decryptAnySecret(current, previous, iv, ciphertext, options.audience);
     if (!plaintext) return null;
     const json = externalDecoder.decode(plaintext);
-    const parsed = deliveryPayloadSchema.safeParse(JSON.parse(json));
-    if (!parsed.success) return null;
-    const payload = parsed.data;
+    const payload = parseV2Payload(JSON.parse(json));
+    if (!payload) return null;
     // 密文必须按规范 canonical 序列化（防 JSON 顺序/空白/重复键绕过）。
     if (canonical(payload) !== json || !claimsValidInTime(payload, options.audience, now)) return null;
     return payload;
