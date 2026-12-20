@@ -41,9 +41,7 @@ export interface HourlyConversionAnomalyResult {
 }
 
 export interface CapiCircuitBreakerState {
-  pausedPlatforms: Partial<
-    Record<CapiPlatform, { pausedAt: string; until: string; reason: string; failures: number }>
-  >;
+  pausedPlatforms: Partial<Record<CapiPlatform, { pausedAt: string; until: string; reason: string; failures: number }>>;
 }
 
 export const DEFAULT_CAPI_CIRCUIT_STATE: CapiCircuitBreakerState = {
