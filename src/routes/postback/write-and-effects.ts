@@ -39,6 +39,40 @@ async function scheduleCapacityWriteback(
   }
 }
 
+/**
+ * 单路径转化上下文水合：优先从 CLICK_CONTEXT_DO 拉取并同步维度；
+ * 仅在 DO 未能解析（resolved === 0 或抛错）时才回退至 AE 维度回填，避免并行重复查 AE 与写 D1。
+ */
+export async function hydrateConversionContext(
+  env: Env,
+  rec: Pick<ConversionRecord, "campaignId" | "clickId" | "conversionId">,
+  runtime: Pick<PostbackRuntimeSettings, "privacy" | "privacySnapshotConfirmed">,
+  deps: {
+    drainContexts?: typeof drainConversionContexts;
+    backfillDimensions?: typeof backfillConversionDimensions;
+  } = {},
+): Promise<"do" | "ae"> {
+  const drain = deps.drainContexts ?? drainConversionContexts;
+  const backfill = deps.backfillDimensions ?? backfillConversionDimensions;
+  try {
+    const summary = await drain(env, {
+      limit: 1,
+      campaignId: rec.campaignId,
+      clickId: rec.clickId,
+      allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
+    });
+    if (summary.resolved > 0) return "do";
+  } catch {
+    console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+  }
+  try {
+    await backfill(env, { conversionId: rec.conversionId });
+  } catch (error: unknown) {
+    console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
+  }
+  return "ae";
+}
+
 function schedulePostbackWaitUntilTasks(
   c: Context<{ Bindings: Env }>,
   env: Env,
@@ -62,21 +96,7 @@ function schedulePostbackWaitUntilTasks(
   };
   try {
     c.executionCtx.waitUntil(deliver());
-    c.executionCtx.waitUntil(
-      drainConversionContexts(env, {
-        limit: 1,
-        campaignId: rec.campaignId,
-        clickId: rec.clickId,
-        allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
-      }).catch(() => {
-        console.warn({ event: "conversion-context", error: "resolution-unavailable" });
-      }),
-    );
-    c.executionCtx.waitUntil(
-      backfillConversionDimensions(env, { conversionId: rec.conversionId }).catch((error: unknown) => {
-        console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
-      }),
-    );
+    c.executionCtx.waitUntil(hydrateConversionContext(env, rec, runtime));
   } catch {
     /* Unit/non-Worker adapter: Cron owns delivery. */
   }
