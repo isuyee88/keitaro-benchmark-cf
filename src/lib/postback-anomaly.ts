@@ -41,7 +41,9 @@ export interface HourlyConversionAnomalyResult {
 }
 
 export interface CapiCircuitBreakerState {
-  pausedPlatforms: Partial<Record<CapiPlatform, { pausedAt: string; until: string; reason: string; failures: number }>>;
+  pausedPlatforms: Partial<
+    Record<CapiPlatform, { pausedAt: string; until: string; reason: string; failures: number }>
+  >;
 }
 
 export const DEFAULT_CAPI_CIRCUIT_STATE: CapiCircuitBreakerState = {
@@ -49,9 +51,7 @@ export const DEFAULT_CAPI_CIRCUIT_STATE: CapiCircuitBreakerState = {
 };
 
 /** Evaluates single-hour conversion volume and revenue spikes (refunds never trigger spikes). */
-export function evaluateHourlyConversionAnomaly(
-  input: HourlyConversionAnomalyInput,
-): HourlyConversionAnomalyResult {
+export function evaluateHourlyConversionAnomaly(input: HourlyConversionAnomalyInput): HourlyConversionAnomalyResult {
   const countThreshold = input.spikeCountThreshold ?? DEFAULT_HOURLY_CONVERSION_SPIKE_THRESHOLD;
   const revenueThreshold = input.spikeRevenueThreshold ?? DEFAULT_HOURLY_REVENUE_SPIKE_THRESHOLD;
   const reasons: Array<"conversion_count_spike" | "revenue_spike"> = [];
@@ -84,7 +84,8 @@ export async function readCapiCircuitBreakerState(db: D1Database): Promise<CapiC
     if (!row?.value) return { pausedPlatforms: {} };
     const parsed = JSON.parse(row.value) as CapiCircuitBreakerState;
     return {
-      pausedPlatforms: parsed?.pausedPlatforms && typeof parsed.pausedPlatforms === "object" ? parsed.pausedPlatforms : {},
+      pausedPlatforms:
+        parsed?.pausedPlatforms && typeof parsed.pausedPlatforms === "object" ? parsed.pausedPlatforms : {},
     };
   } catch {
     return { pausedPlatforms: {} };
@@ -101,11 +102,7 @@ export async function writeCapiCircuitBreakerState(db: D1Database, state: CapiCi
   );
 }
 
-export function isCapiPlatformPaused(
-  state: CapiCircuitBreakerState,
-  platform: CapiPlatform,
-  nowMs: number,
-): boolean {
+export function isCapiPlatformPaused(state: CapiCircuitBreakerState, platform: CapiPlatform, nowMs: number): boolean {
   const entry = state.pausedPlatforms[platform];
   if (!entry) return false;
   const untilMs = Date.parse(entry.until);
