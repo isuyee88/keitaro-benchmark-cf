@@ -115,6 +115,23 @@ describe("GET /cta/:capability", () => {
     expect((await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env)).status).toBe(302);
     expect(f.writeProgression).not.toHaveBeenCalled();
   });
+  it("#1746 PR 2.4b: unexpected binding exception returns 503 and logs error instead of 404", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { f, token } = await setup();
+    const app = new Hono<{ Bindings: Env }>().route(
+      "/cta",
+      createCtaRouter({
+        binding: async () => {
+          throw new Error("internal binding boom");
+        },
+      }),
+    );
+    const res = await app.request(`${runtimeOrigin}/cta/${token}`, {}, f.env);
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toContain("internal binding boom");
+    expect(errSpy).toHaveBeenCalledWith(expect.objectContaining({ event: "cta_continuation_unexpected_error" }));
+    errSpy.mockRestore();
+  });
 });
 
 describe("POST /cta/beacon", () => {

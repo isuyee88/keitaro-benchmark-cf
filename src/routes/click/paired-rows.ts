@@ -87,8 +87,9 @@ async function applyPairedVisitorBinding(
     );
     if (privacyCollectionAllowed) c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
     return { ok: true, rowOfferId: pair.offerId, rowLandingId: pair.landingId };
-  } catch {
-    return { ok: false, response: c.json({ ok: false, status: 404 }, 404) };
+  } catch (error) {
+    console.error({ event: "paired_row_selection_error", flowId: selectedFlow.flowId, error: String(error) });
+    return { ok: false, response: c.json({ ok: false, status: 503 }, 503) };
   }
 }
 
