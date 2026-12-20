@@ -147,6 +147,94 @@ function resolveTelemetryDoubles(row: ClickAnalyticsRow): {
   return { botScore, outboundActionCode };
 }
 
+function blobByteLength(blobs: string[]): number {
+  return blobs.reduce((sum, value) => sum + utf8Length(value), 0);
+}
+
+/**
+ * 按分层预算裁剪非核心 AE blob，确保超长 referrer/subId/JSON 不丢失核心归因槽位（b1–b5、b12）。
+ * 返回裁剪后的字节数与被清空字段名列表（绝不包含原始值）。
+ */
+function applyTieredBlobTruncation(blobs: string[]): { bytes: number; truncatedFields: string[] } {
+  let bytes = blobByteLength(blobs);
+  if (bytes <= CLICK_BLOB_SOFT_LIMIT) return { bytes, truncatedFields: [] };
+  const truncatedFields: string[] = [];
+  const tiers: Array<{ index: number; field: string; fallback: string }> = [
+    { index: 19, field: "context", fallback: "{}" },
+    { index: 18, field: "requestContext", fallback: "{}" },
+    { index: 10, field: "referrer", fallback: "" },
+    { index: 12, field: "subId", fallback: "" },
+    { index: 17, field: "subId5", fallback: "" },
+    { index: 16, field: "subId4", fallback: "" },
+    { index: 15, field: "subId3", fallback: "" },
+    { index: 14, field: "subId2", fallback: "" },
+    { index: 13, field: "subId1", fallback: "" },
+  ];
+  for (const tier of tiers) {
+    if (bytes <= CLICK_BLOB_SOFT_LIMIT) break;
+    const current = blobs[tier.index];
+    if (current === undefined || current === tier.fallback) continue;
+    bytes -= utf8Length(current) - utf8Length(tier.fallback);
+    blobs[tier.index] = tier.fallback;
+    truncatedFields.push(tier.field);
+  }
+  return { bytes, truncatedFields };
+}
+
+function logAeBudgetEvent(
+  event: "click_ae_projection_skipped" | "click_ae_projection_truncated",
+  reason: "index_budget" | "blob_budget",
+  extra: Record<string, unknown>,
+): void {
+  console.warn({
+    event,
+    reason,
+    blobLimit: CLICK_BLOB_SOFT_LIMIT,
+    indexLimit: 96,
+    schemaVersion: CLICK_SCHEMA_VERSION,
+    ...extra,
+  });
+}
+
+function resolveClickBlobsWithinBudget(row: ClickAnalyticsRow, blobs: string[], contextJson: string): boolean {
+  const indexBytes = utf8Length(row.campaignId);
+  if (indexBytes > 96) {
+    logAeBudgetEvent("click_ae_projection_skipped", "index_budget", {
+      blobBytes: blobByteLength(blobs),
+      indexBytes,
+    });
+    return false;
+  }
+  const initialBlobBytes = blobByteLength(blobs);
+  const { bytes, truncatedFields } = applyTieredBlobTruncation(blobs);
+  if (bytes > CLICK_BLOB_SOFT_LIMIT) {
+    logAeBudgetEvent("click_ae_projection_skipped", "blob_budget", {
+      blobBytes: bytes,
+      indexBytes,
+    });
+    return false;
+  }
+  if (truncatedFields.length > 0) {
+    logAeBudgetEvent("click_ae_projection_truncated", "blob_budget", {
+      initialBlobBytes,
+      blobBytes: bytes,
+      truncatedFields,
+    });
+  }
+  if (row.performance && truncatedFields.length === 0) {
+    const field = `,"performance":${JSON.stringify(row.performance)}`;
+    const fieldBytes = utf8Length(field);
+    // Keep the existing click projection intact when the optional telemetry exceeds either budget.
+    if (
+      bytes + fieldBytes <= CLICK_BLOB_SOFT_LIMIT &&
+      utf8Length(contextJson) + fieldBytes <= CLICK_CONTEXT_MAX_BYTES
+    ) {
+      blobs[19] = contextJson.slice(0, -1) + field + "}";
+    }
+  }
+  return true;
+}
+
 /**
  * 按 AE 契约写入一个 datapoint。writeDataPoint 非阻塞，**不得 await**（避免拖慢热路径）。
  * 返回 void；调用方自行保留 row。
@@ -195,31 +283,7 @@ export function writeClickDataPoint(ae: AnalyticsEngineDataset, row: ClickAnalyt
     ],
   };
   // Keep the legacy equality/attribution contract intact. Optional JSON is bounded above;
-  // an unrepresentable event must never become a different ID or interrupt the redirect.
-  const bytes = point.blobs.reduce((sum, value) => sum + utf8Length(value), 0);
-  const indexBytes = utf8Length(row.campaignId);
-  if (bytes > CLICK_BLOB_SOFT_LIMIT || indexBytes > 96) {
-    console.warn({
-      event: "click_ae_projection_skipped",
-      reason: indexBytes > 96 ? "index_budget" : "blob_budget",
-      blobBytes: bytes,
-      indexBytes,
-      blobLimit: CLICK_BLOB_SOFT_LIMIT,
-      indexLimit: 96,
-      schemaVersion: CLICK_SCHEMA_VERSION,
-    });
-    return;
-  }
-  if (row.performance) {
-    const field = `,"performance":${JSON.stringify(row.performance)}`;
-    const fieldBytes = utf8Length(field);
-    // Keep the existing click projection intact when the optional telemetry exceeds either budget.
-    if (
-      bytes + fieldBytes <= CLICK_BLOB_SOFT_LIMIT &&
-      utf8Length(contextJson) + fieldBytes <= CLICK_CONTEXT_MAX_BYTES
-    ) {
-      point.blobs[19] = contextJson.slice(0, -1) + field + "}";
-    }
-  }
+  // when aggregate bytes exceed the soft budget, truncate non-core slots before ever skipping.
+  if (!resolveClickBlobsWithinBudget(row, point.blobs, contextJson)) return;
   ae.writeDataPoint(point);
 }
