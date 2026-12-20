@@ -102,6 +102,20 @@ const cspHeaderCache = new Map<string, string>();
 const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
 const PROBE_EXTENSION_RE =
   /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
+const VITE_DEV_MODULE_PREFIXES = [
+  "/web/src/",
+  "/shared/",
+  "/.wrangler/vite-cache/",
+  "/node_modules/",
+  "/@fs/",
+  "/@id/",
+];
+
+function isLocalViteDevModuleRequest(url: URL, env: Env): boolean {
+  const isLocalHost = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  if (!isLocalHost && env.ENVIRONMENT !== "local-fixture") return false;
+  return VITE_DEV_MODULE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
+}
 
 /**
  * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如 `.php`/`.env`/`.md`/`/.git`/`/@id/`/`/wp-*`），
@@ -365,8 +379,10 @@ async function hydrateSpaHtml(response: Response, headers: Headers, env: Env): P
 // 兜底：service/API 路径保持 JSON 404；其余交给静态资产 binding（含 not_found_handling=SPA 深链）。
 // Host 策略设置的 X-Robots-Tag 不会自动继承到 ASSETS 响应，这里显式复制（#147 安全语义）。
 app.notFound(async (c) => {
-  const path = new URL(c.req.url).pathname;
-  if (isServicePath(path) || path === "/api" || isLikelyProbeNotFoundPath(path)) {
+  const url = new URL(c.req.url);
+  const path = url.pathname;
+  const isProbe = !isLocalViteDevModuleRequest(url, c.env) && isLikelyProbeNotFoundPath(path);
+  if (isServicePath(path) || path === "/api" || isProbe) {
     return c.json({ ok: false, status: 404 }, 404);
   }
   const policy = c.get("hostPolicy");
