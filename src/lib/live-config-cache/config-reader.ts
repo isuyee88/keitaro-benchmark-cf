@@ -120,8 +120,7 @@ function captureSelectorState(env: Env, campaignId: string, defer: DeferTask | u
 function isSnapshotUsable(state: SelectorState, snap: LiveConfigL1Snapshot<LiveConfig> | null): boolean {
   if (!snap || getEpochRevision() !== state.revisionAtRead) return false;
   if (state.memoVersionValid && (state.versionValue === null || snap.version !== state.versionValue)) return false;
-  if (state.epochFresh && state.cachedEpochToken !== snap.token) return false;
-  return true;
+  return !state.epochFresh || state.cachedEpochToken === snap.token;
 }
 
 async function tryMemoFastPath(
@@ -296,10 +295,7 @@ async function readFromCacheApiOrKv(
     observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
     if (hit) {
       memoSet(memoKey, hit);
-      seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer);
-      if (defer && configL1SnapshotEnabled(env) && resolveLiveConfigTieredOrigin(env)) {
-        defer(publishLiveConfigTieredSnapshot(env, campaignId, { version, token, config: hit }).catch(() => false));
-      }
+      seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer, true);
       onSource?.("kv");
       recordCacheOutcome("live-config", "hit", "kv");
       return { hit: true, config: hit };

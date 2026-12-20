@@ -327,8 +327,12 @@ export function seedL1Snapshot(
   token: string | null,
   config: LiveConfig,
   defer: DeferTask | undefined,
+  backfillTiered = false,
 ): void {
   if (!defer) return;
   const task = l1SeedTask(env, campaignId, cacheBase, version, token, config);
   if (task) defer(task);
+  if (backfillTiered && configL1SnapshotEnabled(env) && resolveLiveConfigTieredOrigin(env)) {
+    defer(publishLiveConfigTieredSnapshot(env, campaignId, { version, token, config }).catch(() => false));
+  }
 }
