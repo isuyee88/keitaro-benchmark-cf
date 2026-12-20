@@ -31,7 +31,7 @@ import {
 import type { FlowConfig } from "./flow-config";
 import type { FlowFilterDependencies } from "./flow-filter-runtime";
 import type { LiveConfig } from "./live-config-cache";
-import type { KvLike } from "../infra/cache";
+import { TieredCache, type KvLike } from "../infra/cache";
 import { contentKvCacheTtlSeconds, l0MemoTtlMs } from "./env-tuning";
 
 export function resolveBundleEpochFromConfigReads(
@@ -96,7 +96,7 @@ export function createFlagshipProvider(binding: FlagshipBindingLike | undefined)
 
 /** kernel 路由 flag 求值的 isolate memo 窗口（与 runtime-tunables 的 5s memo 一致）。 */
 const KERNEL_FLAGS_MEMO_MS = 5_000;
-/** 有界 memo/单飞容量：不同 campaign/host/country 组合偶发并发时不无限增长。 */
+/** 有界 LRU/单飞容量：不同 campaign/host/country 组合偶发并发时不无限增长。 */
 const KERNEL_FLAGS_MEMO_MAX_ENTRIES = 64;
 
 interface ResolvedClickKernelFlagsResult {
@@ -104,17 +104,33 @@ interface ResolvedClickKernelFlagsResult {
   flags: ClickKernelRuntimeFlags;
 }
 
-let kernelFlagsGeneration = 0;
-const kernelFlagsMemo = new Map<string, { at: number; value: ResolvedClickKernelFlagsResult }>();
-const kernelFlagsInFlight = new Map<string, Promise<ResolvedClickKernelFlagsResult>>();
-const flagsBindingIds = new WeakMap<object, number>();
-let nextFlagsBindingId = 0;
+/** 哨兵错误：阻断 TieredCache 缓存 env fallback（昂贵路径仅缓存真实 Flagship 命中）。 */
+class FallbackFlagsNotCachedError extends Error {
+  readonly result: ResolvedClickKernelFlagsResult;
+  constructor(result: ResolvedClickKernelFlagsResult) {
+    super("fallback_not_cached");
+    this.result = result;
+  }
+}
 
-/** 测试隔离用：清空 memo 与单飞；代次 +1 使在途求值结果不再回填。 */
+/** 按 Flagship binding 实例 WeakMap 隔离 TieredCache（L0 LRU + Singleflight + 写栅栏）。 */
+let kernelFlagsCaches = new WeakMap<object, TieredCache<string, ResolvedClickKernelFlagsResult>>();
+
+function getKernelFlagsCache(binding: object): TieredCache<string, ResolvedClickKernelFlagsResult> {
+  let cache = kernelFlagsCaches.get(binding);
+  if (!cache) {
+    cache = new TieredCache<string, ResolvedClickKernelFlagsResult>({
+      ttlMs: KERNEL_FLAGS_MEMO_MS,
+      maxEntries: KERNEL_FLAGS_MEMO_MAX_ENTRIES,
+    });
+    kernelFlagsCaches.set(binding, cache);
+  }
+  return cache;
+}
+
+/** 测试隔离用：替换 WeakMap 清空所有 binding 的 L0 与单飞，使在途旧求值结果不再影响后续调用。 */
 export function resetClickKernelFlagsMemo(): void {
-  kernelFlagsGeneration += 1;
-  kernelFlagsMemo.clear();
-  kernelFlagsInFlight.clear();
+  kernelFlagsCaches = new WeakMap<object, TieredCache<string, ResolvedClickKernelFlagsResult>>();
 }
 
 export interface ClickKernelFlagsInput {
@@ -133,20 +149,8 @@ export interface ClickKernelFlagsInput {
  */
 export const KERNEL_FLAGS_TIMEOUT_MS = 25;
 
-function flagsBindingId(binding: FlagshipBindingLike | undefined): number {
-  if (!binding || typeof binding !== "object") return 0;
-  let id = flagsBindingIds.get(binding);
-  if (id === undefined) {
-    nextFlagsBindingId += 1;
-    id = nextFlagsBindingId;
-    flagsBindingIds.set(binding, id);
-  }
-  return id;
-}
-
 function kernelFlagsMemoKey(opts: ClickKernelFlagsInput): string {
   return [
-    flagsBindingId(opts.env?.FLAGS),
     (opts.env?.CLICK_KERNEL_FLAG_KEY ?? "").trim() || "click-kernel-routing",
     opts.campaignId,
     opts.host ?? "",
@@ -199,34 +203,24 @@ function withFlagsTimeout(
 export async function resolveRuntimeClickKernelFlags(
   opts: ClickKernelFlagsInput,
 ): Promise<ResolvedClickKernelFlagsResult> {
-  const key = kernelFlagsMemoKey(opts);
-  const now = Date.now();
-  const memo = kernelFlagsMemo.get(key);
-  if (memo && now - memo.at <= KERNEL_FLAGS_MEMO_MS) return memo.value;
-  const timeoutMs = opts.flagTimeoutMs ?? KERNEL_FLAGS_TIMEOUT_MS;
   const fallback = fallbackKernelFlagsResult(opts);
-  const inFlight = kernelFlagsInFlight.get(key);
-  if (inFlight) return withFlagsTimeout(inFlight, timeoutMs, fallback);
-  const generation = kernelFlagsGeneration;
-  const task = resolveUncachedKernelFlags(opts)
-    .then((resolved) => {
-      // 只缓存真实 Flagship 命中（昂贵路径）；fallback 由 env 兜底，廉价且应随 env 变化立即生效。
-      // reset 后才落定的在途结果不回填（代次守卫），避免测试隔离被迟到回填污染。
-      if (generation === kernelFlagsGeneration && resolved.source === "flagship") {
-        kernelFlagsMemo.set(key, { at: now, value: resolved });
-        while (kernelFlagsMemo.size > KERNEL_FLAGS_MEMO_MAX_ENTRIES) {
-          const oldest = kernelFlagsMemo.keys().next().value;
-          if (oldest === undefined) break;
-          kernelFlagsMemo.delete(oldest);
-        }
-      }
+  const binding = opts.env?.FLAGS;
+  if (!binding || typeof binding !== "object") return fallback;
+  const cache = getKernelFlagsCache(binding);
+  const key = kernelFlagsMemoKey(opts);
+  const timeoutMs = opts.flagTimeoutMs ?? KERNEL_FLAGS_TIMEOUT_MS;
+  // 只缓存真实 Flagship 命中（昂贵路径）；fallback 由 env 兜底，经哨兵错误阻断 TieredCache 回填。
+  // 超时只影响本次调用（回退 env）；真实 Flagship 结果仍在后台完成并回填 L0（WeakMap + 写栅栏守卫）。
+  const task = cache
+    .get(key, async () => {
+      const resolved = await resolveUncachedKernelFlags(opts);
+      if (resolved.source !== "flagship") throw new FallbackFlagsNotCachedError(resolved);
       return resolved;
     })
-    .finally(() => {
-      if (kernelFlagsInFlight.get(key) === task) kernelFlagsInFlight.delete(key);
+    .catch((err: unknown) => {
+      if (err instanceof FallbackFlagsNotCachedError) return err.result;
+      throw err;
     });
-  kernelFlagsInFlight.set(key, task);
-  // 超时只影响本次调用（回退 env）；真实 Flagship 结果仍在后台完成并回填 memo（代次守卫不变）。
   return withFlagsTimeout(task, timeoutMs, fallback);
 }
 
