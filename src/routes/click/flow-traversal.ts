@@ -45,6 +45,7 @@ async function loadAndSelectTransferCampaign(
       cacheBase,
       defer,
       observeConfig(reads),
+      (state.c.req.raw as Request & { cf?: { continent?: string } }).cf?.continent,
     );
   } catch {
     state.routingStorageUnavailable = true;

@@ -64,18 +64,19 @@ export function scheduleL1Revalidation(
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   defer: DeferTask | undefined,
+  continent?: string,
 ): Promise<L1RevalidationOutcome> | null {
   if (!defer) return null;
   const existing = l1RevalidationInFlight.get(campaignId);
   if (existing) return existing;
   const now = Date.now();
   const edgeIntervalMs = selectorEdgeCacheTtlSeconds(env) * 1000;
-  const throttleMs = resolveLiveConfigTieredOrigin(env)
+  const throttleMs = resolveLiveConfigTieredOrigin(env, continent)
     ? configSelectorMemoMs(env)
     : Math.max(configSelectorMemoMs(env), edgeIntervalMs);
   if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, throttleMs)) return null;
   l1RevalidatedAt.set(campaignId, now);
-  const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot)
+  const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot, continent)
     .catch((): L1RevalidationOutcome => "changed")
     .finally(() => {
       if (l1RevalidationInFlight.get(campaignId) === task) l1RevalidationInFlight.delete(campaignId);
@@ -150,9 +151,10 @@ async function fetchConfigForRevalidation(
 async function readCurrentSelectorsForRevalidation(
   env: Env,
   campaignId: string,
+  continent?: string,
 ): Promise<{ version: string; token: string | null; fromTiered: boolean } | null> {
-  if (resolveLiveConfigTieredOrigin(env)) {
-    const manifest = await fetchTieredLiveConfigManifest(env);
+  if (resolveLiveConfigTieredOrigin(env, continent)) {
+    const manifest = await fetchTieredLiveConfigManifest(env, continent);
     if (manifest) {
       return { version: manifest.version, token: manifest.epochs[campaignId] ?? null, fromTiered: true };
     }
@@ -171,9 +173,10 @@ async function refreshRevalidatedConfig(
   version: string,
   token: string | null,
   fromTiered: boolean,
+  continent?: string,
 ): Promise<{ config: LiveConfig; tieredFresh: boolean } | null> {
   if (fromTiered) {
-    const snap = await fetchTieredLiveConfigSnapshot(env, campaignId);
+    const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
     if (snap && snap.version === version && snap.token === token) {
       return { config: snap.config, tieredFresh: true };
     }
@@ -193,9 +196,10 @@ async function revalidateL1Selector(
   campaignId: string,
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  continent?: string,
 ): Promise<L1RevalidationOutcome> {
   const revisionAtStart = getEpochRevision();
-  const current = await readCurrentSelectorsForRevalidation(env, campaignId);
+  const current = await readCurrentSelectorsForRevalidation(env, campaignId, continent);
   if (!current) return "unavailable";
   const { version, token, fromTiered } = current;
   if (version === snapshot.version && token === snapshot.token) return "unchanged";
@@ -206,7 +210,7 @@ async function revalidateL1Selector(
   epochMemo.set(campaignId, { token, at: changedAt });
   await deleteL1Snapshot(campaignId, cacheBase);
 
-  const refreshed = await refreshRevalidatedConfig(env, campaignId, cacheBase, version, token, fromTiered);
+  const refreshed = await refreshRevalidatedConfig(env, campaignId, cacheBase, version, token, fromTiered, continent);
   if (!refreshed || getEpochRevision() !== revisionAtStart) return "changed";
 
   const doneAt = Date.now();
@@ -244,12 +248,13 @@ export function serveL1Snapshot(
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
   defer: DeferTask,
   source: "l1" | "cache" | "kv" = "l1",
+  continent?: string,
 ): LiveConfig {
   const now = Date.now();
   setVersionMemo({ at: now, value: snapshot.version });
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
-  const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer);
+  const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer, continent);
   const commitSnapshot = (): Promise<void> | null =>
     source === "kv" || source === "cache"
       ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config)
