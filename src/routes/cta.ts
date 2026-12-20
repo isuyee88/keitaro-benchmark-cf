@@ -115,8 +115,9 @@ export function createCtaRouter(options: CtaRouterOptions = {}) {
         return c.json({ ok: false, status }, status);
       }
       return c.newResponse(result.response.body, result.response);
-    } catch {
-      return c.json({ ok: false, status: 404 }, 404);
+    } catch (error) {
+      console.error({ event: "cta_continuation_unexpected_error", error: String(error) });
+      return c.json({ ok: false, status: 503 }, 503);
     }
   });
   return route;
@@ -142,8 +143,9 @@ export function createLandingBridgeRouter() {
         return c.json({ ok: false, status }, status);
       }
       return c.newResponse(result.response.body, result.response);
-    } catch {
-      return c.json({ ok: false, status: 404 }, 404);
+    } catch (error) {
+      console.error({ event: "landing_bridge_unexpected_error", error: String(error) });
+      return c.json({ ok: false, status: 503 }, 503);
     }
   });
   return route;

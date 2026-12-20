@@ -44,6 +44,7 @@ export interface D1RoutingAdapterOptions {
   cacheBase?: string;
   defer?: (task: Promise<unknown>) => void;
   observe?: ObserveConfigCache;
+  continent?: string;
 }
 
 /** D1 adapter：委托 readLiveClickConfigCached（读模式来自 env.CLICK_READ_MODE）。 */
@@ -61,6 +62,7 @@ export function createD1RoutingConfigAdapter(env: Env, options: D1RoutingAdapter
           options.cacheBase,
           options.defer,
           options.observe,
+          options.continent,
         );
         return { source: "d1-live-config", live };
       } catch (error) {

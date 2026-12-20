@@ -42,6 +42,9 @@ export interface Env {
   FEISHU_WEBHOOK_URL?: string;
   LANDING_PAGE_CACHE: KVNamespace;
   LANDING_MEDIA?: R2Bucket;
+  LIVECFG_R2_US?: R2Bucket;
+  LIVECFG_R2_EU?: R2Bucket;
+  LIVECFG_R2_AP?: R2Bucket;
   /** Geo & IP DBs：最新原始文件（ipdb:raw:<id>）与运行锁（ipdb:lock）。 */
   IP_DB_CACHE: KVNamespace;
   CLICK_AE: AnalyticsEngineDataset;
@@ -81,6 +84,10 @@ export interface Env {
   CLICK_CONFIG_KV_CACHE_TTL_SEC?: string;
   /** 独立 R2 Smart Tiered Cache 快照域名（如 https://cfg.isuyee.com；设 off 或留空禁用，禁止与 TRACKER_ORIGIN 同域）。 */
   LIVECFG_TIERED_ORIGIN?: string;
+  /** 三区就近 R2 Upper Tier 域名（WNAM / WEUR / APAC），按 `request.cf.continent` 路由。 */
+  LIVECFG_TIERED_ORIGIN_US?: string;
+  LIVECFG_TIERED_ORIGIN_EU?: string;
+  LIVECFG_TIERED_ORIGIN_AP?: string;
   /** Cloudflare Zone ID（显式配置以避免冷 isolate 每次 purge 多一次 /zones 查询）。 */
   CF_ZONE_ID?: string;
   /** 选择器（version/epoch）KV 读的边缘缓存 TTL 秒数：默认 0=不启用（保持 5s 传播）；30..300 启用。 */

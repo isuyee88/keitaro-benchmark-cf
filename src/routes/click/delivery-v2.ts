@@ -394,8 +394,9 @@ export async function deliverV2OrIndependentFlow(
       markDelivered,
     );
     return c.newResponse(prepared.result.response.body, prepared.result.response);
-  } catch {
+  } catch (error) {
     await failParents();
-    return c.json({ ok: false, status: 404 }, 404);
+    console.error({ event: "delivery_v2_unexpected_error", error: String(error) });
+    return c.json({ ok: false, status: 503 }, 503);
   }
 }

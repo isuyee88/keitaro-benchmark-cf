@@ -48,6 +48,9 @@
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
     "LIVECFG_TIERED_ORIGIN": "https://cfg.isuyee.com",
+    "LIVECFG_TIERED_ORIGIN_US": "https://cfg-us.isuyee.com",
+    "LIVECFG_TIERED_ORIGIN_EU": "https://cfg-eu.isuyee.com",
+    "LIVECFG_TIERED_ORIGIN_AP": "https://cfg-ap.isuyee.com",
     "CF_ZONE_ID": "12a2e6ec48886c155720137cc99f9565",
     "LANDING_DELIVERY_PUBLISHER": "1",
     // #881 Phase 3：管理端边缘首屏预注入（内联 window.__DSH_INITIAL__，含 currency/timezone/品牌元数据）。
@@ -234,7 +237,12 @@
     { "tag": "v3-click-context", "new_sqlite_classes": ["ClickContextShard"] },
     { "tag": "v4-global-unique", "new_sqlite_classes": ["GlobalUniqueShard"] },
   ],
-  "r2_buckets": [{ "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media" }],
+  "r2_buckets": [
+    { "binding": "LANDING_MEDIA", "bucket_name": "keitaro-landing-media" },
+    { "binding": "LIVECFG_R2_US", "bucket_name": "livecfg-us" },
+    { "binding": "LIVECFG_R2_EU", "bucket_name": "livecfg-eu" },
+    { "binding": "LIVECFG_R2_AP", "bucket_name": "livecfg-ap" },
+  ],
   "kv_namespaces": [
     { "binding": "DOMAIN_CONFIG_CACHE", "id": "4dd7c7a4a2aa47a7856cd2b2d64dae80" },
     { "binding": "LANDING_PAGE_CACHE", "id": "a9ea09ebb81d47b6a3183f52768c7a01" },

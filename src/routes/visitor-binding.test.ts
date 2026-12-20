@@ -547,7 +547,7 @@ describe("#135 paired Landing/Offer browser affinity", () => {
     const f = pairedFixture("slo");
     vi.spyOn(f.shard, "selectVisitorBundle").mockRejectedValue(new Error("storage unavailable"));
     const response = await f.hit();
-    expect(response.status).toBe(404);
+    expect(response.status).toBe(503);
     expect(f.env.CLICK_AE.writeDataPoint).not.toHaveBeenCalled();
   });
 
