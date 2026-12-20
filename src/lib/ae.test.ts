@@ -192,10 +192,44 @@ it("preserves full multibyte IDs and a long legacy Sub ID within the event budge
   expect(point.blobs[12]).toBe(row.subId);
 });
 
+it("truncates oversized non-core blobs without losing core attribution slots or exposing values", () => {
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const writeDataPoint = vi.fn();
+    expect(() =>
+      writeClickDataPoint({ writeDataPoint } as any, { ...baseRow, subId: "秘密子渠道".repeat(2000) }),
+    ).not.toThrow();
+    expect(writeDataPoint).toHaveBeenCalledTimes(1);
+    const point = writeDataPoint.mock.calls[0][0];
+    expect(point.blobs.slice(0, 5)).toEqual([
+      baseRow.clickId,
+      baseRow.offerId,
+      baseRow.flowId,
+      baseRow.landingId,
+      baseRow.sourceId,
+    ]);
+    expect(point.blobs[11]).toBe(baseRow.ts);
+    expect(point.blobs[12]).toBe("");
+    expect(point.blobs.reduce((sum: number, value: string) => sum + utf8Length(value), 0)).toBeLessThanOrEqual(
+      CLICK_BLOB_SOFT_LIMIT,
+    );
+    expect(warning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "click_ae_projection_truncated",
+        reason: "blob_budget",
+        truncatedFields: expect.arrayContaining(["subId"]),
+      }),
+    );
+    expect(JSON.stringify(warning.mock.calls)).not.toContain("秘密");
+  } finally {
+    warning.mockRestore();
+  }
+});
+
 it.each([
   { override: { campaignId: "秘密活动".repeat(9) }, reason: "index_budget" },
-  { override: { subId: "秘密子渠道".repeat(2000) }, reason: "blob_budget" },
-])("skips an oversized $reason event without throwing or exposing values", ({ override, reason }) => {
+  { override: { clickId: "秘密点击".repeat(2000) }, reason: "blob_budget" },
+])("skips an oversized core $reason event without throwing or exposing values", ({ override, reason }) => {
   const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const writeDataPoint = vi.fn();
