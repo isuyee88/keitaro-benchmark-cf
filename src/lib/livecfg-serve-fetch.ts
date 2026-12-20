@@ -24,7 +24,7 @@ async function fetchTieredJson(url: string): Promise<unknown> {
     method: "GET",
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(TIERED_FETCH_TIMEOUT_MS),
-    cf: { cacheEverything: true, cacheTtl: TIERED_CACHE_TTL_SEC },
+    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": TIERED_CACHE_TTL_SEC, "400-599": 0 } },
   };
   const res = await fetch(url, init);
   if (!res.ok) return null;
@@ -32,15 +32,16 @@ async function fetchTieredJson(url: string): Promise<unknown> {
 }
 
 /**
- * Fetches a campaign's live config snapshot through the external R2 custom domain backed by
- * Cloudflare Smart Tiered Cache (10-minute edge cache).
+ * Fetches a campaign's live config snapshot through the nearest regional R2 custom domain backed by
+ * Cloudflare Smart Tiered Cache (10-minute edge cache, 0s negative cache on 4xx/5xx).
  */
 export async function fetchTieredLiveConfigSnapshot(
   env: Env,
   campaignId: string,
+  continent?: string,
 ): Promise<LiveConfigL1Snapshot<LiveConfig> | null> {
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  const origin = resolveLiveConfigTieredOrigin(env);
+  const origin = resolveLiveConfigTieredOrigin(env, continent);
   if (!secret || !origin || typeof fetch !== "function") return null;
   try {
     const token = await liveConfigServeToken(secret, campaignId);
@@ -55,9 +56,12 @@ export async function fetchTieredLiveConfigSnapshot(
  * Fetches the global version/epoch manifest through Edge/Tiered Cache so L1 background
  * revalidation performs zero KV reads while DB is idle and sees DB updates within <=10s.
  */
-export async function fetchTieredLiveConfigManifest(env: Env): Promise<LiveConfigTieredManifest | null> {
+export async function fetchTieredLiveConfigManifest(
+  env: Env,
+  continent?: string,
+): Promise<LiveConfigTieredManifest | null> {
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  const origin = resolveLiveConfigTieredOrigin(env);
+  const origin = resolveLiveConfigTieredOrigin(env, continent);
   if (!secret || !origin || typeof fetch !== "function") return null;
   try {
     const token = await liveConfigServeToken(secret, "__manifest__");
