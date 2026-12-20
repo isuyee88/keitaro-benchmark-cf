@@ -1,66 +1,156 @@
 /**
  * @module shared/progression-contract
- * Zod schema and TypeScript type for progression telemetry events.
+ * Zero-dependency schema validators and TypeScript type for progression telemetry events.
  */
-import { z } from "zod";
 import { isClickIdIdentity } from "./click-id";
 import { PROGRESSION_SCHEMA } from "./progression-constants";
 export { PROGRESSION_SCHEMA, PROGRESSION_DATASETS, PROGRESSION_PROBE_PREFIX } from "./progression-constants";
 
-/** Independent of the entry CLICK_AE contract. Slot changes require a new version. */
-export const progressionProbeId = z.uuid();
+type ParseResult<T> = { success: true; data: T } | { success: false; error: Error };
+type Validator<T> = { safeParse: (raw: unknown) => ParseResult<T>; parse: (raw: unknown) => T };
 
-// #UnifiedClickId：点击身份可为统一 ID（点分两段，2026-12-01 起）或历史 UUID。
-const clickId = z.string().refine((value) => isClickIdIdentity(value), "clickId must be a unified click id or UUID");
+function makeValidator<T>(parseFn: (raw: unknown) => T | null, message: string): Validator<T> {
+  return {
+    safeParse(raw: unknown): ParseResult<T> {
+      const data = parseFn(raw);
+      return data === null ? { success: false, error: new Error(message) } : { success: true, data };
+    },
+    parse(raw: unknown): T {
+      const data = parseFn(raw);
+      if (data === null) throw new Error(message);
+      return data;
+    },
+  };
+}
 
-// Capture-eligible objects have numeric internal IDs. No truncation or free text.
-const id = z.string().regex(/^[1-9][0-9]{0,19}$/);
-const optionalId = z.union([id, z.literal("")]);
-const machineLabel = z
-  .string()
-  .max(64)
-  .regex(/^[A-Za-z0-9 ._-]*$/);
-const isoUtc = z.string().refine((value) => {
-  const ms = Date.parse(value);
-  return Number.isFinite(ms) && new Date(ms).toISOString() === value;
-});
+const UUID_RE =
+  /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+const ID_RE = /^[1-9][0-9]{0,19}$/;
+const MACHINE_LABEL_RE = /^[A-Za-z0-9 ._-]*$/;
+const GENERATION_RE = /^[A-Za-z0-9:_-]+$/;
+const COUNTRY_RE = /^(?:[A-Z]{2})?$/;
 
-/** Zod schema validating an incoming progression telemetry event. */
-export const progressionEventSchema = z
-  .object({
-    schema: z.literal(PROGRESSION_SCHEMA),
-    kind: z.enum(["landing_view", "offer_visit"]),
-    eventId: z.uuid(),
-    clickId,
-    campaignId: id,
-    flowId: id,
-    landingId: optionalId,
-    actualOfferId: optionalId,
-    sourceId: optionalId,
-    occurredAt: isoUtc,
-    // Flow writes generate UUIDs; migration 0033 and old snapshots use this sentinel.
-    flowSchemaRevision: z.union([z.uuid(), z.literal("legacy")]),
-    selectionStage: z.enum(["before", "after"]),
-    captureGeneration: z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9:_-]+$/),
-    // #348：offer redirect 类型补 remote/formsubmit/curl——responseKind 记录配置的重定向类别
-    //（与 meta/js 同口径：记录类别而非物理状态码，独立 runtime 透传）。
-    responseKind: z.enum(["html", "http301", "http302", "meta", "js", "formsubmit", "remote", "curl"]),
-    country: z.string().regex(/^(?:[A-Z]{2})?$/),
-    device: z.enum(["", "unknown", "desktop", "mobile", "tablet", "bot"]),
-    os: machineLabel,
-    browser: machineLabel,
-    fromLanding: z.boolean(),
-  })
-  .strict()
-  .refine((event) =>
-    event.kind === "landing_view"
-      ? event.landingId !== "" && event.actualOfferId === "" && !event.fromLanding && event.responseKind !== "http301"
-      : event.actualOfferId !== "" && event.responseKind !== "html" && event.fromLanding === (event.landingId !== ""),
-  );
+const RESPONSE_KINDS = new Set(["html", "http301", "http302", "meta", "js", "formsubmit", "remote", "curl"]);
+const DEVICES = new Set(["", "unknown", "desktop", "mobile", "tablet", "bot"]);
+const EVENT_KEYS = new Set([
+  "schema",
+  "kind",
+  "eventId",
+  "clickId",
+  "campaignId",
+  "flowId",
+  "landingId",
+  "actualOfferId",
+  "sourceId",
+  "occurredAt",
+  "flowSchemaRevision",
+  "selectionStage",
+  "captureGeneration",
+  "responseKind",
+  "country",
+  "device",
+  "os",
+  "browser",
+  "fromLanding",
+]);
 
 /** Validated progression telemetry event payload. */
-export type ProgressionEvent = z.infer<typeof progressionEventSchema>;
+export interface ProgressionEvent {
+  schema: typeof PROGRESSION_SCHEMA;
+  kind: "landing_view" | "offer_visit";
+  eventId: string;
+  clickId: string;
+  campaignId: string;
+  flowId: string;
+  landingId: string;
+  actualOfferId: string;
+  sourceId: string;
+  occurredAt: string;
+  flowSchemaRevision: string;
+  selectionStage: "before" | "after";
+  captureGeneration: string;
+  responseKind: "html" | "http301" | "http302" | "meta" | "js" | "formsubmit" | "remote" | "curl";
+  country: string;
+  device: "" | "unknown" | "desktop" | "mobile" | "tablet" | "bot";
+  os: string;
+  browser: string;
+  fromLanding: boolean;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
+const isId = (v: unknown): v is string => typeof v === "string" && ID_RE.test(v);
+const isOptionalId = (v: unknown): v is string => v === "" || isId(v);
+const isMachineLabel = (v: unknown): v is string => typeof v === "string" && v.length <= 64 && MACHINE_LABEL_RE.test(v);
+const isIsoUtc = (v: unknown): v is string => {
+  if (typeof v !== "string") return false;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === v;
+};
+
+function hasValidIdsAndContext(o: Record<string, unknown>): boolean {
+  return (
+    isUuid(o.eventId) &&
+    typeof o.clickId === "string" &&
+    isClickIdIdentity(o.clickId) &&
+    isId(o.campaignId) &&
+    isId(o.flowId) &&
+    isOptionalId(o.landingId) &&
+    isOptionalId(o.actualOfferId) &&
+    isOptionalId(o.sourceId) &&
+    isIsoUtc(o.occurredAt)
+  );
+}
+
+function hasValidRevisionAndStage(o: Record<string, unknown>): boolean {
+  const gen = o.captureGeneration;
+  return (
+    (o.flowSchemaRevision === "legacy" || isUuid(o.flowSchemaRevision)) &&
+    (o.selectionStage === "before" || o.selectionStage === "after") &&
+    typeof gen === "string" &&
+    gen.length >= 1 &&
+    gen.length <= 128 &&
+    GENERATION_RE.test(gen)
+  );
+}
+
+function hasValidMeta(o: Record<string, unknown>): boolean {
+  return (
+    hasValidRevisionAndStage(o) &&
+    typeof o.responseKind === "string" &&
+    RESPONSE_KINDS.has(o.responseKind) &&
+    typeof o.country === "string" &&
+    COUNTRY_RE.test(o.country) &&
+    typeof o.device === "string" &&
+    DEVICES.has(o.device) &&
+    isMachineLabel(o.os) &&
+    isMachineLabel(o.browser) &&
+    typeof o.fromLanding === "boolean"
+  );
+}
+
+function satisfiesKindRule(event: ProgressionEvent): boolean {
+  return event.kind === "landing_view"
+    ? event.landingId !== "" && event.actualOfferId === "" && !event.fromLanding && event.responseKind !== "http301"
+    : event.actualOfferId !== "" && event.responseKind !== "html" && event.fromLanding === (event.landingId !== "");
+}
+
+function parseProgressionEvent(raw: unknown): ProgressionEvent | null {
+  if (!isRecord(raw) || !Object.keys(raw).every((k) => EVENT_KEYS.has(k))) return null;
+  if (raw.schema !== PROGRESSION_SCHEMA || (raw.kind !== "landing_view" && raw.kind !== "offer_visit")) return null;
+  if (!hasValidIdsAndContext(raw) || !hasValidMeta(raw)) return null;
+  const event = raw as unknown as ProgressionEvent;
+  return satisfiesKindRule(event) ? event : null;
+}
+
+/** Independent of the entry CLICK_AE contract. Slot changes require a new version. */
+export const progressionProbeId = makeValidator<string>(
+  (raw) => (isUuid(raw) ? raw : null),
+  "Invalid progression probeId",
+);
+
+/** Validator for an incoming progression telemetry event. */
+export const progressionEventSchema = makeValidator<ProgressionEvent>(
+  parseProgressionEvent,
+  "Invalid progression event",
+);
