@@ -8,20 +8,68 @@
  * - Flagship 不可用/超时/返回非法结构时 fail-safe 回退到 `envFallback`；
  * - 严格类型校验，禁止把非法字符串/非数组塞进运行时决策。
  */
-import { z } from "zod";
-
 export const CLICK_KERNEL_FLAG_KEY = "click-kernel-routing";
 /** 环境变量覆盖键：无需改代码即可指向真实存在的 flag。 */
 export const CLICK_KERNEL_FLAG_KEY_ENV = "CLICK_KERNEL_FLAG_KEY";
 /** Sentinel 默认值：SDK 在 flag 缺失/求值失败时原样回传它，据此区分「真实命中」与「回退默认」。 */
 export const FLAG_ABSENT_SENTINEL = Object.freeze({ __flagship_absent: true } as const);
 
-export const clickKernelRuntimeFlagsSchema = z.object({
-  mode: z.enum(["off", "shadow", "canary"]).default("off"),
-  canaryCampaignIds: z.array(z.string().min(1).max(128)).max(500).default([]),
-  blockedOfferIds: z.array(z.string().min(1).max(128)).max(500).default([]),
-});
-export type ClickKernelRuntimeFlags = z.infer<typeof clickKernelRuntimeFlagsSchema>;
+export type ClickKernelMode = "off" | "shadow" | "canary";
+
+export interface ClickKernelRuntimeFlags {
+  mode: ClickKernelMode;
+  canaryCampaignIds: string[];
+  blockedOfferIds: string[];
+}
+
+const VALID_CLICK_KERNEL_MODES = new Set<string>(["off", "shadow", "canary"]);
+
+type SafeParseResult<T> = { success: true; data: T } | { success: false; error: Error };
+
+function parseIdList(raw: unknown, field: string): { ok: true; value: string[] } | { ok: false; error: Error } {
+  if (raw === undefined) return { ok: true, value: [] };
+  if (!Array.isArray(raw) || raw.length > 500) {
+    return { ok: false, error: new Error(`Invalid ${field}`) };
+  }
+  for (const item of raw) {
+    if (typeof item !== "string" || item.length < 1 || item.length > 128) {
+      return { ok: false, error: new Error(`Invalid ${field} entry`) };
+    }
+  }
+  return { ok: true, value: [...raw] };
+}
+
+function safeParseClickKernelFlags(value: unknown): SafeParseResult<ClickKernelRuntimeFlags> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { success: false, error: new Error("clickKernelRuntimeFlags must be an object") };
+  }
+  const rec = value as Record<string, unknown>;
+  const rawMode = rec.mode === undefined ? "off" : rec.mode;
+  if (typeof rawMode !== "string" || !VALID_CLICK_KERNEL_MODES.has(rawMode)) {
+    return { success: false, error: new Error("Invalid clickKernelRuntimeFlags.mode") };
+  }
+  const canary = parseIdList(rec.canaryCampaignIds, "canaryCampaignIds");
+  if (!canary.ok) return { success: false, error: canary.error };
+  const blocked = parseIdList(rec.blockedOfferIds, "blockedOfferIds");
+  if (!blocked.ok) return { success: false, error: blocked.error };
+  return {
+    success: true,
+    data: {
+      mode: rawMode as ClickKernelMode,
+      canaryCampaignIds: canary.value,
+      blockedOfferIds: blocked.value,
+    },
+  };
+}
+
+export const clickKernelRuntimeFlagsSchema = {
+  safeParse: safeParseClickKernelFlags,
+  parse(value: unknown): ClickKernelRuntimeFlags {
+    const parsed = safeParseClickKernelFlags(value);
+    if (!parsed.success) throw parsed.error;
+    return parsed.data;
+  },
+};
 
 export interface FlagshipEvaluationContext {
   campaignId: string;
