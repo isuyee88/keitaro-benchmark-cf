@@ -8,7 +8,8 @@
  */
 
 import { z } from "zod";
-import { queryAeSql, type AeSqlEnv } from "../../lib/ae";
+import { clickAeDataset, clickAeTable } from "../../lib/ae-dataset";
+import { queryReport } from "../../lib/report";
 import type { Env } from "../../types";
 
 export const POSTBACK_QUEUE_BATCH_MAX_SIZE = 50;
@@ -64,47 +65,49 @@ export interface PostbackQueueConsumerDeps {
   ) => Promise<{ ok: true } | { ok: false; retryable: boolean; error: string }>;
 }
 
-/**
- * Escapes a clickId string for inclusion in an Analytics Engine SQL IN(...) literal.
- */
-function sqlStringLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
+/** AE lookback window in days for batched postback attribution lookups. */
+const AE_LOOKBACK_DAYS = 90;
 
 /**
- * Builds a single batched Analytics Engine SQL query for up to 50 click IDs.
+ * Builds a single parameterized Analytics Engine SQL query for up to 50 click IDs.
  */
-export function buildBatchedAeClickLookupSql(clickIds: readonly string[]): string {
+export function buildBatchedAeClickLookupQuery(
+  clickIds: readonly string[],
+  environment?: string,
+  sinceIso?: string,
+): { sql: string; params: Record<string, string> } {
   const unique = Array.from(new Set(clickIds.map((id) => id.trim()).filter(Boolean))).slice(
     0,
     POSTBACK_QUEUE_BATCH_MAX_SIZE,
   );
-  const inClause = unique.map(sqlStringLiteral).join(", ");
-  return [
+  const since = sinceIso ?? new Date(Date.now() - AE_LOOKBACK_DAYS * 24 * 3600_000).toISOString();
+  const params: Record<string, string> = { since };
+  const slots = unique.map((id, index) => {
+    params[`id${index}`] = id;
+    return `$id${index}`;
+  });
+  const sql = [
     "SELECT",
-    "  index1 AS click_id,",
-    "  blob1 AS campaign_id,",
-    "  blob2 AS offer_id,",
-    "  blob3 AS flow_id,",
-    "  blob4 AS landing_id,",
-    "  blob5 AS source_id,",
-    "  blob6 AS country,",
-    "  blob7 AS device,",
-    "  blob8 AS os,",
-    "  blob9 AS browser,",
+    "  blob1 AS click_id,",
+    "  blob2 AS campaign_id,",
+    "  blob3 AS offer_id,",
+    "  blob4 AS flow_id,",
+    "  blob5 AS landing_id,",
+    "  blob6 AS source_id,",
     "  blob19 AS ua,",
     "  blob20 AS event_source_url",
-    "FROM CLICK_AE",
-    `WHERE index1 IN (${inClause})`,
+    `FROM ${clickAeTable(clickAeDataset(environment))}`,
+    `WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")})`,
     `LIMIT ${unique.length}`,
   ].join(" ");
+  return { sql, params };
 }
 
 async function defaultLookupAeBatch(env: Env, clickIds: readonly string[]): Promise<Map<string, PostbackAeLookupRow>> {
   const result = new Map<string, PostbackAeLookupRow>();
-  if (clickIds.length === 0) return result;
-  const sql = buildBatchedAeClickLookupSql(clickIds);
-  const rows = await queryAeSql<PostbackAeLookupRow>(env as unknown as AeSqlEnv, sql);
+  if (clickIds.length === 0 || !env.ANALYTICS_SQL) return result;
+  const query = buildBatchedAeClickLookupQuery(clickIds, env.ENVIRONMENT);
+  const rows = await queryReport<PostbackAeLookupRow>(env.ANALYTICS_SQL, query);
   for (const row of rows) {
     if (row.click_id) result.set(row.click_id, row);
   }

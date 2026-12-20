@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Env } from "../../types";
 import {
-  buildBatchedAeClickLookupSql,
+  buildBatchedAeClickLookupQuery,
   handlePostbackIngestQueue,
   POSTBACK_QUEUE_BATCH_MAX_SIZE,
   type PostbackAeLookupRow,
@@ -43,14 +43,15 @@ function makePayload(index: number): PostbackIngestMessageV1 {
 }
 
 describe("postback queue-consumer (DO-RM-2a Slice 2.3)", () => {
-  it("builds a single batched AE SQL query capped at 50 unique click IDs", () => {
+  it("builds a single parameterized batched AE SQL query capped at 50 unique click IDs", () => {
     const ids = Array.from({ length: 60 }, (_, i) => `clk-${i}`);
-    const sql = buildBatchedAeClickLookupSql(["clk-0", ...ids]);
-    expect(sql).toContain("FROM CLICK_AE");
-    expect(sql).toContain("LIMIT 50");
-    expect(sql).toContain("'clk-0'");
-    expect(sql).toContain("'clk-49'");
-    expect(sql).not.toContain("'clk-50'");
+    const query = buildBatchedAeClickLookupQuery(["clk-0", ...ids], "production", "2026-09-20T00:00:00.000Z");
+    expect(query.sql).toContain('events.analyticsEngine."keitaro_click_events"');
+    expect(query.sql).toContain("LIMIT 50");
+    expect(query.params.id0).toBe("clk-0");
+    expect(query.params.id49).toBe("clk-49");
+    expect(query.params.id50).toBeUndefined();
+    expect(query.params.since).toBe("2026-09-20T00:00:00.000Z");
   });
 
   it("acks invalid payloads immediately and runs 1 AE lookup for valid messages", async () => {
