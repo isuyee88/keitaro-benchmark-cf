@@ -3,21 +3,12 @@
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
 import { executeBatch, prepareStmt, queryOne } from "./infra/db";
-import { failedRollupHours, mergeRollupHours, recentCompleteHours, runRollup } from "./lib/rollup";
-import { computeRollupFreshness } from "./routes/admin-rollup";
-import {
-  backfillConversionIntervalMinutes,
-  cronTaskTimeoutMs,
-  rollupFreshnessSloHours,
-  rollupLookbackHours,
-} from "./lib/env-tuning";
-import { runDomainChecks } from "./lib/domain-check";
+import { backfillConversionIntervalMinutes, cronTaskTimeoutMs } from "./lib/env-tuning";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
 import { runDueMonitoringTasks } from "./lib/monitoring";
 import { drainFlowRuntimePublications } from "./lib/flow-runtime-mutation";
-import { runFlowClickLedger } from "./lib/flow-click-ledger-schedule";
 import { repairRuntimeSnapshots } from "./lib/runtime-snapshot-repair";
 import { drainConversionContexts } from "./lib/conversion-context";
 import { backfillConversionDimensions } from "./lib/conversion-dimensions-backfill";
@@ -36,8 +27,7 @@ import { listEnabledAlarmRules } from "./lib/alarm-rules-store";
 import { loadClickCost } from "./lib/alarm-metrics";
 import { clickAeDataset } from "./lib/ae-dataset";
 import { runCapiAutoDispatch } from "./lib/capi";
-import { syncCfRumVitals } from "./lib/cf-rum-sync";
-import { runDueNetworkOfferSyncs } from "./cron/network-offer-sync";
+import { runHourlyCronTasks } from "./cron/hourly-tasks";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
 export const ROLLUP_LOOKBACK_HOURS = 3;
@@ -522,141 +512,6 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
 
   // #975 兼容 */5 Cron（UTC 05 分触发）与旧测试夹具（UTC 07 分触发）。
   if (utcMin !== 5 && utcMin !== 7) return;
-  // #663 C1：小时任务逐个隔离——任一任务抛错只记结构化失败事件，不得跳过后续任务。
-  try {
-    const ledger = await runWithTimeout(
-      runFlowClickLedger(env, { nowMs }),
-      cronTaskTimeoutMs(env),
-      "flow-click-ledger",
-    );
-    console.log(JSON.stringify({ event: "flow-click-ledger", cron: controller.cron, ...ledger }));
-  } catch (e) {
-    console.error(
-      JSON.stringify({
-        event: "flow-click-ledger-failed",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
-  }
-  try {
-    const sinceISO = new Date(nowMs - 7 * 86_400_000).toISOString();
-    // #753-C3：rollup 回填前置探测——近 7 天无失败小时则跳过 failedRollupHours（不遍历 rollup_runs 找失败）。
-    const hasFailedHours = await queueHasLiveWork(
-      env.DB,
-      "SELECT 1 FROM rollup_runs WHERE ok = 0 AND hour_utc >= ? LIMIT 1",
-      sinceISO,
-    );
-    const failedHours = hasFailedHours ? await failedRollupHours(env.DB, { limit: 6, sinceISO }).catch(() => []) : [];
-    const hours = mergeRollupHours(recentCompleteHours(nowMs, rollupLookbackHours(env)), failedHours);
-    const results = await runWithTimeout(
-      (signal) => runRollup(env, hours, { signal }),
-      cronTaskTimeoutMs(env),
-      "rollup",
-    );
-    const failed = results.filter((r) => !r.ok);
-    // #1034 Rollup 新鲜度 SLO 水位线检查：若最新成功小时滞后超过 ROLLUP_FRESHNESS_SLO_HOURS，记入 admin_logs 告警。
-    try {
-      const latestOk = await queryOne<{ hour_utc: string; updated_at: string }>(
-        env.DB,
-        "SELECT hour_utc, updated_at FROM rollup_runs WHERE ok = 1 ORDER BY hour_utc DESC LIMIT 1",
-      );
-      const freshness = computeRollupFreshness(latestOk, rollupFreshnessSloHours(env), nowMs);
-      if (freshness.status === "stale") {
-        console.warn(JSON.stringify({ event: "rollup-freshness-slo-breach", cron: controller.cron, ...freshness }));
-        await batchInsertAdminLogs(env.DB, [
-          {
-            category: "cron",
-            entityType: "rollup",
-            entityId: freshness.expectedHour,
-            action: "rollup_freshness_stale",
-            status: 503,
-            error: `Rollup lag ${freshness.lagHours ?? "unknown"}h exceeds SLO ${freshness.sloHours}h`,
-            metadata: JSON.stringify(freshness),
-          },
-        ]);
-      }
-    } catch {
-      /* SLO 观测失败不阻断后续任务 */
-    }
-    // 结构化日志：Cron Events / Workers Logs 可直接检索 event=rollup。
-    console.log(
-      JSON.stringify({
-        event: "rollup",
-        cron: controller.cron,
-        at: new Date(nowMs).toISOString(),
-        hours,
-        rows: results.reduce((n, r) => n + r.rows, 0),
-        failed: failed.length,
-        results,
-      }),
-    );
-  } catch (e) {
-    console.error(
-      JSON.stringify({
-        event: "rollup-failed",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
-  }
-
-  // #50 Domains 健康探测：同一落点串行执行（免费档 cron 唯一落点原则，不加第二条 crons）。
-  // 探测失败不抛——域名不可达是待运营处置的数据，不是流水线故障；结果结构化落日志。
-  try {
-    const checks = await runWithTimeout(runDomainChecks(env), cronTaskTimeoutMs(env), "domain-check");
-    console.log(
-      JSON.stringify({
-        event: "domain-check",
-        cron: controller.cron,
-        at: new Date(nowMs).toISOString(),
-        total: checks.total,
-        failed: checks.failed,
-        results: checks.results,
-      }),
-    );
-  } catch (e) {
-    console.log(
-      JSON.stringify({
-        event: "domain-check",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
-  }
-
-  // Phase 4: 联盟 Offer 自动同步（PartnerBoost / Impact），带熔断与飞书告警。
-  if (await queueHasLiveWork(env.DB, "SELECT 1 FROM networks WHERE sync_enabled = 1 AND archived_at IS NULL LIMIT 1")) {
-    try {
-      const netSync = await runWithTimeout(runDueNetworkOfferSyncs(env), cronTaskTimeoutMs(env), "network-offer-sync");
-      if (netSync.attempted > 0) {
-        console.log(JSON.stringify({ event: "network-offer-sync", cron: controller.cron, ...netSync }));
-      }
-    } catch (e) {
-      console.warn(JSON.stringify({ event: "network-offer-sync", error: e instanceof Error ? e.message : String(e) }));
-    }
-  }
-
-  // Cloudflare Web Analytics (RUM) 小时同步：回看最近 N 个完整小时，隔离超时与失败。
-  try {
-    const rumHours = recentCompleteHours(nowMs, rollupLookbackHours(env));
-    const rum = await runWithTimeout(syncCfRumVitals(env, rumHours), cronTaskTimeoutMs(env), "cf-rum-sync");
-    console.log(
-      JSON.stringify({
-        event: "cf-rum-sync",
-        cron: controller.cron,
-        at: new Date(nowMs).toISOString(),
-        hours: rumHours,
-        ...rum,
-      }),
-    );
-  } catch (e) {
-    console.warn(
-      JSON.stringify({
-        event: "cf-rum-sync",
-        cron: controller.cron,
-        error: e instanceof Error ? e.message : String(e),
-      }),
-    );
-  }
+  // PERF-TAIL-1：5 个互不依赖的小时任务并发执行（各带超时与异常隔离），将小时级 Cron 墙钟 P99 从串行累加压降至 max(T_i)。
+  await runHourlyCronTasks(controller, env, nowMs, { runWithTimeout, queueHasLiveWork });
 }
