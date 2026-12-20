@@ -133,7 +133,7 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
     expect(putEu).toHaveBeenCalledTimes(2);
     expect(putAp).toHaveBeenCalledTimes(2);
 
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes("/purge_cache")) {
         return new Response(JSON.stringify({ success: true }), { status: 200 });
       }
@@ -167,7 +167,7 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
     expect(await purgeLiveConfigTieredUrls(env, ["59"])).toBe(true);
     const purgeCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/purge_cache"));
     expect(purgeCall).toBeTruthy();
-    const purgeBody = JSON.parse(String((purgeCall?.[1] as RequestInit)?.body)) as { files: string[] };
+    const purgeBody = JSON.parse(String(purgeCall?.[1]?.body)) as { files: string[] };
     expect(purgeBody.files).toHaveLength(6);
     expect(purgeBody.files).toContain(buildLiveConfigManifestUrl("https://cfg-us.isuyee.com", tokenManifest));
     expect(purgeBody.files).toContain(buildLiveConfigManifestUrl("https://cfg-eu.isuyee.com", tokenManifest));
