@@ -71,9 +71,33 @@ async function rejectUnrecognizedStatus(
   );
 }
 
-async function resolveConversionId(clickId: string, existingTid: string | undefined, status: string | undefined) {
+/** 允许同一点击多次触发的非一次性转化类型：缺 tid 时生成唯一随机键，避免覆盖历史复购/续费/充值。 */
+const REPEATABLE_MISSING_TID_TYPES = new Set(["rebill", "deposit", "upsell", "recurring", "subscription", "renewal"]);
+
+export async function resolveConversionId(
+  clickId: string,
+  existingTid: string | undefined,
+  status: string | undefined,
+  conversionType?: string,
+): Promise<string> {
   if (existingTid) return existingTid;
   const statusKey = (status ?? "unknown").trim().toLowerCase() || "unknown";
+  const typeKey = (conversionType ?? "").trim().toLowerCase();
+  const isRepeatable = REPEATABLE_MISSING_TID_TYPES.has(typeKey) || REPEATABLE_MISSING_TID_TYPES.has(statusKey);
+  console.warn({
+    event: "postback_missing_tid",
+    clickId,
+    status: statusKey,
+    conversionType: typeKey || null,
+    strategy: isRepeatable ? "uuid" : "deterministic",
+  });
+  if (isRepeatable) {
+    const suffix = crypto.randomUUID();
+    const derived = `auto:${clickId}:${statusKey}:${suffix}`;
+    return derived.length <= 128
+      ? derived
+      : `auto:${(await sha256Hex(`${clickId}:${statusKey}`)).slice(0, 24)}:${suffix}`;
+  }
   const derived = `auto:${clickId}:${statusKey}`;
   return derived.length <= 128 ? derived : `auto:${(await sha256Hex(`${clickId}:${statusKey}`)).slice(0, 40)}`;
 }
@@ -115,7 +139,12 @@ export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Res
   const ignoredResponse = await rejectUnrecognizedStatus(c, env, parsed.data, rawClickId, campaignEntity, responders);
   if (ignoredResponse) return ignoredResponse;
 
-  body.conversionId = await resolveConversionId(clickPayload.clickId, body.conversionId, normalizedStatus.status);
+  body.conversionId = await resolveConversionId(
+    clickPayload.clickId,
+    body.conversionId,
+    normalizedStatus.status,
+    body.conversionType,
+  );
 
   const settledResult = await settlePostbackConversion(
     env,

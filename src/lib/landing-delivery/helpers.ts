@@ -82,19 +82,28 @@ export function weighted<T extends { weight: number }>(rows: readonly T[], value
   return pickWeightedByHash(rows, value) ?? undefined;
 }
 
-/** Validates and normalizes CTA delivery token macros against inbound key and size limits. */
-export function macrosChecked(input: CtaDeliveryTokenPayload["macros"]): Record<string, string> {
+/** Validates and normalizes delivery/runtime token macros against inbound key, size, and numeric cost limits. */
+export function validateDeliveryMacros(
+  input: Record<string, unknown>,
+  errorMessage = "Invalid Landing delivery macros",
+): Record<string, string> {
   const entries = Object.entries(input);
+  const cost = input.cost;
   if (
     entries.some(
       ([key, value]) => !INBOUND_PARAMETER_KEYS.includes(key) || typeof value !== "string" || value.length > 512,
     ) ||
     new TextEncoder().encode(JSON.stringify(input)).length > 4096 ||
-    (input.cost !== undefined &&
-      (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(input.cost) || !Number.isFinite(Number(input.cost))))
+    (cost !== undefined &&
+      (typeof cost !== "string" || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cost) || !Number.isFinite(Number(cost))))
   )
-    throw new Error("Invalid Landing delivery macros");
+    throw new Error(errorMessage);
   return Object.fromEntries(entries as [string, string][]);
+}
+
+/** Validates and normalizes CTA delivery token macros against inbound key and size limits. */
+export function macrosChecked(input: CtaDeliveryTokenPayload["macros"]): Record<string, string> {
+  return validateDeliveryMacros(input, "Invalid Landing delivery macros");
 }
 
 /** Sorts pool rows by `position` ascending with tie-breaking by `id(row)`. */

@@ -26,6 +26,7 @@ export interface PostbackBody {
   currency?: string;
   isUnique?: boolean;
   status?: string;
+  conversionType?: string;
   offerId?: string;
   flowId?: string;
   landingId?: string;
