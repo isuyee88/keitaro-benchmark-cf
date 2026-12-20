@@ -65,16 +65,17 @@ describe("postback queue-consumer (DO-RM-2a Slice 2.3)", () => {
       map.set("clk-1", { click_id: "clk-1", campaign_id: "c1", offer_id: "o1" });
       return map;
     });
-    const persistMessage = vi.fn(async (_env: Env, msg: PostbackIngestMessageV1, _aeRow: PostbackAeLookupRow | null) => {
-      if (msg.clickId === "clk-2") return { ok: false as const, retryable: true, error: "transient_d1" };
-      return { ok: true as const };
-    });
-
-    const res = await handlePostbackIngestQueue(
-      makeBatch([invalidMsg, validMsg1, validMsg2]),
-      {} as Env,
-      { lookupAeBatch, persistMessage },
+    const persistMessage = vi.fn(
+      async (_env: Env, msg: PostbackIngestMessageV1, _aeRow: PostbackAeLookupRow | null) => {
+        if (msg.clickId === "clk-2") return { ok: false as const, retryable: true, error: "transient_d1" };
+        return { ok: true as const };
+      },
     );
+
+    const res = await handlePostbackIngestQueue(makeBatch([invalidMsg, validMsg1, validMsg2]), {} as Env, {
+      lookupAeBatch,
+      persistMessage,
+    });
 
     expect(res).toEqual({ acked: 1, retried: 1, invalid: 1 });
     expect(invalidMsg.ack).toHaveBeenCalledTimes(1);
