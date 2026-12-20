@@ -72,8 +72,10 @@ async function deferMacroUnresolved(
   };
 }
 
-function retryDelayMs(attempts: number): number {
-  return Math.min(15_000 * 2 ** Math.min(Math.max(attempts - 1, 0), 8), 60 * 60 * 1000);
+function retryDelayMs(attempts: number, deterministic = false): number {
+  const cap = Math.min(15_000 * 2 ** Math.min(Math.max(attempts - 1, 0), 8), 60 * 60 * 1000);
+  if (deterministic) return cap;
+  return Math.max(1_000, Math.round(Math.random() * cap));
 }
 
 /** 旧版本回调引用当成出站目标的存量任务：保留审计、标记终态失败、绝不外发。 */
@@ -100,14 +102,20 @@ async function failNetworkReference(db: D1Database, row: OutboxRow): Promise<Pos
   };
 }
 
-/** 时钟预算耗尽：释放租约回 pending 并回滚一次 attempts（keepalive 语义），留审计原因。 */
-async function deferBudgetExhausted(db: D1Database, row: OutboxRow): Promise<PostbackResult> {
+/** 时钟预算耗尽：释放租约回 pending、推进 available_at 防空转并回滚一次 attempts（keepalive 语义）。 */
+async function deferBudgetExhausted(db: D1Database, row: OutboxRow, deps: OutboxDeliveryDeps): Promise<PostbackResult> {
+  const nowMs = deps.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const availableAt = new Date(nowMs + 30_000).toISOString();
   const update = await executeSql(
     db,
     `UPDATE postback_outbox
-      SET state = 'pending', lease_token = NULL, lease_expires_at = NULL, attempts = attempts - 1
+      SET state = 'pending', lease_token = NULL, lease_expires_at = NULL, attempts = attempts - 1,
+          available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 seconds')),
+          last_error = 'budget_deferred',
+          updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
-    [row.id, row.lease_token],
+    [deps.deterministic ? availableAt : null, deps.deterministic ? nowIso : null, row.id, row.lease_token],
   );
   return {
     url: row.url,
@@ -118,6 +126,7 @@ async function deferBudgetExhausted(db: D1Database, row: OutboxRow): Promise<Pos
     queueState: update.changes === 1 ? "deferred" : "lease_lost",
     retryable: update.changes === 1,
     terminal: false,
+    ...(update.changes === 1 ? { nextAttemptAt: availableAt } : {}),
   };
 }
 
@@ -218,7 +227,8 @@ async function settleFailure(
 ): Promise<PostbackResult> {
   const { terminal, failureReason } = failureDisposition(result, row.attempts);
   const finishedAt = new Date(finishedAtMs).toISOString();
-  const nextAttempt = new Date(finishedAtMs + retryDelayMs(row.attempts)).toISOString();
+  const delayMs = retryDelayMs(row.attempts, deps.deterministic);
+  const nextAttempt = new Date(finishedAtMs + delayMs).toISOString();
   const update = await executeSql(
     db,
     `UPDATE postback_outbox
@@ -229,7 +239,7 @@ async function settleFailure(
     [
       terminal ? "failed" : "pending",
       deps.deterministic ? nextAttempt : null,
-      `+${retryDelayMs(row.attempts) / 1000} seconds`,
+      `+${delayMs / 1000} seconds`,
       result.status ?? null,
       result.error ?? (result.status === undefined ? "network error" : `HTTP ${result.status}`),
       deps.deterministic ? finishedAt : null,
@@ -304,7 +314,7 @@ export async function deliverOutboxRow(
   // Older versions persisted an inbound callback reference as an outbound target.
   if (row.entity_type === "network_id") return failNetworkReference(db, row);
   const remainingMs = Math.min(deps.timeoutMs, deps.deadline - deps.now());
-  if (remainingMs <= 0) return deferBudgetExhausted(db, row);
+  if (remainingMs <= 0) return deferBudgetExhausted(db, row, deps);
 
   const guardAtMs = deps.now();
   const guard = await guardNewerDelivery(db, row, deps, guardAtMs);
