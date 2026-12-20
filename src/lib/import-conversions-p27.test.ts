@@ -31,7 +31,9 @@ describe("importConversions FX settlement & batch prefetch (#1746 PR 2.7)", () =
 
     expect(result).toMatchObject({ inserted: 2, failed: 0 });
     const eurRow = (await db
-      .prepare("SELECT revenue, revenue_account, payout_account, account_currency FROM conversions WHERE conversion_id=?")
+      .prepare(
+        "SELECT revenue, revenue_account, payout_account, account_currency FROM conversions WHERE conversion_id=?",
+      )
       .bind("fx-1")
       .first()) as Record<string, unknown>;
     expect(eurRow).toMatchObject({
@@ -42,7 +44,9 @@ describe("importConversions FX settlement & batch prefetch (#1746 PR 2.7)", () =
     });
 
     const usdRow = (await db
-      .prepare("SELECT revenue, revenue_account, payout_account, account_currency FROM conversions WHERE conversion_id=?")
+      .prepare(
+        "SELECT revenue, revenue_account, payout_account, account_currency FROM conversions WHERE conversion_id=?",
+      )
       .bind("fx-2")
       .first()) as Record<string, unknown>;
     expect(usdRow).toMatchObject({

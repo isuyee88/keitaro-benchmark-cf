@@ -72,14 +72,7 @@ async function rejectUnrecognizedStatus(
 }
 
 /** 允许同一点击多次触发的非一次性转化类型：缺 tid 时生成唯一随机键，避免覆盖历史复购/续费/充值。 */
-const REPEATABLE_MISSING_TID_TYPES = new Set([
-  "rebill",
-  "deposit",
-  "upsell",
-  "recurring",
-  "subscription",
-  "renewal",
-]);
+const REPEATABLE_MISSING_TID_TYPES = new Set(["rebill", "deposit", "upsell", "recurring", "subscription", "renewal"]);
 
 export async function resolveConversionId(
   clickId: string,
