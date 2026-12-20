@@ -59,6 +59,7 @@ function normalizedBody(
     conversionId: field("conversionId", ["conversion_id", ...(aliases.tid ?? [])]) as string | undefined,
     hasExplicitEmptyTid,
     status: field("status", aliases.status ?? []) as string | undefined,
+    conversionType: field("conversionType", ["conversion_type"]) as string | undefined,
     revenue: field("revenue") as string | number | undefined,
     payout: field("payout", aliases.payout ?? []) as string | number | undefined,
     cost: field("cost") as number | string | undefined,
