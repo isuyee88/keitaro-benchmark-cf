@@ -145,6 +145,7 @@ conversions.post("/import", async (c) => {
       scope,
       // #666-B/缓存收敛 方案 A：导入转化后同步写回容量缓存键（write-through，真实计数）。
       importWriteback,
+      { env: c.env, accountCurrency: runtime.main.currency },
     );
     async function importWriteback(_db: D1Database, rec: ConversionRecord): Promise<void> {
       // 尽力对每个已插入 rec 的 offer 写回真实计数。

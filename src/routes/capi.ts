@@ -7,17 +7,15 @@
 // POST  /dispatch  同步游标之后的 approved 转化到已启用平台（单平台或 all）
 // GET   /logs      最近 CAPI 出站日志（admin_logs, category=capi）
 import { Hono } from "hono";
-import type { D1Database } from "@cloudflare/workers-types";
 
 import type { Env } from "../types";
-import { queryOne } from "../infra/db";
-import { mainSettingsSchema } from "../lib/settings";
 import {
   CAPI_PLATFORMS,
   capiTokenConfigured,
   createD1CapiStore,
   parsePlatformInput,
   readCapiConfig,
+  readCapiCurrency,
   recentCapiLogs,
   runCapiDispatch,
   saveCapiConfig,
@@ -37,16 +35,6 @@ function zodIssues(error: unknown): Array<{ path: string; message: string }> {
   return ((error as { issues?: Array<{ path: Array<string | number>; message: string }> })?.issues ?? []).map(
     (issue) => ({ path: issue.path.join("."), message: issue.message }),
   );
-}
-
-async function readCurrency(db: D1Database): Promise<string> {
-  try {
-    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_settings WHERE key = 'main'");
-    if (row) return mainSettingsSchema.parse(JSON.parse(row.value)).currency;
-  } catch {
-    // fall through
-  }
-  return "USD";
 }
 
 capi.get("/", async (c) => {
@@ -158,7 +146,11 @@ capi.put("/", async (c) => {
     return c.json({
       ok: true,
       config: next,
-      tokens: { facebook: capiTokenConfigured(c.env, "facebook"), tiktok: capiTokenConfigured(c.env, "tiktok") },
+      tokens: {
+        facebook: capiTokenConfigured(c.env, "facebook"),
+        tiktok: capiTokenConfigured(c.env, "tiktok"),
+        google: capiTokenConfigured(c.env, "google"),
+      },
     });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : "capi config save failed";
@@ -179,7 +171,7 @@ capi.post("/test", async (c) => {
     return c.json({ ok: false, status: 400, error: "platform must be facebook, tiktok or google" }, 400);
   try {
     const config = await readCapiConfig(c.env.DB);
-    const currency = await readCurrency(c.env.DB);
+    const currency = await readCapiCurrency(c.env.DB);
     const result = await sendTestEvent(capiSecretEnv(c.env), platform, config, currency);
     if (result.error === "not-configured") {
       return c.json({ ok: false, status: 409, error: "CAPI not configured (enable + source id + env token)" }, 409);
@@ -203,7 +195,7 @@ function parseDispatchRequest(body: {
 }): { ok: true; platforms: CapiPlatform[]; since?: string; limit?: number } | { ok: false; error: string } {
   const platformValue = body.platform ?? "all";
   if (platformValue !== "all" && !isPlatform(platformValue)) {
-    return { ok: false, error: "platform must be facebook, tiktok or all" };
+    return { ok: false, error: "platform must be facebook, tiktok, google or all" };
   }
   const since = typeof body.since === "string" && !Number.isNaN(Date.parse(body.since)) ? body.since : undefined;
   if (since !== undefined && Date.parse(since) > Date.now() + 60_000) {
@@ -230,7 +222,7 @@ capi.post("/dispatch", async (c) => {
   if (!parsed.ok) return c.json({ ok: false, status: 400, error: parsed.error }, 400);
   try {
     const config = await readCapiConfig(c.env.DB);
-    const currency = await readCurrency(c.env.DB);
+    const currency = await readCapiCurrency(c.env.DB);
     const summaries: DispatchSummary[] = [];
     for (const platform of parsed.platforms) {
       summaries.push(
