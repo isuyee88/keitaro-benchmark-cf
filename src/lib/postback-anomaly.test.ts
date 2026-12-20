@@ -1,18 +1,27 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkRecentHourlyConversionAnomalies,
   evaluateHourlyConversionAnomaly,
   isCapiPlatformPaused,
   recordCapiDispatchOutcome,
   type CapiCircuitBreakerState,
 } from "./postback-anomaly";
 
-function createMemoryDb() {
+function createMemoryDb(
+  conversionRows: Array<{ network_id: string | null; conv_count: number; total_revenue: number }> = [],
+) {
   const store = new Map<string, string>();
   return {
     prepare(sql: string) {
       return {
         bind(...args: unknown[]) {
           return {
+            async all<T>(): Promise<{ results: T[] }> {
+              if (sql.includes("FROM conversions")) {
+                return { results: conversionRows as unknown as T[] };
+              }
+              return { results: [] };
+            },
             async first<T>(): Promise<T | null> {
               if (sql.includes("SELECT value FROM app_settings")) {
                 const key = String(args[0] ?? "");
@@ -94,5 +103,26 @@ describe("postback-anomaly (#1749 Phase 4)", () => {
     const recovered = await recordCapiDispatchOutcome(db, "facebook", true, undefined, t0 + 35_000);
     expect(recovered.paused).toBe(false);
     expect((recovered.state as CapiCircuitBreakerState).pausedPlatforms.facebook).toBeUndefined();
+  });
+
+  it("persists consecutive failure streaks across calls and checks hourly conversion anomalies", async () => {
+    const db = createMemoryDb([
+      { network_id: "net-spike", conv_count: 250, total_revenue: 1200 },
+      { network_id: "net-refund", conv_count: 10, total_revenue: -9000 },
+    ]);
+    const t0 = Date.UTC(2026, 11, 20, 6, 5, 0);
+
+    const a1 = await recordCapiDispatchOutcome(db, "tiktok", false, "502", t0);
+    const a2 = await recordCapiDispatchOutcome(db, "tiktok", false, "502", t0 + 1000);
+    const a3 = await recordCapiDispatchOutcome(db, "tiktok", false, "502", t0 + 2000);
+    expect(a1.paused).toBe(false);
+    expect(a2.paused).toBe(false);
+    expect(a3.paused).toBe(true);
+    expect(a3.consecutiveFailures).toBe(3);
+
+    const anomalies = await checkRecentHourlyConversionAnomalies(db, t0);
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0].networkId).toBe("net-spike");
+    expect(anomalies[0].hourBucket).toBe("2026-12-20T05");
   });
 });

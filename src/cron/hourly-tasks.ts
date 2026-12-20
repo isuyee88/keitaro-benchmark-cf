@@ -13,6 +13,7 @@ import { runDomainChecks } from "../lib/domain-check";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { runFlowClickLedger } from "../lib/flow-click-ledger-schedule";
 import { syncCfRumVitals } from "../lib/cf-rum-sync";
+import { checkRecentHourlyConversionAnomalies } from "../lib/postback-anomaly";
 import { runDueNetworkOfferSyncs } from "./network-offer-sync";
 
 export interface HourlyCronDeps {
@@ -199,8 +200,52 @@ async function runCfRumTask(
   }
 }
 
+async function runPostbackAnomalyCheckTask(
+  controller: ScheduledController,
+  env: Env,
+  nowMs: number,
+  deps: HourlyCronDeps,
+): Promise<void> {
+  try {
+    const anomalies = await deps.runWithTimeout(
+      checkRecentHourlyConversionAnomalies(env.DB, nowMs),
+      cronTaskTimeoutMs(env),
+      "postback-anomaly",
+    );
+    if (anomalies.length === 0) return;
+    console.warn(
+      JSON.stringify({
+        event: "postback-anomaly-spike",
+        cron: controller.cron,
+        count: anomalies.length,
+        anomalies,
+      }),
+    );
+    await batchInsertAdminLogs(
+      env.DB,
+      anomalies.map((item) => ({
+        category: "postback",
+        entityType: "network",
+        entityId: item.networkId ?? "unassigned",
+        action: "hourly_anomaly_spike",
+        status: 429,
+        error: `Hourly anomaly (${item.reasons.join(",")}): count=${item.conversionCount}, rev=${item.revenueAmount}`,
+        metadata: JSON.stringify(item),
+      })),
+    );
+  } catch (e) {
+    console.warn(
+      JSON.stringify({
+        event: "postback-anomaly-failed",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+}
+
 /**
- * Runs all 5 independent hourly Cron jobs concurrently with per-task timeout and error isolation.
+ * Runs all independent hourly Cron jobs concurrently with per-task timeout and error isolation.
  */
 export async function runHourlyCronTasks(
   controller: ScheduledController,
@@ -214,5 +259,6 @@ export async function runHourlyCronTasks(
     runDomainCheckTask(controller, env, nowMs, deps),
     runNetworkSyncTask(controller, env, deps),
     runCfRumTask(controller, env, nowMs, deps),
+    runPostbackAnomalyCheckTask(controller, env, nowMs, deps),
   ]);
 }

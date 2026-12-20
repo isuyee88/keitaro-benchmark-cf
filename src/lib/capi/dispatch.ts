@@ -18,6 +18,7 @@ import {
 } from "./config";
 import { buildPlatformPayload, providerEndpoint } from "./payloads";
 import { createD1CapiStore } from "./store";
+import { isCapiPlatformPaused, readCapiCircuitBreakerState, recordCapiDispatchOutcome } from "../postback-anomaly";
 import {
   CAPI_PLATFORMS,
   type CapiAttempt,
@@ -252,21 +253,39 @@ export async function runCapiAutoDispatch(env: Env, options: CapiAutoDispatchOpt
   const config = await readCapiConfig(env.DB);
   const enabledPlatforms = CAPI_PLATFORMS.filter((platform) => config[platform].enabled);
   if (enabledPlatforms.length === 0) return [];
+  const nowMs = options.now?.() ?? Date.now();
+  const breakerState = await readCapiCircuitBreakerState(env.DB);
   const currency = await readCapiCurrency(env.DB);
   const store = (options.storeFactory ?? createD1CapiStore)(env.DB);
   const dispatch = options.dispatchImpl ?? runCapiDispatch;
   const summaries: DispatchSummary[] = [];
   for (const platform of enabledPlatforms) {
-    summaries.push(
-      await dispatch(
-        capiSecretEnv(env),
+    if (isCapiPlatformPaused(breakerState, platform, nowMs)) {
+      summaries.push({
         platform,
-        config,
-        currency,
-        { now: options.now, limit: options.limit, fetchImpl: options.fetchImpl, isolatePermanent4xx: true },
-        store,
-      ),
+        since: null,
+        conversions: 0,
+        attempted: false,
+        sent: 0,
+        delivered: false,
+        status: null,
+        error: "circuit-breaker-paused",
+        latencyMs: 0,
+      });
+      continue;
+    }
+    const summary = await dispatch(
+      capiSecretEnv(env),
+      platform,
+      config,
+      currency,
+      { now: options.now, limit: options.limit, fetchImpl: options.fetchImpl, isolatePermanent4xx: true },
+      store,
     );
+    if (summary.attempted) {
+      await recordCapiDispatchOutcome(env.DB, platform, summary.delivered, summary.error, nowMs).catch(() => undefined);
+    }
+    summaries.push(summary);
   }
   return summaries;
 }
