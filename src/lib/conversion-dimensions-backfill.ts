@@ -12,8 +12,7 @@
  * - 管理端 POST /api/admin/maintenance/backfill-conversion-dimensions 手动修复存量。
  */
 import type { Env } from "../types";
-import { clickAeDataset, clickAeTable } from "./ae-dataset";
-import { queryReport } from "./report";
+import { fetchClickSnapshotRowsFromAe, safeJsonObject } from "./click-snapshot-ae";
 import { executeSql, queryAll } from "../infra/db";
 
 export interface ClickDimensionSnapshot {
@@ -64,21 +63,8 @@ export function hasAnyDimension(dims: ClickDimensionSnapshot): boolean {
   );
 }
 
-/** AE SQL 强制要求 timestamp 过滤；回填窗口 = 归因窗口上限（35 天覆盖 30d 归因）。 */
-const AE_LOOKBACK_DAYS = 35;
-
 /** 缺失 AE 事件的 click 在落库超过该时长后被记入 conversion_backfill_state（不再重复查询）。 */
 const MISSING_RETIRE_HOURS = 6;
-
-function safeJsonObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "string" || value.length === 0) return {};
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
 
 /** AE 行 → 维度行：site 取 b20 ctx.site；运营商取 b19 mobileOperator ?? asOrganization（与 DO 侧口径一致）。 */
 function withContextDimensions(row: Record<string, unknown>): Record<string, unknown> {
@@ -96,41 +82,13 @@ function withContextDimensions(row: Record<string, unknown>): Record<string, unk
   };
 }
 
-/** 从 AE 按 clickId 批量拉取点击维度（b1=clickId; b6..b9=country/device/os/browser; b14..b18=subId1..5;
- * b19=requestContext; b20=context JSON）。 */
+/** 从 AE 按 clickId 批量拉取点击维度（统一 90 天归因回溯窗口，与出站宏上下文共享 AE 快照查询）。 */
 export async function fetchClickDimensionsFromAe(
   env: Env,
   clickIds: readonly (string | null | undefined)[],
 ): Promise<Map<string, ClickDimensionSnapshot>> {
   const out = new Map<string, ClickDimensionSnapshot>();
-  if (!env.ANALYTICS_SQL) return out;
-  const ids = [...new Set(clickIds.filter((x): x is string => Boolean(x)))].slice(0, 100);
-  if (!ids.length) return out;
-
-  const since = new Date(Date.now() - AE_LOOKBACK_DAYS * 24 * 3600_000).toISOString();
-  const params: Record<string, string> = { since };
-  const slots = ids.map((id, i) => {
-    params[`id${i}`] = id;
-    return `$id${i}`;
-  });
-  const rows = await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, {
-    sql: `SELECT
-            blob1 AS clickId,
-            blob6 AS country,
-            blob7 AS device,
-            blob8 AS os,
-            blob9 AS browser,
-            blob14 AS subId1,
-            blob15 AS subId2,
-            blob16 AS subId3,
-            blob17 AS subId4,
-            blob18 AS subId5,
-            blob19 AS reqCtx,
-            blob20 AS ctx
-          FROM ${clickAeTable(clickAeDataset(env.ENVIRONMENT))}
-          WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")}) LIMIT 500`,
-    params,
-  });
+  const rows = await fetchClickSnapshotRowsFromAe(env, clickIds);
   for (const row of rows) {
     const clickId = row.clickId == null ? "" : String(row.clickId);
     if (!clickId || out.has(clickId)) continue;
