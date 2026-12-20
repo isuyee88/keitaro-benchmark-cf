@@ -42,7 +42,7 @@ import {
   liveConfigCacheTtlSeconds,
   type ObserveConfigCache,
 } from "./live-config-cache";
-import { capacityHighWatermarkTtlMs } from "./env-tuning";
+import { capacityHighWatermarkTtlMs, offerCapacityCacheTtlSeconds } from "./env-tuning";
 import { liveConfigApiCache, type LiveConfigApiCache } from "./livecfg-cache-store";
 import type { OfferRedirectType } from "./click-response";
 import type { NetworkOfferParameter } from "./network-offer-parameters";
@@ -146,18 +146,18 @@ export function capacityCacheEnabled(env: Env): boolean {
 }
 
 /**
- * TTL：#719 配置单一化，不再有独立开关——与路由配置缓存共用同一个 CLICK_CONFIG_CACHE_TTL
- * （秒，由 liveConfigCacheTtlSeconds 解析/钳位/回落默认 300s，上限 86400s）。
- * 旧的 CLICK_CAP_CACHE_TTL_MS 单独开关与硬编码 60s 封顶已移除；要调整容量缓存新鲜度窗口，
- * 改 CLICK_CONFIG_CACHE_TTL 即可，两个缓存的陈旧上限从此同步变化。
+ * TTL：优先使用独立开关 OFFER_CAPACITY_CACHE_TTL_SEC（秒，5..300），未设时回退
+ * CLICK_CONFIG_CACHE_TTL（#719 兼容口径，默认 300s，上限 86400s）。
  */
 export function capacityCacheTtlMs(env: Env): number {
-  return liveConfigCacheTtlSeconds(env) * 1000;
+  const overrideSec = offerCapacityCacheTtlSeconds(env);
+  return (overrideSec ?? liveConfigCacheTtlSeconds(env)) * 1000;
 }
 
 /** Cache API 的 max-age：与 TTL 同步放大（不能比 TTL 短，否则条目会在判定新鲜前被存储层淘汰）。 */
 function cacheApiMaxAgeSeconds(env: Env): number {
-  return Math.max(60, liveConfigCacheTtlSeconds(env));
+  const overrideSec = offerCapacityCacheTtlSeconds(env);
+  return Math.max(60, overrideSec ?? liveConfigCacheTtlSeconds(env));
 }
 
 /** 形状校验：只认完整可服务的判定；半成品/缺 url 视为无效 → 回源 D1（绝不缓存不可服务值）。 */

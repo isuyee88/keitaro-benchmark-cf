@@ -143,6 +143,8 @@ export interface Env {
   CRON_TASK_TIMEOUT_MS?: string; // Cron 单子任务超时隔离毫秒数（默认 20000）
   CAPACITY_HIGH_WATERMARK_TTL_SEC?: string; // Offer 容量用量 ≥90% 时动态收窄的缓存 TTL 秒数（默认 15）
   FLOW_CAP_EXHAUSTED_MEMO_MS?: string; // Flow limit_clicks 已满 isolate 熔断缓存毫秒数（默认 5000，0=关闭）
+  FLOW_CAP_FAIL_CLOSED?: string; // Flow limit_clicks DO 异常时是否强制 fail-closed（on/1/true 开启）
+  OFFER_CAPACITY_CACHE_TTL_SEC?: string; // Offer 容量缓存独立 TTL（秒，5..300；未设时回退 CLICK_CONFIG_CACHE_TTL）
   CLICK_RAW_CONTEXT_MODE?: string; // 7 天 ClickContextShard 诊断原始上下文采集模式：on（默认）|sample（10%）|off
   /** #1033 一键回滚开关：设为 exact 时强制所有点击走 exact 档；未设/auto 按 Campaign state_policy 派生。 */
   CLICK_STATE_MODE?: string;

@@ -231,9 +231,24 @@ export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIG
 //    故为 null 单独加短 TTL 也无收益。
 // 结论：现有 CAPACITY_HIGH_WATERMARK_TTL_SEC 已是「容量条目快速失效」的等价机制，不重复造；如需更敏锐只需调小它。
 
+/** 11b. Offer 容量缓存独立 TTL（秒，允许 5..300）；未设时返回 null 由调用方回退 CLICK_CONFIG_CACHE_TTL。 */
+export function offerCapacityCacheTtlSeconds(env?: Partial<Pick<Env, "OFFER_CAPACITY_CACHE_TTL_SEC">>): number | null {
+  const raw = env?.OFFER_CAPACITY_CACHE_TTL_SEC;
+  if (raw === undefined || raw === null || String(raw).trim() === "") return null;
+  return parseEnvInt(raw, 30, 5, 300);
+}
+
 /** 12. Flow limit_clicks 已满熔断 isolate memo 时长（ms），默认 5000ms，允许 0..60000ms（0=关闭）。 */
 export function flowCapExhaustedMemoMs(env?: Partial<Pick<Env, "FLOW_CAP_EXHAUSTED_MEMO_MS">>): number {
   return parseEnvInt(env?.FLOW_CAP_EXHAUSTED_MEMO_MS, 5_000, 0, 60_000);
+}
+
+/** 12b. Flow limit_clicks 在 UNIQUE_DO 不可用/报错时是否强制 fail-closed（on/1/true 开启，默认按降级态判定）。 */
+export function flowCapFailClosed(env?: Partial<Pick<Env, "FLOW_CAP_FAIL_CLOSED">>): boolean {
+  const raw = String(env?.FLOW_CAP_FAIL_CLOSED ?? "")
+    .trim()
+    .toLowerCase();
+  return raw === "on" || raw === "1" || raw === "true";
 }
 
 export type ClickRawContextMode = "on" | "sample" | "off";
