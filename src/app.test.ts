@@ -129,6 +129,22 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(assetsFetch).toHaveBeenCalledOnce();
   });
 
+  it("本地 Vite dev 放行 /web/src/*.json 模块请求，生产域名仍快速 404", async () => {
+    const assetsFetch = vi.fn(
+      async () => new Response('export default {"ok":true};', { headers: { "content-type": "text/javascript" } }),
+    );
+    const localEnv = { DB: null as never, ENVIRONMENT: "local-fixture", ASSETS: { fetch: assetsFetch } as never };
+    const prodEnv = { DB: null as never, ENVIRONMENT: "prod", ASSETS: { fetch: assetsFetch } as never };
+
+    const devLocale = await app.request("http://127.0.0.1:8811/web/src/locales/en-US.json?import", {}, localEnv);
+    expect(devLocale.status).toBe(200);
+    expect(assetsFetch).toHaveBeenCalledOnce();
+
+    const prodLocale = await app.request("https://p.isuyee.com/web/src/locales/en-US.json?import", {}, prodEnv);
+    expect(prodLocale.status).toBe(404);
+    expect(assetsFetch).toHaveBeenCalledOnce();
+  });
+
   it("相同内联脚本的 SPA 响应复用 CSP 哈希缓存，仅计算一次 SHA-256", async () => {
     const html =
       '<!doctype html><html><head><script>window.__BOOT__="csp-cache-test-v1";</script></head><body><div id="root"></div></body></html>';
