@@ -272,6 +272,24 @@ jobs:
           ADMIN_PASSWORD: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_PASSWORD || 'ci-e2e-password-not-a-production-secret' }}
         run: npx playwright test e2e/ui-audit-demo.spec.ts --project=peripheral --workers=1
 
+      - name: Run Lighthouse Performance & Accessibility telemetry
+        if: always()
+        env:
+          BASE_URL: ${{ steps.devserver.outputs.base_url }}
+        run: |
+          mkdir -p "artifacts/ui-audit/${AUDIT_MODULE}"
+          CHROME_PATH=$(node -e 'import("playwright").then((m) => console.log(m.chromium.executablePath()))' 2>/dev/null || true)
+          if [ -n "$CHROME_PATH" ]; then
+            CHROME_PATH="$CHROME_PATH" npx lighthouse "${BASE_URL}/" \
+              --output=json \
+              --output-path="artifacts/ui-audit/${AUDIT_MODULE}/lighthouse.json" \
+              --chrome-flags="--headless=new --no-sandbox --disable-gpu" \
+              --only-categories=performance,accessibility,best-practices \
+              --quiet || true
+          else
+            echo "Playwright Chromium executable not found, skipping Lighthouse telemetry."
+          fi
+
       - name: Stamp WebP, upload to R2, and send threaded pure-link emails (4-6 parts)
         if: always()
         env:
