@@ -56,8 +56,8 @@ describe("#135 resolveCostWriteback：确定性 + 唯一点击成本", () => {
   it("按维度key聚合：原始 vs 修正分别统计，不重复累加", () => {
     const out = resolveCostWriteback(clicks(), req({ skipBotCost: true }));
     expect(out.aggregated).toEqual([
-      { key: "src-A", clicks: 2, costOriginal: 2.5, costCorrected: 1 },
-      { key: "src-B", clicks: 1, costOriginal: 0, costCorrected: 1 },
+      { key: "src-A", clicks: 2, rowCount: 2, costOriginal: 2.5, costCorrected: 1 },
+      { key: "src-B", clicks: 1, rowCount: 1, costOriginal: 0, costCorrected: 1 },
     ]);
   });
 });
@@ -73,7 +73,9 @@ describe("#1193 平台账单成本（billedCost）与数据摘要指纹", () => 
     const out = resolveCostWriteback(billed(), req({ source: "explicit", explicitCost: 0.03 }));
     expect(out.corrections.map((c) => c.cost)).toEqual([180, 120]);
     expect(out.corrections.every((c) => c.billed === true)).toBe(true);
-    expect(out.aggregated).toEqual([{ key: "7", clicks: 2, costOriginal: 0, costCorrected: 300 }]);
+    expect(out.aggregated).toEqual([{ key: "7", clicks: 10_000, rowCount: 2, costOriginal: 0, costCorrected: 300 }]);
+    expect(out.aggregated.reduce((s, g) => s + g.clicks, 0)).toBe(out.totalClicks);
+    expect(out.aggregated.reduce((s, g) => s + g.costCorrected, 0)).toBe(out.totalCorrected);
     expect(out.totalCorrected).toBe(300);
     // 平台真实点击数随条目携带（账本 clicks_count 不回退成"条目数"）。
     expect(out.totalClicks).toBe(10_000);

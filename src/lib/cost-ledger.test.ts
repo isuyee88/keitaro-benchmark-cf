@@ -204,6 +204,7 @@ describe("#1193 F8：corrections_json 有界截断（保留全量汇总）", () 
     const parsedAggregated = JSON.parse(row.aggregatedJson) as Array<{
       key: string;
       clicks: number;
+      rowCount: number;
       costOriginal: number;
       costCorrected: number;
     }>;
@@ -214,6 +215,7 @@ describe("#1193 F8：corrections_json 有界截断（保留全量汇总）", () 
       {
         key: "src-BIG",
         clicks: MAX_COST_LEDGER_CORRECTIONS + 25,
+        rowCount: MAX_COST_LEDGER_CORRECTIONS + 25,
         costOriginal: 0,
         costCorrected: MAX_COST_LEDGER_CORRECTIONS + 25,
       },

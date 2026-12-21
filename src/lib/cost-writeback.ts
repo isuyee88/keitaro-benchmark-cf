@@ -74,6 +74,7 @@ export interface ClickCostCorrection {
 export interface CostAggregate {
   key: string;
   clicks: number;
+  rowCount: number;
   costOriginal: number;
   costCorrected: number;
 }
@@ -144,8 +145,9 @@ function aggregateCosts(clicks: ClickCostInput[], corrections: ClickCostCorrecti
   for (let i = 0; i < clicks.length; i++) {
     const c = clicks[i];
     const corr = corrections[i];
-    const agg = byKey.get(c.key) ?? { key: c.key, clicks: 0, costOriginal: 0, costCorrected: 0 };
-    agg.clicks += 1;
+    const agg = byKey.get(c.key) ?? { key: c.key, clicks: 0, rowCount: 0, costOriginal: 0, costCorrected: 0 };
+    agg.clicks += clicksOf(c.clicks);
+    agg.rowCount += 1;
     agg.costOriginal += Number.isFinite(c.originalCost) ? c.originalCost : 0;
     agg.costCorrected += corr.cost;
     byKey.set(c.key, agg);
