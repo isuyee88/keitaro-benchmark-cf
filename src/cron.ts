@@ -192,8 +192,8 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     deps: { runWithTimeout, queueHasLiveWork },
   });
 
-  // #975 兼容 */5 Cron（UTC 05 分触发）与旧测试夹具（UTC 07 分触发）。
-  if (utcMin !== 5 && utcMin !== 7) return;
+  // 仅在 */5 Cron 的 UTC 05 分槽触发小时级任务（#1746 C1-9：已移除旧 UTC 07 分测试兼容分支）。
+  if (utcMin !== 5) return;
   // PERF-TAIL-1：5 个互不依赖的小时任务并发执行（各带超时与异常隔离），将小时级 Cron 墙钟 P99 从串行累加压降至 max(T_i)。
   await runHourlyCronTasks(controller, env, nowMs, { runWithTimeout, queueHasLiveWork });
 }
