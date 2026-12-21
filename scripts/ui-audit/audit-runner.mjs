@@ -10,7 +10,10 @@ const runId = process.env.RUN_ID || "local";
 const runNonce = crypto.randomUUID().slice(0, 8);
 const r2Bucket = process.env.R2_BUCKET || "cf-agent-patrol-logs";
 const r2ProxyWorker = (process.env.UI_AUDIT_R2_PROXY_WORKER || "ui-audit-r2-proxy").trim();
-const r2PublicBase = (process.env.R2_PUBLIC_BASE_URL || "https://ui-audit-r2-proxy.suyee88.workers.dev").replace(/\/$/, "");
+const r2PublicBase = (process.env.R2_PUBLIC_BASE_URL || "https://ui-audit-r2-proxy.suyee88.workers.dev").replace(
+  /\/$/,
+  "",
+);
 const repo = process.env.REPO || "isuyee88/keitaro-benchmark-cf";
 const dataMode = process.env.DATA_MODE || "remote";
 const healthSummary = process.env.HEALTH_SUMMARY || "unknown";
@@ -35,7 +38,8 @@ function readLighthouseSummary() {
   if (!fs.existsSync(lhPath)) return null;
   try {
     const lh = JSON.parse(fs.readFileSync(lhPath, "utf8"));
-    const score = (cat) => (typeof lh?.categories?.[cat]?.score === "number" ? Math.round(lh.categories[cat].score * 100) : null);
+    const score = (cat) =>
+      typeof lh?.categories?.[cat]?.score === "number" ? Math.round(lh.categories[cat].score * 100) : null;
     const lcpMs = lh?.audits?.["largest-contentful-paint"]?.numericValue;
     const cls = lh?.audits?.["cumulative-layout-shift"]?.numericValue;
     return {
