@@ -170,7 +170,7 @@ test.describe("High-Risk Suite 1: Landings & Puck Modular Editor", () => {
       await richTab.click();
     }
     const enterRichBtn = page.getByTestId("landing-rich-enter-btn");
-    if ((await enterRichBtn.isVisible().catch(() => false))) {
+    if (await enterRichBtn.isVisible().catch(() => false)) {
       await enterRichBtn.click();
     }
 
