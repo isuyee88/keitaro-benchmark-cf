@@ -3,12 +3,21 @@ import {
   checkRecentHourlyConversionAnomalies,
   evaluateHourlyConversionAnomaly,
   isCapiPlatformPaused,
+  isNetworkAnomalyPaused,
   recordCapiDispatchOutcome,
+  recordNetworkAnomalyPauses,
   type CapiCircuitBreakerState,
 } from "./postback-anomaly";
 
 function createMemoryDb(
-  conversionRows: Array<{ network_id: string | null; conv_count: number; total_revenue: number }> = [],
+  conversionRows: Array<{
+    network_id: string | null;
+    currency?: string | null;
+    conv_count: number;
+    positive_revenue?: number;
+    refund_amount?: number;
+    total_revenue?: number;
+  }> = [],
 ) {
   const store = new Map<string, string>();
   return {
@@ -124,5 +133,26 @@ describe("postback-anomaly (#1749 Phase 4)", () => {
     expect(anomalies).toHaveLength(1);
     expect(anomalies[0].networkId).toBe("net-spike");
     expect(anomalies[0].hourBucket).toBe("2026-12-20T05");
+  });
+
+  it("separates currencies and refunds from positive revenue, and pauses anomalous networks (#1749)", async () => {
+    const db = createMemoryDb([
+      { network_id: "net-a", currency: "USD", conv_count: 10, positive_revenue: 6000, refund_amount: 5500 },
+      { network_id: "net-a", currency: "JPY", conv_count: 5, positive_revenue: 1000, refund_amount: 0 },
+    ]);
+    const t0 = Date.UTC(2026, 11, 20, 7, 10, 0);
+    const anomalies = await checkRecentHourlyConversionAnomalies(db, t0);
+    expect(anomalies).toHaveLength(1);
+    expect(anomalies[0]).toMatchObject({
+      networkId: "net-a",
+      currency: "USD",
+      revenueAmount: 6000,
+      refundAmount: 5500,
+    });
+
+    const state = await recordNetworkAnomalyPauses(db, anomalies, t0, 60_000);
+    expect(isNetworkAnomalyPaused(state, "net-a", t0 + 30_000)).toBe(true);
+    expect(isNetworkAnomalyPaused(state, "net-a", t0 + 65_000)).toBe(false);
+    expect(isNetworkAnomalyPaused(state, "net-other", t0 + 30_000)).toBe(false);
   });
 });
