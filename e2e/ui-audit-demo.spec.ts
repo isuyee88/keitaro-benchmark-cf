@@ -825,7 +825,7 @@ if (AUDIT_MODULE === "dashboard") {
       4,
       TOTAL_PARTS,
       "维度面板表格、列宽排序与上下左右滑动",
-      "检查所有维度面板表头排序有效性（#1651）、汇总行对齐，以及 Recent Clicks 宽表在真实触发横滚视口下的左/中/右滚动",
+      "检查所有维度面板数值列排序三态与 aria-sort（#1651）、汇总行对齐，以及 Recent Clicks 宽表在真实触发横滚视口下的左/中/右滚动与排序回显",
     );
 
     try {
@@ -840,24 +840,42 @@ if (AUDIT_MODULE === "dashboard") {
         await page.waitForTimeout(350);
         await rec.snap("panels_top_row", `维度 Top 面板前排（共 ${panelCount} 个面板）`);
 
-        const sortableHeader = panels.first().locator("th button, th[role='button'], thead th").nth(1);
-        if (await sortableHeader.count()) {
-          const rowBefore = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
-          const sortBefore = (await sortableHeader.getAttribute("aria-sort")) || "";
-          await sortableHeader.click();
-          await page.waitForTimeout(300);
-          await rec.snap("panel_first_sort_1", "首个维度面板点击列头排序（第 1 次）");
+        // Explicitly target a numeric metric column th (clicks or 2nd column) and read aria-sort from th.
+        const firstPanel = panels.first();
+        const numericTh = firstPanel.locator('thead th[data-col-key="clicks"], thead th:nth-child(2)').first();
+        const sortBtn = numericTh.locator("button[data-sort-state]").first();
+        if ((await numericTh.count()) && (await sortBtn.count())) {
+          const readDataRows = () =>
+            firstPanel
+              .locator('tbody tr:not([data-testid="report-totals"])')
+              .evaluateAll((trs) => trs.map((tr) => (tr.textContent || "").trim()));
 
-          await sortableHeader.click();
+          const sortBefore = (await numericTh.getAttribute("aria-sort")) || "";
+          await sortBtn.click();
           await page.waitForTimeout(300);
-          const rowAfter = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
-          const sortAfter = (await sortableHeader.getAttribute("aria-sort")) || "";
-          const sortWarnings =
-            rowBefore && rowBefore === rowAfter && sortBefore === sortAfter
-              ? ["连续两次点击数值列头后首行数据与 aria-sort 均未变化（疑似 #1651 数值排序回归）"]
+          const rows1 = await readDataRows();
+          const sort1 = (await numericTh.getAttribute("aria-sort")) || "";
+          const sort1Warnings =
+            sort1 !== "ascending"
+              ? [`首次点击数值列头后 th[aria-sort] 期望 ascending，实际 ${sort1 || "空"}（原始 ${sortBefore || "空"}）`]
               : [];
-          await rec.snap("panel_first_sort_2", "首个维度面板再次点击列头切换升降序", {
-            extraWarnings: sortWarnings,
+          await rec.snap("panel_first_sort_1", "首个维度面板点击数值列头排序（第 1 次：升序）", {
+            extraWarnings: sort1Warnings,
+          });
+
+          await sortBtn.click();
+          await page.waitForTimeout(300);
+          const rows2 = await readDataRows();
+          const sort2 = (await numericTh.getAttribute("aria-sort")) || "";
+          const sort2Warnings: string[] = [];
+          if (sort2 !== "descending") {
+            sort2Warnings.push(`再次点击数值列头后 th[aria-sort] 期望 descending，实际 ${sort2 || "空"}`);
+          }
+          if (rows1.length >= 2 && rows1.join("|") === rows2.join("|")) {
+            sort2Warnings.push("连续两次点击数值列头后数据行顺序未反转（疑似 #1651 数值排序回归）");
+          }
+          await rec.snap("panel_first_sort_2", "首个维度面板再次点击数值列头切换降序", {
+            extraWarnings: sort2Warnings,
           });
         }
 
@@ -874,58 +892,77 @@ if (AUDIT_MODULE === "dashboard") {
         await page.waitForTimeout(350);
         await rec.snap("recent_clicks_left", "Recent Clicks 宽表最左侧初始态（1440）");
 
-        const maxAt1440 = await recentGrid.evaluate((el) => {
-          const scroller =
-            el.scrollWidth > el.clientWidth
+        // Only measure the explicit table scroll container (never fall back to truncated td/span cells).
+        const measureTableScroll = () =>
+          recentGrid.evaluate((el) => {
+            const scroller = (el.matches("[data-table-scroll-container], .tc-report-scroll")
               ? el
-              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
-          return Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-        });
+              : el.querySelector<HTMLElement>("[data-table-scroll-container], .tc-report-scroll")) || el;
+            return Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          });
 
-        // Switch to 1280x800 if 1440 fits without horizontal scrolling so mid/right shots aren't duplicates.
-        if (maxAt1440 <= 4) {
-          await page.setViewportSize({ width: 1280, height: 800 });
+        let maxScroll = await measureTableScroll();
+        for (const width of [1024, 860]) {
+          if (maxScroll > 4) break;
+          await page.setViewportSize({ width, height: 800 });
           await recentGrid.scrollIntoViewIfNeeded();
           await page.waitForTimeout(300);
+          maxScroll = await measureTableScroll();
         }
 
-        const scrollInfo = await recentGrid.evaluate((el) => {
-          const scroller =
-            el.scrollWidth > el.clientWidth
-              ? el
-              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
+        const midInfo = await recentGrid.evaluate((el) => {
+          const scroller = (el.matches("[data-table-scroll-container], .tc-report-scroll")
+            ? el
+            : el.querySelector<HTMLElement>("[data-table-scroll-container], .tc-report-scroll")) || el;
           const max = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
           scroller.scrollLeft = Math.round(max * 0.5);
-          return { max, mid: scroller.scrollLeft };
+          return { max, mid: Math.round(scroller.scrollLeft) };
         });
         await page.waitForTimeout(300);
-        await rec.snap("recent_clicks_scroll_mid", `Recent Clicks 横向滑动 50% (maxScroll=${scrollInfo.max}px)`);
+        await rec.snap("recent_clicks_scroll_mid", `Recent Clicks 横向滑动 50% (maxScroll=${midInfo.max}px)`, {
+          extraWarnings: midInfo.max <= 4 || midInfo.mid <= 0 ? ["Recent Clicks 宽表容器未产生有效横向滚动位移"] : [],
+        });
 
-        await recentGrid.evaluate((el) => {
-          const scroller =
-            el.scrollWidth > el.clientWidth
-              ? el
-              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
+        const rightPos = await recentGrid.evaluate((el) => {
+          const scroller = (el.matches("[data-table-scroll-container], .tc-report-scroll")
+            ? el
+            : el.querySelector<HTMLElement>("[data-table-scroll-container], .tc-report-scroll")) || el;
           scroller.scrollLeft = scroller.scrollWidth;
+          return Math.round(scroller.scrollLeft);
         });
         await page.waitForTimeout(300);
-        await rec.snap("recent_clicks_scroll_right", "Recent Clicks 横向滑动至最右侧 100%");
+        await rec.snap("recent_clicks_scroll_right", "Recent Clicks 横向滑动至最右侧 100%", {
+          extraWarnings: midInfo.max > 4 && rightPos <= midInfo.mid ? ["Recent Clicks 横向滑动至最右侧未产生增量位移"] : [],
+        });
 
         await page.setViewportSize({ width: 1440, height: 900 });
         await recentGrid.scrollIntoViewIfNeeded();
         await recentGrid.evaluate((el) => {
-          const scroller =
-            el.scrollWidth > el.clientWidth
-              ? el
-              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
+          const scroller = (el.matches("[data-table-scroll-container], .tc-report-scroll")
+            ? el
+            : el.querySelector<HTMLElement>("[data-table-scroll-container], .tc-report-scroll")) || el;
           scroller.scrollLeft = 0;
         });
-        const rcHeader = recentGrid.locator("th button, thead th").first();
-        if (await rcHeader.count()) {
-          await rcHeader.click().catch(() => {});
+
+        const rcTh = recentGrid.locator("thead th:has(button[data-sort-state])").first();
+        const rcBtn = rcTh.locator("button[data-sort-state]").first();
+        const rcSortWarnings: string[] = [];
+        if ((await rcTh.count()) && (await rcBtn.count())) {
+          const sortBefore = (await rcTh.getAttribute("aria-sort")) || "";
+          await rcBtn.click();
           await page.waitForTimeout(300);
+          const sortAfter = (await rcTh.getAttribute("aria-sort")) || "";
+          if (sortAfter === sortBefore || sortAfter === "none" || !sortAfter) {
+            rcSortWarnings.push(
+              `Recent Clicks 点击表头排序后 aria-sort 未生效（点击前 ${sortBefore || "空"}，点击后 ${sortAfter || "空"}）`,
+            );
+          }
+        } else {
+          rcSortWarnings.push("Recent Clicks 未找到可排序表头按钮 button[data-sort-state]");
         }
-        await rec.snap("recent_clicks_sorted", "Recent Clicks 点击表头排序后的回显态");
+        await rec.snap("recent_clicks_sorted", "Recent Clicks 点击表头排序后的回显态", {
+          extraWarnings: rcSortWarnings,
+        });
       }
     } finally {
       rec.saveManifest();
