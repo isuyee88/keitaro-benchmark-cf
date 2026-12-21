@@ -102,8 +102,8 @@ describe("Dashboard & Entity Stats RUM integration", () => {
       if (stmt.query.includes("GROUP BY bucket")) {
         return {
           data: [
-            { bucket: "2026-11-01 00:00:00", clicks: 10, uniques: 8, cost: 2, ttbAvg: 18.6 },
-            { bucket: "2026-11-01 01:00:00", clicks: 20, uniques: 15, cost: 4, ttbAvg: 24.2 },
+            { bucket: "2026-11-01 08:00:00", clicks: 10, uniques: 8, cost: 2, ttbAvg: 18.6 },
+            { bucket: "2026-11-01 09:00:00", clicks: 20, uniques: 15, cost: 4, ttbAvg: 24.2 },
           ],
         };
       }
@@ -147,7 +147,7 @@ describe("Dashboard & Entity Stats RUM integration", () => {
     expect(body.series.ok).toBe(true);
     expect(body.series.data.rows).toHaveLength(2);
     expect(body.series.data.rows[0]).toMatchObject({
-      bucket: "2026-11-01 00:00:00",
+      bucket: "2026-11-01 08:00:00",
       clicks: 10,
       ttbAvg: 19,
       ttfbP75: 180,
@@ -158,7 +158,7 @@ describe("Dashboard & Entity Stats RUM integration", () => {
       rumSamples: 100,
     });
     expect(body.series.data.rows[1]).toMatchObject({
-      bucket: "2026-11-01 01:00:00",
+      bucket: "2026-11-01 09:00:00",
       clicks: 20,
       ttbAvg: 24,
       ttfbP75: 260,

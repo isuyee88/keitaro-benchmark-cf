@@ -76,4 +76,48 @@ describe("Next-Gen v2 GET /api/v1/logs/:stream", () => {
     expect(auditBody.data.stream).toBe("audit");
     expect(auditBody.data.items[0]).toMatchObject({ id: "rev-log-1", actor_trace: "buyer:bot:run-log-1" });
   });
+
+  it("queries postbacks from postback_outbox and supports keyset cursor pagination", async () => {
+    await DB.prepare(
+      "INSERT INTO postback_outbox (conversion_id, target_index, method, url, state, created_at) VALUES ('c-1', 0, 'GET', 'https://a.example/pb', 'delivered', '2026-12-12T10:00:00Z')",
+    ).run();
+    await DB.prepare(
+      "INSERT INTO postback_outbox (conversion_id, target_index, method, url, state, created_at) VALUES ('c-2', 0, 'GET', 'https://b.example/pb', 'pending', '2026-12-12T11:00:00Z')",
+    ).run();
+
+    const page1 = await app.request(
+      "/api/v1/logs/postbacks?limit=1",
+      { headers: { Authorization: `Bearer ${readToken}` } },
+      makeEnv(),
+    );
+    expect(page1.status).toBe(200);
+    const body1 = (await page1.json()) as {
+      ok: boolean;
+      data: { items: Array<{ conversion_id: string; state: string }>; nextCursor: string | null };
+    };
+    expect(body1.data.items).toHaveLength(1);
+    expect(body1.data.items[0]).toMatchObject({ conversion_id: "c-2", state: "pending" });
+    expect(typeof body1.data.nextCursor).toBe("string");
+
+    const page2 = await app.request(
+      `/api/v1/logs/postbacks?limit=1&cursor=${encodeURIComponent(body1.data.nextCursor!)}`,
+      { headers: { Authorization: `Bearer ${readToken}` } },
+      makeEnv(),
+    );
+    expect(page2.status).toBe(200);
+    const body2 = (await page2.json()) as {
+      ok: boolean;
+      data: { items: Array<{ conversion_id: string; state: string }>; nextCursor: string | null };
+    };
+    expect(body2.data.items).toHaveLength(1);
+    expect(body2.data.items[0]).toMatchObject({ conversion_id: "c-1", state: "delivered" });
+    expect(body2.data.nextCursor).toBeNull();
+
+    const badCursor = await app.request(
+      "/api/v1/logs/postbacks?cursor=not-valid-base64!",
+      { headers: { Authorization: `Bearer ${readToken}` } },
+      makeEnv(),
+    );
+    expect(badCursor.status).toBe(400);
+  });
 });

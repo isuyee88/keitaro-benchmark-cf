@@ -134,6 +134,7 @@ describe("GET /api/dashboard/bootstrap", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       ok: boolean;
+      timezone: string;
       summary: { ok: boolean; data: { clicks: number; revenue: number } };
       series: { ok: boolean; data: { rows: unknown[] } };
       panels: Record<string, { ok: boolean; data: { rows: unknown[] } }>;
@@ -143,6 +144,7 @@ describe("GET /api/dashboard/bootstrap", () => {
       compareSeries: { ok: boolean; data: { rows: unknown[] } };
     };
     expect(body.ok).toBe(true);
+    expect(body.timezone).toBe("Asia/Shanghai");
     expect(body.summary.ok).toBe(true);
     expect(body.summary.data.clicks).toBe(5);
     expect(body.summary.data.revenue).toBe(12);
@@ -176,6 +178,7 @@ describe("GET /api/dashboard/bootstrap", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       ok: boolean;
+      timezone: string;
       summary: { ok: boolean };
       panels: {
         country: { ok: boolean; error?: string };
@@ -184,6 +187,7 @@ describe("GET /api/dashboard/bootstrap", () => {
       recent?: unknown;
     };
     expect(body.ok).toBe(true);
+    expect(body.timezone).toBe("Asia/Shanghai");
     expect(body.summary.ok).toBe(true);
     expect(body.panels.country.ok).toBe(false);
     expect(body.panels.country.error).not.toContain("SECRET_AE_DIAGNOSTIC");

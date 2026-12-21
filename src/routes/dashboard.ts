@@ -171,18 +171,22 @@ async function runSection<T>(c: Context<{ Bindings: Env }>, fn: () => Promise<T>
 interface DashboardRuntimeContext {
   conversionTypes: MetricConversionType[] | undefined;
   accountCurrency: string | undefined;
+  reportTimezone: string;
 }
 
 async function readRuntimeContextOnce(env: Env): Promise<DashboardRuntimeContext> {
-  if (!env.DOMAIN_CONFIG_CACHE) return { conversionTypes: undefined, accountCurrency: undefined };
+  if (!env.DOMAIN_CONFIG_CACHE) {
+    return { conversionTypes: undefined, accountCurrency: undefined, reportTimezone: "Asia/Shanghai" };
+  }
   try {
     const runtime = await loadRuntimeSettings(env);
     return {
       conversionTypes: runtime.conversionTypes,
       accountCurrency: runtime.main?.currency ?? "USD",
+      reportTimezone: runtime.main?.reportTimezone ?? "Asia/Shanghai",
     };
   } catch {
-    return { conversionTypes: undefined, accountCurrency: undefined };
+    return { conversionTypes: undefined, accountCurrency: undefined, reportTimezone: "Asia/Shanghai" };
   }
 }
 
@@ -225,7 +229,7 @@ dashboard.get("/bootstrap", async (c) => {
   } = parsed.data;
   const kv = observeEdgeCache(edgeCache(), serverTimingRecorder(c));
   const runtimeContext = await readRuntimeContextOnce(c.env);
-  const { conversionTypes, accountCurrency } = runtimeContext;
+  const { conversionTypes, accountCurrency, reportTimezone } = runtimeContext;
   const seriesFilters = campaignId ? { campaignId } : {};
 
   const [summary, series, panelEntries, recent, campaigns, compare] = await Promise.all([
@@ -237,7 +241,7 @@ dashboard.get("/bootstrap", async (c) => {
     runSection(c, () =>
       loadTimeSeriesOverReport(
         c.env,
-        { bucket, since, until, metrics: true, timeBasis, filters: seriesFilters },
+        { bucket, since, until, metrics: true, timeBasis, filters: seriesFilters, reportTimezone },
         { kv, conversionTypes },
       ),
     ),
@@ -266,6 +270,7 @@ dashboard.get("/bootstrap", async (c) => {
   return c.json({
     ok: true,
     since,
+    timezone: reportTimezone,
     ...(until ? { until } : {}),
     ...(campaignId ? { campaignId } : {}),
     bucket,
@@ -302,7 +307,15 @@ async function loadCompareSections(
     runSection(c, () =>
       loadTimeSeriesOverReport(
         c.env,
-        { bucket, since: compareSince, until: since, metrics: true, timeBasis, filters },
+        {
+          bucket,
+          since: compareSince,
+          until: since,
+          metrics: true,
+          timeBasis,
+          filters,
+          reportTimezone: runtimeContext.reportTimezone,
+        },
         { kv, conversionTypes },
       ),
     ),

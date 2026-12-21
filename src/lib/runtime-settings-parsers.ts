@@ -104,7 +104,7 @@ function readTrimmedStrArray(raw: unknown, maxItems: number, maxLen: number, def
   return out;
 }
 
-function validIanaZone(zone: string): boolean {
+export function validIanaZone(zone: string): boolean {
   try {
     new Intl.DateTimeFormat("en", { timeZone: zone }).format(0);
     return true;
