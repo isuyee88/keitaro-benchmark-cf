@@ -11,6 +11,7 @@ import {
   listCostLedgers,
   loadLedgerOverlay,
   costScopeEntityId,
+  MAX_COST_LEDGER_CORRECTIONS,
   toCostLedgerRow,
 } from "./cost-ledger";
 
@@ -183,5 +184,39 @@ describe("#135 overlay：报表侧应用一次、不重复累加", () => {
     const again = await loadLedgerOverlay(db, { fromISO: "2026-11-01T00:00:00Z" });
     const recorrected = applyCostCorrections(corrected, again, (r: any) => r.sourceId);
     expect(recorrected[0]).toMatchObject({ cost: 10, costAdjusted: true });
+  });
+});
+
+describe("#1193 F8：corrections_json 有界截断（保留全量汇总）", () => {
+  it("超过 100 条明细时仅保存前 100 条样本，clicksCount/totalCorrected/aggregatedJson 仍为全量口径", () => {
+    const manyClicks: ClickCostInput[] = Array.from({ length: MAX_COST_LEDGER_CORRECTIONS + 25 }, (_, i) => ({
+      clickId: `c-${i}`,
+      isBot: false,
+      originalCost: 0,
+      key: "src-BIG",
+    }));
+    const resolution = resolveCostWriteback(manyClicks, {
+      ...req,
+      basis: { model: "cpc", staticCost: 1, costAuto: false },
+    });
+    const row = toCostLedgerRow(resolution, {});
+    const parsedCorrections = JSON.parse(row.correctionsJson) as unknown[];
+    const parsedAggregated = JSON.parse(row.aggregatedJson) as Array<{
+      key: string;
+      clicks: number;
+      costOriginal: number;
+      costCorrected: number;
+    }>;
+    expect(parsedCorrections.length).toBe(MAX_COST_LEDGER_CORRECTIONS);
+    expect(row.clicksCount).toBe(MAX_COST_LEDGER_CORRECTIONS + 25);
+    expect(row.totalCorrected).toBe(MAX_COST_LEDGER_CORRECTIONS + 25);
+    expect(parsedAggregated).toEqual([
+      {
+        key: "src-BIG",
+        clicks: MAX_COST_LEDGER_CORRECTIONS + 25,
+        costOriginal: 0,
+        costCorrected: MAX_COST_LEDGER_CORRECTIONS + 25,
+      },
+    ]);
   });
 });
