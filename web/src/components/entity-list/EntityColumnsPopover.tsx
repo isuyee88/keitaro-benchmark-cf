@@ -269,7 +269,7 @@ export function EntityColumnsPopover(props: EntityColumnsPopoverProps) {
           <Popover.Target>
             <ActionIcon
               variant="default"
-              size={30}
+              size={36}
               aria-label={L("Columns")}
               data-testid={`${name}-columns`}
               onClick={() => setColumnsOpen((open) => !open)}

@@ -356,7 +356,7 @@ export function buildEntityColumns(params: BuildEntityColumnsParams): DataTableC
   }));
 
   const actionIconCount = 1 + (name === "domains" && writable ? 2 : 0) + (name === "groups" && writable ? 1 : 0);
-  const actionsWidth = name === "domains" && writable ? 96 : name === "groups" && writable ? 68 : 44;
+  const actionsWidth = name === "domains" && writable ? 132 : name === "groups" && writable ? 92 : 56;
   const narrowActionsWidth = Math.max(actionsWidth, actionIconCount * 44 + (actionIconCount - 1) * 4 + 16);
 
   return [

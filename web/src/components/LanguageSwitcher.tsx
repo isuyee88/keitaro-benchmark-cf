@@ -22,7 +22,7 @@ export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | 
     <ActionIcon
       type="button"
       variant="subtle"
-      size={40}
+      size={44}
       onClick={() => void i18n.changeLanguage(next)}
       data-testid="language-switcher"
       className={`transition-colors ${tone}`}
