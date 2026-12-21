@@ -276,4 +276,30 @@ describe("#632/#633 offer capacity counter module", () => {
     expect(second.inserted).toBe(true);
     expect(await counter(1)).toEqual({ total_used: 2, day_key: "2026-11-30", day_used: 1 });
   });
-});
+
+  it("#1746 C1-2 clearOrphanCounters 键集分页、maxOrphanPages 预算与 deadlineMs 截断", async () => {
+    const insertOrphan = (id: string) =>
+      DB.prepare(
+        "INSERT INTO offer_capacity_counters(offer_id,total_used,day_key,day_used,updated_at) VALUES(?,3,'2026-11-28',3,'2026-11-28T20:00:00.000Z')",
+      )
+        .bind(id)
+        .run();
+    await insertOrphan("10");
+    await insertOrphan("20");
+    await insertOrphan("30");
+
+    const expired = await reconcileCapacityCounters(DB, { nowMs: NOW, deadlineMs: NOW - 1 });
+    expect(expired).toMatchObject({ offers: 0, updated: 0, reset: 0, pages: 0, orphanPages: 0, truncated: true });
+    expect(await counter(10)).toMatchObject({ total_used: 3 });
+
+    const capped = await reconcileCapacityCounters(DB, { nowMs: NOW, orphanPageSize: 1, maxOrphanPages: 1 });
+    expect(capped).toMatchObject({ reset: 1, orphanPages: 1, truncated: true });
+    expect(await counter(10)).toEqual({ total_used: 0, day_key: null, day_used: 0 });
+    expect(await counter(20)).toMatchObject({ total_used: 3 });
+    expect(await counter(30)).toMatchObject({ total_used: 3 });
+
+    const full = await reconcileCapacityCounters(DB, { nowMs: NOW, orphanPageSize: 1, maxOrphanPages: 10 });
+    expect(full).toMatchObject({ reset: 2, orphanPages: 4, truncated: false });
+    expect(await counter(20)).toEqual({ total_used: 0, day_key: null, day_used: 0 });
+    expect(await counter(30)).toEqual({ total_used: 0, day_key: null, day_used: 0 });
+  });});

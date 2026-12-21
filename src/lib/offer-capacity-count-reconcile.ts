@@ -5,7 +5,7 @@
 //   - total_used = 该 Offer 名下 capacity_counted=1 总数（lifetime）。
 //   - day_key     = 对账时刻该 Offer conversion_timezone 的民事日（与点击门一致）。
 //   - day_used    = 该民事日内 capacity_counted=1 的转化数。
-// 为约束资源：按 Offer 分页（LIMIT/OFFSET）；数值无漂移时跳过写入；孤儿计数器（无 counted 转化）清零。
+// 为约束资源：按 Offer 分页；数值无漂移时跳过写入；孤儿计数器（无 counted 转化）键集分页清零，并受 maxOrphanPages 与 deadlineMs 约束。
 import type { D1Database } from "@cloudflare/workers-types";
 import { executeSql, queryAll, queryOne } from "../infra/db";
 import { offerCapacityDay } from "./offer-capacity";
@@ -14,9 +14,10 @@ export interface CapacityCountReconcileOptions {
   nowMs?: number;
   pageSize?: number;
   maxPages?: number;
-  orphanMaxPages?: number;
+  orphanPageSize?: number;
+  maxOrphanPages?: number;
+  /** 可选墙钟截止时间戳（Date.now() ms）；到期后优雅中断扫描并置 truncated=true。 */
   deadlineMs?: number;
-  signal?: AbortSignal;
 }
 
 export interface CapacityCountReconcileResult {
@@ -25,13 +26,13 @@ export interface CapacityCountReconcileResult {
   unchanged: number; // 无漂移、跳过写的 Offer 数
   reset: number; // 被清零的孤儿计数器 Offer 数
   pages: number;
-  truncated?: boolean; // 触发 maxPages / deadlineMs / signal 时为 true，游标留在 app_meta 供下轮续扫
+  orphanPages: number;
+  truncated: boolean;
 }
 
-const COUNTED_CURSOR_KEY = "capacity_reconcile:counted_cursor";
-const ORPHAN_CURSOR_KEY = "capacity_reconcile:orphan_cursor";
-const DEFAULT_MAX_PAGES = 20;
-const DEFAULT_DEADLINE_MS = 15_000;
+function isPastDeadline(deadlineMs: number | undefined): boolean {
+  return deadlineMs !== undefined && Date.now() >= deadlineMs;
+}
 
 /** #632 原子重算：聚合与写回同一条语句（写回时刻重算，杜绝"旧聚合覆盖并发已提交回传"）。
  *  双守卫（都在 D1 写入边界求值）：
@@ -49,32 +50,10 @@ const RECONCILE_UPSERT_SQL = `INSERT INTO offer_capacity_counters (offer_id, tot
   WHERE (SELECT conversion_timezone FROM offers WHERE id = ?) IS ?
     AND (offer_capacity_counters.day_key IS NULL OR ? >= offer_capacity_counters.day_key)`;
 
-/** 有 counted 转化的 Offer 的 keyset 游标分页（持久化在 app_meta）。 */
+/** 有 counted 转化的 Offer 的主键分页游标。 */
 const COUNTED_OFFERS_PAGE_SQL = `SELECT offer_id
-  FROM (SELECT offer_id FROM conversions WHERE capacity_counted = 1 AND offer_id > ? GROUP BY offer_id)
-  ORDER BY offer_id LIMIT ?`;
-
-async function readCursor(db: D1Database, key: string): Promise<string> {
-  try {
-    const row = await queryOne<{ value: string }>(db, "SELECT value FROM app_meta WHERE key = ?", [key]);
-    return typeof row?.value === "string" ? row.value : "";
-  } catch {
-    return "";
-  }
-}
-
-async function writeCursor(db: D1Database, key: string, value: string): Promise<void> {
-  try {
-    await executeSql(
-      db,
-      `INSERT INTO app_meta (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      [key, value],
-    );
-  } catch {
-    /* 游标写失败不阻断本轮对账结果 */
-  }
-}
+  FROM (SELECT offer_id FROM conversions WHERE capacity_counted = 1 GROUP BY offer_id)
+  ORDER BY offer_id LIMIT ? OFFSET ?`;
 
 async function reconcileOneOffer(
   db: D1Database,
@@ -131,25 +110,29 @@ async function reconcileOneOffer(
   return "updated";
 }
 
-/** 分页扫描 counted 转化并逐 Offer 对账（带 app_meta 游标 + deadlineMs + maxPages 有界保护）。 */
+/** 分页扫描 counted 转化并逐 Offer 对账（updated/unchanged 计数回填 result）。 */
 async function scanCountedOffers(
   db: D1Database,
   nowMs: number,
   pageSize: number,
   maxPages: number,
-  deadlineAt: number,
-  signal: AbortSignal | undefined,
+  deadlineMs: number | undefined,
   result: CapacityCountReconcileResult,
   counted: Set<string>,
-): Promise<boolean> {
-  let cursor = await readCursor(db, COUNTED_CURSOR_KEY);
-  let completed = false;
-  while (result.pages < maxPages && Date.now() < deadlineAt && !signal?.aborted) {
-    const rows = await queryAll<{ offer_id: string }>(db, COUNTED_OFFERS_PAGE_SQL, [cursor, pageSize]);
+): Promise<void> {
+  let offset = 0;
+  let lastPageFull = false;
+  while (result.pages < maxPages) {
+    if (isPastDeadline(deadlineMs)) {
+      result.truncated = true;
+      return;
+    }
+    const rows = await queryAll<{ offer_id: string }>(db, COUNTED_OFFERS_PAGE_SQL, [pageSize, offset]);
+    result.pages += 1;
     for (const row of rows) {
-      if (Date.now() >= deadlineAt || signal?.aborted) {
-        await writeCursor(db, COUNTED_CURSOR_KEY, cursor);
-        return false;
+      if (isPastDeadline(deadlineMs)) {
+        result.truncated = true;
+        return;
       }
       const offerId = String(row.offer_id);
       if (!offerId) continue;
@@ -158,45 +141,52 @@ async function scanCountedOffers(
       const outcome = await reconcileOneOffer(db, offerId, nowMs);
       if (outcome === "updated") result.updated += 1;
       else if (outcome === "unchanged") result.unchanged += 1;
-      cursor = offerId;
     }
-    result.pages += 1;
-    if (rows.length < pageSize) {
-      completed = true;
-      break;
-    }
+    offset += Math.max(rows.length, 1);
+    lastPageFull = rows.length === pageSize;
+    if (!lastPageFull) return;
   }
-  await writeCursor(db, COUNTED_CURSOR_KEY, completed ? "" : cursor);
-  return completed;
+  if (lastPageFull) result.truncated = true;
 }
 
-/** 孤儿计数器清零：不再有 counted 转化的 Offer 逐行 NOT EXISTS 原子复核置零（带 app_meta 游标 + 有界页数/时间预算）。 */
+/** 孤儿计数器清零：键集分页 + maxOrphanPages/deadlineMs 有界预算，逐行 NOT EXISTS 原子复核置零。 */
 async function clearOrphanCounters(
   db: D1Database,
   nowMs: number,
-  orphanMaxPages: number,
-  deadlineAt: number,
-  signal: AbortSignal | undefined,
   counted: Set<string>,
+  orphanPageSize: number,
+  maxOrphanPages: number,
+  deadlineMs: number | undefined,
   result: CapacityCountReconcileResult,
-): Promise<boolean> {
-  let cursor = await readCursor(db, ORPHAN_CURSOR_KEY);
-  const orphanPageSize = 100;
-  let orphanPages = 0;
-  let completed = false;
-  while (orphanPages < orphanMaxPages && Date.now() < deadlineAt && !signal?.aborted) {
-    const rows = await queryAll<{ offer_id: string; total_used: number; day_used: number }>(
-      db,
-      "SELECT offer_id, total_used, day_used FROM offer_capacity_counters WHERE offer_id > ? ORDER BY offer_id LIMIT ?",
-      [cursor, orphanPageSize],
-    );
+): Promise<void> {
+  let lastOfferId: string | null = null;
+  let lastPageFull = false;
+  while (result.orphanPages < maxOrphanPages) {
+    if (isPastDeadline(deadlineMs)) {
+      result.truncated = true;
+      return;
+    }
+    const rows =
+      lastOfferId === null
+        ? await queryAll<{ offer_id: string; total_used: number; day_used: number }>(
+            db,
+            "SELECT offer_id, total_used, day_used FROM offer_capacity_counters ORDER BY offer_id LIMIT ?",
+            [orphanPageSize],
+          )
+        : await queryAll<{ offer_id: string; total_used: number; day_used: number }>(
+            db,
+            "SELECT offer_id, total_used, day_used FROM offer_capacity_counters WHERE offer_id > ? ORDER BY offer_id LIMIT ?",
+            [lastOfferId, orphanPageSize],
+          );
+    result.orphanPages += 1;
     for (const row of rows) {
-      if (Date.now() >= deadlineAt || signal?.aborted) {
-        await writeCursor(db, ORPHAN_CURSOR_KEY, cursor);
-        return false;
+      if (isPastDeadline(deadlineMs)) {
+        result.truncated = true;
+        return;
       }
       const offerId = String(row.offer_id);
-      if (!counted.has(offerId) && (Number(row.total_used) !== 0 || Number(row.day_used) !== 0)) {
+      if (counted.has(offerId)) continue;
+      if (Number(row.total_used) !== 0 || Number(row.day_used) !== 0) {
         // #632 分页/预算安全：逐行 NOT EXISTS 原子复核；本轮未扫描到的页或扫描快照后新增的
         // counted 转化不会被误清零；reset 仅在确实归零时计数。
         const reset = await executeSql(
@@ -209,20 +199,16 @@ async function clearOrphanCounters(
         );
         if (reset.changes > 0) result.reset += 1;
       }
-      cursor = offerId;
     }
-    orphanPages += 1;
-    if (rows.length < orphanPageSize) {
-      completed = true;
-      break;
-    }
+    if (rows.length > 0) lastOfferId = String(rows[rows.length - 1].offer_id);
+    lastPageFull = rows.length === orphanPageSize;
+    if (!lastPageFull) return;
   }
-  await writeCursor(db, ORPHAN_CURSOR_KEY, completed ? "" : cursor);
-  return completed;
+  if (lastPageFull) result.truncated = true;
 }
 
 /**
- * 重算并校正物化容量计数器。按 Offer 有界游标分页处理；无漂移跳过写；孤儿计数器清零。
+ * 重算并校正物化容量计数器。按 Offer 分页处理；无漂移跳过写；孤儿计数器键集分页清零。
  * 在每日调度槽调用（见 src/cron.ts），失败由调用方记日志，不阻断其余 cron 任务。
  */
 export async function reconcileCapacityCounters(
@@ -231,14 +217,20 @@ export async function reconcileCapacityCounters(
 ): Promise<CapacityCountReconcileResult> {
   const nowMs = opts.nowMs ?? Date.now();
   const pageSize = opts.pageSize ?? 100;
-  const maxPages = opts.maxPages ?? DEFAULT_MAX_PAGES;
-  const orphanMaxPages = opts.orphanMaxPages ?? DEFAULT_MAX_PAGES;
-  const deadlineMs = opts.deadlineMs ?? DEFAULT_DEADLINE_MS;
-  const deadlineAt = Date.now() + Math.max(1, deadlineMs);
-  const result: CapacityCountReconcileResult = { offers: 0, updated: 0, unchanged: 0, reset: 0, pages: 0 };
+  const maxPages = opts.maxPages ?? 2_000;
+  const orphanPageSize = Math.max(1, opts.orphanPageSize ?? 100);
+  const maxOrphanPages = Math.max(0, opts.maxOrphanPages ?? maxPages);
+  const result: CapacityCountReconcileResult = {
+    offers: 0,
+    updated: 0,
+    unchanged: 0,
+    reset: 0,
+    pages: 0,
+    orphanPages: 0,
+    truncated: false,
+  };
   const counted = new Set<string>();
-  const countedDone = await scanCountedOffers(db, nowMs, pageSize, maxPages, deadlineAt, opts.signal, result, counted);
-  const orphanDone = await clearOrphanCounters(db, nowMs, orphanMaxPages, deadlineAt, opts.signal, counted, result);
-  if (!countedDone || !orphanDone) result.truncated = true;
+  await scanCountedOffers(db, nowMs, pageSize, maxPages, opts.deadlineMs, result, counted);
+  await clearOrphanCounters(db, nowMs, counted, orphanPageSize, maxOrphanPages, opts.deadlineMs, result);
   return result;
 }
