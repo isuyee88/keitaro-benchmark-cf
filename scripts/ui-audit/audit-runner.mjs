@@ -18,7 +18,7 @@ const runUrl = process.env.RUN_URL || "";
 const branchName = process.env.BRANCH_NAME || "";
 const commitSha = (process.env.COMMIT_SHA || "").slice(0, 7);
 
-const emailTo = (process.env.UI_AUDIT_EMAIL_TO || "suyee88@gmail.com").trim();
+const emailTo = (process.env.UI_AUDIT_EMAIL_TO || "liujiandan2019@gmail.com").trim();
 const emailFrom = (process.env.UI_AUDIT_EMAIL_FROM || "vox-github@isuyee.com").trim();
 const emailFromName = (process.env.UI_AUDIT_EMAIL_FROM_NAME || "Vox UI Audit").trim();
 
