@@ -174,7 +174,7 @@ function EntityHeaderRightTools({
       <Tooltip withinPortal label={L("Refresh")}>
         <ActionIcon
           variant="default"
-          size={30}
+          size={36}
           aria-label={L("Refresh")}
           data-testid={`${name}-refresh`}
           loading={refreshing}
