@@ -731,14 +731,13 @@ report.get("/range", async (c) => {
   if (!isValidSince(rawUntil)) return c.json({ ok: false, error: "bad ?until_iso= (ISO-8601 required)" }, 400);
 
   const now = Date.now();
-  const rawNow = Date.now();
   // #对标：#434 报表时区可配置。bank 边界按设置 IANA 计算；默认 Asia/Shanghai 与历史一致。
   const reportTz = c.env.DOMAIN_CONFIG_CACHE ? (await loadRuntimeSettings(c.env)).main.reportTimezone : "Asia/Shanghai";
-  const todayStartUtc = Date.parse(startOfReportDay(rawNow, reportTz));
+  const todayStartUtc = Date.parse(startOfReportDay(now, reportTz));
   const since = sinceFromQuery(rawSince);
   const until = rawUntil
-    ? new Date(Math.min(Date.parse(rawUntil), rawNow)).toISOString()
-    : new Date(bucketUntil(rawNow)).toISOString();
+    ? new Date(Math.min(Date.parse(rawUntil), now)).toISOString()
+    : new Date(bucketUntil(now)).toISOString();
   if (Date.parse(until) <= Date.parse(since)) {
     return c.json({ ok: false, error: "until_iso must be after since_iso" }, 400);
   }
@@ -764,29 +763,12 @@ report.get("/range", async (c) => {
     limit,
     offset,
   ]);
-  const kv = reportCache(c);
-
-  if (kv) {
-    try {
-      const hit = await kv.get(cacheKey, "json");
-      if (hit) {
-        return c.json(hit);
-      }
-    } catch {
-      /* 缓存读失败→回源 */
-    }
-  }
 
   try {
-    const out = await dimensionRange(c.env, dim, since, until, now, reportTz, { limit, offset });
-    const body = { ok: true, dim, since, until, ...out };
-    if (kv) {
-      try {
-        await kv.put(cacheKey, JSON.stringify(body), { expirationTtl: ttl });
-      } catch {
-        /* 缓存写失败不阻返回 */
-      }
-    }
+    const body = await cachedRows(reportCache(c), cacheKey, ttl, async () => {
+      const out = await dimensionRange(c.env, dim, since, until, now, reportTz, { limit, offset });
+      return { ok: true as const, dim, since, until, ...out };
+    });
     return c.json(body);
   } catch {
     return c.json({ ok: false, ...safeQueryError(c) }, 502);
