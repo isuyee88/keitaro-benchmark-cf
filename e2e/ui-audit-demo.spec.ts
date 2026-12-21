@@ -326,7 +326,22 @@ class PartRecorder {
     const normalized: SnapOptions = typeof opts === "string" ? { note: opts } : opts || {};
     const index = this.steps.length + 1;
     const file = `${String(index).padStart(2, "0")}_${slug}.png`;
-    await this.page.screenshot({ path: path.join(this.dir, file), ...SHOT_OPTS });
+    const outPath = path.join(this.dir, file);
+    try {
+      await this.page.screenshot({ path: outPath, ...SHOT_OPTS, timeout: 25_000 });
+    } catch {
+      try {
+        await this.page.screenshot({ path: outPath, fullPage: false, animations: "allow", timeout: 15_000 });
+      } catch {
+        const cdp = await this.page.context().newCDPSession(this.page);
+        try {
+          const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
+          fs.writeFileSync(outPath, Buffer.from(data, "base64"));
+        } finally {
+          await cdp.detach().catch(() => {});
+        }
+      }
+    }
     const probe = await collectDomProbe(this.page, {
       runAxe: normalized.runAxe,
       extraWarnings: normalized.extraWarnings,
