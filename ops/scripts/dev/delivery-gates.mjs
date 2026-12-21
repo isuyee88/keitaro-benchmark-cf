@@ -21,7 +21,7 @@ export const REQUIRED_GATES = ["quality", "ops", "qa", "unit", "cloudflare"];
  * 不再参与 ci-summary、合并或部署门禁。保留此 canonical key 以兼容历史 PR check /
  * 独立 e2e-report 的 check 归类（永远非阻塞，不进入 REQUIRED_GATES）。
  */
-export const NON_BLOCKING = ["e2e", "perf", "codex"];
+export const NON_BLOCKING = ["e2e", "perf", "codex", "security"];
 
 /**
  * check 显示名 → canonical gate。
@@ -37,6 +37,7 @@ const PATTERNS = [
   ["e2e", [/\be2e\b/i]],
   ["perf", [/\bperf\b/i]],
   ["codex", [/\bcodex\b/i]],
+  ["security", [/\bsecurity\b/i, /\bgitleaks\b/i]],
 ];
 
 export function gateFor(name) {
