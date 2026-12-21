@@ -52,7 +52,7 @@ jobs:
       pr_number: ${{ steps.policy.outputs.pr_number }}
       commit_sha: ${{ steps.policy.outputs.commit_sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .node-version
           sparse-checkout-cone-mode: false
@@ -117,7 +117,7 @@ jobs:
     if: needs.resolve.outputs.run_mode == 'webhook_only'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: .node-version
           sparse-checkout-cone-mode: false
@@ -167,7 +167,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.commit_sha }}
           fetch-depth: 0
@@ -266,7 +266,7 @@ jobs:
     continue-on-error: true
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.commit_sha }}
       - uses: ./.github/actions/setup-workspace
