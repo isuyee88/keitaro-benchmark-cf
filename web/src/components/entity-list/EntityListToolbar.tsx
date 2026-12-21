@@ -65,7 +65,7 @@ function EntityHeaderLeftActions({
   const help = useHelp();
   return (
     <Group gap="xs" align="center" wrap="wrap">
-      <Title order={2} mr={4}>
+      <Title order={1} className="page-title" mr={4}>
         {L(config.title)}
       </Title>
       {writable && (
