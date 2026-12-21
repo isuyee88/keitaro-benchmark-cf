@@ -1130,16 +1130,29 @@ textarea {
     min-height: 40px;
   }
   .tc-log-table thead th {
-    padding-top: 4px !important;
-    padding-bottom: 4px !important;
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
   }
   .tc-log-table tbody td {
     height: 44px;
     padding-top: 2px !important;
     padding-bottom: 2px !important;
   }
+  .tc-log-table tbody td .tc-link {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-height: 40px;
+    min-width: 24px;
+    line-height: 40px;
+    vertical-align: middle;
+  }
   .tc-log-table .tc-log-sort {
     min-height: 44px;
+    min-width: 24px;
+    white-space: nowrap;
   }
   .tc-table th,
   .tc-table td {
