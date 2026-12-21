@@ -100,6 +100,7 @@ const CSP_CACHE_MAX_ENTRIES = 16;
 const cspHeaderCache = new Map<string, string>();
 
 const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
+const HIDDEN_DOT_SEGMENT_RE = /(?:^|\/)\.(?!well-known(?:\/|$))/i;
 const PROBE_EXTENSION_RE =
   /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
 const VITE_DEV_MODULE_PREFIXES = [
@@ -118,20 +119,13 @@ function isLocalViteDevModuleRequest(url: URL, env: Env): boolean {
 }
 
 /**
- * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如 `.php`/`.env`/`.md`/`/.git`/`/@id/`/`/wp-*`），
- * 在进入 `env.ASSETS.fetch()` 与 `hydrateSpaHtml()` 之前直接 404，避免把探测流量放大成 KV + SHA-256 开销。
+ * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如隐藏点文件 `/.npmrc`/`/.env`/`/.git`、`.php`/`.md`/`/@id/`/`/wp-*`），
+ * 在进入 Host 策略与 `env.ASSETS.fetch()` 之前直接 404，避免把探测流量放大成 D1/KV/ASSETS 开销或触发误报转发。
  */
 export function isLikelyProbeNotFoundPath(pathname: string): boolean {
   const lower = pathname.toLowerCase();
   if (ALLOWED_STATIC_ROOT_FILES.has(lower) || isAssetPath(pathname)) return false;
-  if (
-    lower.startsWith("/.git") ||
-    lower.startsWith("/.env") ||
-    lower.startsWith("/@id/") ||
-    lower.startsWith("/wp-") ||
-    lower.includes("/.git/") ||
-    lower.includes("/.env")
-  ) {
+  if (HIDDEN_DOT_SEGMENT_RE.test(lower) || lower.startsWith("/@id/") || lower.startsWith("/wp-")) {
     return true;
   }
   return PROBE_EXTENSION_RE.test(lower);
@@ -209,6 +203,15 @@ function createSecurityHeadersMiddleware(): MiddlewareHandler<AppEnv> {
 app.use("*", requestLogger);
 app.use("*", timing());
 app.use("*", createSecurityHeadersMiddleware());
+// 扫描探针快速 404（先于 Host 策略中间件，避免 /.env、/.npmrc、/wp-* 等探测消耗 D1/KV 或触发 ASSETS.fetch）。
+app.use("*", async (c, next) => {
+  const url = new URL(c.req.url);
+  const path = url.pathname;
+  if (!isServicePath(path) && !isLocalViteDevModuleRequest(url, c.env) && isLikelyProbeNotFoundPath(path)) {
+    return c.json({ ok: false, status: 404 }, 404);
+  }
+  return next();
+});
 // #719 P1 结论（已实测否决）：曾尝试在此挂 hono/body-limit 作为全局兜底。该中间件的实现必须
 // 完整读完/等流关闭才放行（见 node_modules/hono body-limit/index.js：逐块读到 done 或超限）。
 // 本仓已有路由（如 progression-rollup-diagnostic.ts 的 parseAttempt）故意不等客户端 EOF、
