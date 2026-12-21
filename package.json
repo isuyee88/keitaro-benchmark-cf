@@ -18,6 +18,8 @@
     "probe:clash": "node ops/scripts/dev/clash-multicountry-probe.mjs",
     "probe:browser-parity": "node ops/scripts/dev/browser-headed-vs-headless-probe.mjs",
     "audit:cf": "node ops/scripts/ci/cf-bindings-audit.mjs",
+    "check:migrations": "node ops/scripts/ci/check-migrations-sync.mjs",
+    "check:typegen-drift": "node ops/scripts/ci/check-cf-typegen-drift.mjs",
     "test:cloudflare": "node --test ops/scripts/dev/cloudflare-dev.test.mjs ops/scripts/dev/cloudflare-doctor.test.mjs ops/scripts/dev/net-env.test.mjs ops/scripts/ci/cf-bindings-audit.test.mjs",
     "git:gh": "node ops/scripts/dev/gh-git.mjs",
     "d1:export": "node ops/scripts/dev/d1-export.mjs",
