@@ -40,7 +40,7 @@ describe("flow-selection post-selection guards (#1746 C3-4)", () => {
 
   it("resolveHistoryAllowed enforces collectClicks and v2 privacy authorization", () => {
     const flow = makeFlow();
-    expect(resolveHistoryAllowed(undefined, false, null)).toBe(false);
+    expect(resolveHistoryAllowed(undefined, false, null)).toBe(true);
     expect(resolveHistoryAllowed(makeFlow({ collectClicks: false }), false, null)).toBe(false);
     expect(resolveHistoryAllowed(flow, false, null)).toBe(true);
     expect(resolveHistoryAllowed(flow, true, null)).toBe(false);

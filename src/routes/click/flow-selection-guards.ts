@@ -47,6 +47,6 @@ export function resolveHistoryAllowed(
   hasV2: boolean,
   controls: DeliverySideEffectControls | null,
 ): boolean {
-  if (!flow || flow.collectClicks === false) return false;
-  return !hasV2 || historyAuthorized(controls, flow);
+  if (flow?.collectClicks === false) return false;
+  return !hasV2 || historyAuthorized(controls, flow ?? undefined);
 }
