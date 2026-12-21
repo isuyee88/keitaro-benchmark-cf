@@ -216,6 +216,12 @@ export interface Env {
   FEISHU_CALLBACK_SECRET?: string;
   /** #1554 前端行为遥测队列（未绑定时 /t/e 自动降级 waitUntil 直写 D1）。 */
   PLACEMENT_TELEMETRY_QUEUE?: Queue<unknown>;
+  /** #1780 DO-RM-2a：回传异步延迟入库队列（未绑定或 POSTBACK_INGEST_MODE!=queue 时回退同步路径）。 */
+  POSTBACK_QUEUE?: Queue<unknown>;
+  /** #1780 DO-RM-2a：回传入库模式，sync（默认）| queue（投递 POSTBACK_QUEUE 秒回 200）。 */
+  POSTBACK_INGEST_MODE?: string;
+  /** #1780 DO-RM-2a：队列投递延迟秒数（默认 10，允许 0..60；等待 AE 写入可见）。 */
+  POSTBACK_INGEST_DELAY_SEC?: string;
   /** #1554 /t/e 行为上报 HMAC-SHA256 独立签名密钥（未设置时回落 ADMIN_JWT_SECRET）。 */
   TELEMETRY_SIGNING_SECRET?: string;
   /** #1188 F3：可选环境变量汇率覆盖（JSON 对象，如 {"EUR->USD":1.1}）。 */
