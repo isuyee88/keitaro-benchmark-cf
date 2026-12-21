@@ -1048,16 +1048,22 @@ textarea {
     min-width: 44px;
     min-height: 44px;
   }
-  .mantine-Button-root {
+  .mantine-Button-root,
+  .tc-mantine-page .mantine-Button-root,
+  .tc-pager .mantine-Button-root {
     min-height: 44px;
   }
-  .mantine-ActionIcon-root {
+  .mantine-ActionIcon-root,
+  .tc-mantine-page .mantine-ActionIcon-root,
+  .tc-pager .mantine-ActionIcon-root {
     width: 44px;
     height: 44px;
     min-width: 44px;
     min-height: 44px;
   }
-  .mantine-Input-input {
+  .mantine-Input-input,
+  .tc-mantine-page .mantine-Input-input,
+  .tc-pager .mantine-Input-input {
     min-height: 44px;
   }
   .mantine-Input-input:not(.mantine-Textarea-input) {
@@ -1070,30 +1076,6 @@ textarea {
   }
   .tc-pagination {
     --pagination-control-size: 44px;
-  }
-  .tc-mantine-page .mantine-Button-root {
-    min-height: 44px;
-  }
-  .tc-mantine-page .mantine-ActionIcon-root {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .tc-mantine-page .mantine-Input-input {
-    min-height: 44px;
-  }
-  .tc-pager .mantine-ActionIcon-root {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-  }
-  .tc-pager .mantine-Button-root {
-    min-height: 44px;
-  }
-  .tc-pager .mantine-Input-input {
-    min-height: 44px;
   }
   .mantine-Checkbox-root {
     --checkbox-size: 24px !important;
