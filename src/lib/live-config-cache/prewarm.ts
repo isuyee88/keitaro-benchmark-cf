@@ -125,11 +125,54 @@ export async function bumpLiveConfigVersion(env: Env, options: BumpLiveConfigVer
  * @param campaignId - Campaign identifier.
  * @returns Three-state {@link PrewarmOutcome} (`"written" | "unavailable" | "failed"`).
  */
+function enqueueL1SnapshotWrites(
+  env: Env,
+  cache: NonNullable<ReturnType<typeof kv>>,
+  version: string,
+  token: string | null,
+  campaignId: string,
+  config: LiveConfig,
+  cacheBase: string | undefined,
+  kvTtlSeconds: number,
+  writeTasks: Promise<unknown>[],
+): Promise<boolean> {
+  const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
+  const snapshotPromise = publishLiveConfigTieredSnapshot(env, campaignId, snap).catch(() => false);
+  writeTasks.push(
+    writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
+    snapshotPromise,
+  );
+  if (!resolveLiveConfigTieredOrigin(env)) {
+    writeTasks.push(cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: kvTtlSeconds }));
+  }
+  return snapshotPromise;
+}
+
+async function finalizeTieredPublish(
+  env: Env,
+  version: string,
+  token: string | null,
+  campaignId: string,
+  snapshotPromise: Promise<boolean> | null,
+  opts?: { publishManifest?: boolean; purgeTiered?: boolean },
+): Promise<void> {
+  const snapshotOk = snapshotPromise ? await snapshotPromise : true;
+  const shouldPublishManifest =
+    snapshotPromise !== null && opts?.publishManifest !== false && (snapshotOk || !resolveLiveConfigTieredOrigin(env));
+  if (shouldPublishManifest) {
+    await publishLiveConfigManifest(env, version, { [campaignId]: token }).catch(() => false);
+  }
+  if (opts?.purgeTiered !== false) {
+    await purgeLiveConfigTieredUrls(env, [campaignId]).catch(() => false);
+  }
+}
+
 export async function prewarmCampaignConfig(
   env: Env,
   version: string,
   token: string | null,
   campaignId: string,
+  opts?: { publishManifest?: boolean; purgeTiered?: boolean },
 ): Promise<PrewarmOutcome> {
   if (!env.DB) return "unavailable";
   const cache = kv(env);
@@ -151,22 +194,11 @@ export async function prewarmCampaignConfig(
         () => false,
       ),
     ];
-    // 本 colo 的 L1 快照同步换成新代次配置：保存方 colo 立即零陈旧；其余 colo 由点击侧后台重验纠正。
-    if (configL1SnapshotEnabled(env)) {
-      const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
-      writeTasks.push(
-        writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
-        publishLiveConfigTieredSnapshot(env, campaignId, snap).catch(() => false),
-        publishLiveConfigManifest(env, version, { [campaignId]: token }).catch(() => false),
-      );
-      if (!resolveLiveConfigTieredOrigin(env)) {
-        writeTasks.push(
-          cache.put(liveConfigLatestKey(campaignId), JSON.stringify(snap), { expirationTtl: kvTtlSeconds }),
-        );
-      }
-    }
+    const snapshotPromise = configL1SnapshotEnabled(env)
+      ? enqueueL1SnapshotWrites(env, cache, version, token, campaignId, config, cacheBase, kvTtlSeconds, writeTasks)
+      : null;
     await Promise.all(writeTasks);
-    await purgeLiveConfigTieredUrls(env, [campaignId]).catch(() => false);
+    await finalizeTieredPublish(env, version, token, campaignId, snapshotPromise, opts);
     return "written";
   } catch {
     /* 预热失败不影响保存或后续点击（点击侧仍会按 miss 回源兜底）。 */
