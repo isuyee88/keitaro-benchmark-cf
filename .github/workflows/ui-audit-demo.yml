@@ -1,0 +1,272 @@
+name: UI Audit Demo (Change-Driven + CF Remote/Cache)
+
+on:
+  push:
+    branches:
+      - feat/ui-audit-demo
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: "Comma-separated modules (e.g. dashboard,campaigns or cross)"
+        required: false
+        default: "dashboard,campaigns"
+      data_mode:
+        description: "Data mode: remote (Cloudflare remote bindings) or cache (local persisted fixture)"
+        required: false
+        default: "remote"
+        type: choice
+        options:
+          - remote
+          - cache
+
+concurrency:
+  group: ui-audit-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  route-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.plan.outputs.should_run }}
+      modules: ${{ steps.plan.outputs.modules }}
+      cross_page: ${{ steps.plan.outputs.cross_page }}
+      data_mode: ${{ steps.plan.outputs.data_mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+          MANUAL_MODULES: ${{ inputs.modules }}
+          MANUAL_DATA_MODE: ${{ inputs.data_mode }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          node - <<'EOF'
+          const { execSync } = require("child_process");
+          const fs = require("fs");
+
+          const DEMO_MODULES = ["dashboard", "campaigns"];
+          const eventName = process.env.EVENT_NAME || "";
+          const dataMode = (process.env.MANUAL_DATA_MODE || "remote").trim();
+
+          // Direct demo branch push or manual dispatch always runs the demo
+          if (eventName === "workflow_dispatch" || (eventName === "push" && process.env.REF_NAME === "feat/ui-audit-demo")) {
+            const raw = (process.env.MANUAL_MODULES || "dashboard,campaigns")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const cross = raw.includes("cross") || raw.length >= 2;
+            const mods = raw.includes("cross") ? DEMO_MODULES : raw;
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `should_run=true\nmodules=${mods.join(",")}\ncross_page=${cross}\ndata_mode=${dataMode}\n`,
+            );
+            process.exit(0);
+          }
+
+          // PR change-driven routing
+          const baseRef = process.env.BASE_REF || "main";
+          const labels = process.env.PR_LABELS || "[]";
+          const forceByLabel = labels.includes("needs-ui-check");
+          const diff = execSync(`git diff --name-only origin/${baseRef}...HEAD`, { encoding: "utf8" })
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+          const moduleRules = [
+            { test: (f) => f.startsWith("web/src/pages/dashboard/") || f === "web/src/pages/Dashboard.tsx", mod: "dashboard" },
+            { test: (f) => f.includes("Campaign") || f.startsWith("web/src/pages/entity-editor/"), mod: "campaigns" },
+            { test: (f) => f.includes("Offer"), mod: "offers" },
+            { test: (f) => f.startsWith("web/src/pages/reports/") || f.startsWith("web/src/pages/create-report/"), mod: "reports" },
+          ];
+
+          const sharedFrontend = (f) =>
+            f.startsWith("web/src/components/AppShell") ||
+            f.startsWith("web/src/components/Modal") ||
+            f.startsWith("web/src/components/EntityModal") ||
+            f.startsWith("web/src/components/MantineEntityList") ||
+            f.startsWith("web/src/components/PageHeader") ||
+            f.endsWith(".css");
+
+          const hitModules = new Set();
+          let hasFrontend = false;
+          let crossPage = false;
+
+          for (const f of diff) {
+            if (f.startsWith("web/")) hasFrontend = true;
+            if (sharedFrontend(f)) crossPage = true;
+            for (const rule of moduleRules) {
+              if (rule.test(f)) hitModules.add(rule.mod);
+            }
+          }
+
+          if (!hasFrontend && !forceByLabel) {
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `should_run=false\nmodules=\ncross_page=false\ndata_mode=${dataMode}\n`,
+            );
+            process.exit(0);
+          }
+
+          const finalMods = crossPage
+            ? DEMO_MODULES
+            : hitModules.size > 0
+              ? [...hitModules]
+              : ["dashboard"];
+
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `should_run=true\nmodules=${finalMods.join(",")}\ncross_page=${crossPage}\ndata_mode=${dataMode}\n`,
+          );
+          EOF
+
+  run-audit:
+    needs: route-changes
+    if: ${{ needs.route-changes.outputs.should_run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AUDIT_MODULES: ${{ needs.route-changes.outputs.modules }}
+      CROSS_PAGE: ${{ needs.route-changes.outputs.cross_page }}
+      DATA_MODE: ${{ needs.route-changes.outputs.data_mode }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      ADMIN_JWT_SECRET: ${{ secrets.ADMIN_JWT_SECRET }}
+      POSTBACK_KEY: ${{ secrets.POSTBACK_KEY }}
+      CLICK_TOKEN_SECRET: ${{ secrets.CLICK_TOKEN_SECRET }}
+      CLICK_TOKEN_SECRET_PREVIOUS: ${{ secrets.CLICK_TOKEN_SECRET_PREVIOUS }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      R2_BUCKET: ${{ vars.UI_AUDIT_R2_BUCKET || 'cf-agent-patrol-logs' }}
+      R2_PUBLIC_BASE_URL: ${{ vars.UI_AUDIT_R2_PUBLIC_BASE_URL || '' }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
+      COMMIT_SHA: ${{ github.sha }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Install isolated UI Audit deps (sharp)
+        run: npm install --prefix scripts/ui-audit --no-audit --no-fund
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-${{ runner.os }}-
+
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Cache local Wrangler state (cache mode)
+        if: ${{ env.DATA_MODE == 'cache' }}
+        uses: actions/cache@v4
+        with:
+          path: .wrangler/state
+          key: wrangler-ui-audit-${{ hashFiles('wrangler.jsonc', 'migrations/**') }}
+          restore-keys: |
+            wrangler-ui-audit-
+
+      - name: Provision .dev.vars and start Cloudflare dev server
+        id: devserver
+        run: |
+          set -euo pipefail
+          if [ "$DATA_MODE" = "remote" ]; then
+            cat > .dev.vars <<EOF
+          ADMIN_USERNAME=${ADMIN_USERNAME}
+          ADMIN_PASSWORD=${ADMIN_PASSWORD}
+          ADMIN_JWT_SECRET=${ADMIN_JWT_SECRET}
+          POSTBACK_KEY=${POSTBACK_KEY}
+          CLICK_TOKEN_SECRET=${CLICK_TOKEN_SECRET}
+          CLICK_TOKEN_SECRET_PREVIOUS=${CLICK_TOKEN_SECRET_PREVIOUS}
+          CLICK_TOKEN_SECRET_CURRENT=${CLICK_TOKEN_SECRET}
+          EOF
+            PORT=5173
+            BASE="http://localhost:${PORT}"
+            echo "Starting Cloudflare remote dev server (npm run dev:remote) at ${BASE}..."
+            npm run dev:remote -- --host localhost --port "${PORT}" --strictPort > /tmp/cf-dev.log 2>&1 &
+          else
+            cp ops/fixtures/ci-e2e.dev.vars .dev.vars
+            PORT=8811
+            BASE="http://localhost:${PORT}"
+            echo "Starting Cloudflare local fixture dev server (npm run dev:local) at ${BASE}..."
+            npm run dev:local -- --host localhost --port "${PORT}" --strictPort > /tmp/cf-dev.log 2>&1 &
+          fi
+
+          READY="false"
+          HEALTH_BODY=""
+          for i in $(seq 1 45); do
+            HEALTH_BODY=$(curl -sS --max-time 5 "${BASE}/api/health" 2>/dev/null || true)
+            if echo "$HEALTH_BODY" | grep -q '"status"'; then
+              READY="true"
+              break
+            fi
+            sleep 2
+          done
+
+          echo "=== Cloudflare Dev Server Log (tail) ==="
+          tail -n 40 /tmp/cf-dev.log || true
+          echo "=== /api/health ==="
+          echo "$HEALTH_BODY"
+
+          if [ "$READY" != "true" ]; then
+            echo "::error::Cloudflare dev server failed to become ready at ${BASE}/api/health"
+            exit 1
+          fi
+
+          HEALTH_SUMMARY=$(node -e '
+            try {
+              const h = JSON.parse(process.argv[1]);
+              console.log(`status=${h.status || "unknown"}, db=${h.db || h.schema_version || "n/a"}, env=${h.environment || h.env || "n/a"}`);
+            } catch {
+              console.log("raw-response");
+            }
+          ' "$HEALTH_BODY")
+
+          echo "base_url=${BASE}" >> "$GITHUB_OUTPUT"
+          echo "health_summary=${HEALTH_SUMMARY}" >> "$GITHUB_OUTPUT"
+
+      - name: Run real-state Playwright UI Audit capture
+        env:
+          PLAYWRIGHT_BASE_URL: ${{ steps.devserver.outputs.base_url }}
+          ADMIN_USERNAME: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_USERNAME || 'ci-e2e-admin' }}
+          ADMIN_PASSWORD: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_PASSWORD || 'ci-e2e-password-not-a-production-secret' }}
+        run: npx playwright test e2e/ui-audit-demo.spec.ts --project=peripheral --workers=1
+
+      - name: Compress, upload R2, run AI vision review & post per-module Issue comments
+        if: always()
+        env:
+          HEALTH_SUMMARY: ${{ steps.devserver.outputs.health_summary }}
+        run: node scripts/ui-audit/audit-runner.mjs
+
+      - name: Upload UI Audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-audit-demo-${{ github.run_id }}
+          path: artifacts/ui-audit/
+          retention-days: 14
+          if-no-files-found: ignore
