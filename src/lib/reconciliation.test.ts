@@ -13,6 +13,7 @@ import {
   DEFAULT_RECONCILIATION_DAYS,
   RECONCILIATION_UTC_HOUR,
   RECONCILIATION_UTC_MINUTE,
+  OUTBOX_VALID_STATES,
   evaluateClickRollup,
   evaluateConversionLedger,
   evaluateOutboxViolations,
@@ -26,6 +27,7 @@ import {
   type ReportDay,
 } from "./reconciliation";
 import { createTestD1 } from "./testing/sqlite-d1";
+import { OUTBOX_STATES } from "../../shared/postback-outbox";
 
 const WINDOW = { from: "2026-11-14T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" };
 
@@ -124,6 +126,7 @@ describe("I2 evaluateOutboxViolations", () => {
   });
 
   it("passes with zero violations and valid state coverage", () => {
+    expect(OUTBOX_VALID_STATES).toBe(OUTBOX_STATES);
     const result = evaluateOutboxViolations([], { pending: 3, in_flight: 1, delivered: 8, failed: 2 });
     expect(result.pass).toBe(true);
     expect(result.violations).toEqual([]);

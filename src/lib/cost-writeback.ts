@@ -8,7 +8,7 @@
 //    （ledger 钩子），需 lead 以新 D1 表 + 路由接线（见提交报告 §4）。审计与修正 overlay
 //    已在此层完整产出，报表侧经 applyCostOverride 在共享边界应用一次。
 import type { D1Database } from "@cloudflare/workers-types";
-import { executeSql, queryOne } from "../infra/db";
+import { executeSql } from "../infra/db";
 import { costWritebackFingerprint, resolveClickCost, type ClickCostBasis } from "./cost-model";
 
 /** scope 内一条点击（来自 AE 明细读模型：isBot=blob10、cost=double2、key=分组维度值）。 */
@@ -183,15 +183,30 @@ export async function applyCostWriteback(
 ): Promise<CostWritebackApplyResult> {
   const resolved = resolveCostWriteback(clicks, request);
 
-  const existing = await queryOne<{ id: number }>(
+  // #1746 C1-6：以 cost_writeback_runs 主键冲突原子抢占取代先查后插 admin_logs 的竞态窗口。
+  const runClaim = await executeSql(
     db,
-    "SELECT id FROM admin_logs WHERE category = ? AND action = ? AND entity_id = ?",
-    ["cost_writeback", "writeback_cost", resolved.fingerprint],
+    `INSERT INTO cost_writeback_runs (
+      idempotency_key, operator, source, from_iso, until_iso,
+      clicks_count, entries_count, total_original, total_corrected
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(idempotency_key) DO NOTHING`,
+    [
+      resolved.fingerprint,
+      request.operator,
+      request.source,
+      request.fromISO,
+      request.untilISO ?? null,
+      resolved.totalClicks,
+      resolved.corrections.length,
+      resolved.totalOriginal,
+      resolved.totalCorrected,
+    ],
   );
 
   let auditInserted = 0;
-  const alreadyPresent = Boolean(existing);
-  if (!existing) {
+  const alreadyPresent = runClaim.changes === 0;
+  if (!alreadyPresent) {
     const metadata = JSON.stringify({
       fingerprint: resolved.fingerprint,
       operator: request.operator,
