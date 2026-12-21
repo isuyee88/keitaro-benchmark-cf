@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bindingTtlSeconds, visitorCookie, visitorIdentity } from "./visitor-binding";
+import { bindingTtlSeconds, verifyVisitorIdentity, visitorCookie, visitorIdentity } from "./visitor-binding";
 
 const SECRET = "browser-signing-test";
 
@@ -56,5 +56,20 @@ describe("authenticated browser visitor identity", () => {
     expect(bindingTtlSeconds(null)).toBe(86_400);
     expect(bindingTtlSeconds(0)).toBe(86_400);
     expect(bindingTtlSeconds(3600)).toBe(3600);
+  });
+
+  it("verifies existing cookies without minting a new identity on rotation or invalid headers", async () => {
+    const current = await visitorIdentity("", SECRET, "");
+    const old = await visitorIdentity("", "old-secret", "");
+    expect(await verifyVisitorIdentity(`__Host-cvb=${current.token}`, SECRET, "old-secret")).toBe(current.visitorKey);
+    expect(await verifyVisitorIdentity(`__Host-cvb=${old.token}`, SECRET, "old-secret")).toBe(old.visitorKey);
+    expect(await verifyVisitorIdentity(`__Host-cvb=${old.token}`, SECRET, "")).toBeNull();
+    expect(await verifyVisitorIdentity("", SECRET, "old-secret")).toBeNull();
+    expect(
+      await verifyVisitorIdentity(`__Host-cvb=${current.token}; __Host-cvb=${current.token}`, SECRET, ""),
+    ).toBeNull();
+    expect(
+      await verifyVisitorIdentity(`ignored=${"a".repeat(8192)}; __Host-cvb=${current.token}`, SECRET, ""),
+    ).toBeNull();
   });
 });
