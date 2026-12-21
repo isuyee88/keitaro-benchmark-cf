@@ -4,14 +4,18 @@
  * @module routes/click/flow-cap
  */
 
+import { createFlowCapLeaseD1Store } from "../../infra/db/flow-cap-lease-store";
 import type { FlowConfig } from "../../lib/flow-config";
 import { parseFlowFilters } from "../../../shared/flow-filters";
 import { flowCapExhaustedMemoMs, flowCapFailClosed } from "../../lib/env-tuning";
+import { createFlowCapLeaseGuard } from "../../lib/flow-cap-lease-guard";
+import { resolveFlowCapWindowBucket, type FlowCapLeaseWindow } from "../../lib/flow-cap-lease-window";
 import { emitFlowCapUnavailablePoint } from "../../lib/flow-cap-telemetry";
 import type { ClickRuntimeState, UniqueStub } from "./types";
 
 const FLOW_CAP_EXHAUSTED_MEMO_MAX = 512;
 const flowCapExhaustedMemo = new Map<string, number>();
+const flowCapLeaseGuard = createFlowCapLeaseGuard();
 
 /**
  * Clears isolate-local cap exhaustion memo entries for a specific `(campaignId, flowId)` pair.
@@ -24,6 +28,7 @@ export function clearFlowCapExhaustedFor(campaignId: string, flowId: string): vo
   for (const k of flowCapExhaustedMemo.keys()) {
     if (k.startsWith(prefix)) flowCapExhaustedMemo.delete(k);
   }
+  flowCapLeaseGuard.clearBucket(prefix);
 }
 
 /**
@@ -31,6 +36,7 @@ export function clearFlowCapExhaustedFor(campaignId: string, flowId: string): vo
  */
 export function resetFlowCapExhaustedMemo(): void {
   flowCapExhaustedMemo.clear();
+  flowCapLeaseGuard.clearAll();
 }
 
 type FlowCapWindow = Parameters<NonNullable<UniqueStub["reserveFlowClick"]>>[0]["caps"][number]["window"];
@@ -68,6 +74,54 @@ function recordCapMemoExhausted(capMemoKey: string, capMemoTtl: number): void {
  * @param usedDegradedCounts Whether AE click counts fell back to degraded zero counts.
  * @returns Whether the cap is reached and the reservation receipt ID if admitted.
  */
+function isD1LeaseBackend(env: ClickRuntimeState["env"]): boolean {
+  return env.FLOW_CAP_BACKEND?.trim().toLowerCase() === "d1_lease";
+}
+
+function mapFlowCapWindowToLeaseWindow(window: FlowCapWindow): FlowCapLeaseWindow {
+  if (window === "per_hour") return "hourly";
+  if (window === "all_time") return "lifetime";
+  return "rolling_24h";
+}
+
+async function reserveFlowCapViaD1Lease(
+  state: ClickRuntimeState,
+  campaignId: string,
+  flowId: string,
+  caps: Array<{ window: FlowCapWindow; limit: number }>,
+  failClosed: boolean,
+): Promise<{ reached: boolean; reservationId: string | null }> {
+  const db = state.env.DB;
+  if (!db) return { reached: failClosed, reservationId: null };
+  const store = createFlowCapLeaseD1Store(db);
+  const nowMs = Date.now();
+  try {
+    for (const cap of caps) {
+      const leaseWindow = mapFlowCapWindowToLeaseWindow(cap.window);
+      const bucket = resolveFlowCapWindowBucket(campaignId, flowId, leaseWindow, nowMs);
+      const res = await flowCapLeaseGuard.tryAdmitClick(store, {
+        bucketKey: bucket.bucketKey,
+        capLimit: cap.limit,
+        windowEndMs: bucket.windowEndMs,
+        nowMs,
+      });
+      if (!res.admitted) {
+        return { reached: res.source === "conflict" ? failClosed : true, reservationId: null };
+      }
+    }
+    return { reached: false, reservationId: null };
+  } catch (error) {
+    console.warn({ event: "flow_cap_d1_lease_unavailable", flowId, failClosed, error: String(error) });
+    emitFlowCapUnavailablePoint(state.env.CACHE_AE, {
+      campaignId,
+      flowId,
+      reason: "reserve_unavailable",
+      at: Date.now(),
+    });
+    return { reached: failClosed, reservationId: null };
+  }
+}
+
 export async function reserveFlowCap(
   state: ClickRuntimeState,
   campaignId: string,
@@ -79,11 +133,15 @@ export async function reserveFlowCap(
   const caps = extractPositiveFlowCaps(flow);
   if (!caps.length) return { reached: false, reservationId: null };
 
+  const failClosed = usedDegradedCounts || flowCapFailClosed(env);
+  if (isD1LeaseBackend(env)) {
+    return reserveFlowCapViaD1Lease(state, campaignId, flow.flowId, caps, failClosed);
+  }
+
   const capShardName = `cap:${campaignId}:${flow.flowId}`;
   const stub = env.UNIQUE_DO
     ? (env.UNIQUE_DO.get(env.UNIQUE_DO.idFromName(capShardName), { locationHint: "wnam" }) as unknown as UniqueStub)
     : null;
-  const failClosed = usedDegradedCounts || flowCapFailClosed(env);
   if (!stub || typeof stub.reserveFlowClick !== "function") {
     return { reached: failClosed, reservationId: null };
   }

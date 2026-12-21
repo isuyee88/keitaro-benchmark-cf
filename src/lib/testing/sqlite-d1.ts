@@ -124,6 +124,8 @@ const MIGRATIONS = [
   "0096_placement_stats_hourly.sql",
   // #1198 D12 F9：exported_reports 创建者归属列与索引（expand-only）。
   "0097_exported_reports_created_by.sql",
+  // #1780 DO-RM-3 Slice 4d：flow_cap_leases D1 配额租约表与过期清理索引（expand-only）。
+  "0098_flow_cap_leases.sql",
 ];
 
 interface SqliteStatement {
