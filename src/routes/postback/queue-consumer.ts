@@ -1,5 +1,5 @@
 /**
- * PostbackIngestMessageV1 contract and Cloudflare Queue consumer for async postback ingestion (#1780 DO-RM-2a Slice 2.3).
+ * PostbackIngestMessageV1 Cloudflare Queue consumer for async postback ingestion (#1780 DO-RM-2a Slice 2.3).
  *
  * Batches up to 50 messages per single Analytics Engine SQL lookup, avoids duplicate 11-column backfill SQL,
  * and supports per-message ack/retry semantics without blocking the HTTP hot path.
@@ -7,34 +7,14 @@
  * @module routes/postback/queue-consumer
  */
 
-import { z } from "zod";
 import { clickAeDataset, clickAeTable } from "../../lib/ae-dataset";
+import { parsePostbackIngestMessageV1, type PostbackIngestMessageV1 } from "../../lib/postback-ingest-message";
 import { queryReport } from "../../lib/report";
 import type { Env } from "../../types";
 
+export type { PostbackIngestMessageV1 };
+
 export const POSTBACK_QUEUE_BATCH_MAX_SIZE = 50;
-
-export const postbackIngestMessageV1Schema = z.object({
-  version: z.literal(1),
-  messageId: z.string().min(1).max(128),
-  receivedAt: z.string().min(1).max(64),
-  clickId: z.string().min(1).max(256),
-  conversionId: z.string().min(1).max(128).optional(),
-  status: z.string().max(64).optional(),
-  payout: z.number().finite().optional(),
-  revenue: z.number().finite().optional(),
-  currency: z.string().max(16).optional(),
-  campaignId: z.string().max(64).optional(),
-  offerId: z.string().max(64).optional(),
-  flowId: z.string().max(64).optional(),
-  landingId: z.string().max(64).optional(),
-  sourceId: z.string().max(64).optional(),
-  authNetworkId: z.string().max(64).optional(),
-  sourceIp: z.string().max(64).optional(),
-  rawQuery: z.string().max(4096).optional(),
-});
-
-export type PostbackIngestMessageV1 = z.infer<typeof postbackIngestMessageV1Schema>;
 
 export interface PostbackAeLookupRow {
   click_id: string;
@@ -129,13 +109,13 @@ export async function handlePostbackIngestQueue(
   let invalid = 0;
 
   for (const msg of batch.messages) {
-    const parsed = postbackIngestMessageV1Schema.safeParse(msg.body);
-    if (!parsed.success) {
+    const payload = parsePostbackIngestMessageV1(msg.body);
+    if (!payload) {
       msg.ack();
       invalid += 1;
       continue;
     }
-    validItems.push({ msg, payload: parsed.data });
+    validItems.push({ msg, payload });
   }
 
   if (validItems.length === 0) return { acked: 0, retried: 0, invalid };
