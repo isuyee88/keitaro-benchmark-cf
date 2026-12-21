@@ -242,6 +242,13 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
       for (const el of controls) {
         const r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > vh) continue;
+        const cs = window.getComputedStyle(el);
+        const isSrOnly =
+          el.classList.contains("sr-only") ||
+          (r.width <= 1 && r.height <= 1) ||
+          cs.clip === "rect(0px, 0px, 0px, 0px)" ||
+          cs.clipPath === "inset(50%)";
+        if (isSrOnly) continue;
         if (Math.min(r.width, r.height) < 24) {
           undersizedTouchTargets += 1;
         }
