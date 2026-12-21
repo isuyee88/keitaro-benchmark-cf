@@ -786,7 +786,8 @@ textarea {
   background: var(--tc-hover);
 }
 
-.tc-report-table tbody tr[data-testid="report-totals"] td:first-child {
+.tc-report-table tbody tr[data-testid="report-totals"] td,
+.tc-report-table tbody tr[data-testid="report-totals"]:hover td {
   background: var(--tc-surface-muted);
 }
 
