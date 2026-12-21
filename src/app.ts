@@ -101,6 +101,7 @@ const cspHeaderCache = new Map<string, string>();
 
 const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
 const HIDDEN_DOT_SEGMENT_RE = /(?:^|\/)\.(?!well-known(?:\/|$))/i;
+const DEBUG_ENDPOINT_PROBE_RE = /(?:^|\/)(?:_profiler|phpinfo|server-status|server-info|actuator)(?:\/|$)/i;
 const PROBE_EXTENSION_RE =
   /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
 const VITE_DEV_MODULE_PREFIXES = [
@@ -119,13 +120,18 @@ function isLocalViteDevModuleRequest(url: URL, env: Env): boolean {
 }
 
 /**
- * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如隐藏点文件 `/.npmrc`/`/.env`/`/.git`、`.php`/`.md`/`/@id/`/`/wp-*`），
+ * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如隐藏点文件 `/.npmrc`/`/.env`/`/.git`、调试端点 `/_profiler`/`/phpinfo`/`/actuator`、`.php`/`.md`/`/@id/`/`/wp-*`），
  * 在进入 Host 策略与 `env.ASSETS.fetch()` 之前直接 404，避免把探测流量放大成 D1/KV/ASSETS 开销或触发误报转发。
  */
 export function isLikelyProbeNotFoundPath(pathname: string): boolean {
   const lower = pathname.toLowerCase();
   if (ALLOWED_STATIC_ROOT_FILES.has(lower) || isAssetPath(pathname)) return false;
-  if (HIDDEN_DOT_SEGMENT_RE.test(lower) || lower.startsWith("/@id/") || lower.startsWith("/wp-")) {
+  if (
+    HIDDEN_DOT_SEGMENT_RE.test(lower) ||
+    DEBUG_ENDPOINT_PROBE_RE.test(lower) ||
+    lower.startsWith("/@id/") ||
+    lower.startsWith("/wp-")
+  ) {
     return true;
   }
   return PROBE_EXTENSION_RE.test(lower);
