@@ -117,6 +117,11 @@ export interface SystemSettings {
   reportConversionDate: "click" | "conversion";
   statsEnabled: boolean;
   statsRetentionDays: number;
+  postbackQueueDelaySeconds: number;
+  s2sRetryBaseSeconds: number;
+  reportCacheTtlSeconds: number;
+  statsCacheTtlSeconds: number;
+  backfillIntervalMinutes: number;
 }
 
 export interface PostbackAliases {
@@ -293,6 +298,11 @@ export function defaultSystemSettings(): SystemSettings {
     reportConversionDate: "click",
     statsEnabled: true,
     statsRetentionDays: 256,
+    postbackQueueDelaySeconds: 10,
+    s2sRetryBaseSeconds: 15,
+    reportCacheTtlSeconds: 120,
+    statsCacheTtlSeconds: 60,
+    backfillIntervalMinutes: 5,
   };
 }
 

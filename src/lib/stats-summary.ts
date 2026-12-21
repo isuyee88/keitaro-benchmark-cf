@@ -249,6 +249,14 @@ export async function loadStatsSummary(
     accountCurrency,
     rumVitals,
   });
-  await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env));
+  let statsTtlOverride: number | undefined;
+  if (env.DOMAIN_CONFIG_CACHE) {
+    try {
+      statsTtlOverride = (await loadRuntimeSettings(env)).system?.statsCacheTtlSeconds;
+    } catch {
+      /* fallback to env-tuning default */
+    }
+  }
+  await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env, statsTtlOverride));
   return body;
 }

@@ -59,6 +59,11 @@ const settingsResponseSchema = z.object({
       reportConversionDate: z.enum(["click", "conversion"]),
       statsEnabled: z.boolean(),
       statsRetentionDays: z.number(),
+      postbackQueueDelaySeconds: z.number().default(10),
+      s2sRetryBaseSeconds: z.number().default(15),
+      reportCacheTtlSeconds: z.number().default(120),
+      statsCacheTtlSeconds: z.number().default(60),
+      backfillIntervalMinutes: z.number().default(5),
     }),
     privacy: z.object({ allowCollectingData: z.boolean() }),
     custom_metrics: z.object({

@@ -111,6 +111,7 @@ async function maybeEnqueuePostback(
   authNetworkId: string | undefined,
   sourceIp: string,
   requestUrl: URL,
+  delaySecondsOverride?: number,
 ): Promise<Response | null> {
   if (!rawClickId.trim() || !isPostbackQueueModeEnabled(env)) return null;
   const payload = buildPostbackQueuePayload({
@@ -124,7 +125,7 @@ async function maybeEnqueuePostback(
     sourceIp,
     rawQuery: requestUrl.search ? requestUrl.search.slice(1) : undefined,
   });
-  const result = await tryEnqueuePostbackIngest(env, payload);
+  const result = await tryEnqueuePostbackIngest(env, payload, { delaySeconds: delaySecondsOverride });
   if (!result.enqueued) return null;
   return c.json(
     {
@@ -169,6 +170,7 @@ export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Res
     auth.authNetworkId ?? undefined,
     sourceIp,
     requestUrl,
+    runtime?.system?.postbackQueueDelaySeconds,
   );
   if (queuedResponse) return queuedResponse;
 

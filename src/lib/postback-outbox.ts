@@ -31,6 +31,8 @@ export interface DrainPostbackOutboxOptions {
   conversionIds?: string[];
   /** Wall-clock budget for claims and outbound requests; Cron may omit it. */
   budgetMs?: number;
+  /** 可选覆盖重试基础退避（ms，来自 Settings → System s2sRetryBaseSeconds）。 */
+  baseRetryDelayMs?: number;
 }
 
 export interface DrainPostbackOutboxResult {
@@ -306,6 +308,7 @@ export async function drainPostbackOutbox(
         now,
         deterministic: options.now !== undefined,
         macroContextFallback: options.macroContextFallback,
+        baseRetryDelayMs: options.baseRetryDelayMs,
       }),
     ),
   );

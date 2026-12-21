@@ -116,8 +116,8 @@ export function aeCoverage(sinceIso: string, nowMs = Date.now()) {
  * - 含转化指标（metrics）可能存在晚到 S2S postback，给 300s 缓冲；
  * - 当前未封口小时保持 CACHE_TTL.reportKv。
  */
-export function reportTtlForWindow(untilIso?: string, metrics = false, env?: Env): number {
-  const base = reportCacheTtlSeconds(env);
+export function reportTtlForWindow(untilIso?: string, metrics = false, env?: Env, overrideSeconds?: number): number {
+  const base = reportCacheTtlSeconds(env, overrideSeconds);
   if (!untilIso) return base;
   const untilMs = Date.parse(untilIso);
   if (!Number.isFinite(untilMs) || untilMs > Date.now() - 70 * 60_000) return base;

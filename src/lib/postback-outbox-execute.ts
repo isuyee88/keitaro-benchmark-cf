@@ -23,6 +23,8 @@ export interface OutboxDeliveryDeps {
   deterministic: boolean;
   /** D1 点击上下文缺失时的兜底宏解析器（生产接线 = AE 点击事件）。 */
   macroContextFallback?: MacroContextFallback;
+  /** 可选覆盖重试基础退避（ms，默认 15000ms）。 */
+  baseRetryDelayMs?: number;
 }
 
 /** 延迟宏无法立即解析：尝试次数内延后（等上下文），超过则终态失败并留审计原因。 */
@@ -72,8 +74,9 @@ async function deferMacroUnresolved(
   };
 }
 
-function retryDelayMs(attempts: number, deterministic = false): number {
-  const cap = Math.min(15_000 * 2 ** Math.min(Math.max(attempts - 1, 0), 8), 60 * 60 * 1000);
+function retryDelayMs(attempts: number, deterministic = false, baseDelayMs = 15_000): number {
+  const safeBase = Number.isFinite(baseDelayMs) && baseDelayMs >= 1_000 ? baseDelayMs : 15_000;
+  const cap = Math.min(safeBase * 2 ** Math.min(Math.max(attempts - 1, 0), 8), 60 * 60 * 1000);
   if (deterministic) return cap;
   return Math.max(1_000, Math.round(Math.random() * cap));
 }
@@ -227,7 +230,7 @@ async function settleFailure(
 ): Promise<PostbackResult> {
   const { terminal, failureReason } = failureDisposition(result, row.attempts);
   const finishedAt = new Date(finishedAtMs).toISOString();
-  const delayMs = retryDelayMs(row.attempts, deps.deterministic);
+  const delayMs = retryDelayMs(row.attempts, deps.deterministic, deps.baseRetryDelayMs);
   const nextAttempt = new Date(finishedAtMs + delayMs).toISOString();
   const update = await executeSql(
     db,

@@ -620,3 +620,30 @@ describe("#1188 F3 GET/PUT /api/admin/settings/fx-rates", () => {
     expect(getBody.rows[0].baseCurrency).toBe("EUR");
   });
 });
+
+describe("System runtime & queue tuning parameters round-trip", () => {
+  it("persists and reads back postbackQueueDelaySeconds and runtime tuning fields via /api/admin/settings/system", async () => {
+    const put = await call("PUT", "/api/admin/settings/system", {
+      postbackQueueDelaySeconds: 180,
+      s2sRetryBaseSeconds: 45,
+      reportCacheTtlSeconds: 300,
+      statsCacheTtlSeconds: 90,
+      backfillIntervalMinutes: 10,
+    });
+    expect(put.status).toBe(200);
+
+    const get = await call("GET", "/api/admin/settings");
+    expect(get.status).toBe(200);
+    const body = (await get.json()) as { settings: { system: Record<string, unknown> } };
+    expect(body.settings.system).toMatchObject({
+      postbackQueueDelaySeconds: 180,
+      s2sRetryBaseSeconds: 45,
+      reportCacheTtlSeconds: 300,
+      statsCacheTtlSeconds: 90,
+      backfillIntervalMinutes: 10,
+    });
+
+    const bad = await call("PUT", "/api/admin/settings/system", { postbackQueueDelaySeconds: 9999 });
+    expect(bad.status).toBe(400);
+  });
+});
