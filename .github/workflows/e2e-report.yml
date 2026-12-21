@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
@@ -90,7 +90,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
@@ -137,7 +137,7 @@ jobs:
     # #1550：跨页面审计资产（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等）
     # 进入独立异步报告；仍按 2026-12-15 用户决策保持非阻塞，不影响合并/部署。
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
@@ -180,7 +180,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
           sparse-checkout: .github/scripts

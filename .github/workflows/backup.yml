@@ -44,7 +44,7 @@ jobs:
       D1_BACKUP_TIMEOUT_MS: "900000"
       D1_BACKUP_MAX_BYTES: "1073741824"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
 
       - name: Preflight Cloudflare credentials

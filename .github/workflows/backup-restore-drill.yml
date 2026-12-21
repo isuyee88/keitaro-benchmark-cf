@@ -52,7 +52,7 @@ jobs:
       BACKUP_DATE_INPUT: ${{ inputs.backup_date }}
       DRILL_OUT_DIR: restore-drill-out
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
 
       - name: Preflight credentials & scratch D1 target (fail-closed)
