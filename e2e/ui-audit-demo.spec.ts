@@ -443,7 +443,13 @@ async function runStandardModuleBaseline(page: Page, rec: PartRecorder, route: s
   if (await langBtn.count()) {
     await langBtn.click();
     await settlePage(page, 500);
-    const heading = ((await page.locator("h1.page-title").first().textContent().catch(() => "")) || "").trim();
+    const heading = (
+      (await page
+        .locator("main h1, main h2, h1.page-title")
+        .first()
+        .textContent({ timeout: 3_000 })
+        .catch(() => "")) || ""
+    ).trim();
     const enWarnings = heading && /[\u4e00-\u9fff]/.test(heading) ? [`切换 en-US 后主标题仍为中文（「${heading}」）`] : [];
     await rec.snap("locale_en_us", `${AUDIT_MODULE} 英文（en-US）排版与 i18n 残留复核（#1549）`, {
       extraWarnings: enWarnings,
