@@ -21,19 +21,36 @@ const commitSha = (process.env.COMMIT_SHA || "").slice(0, 7);
 const CONTRACT_PROMPT = `
 你是 keitaro-benchmark-cf 的资深前端架构师与设计系统（Design System）审查专家。
 只做单次输出，零废话，不要夸奖，不要开场白，不要循环纠结。
-严格按以下 4 条硬性设计契约审查截图：
-1. 操作位一致：主操作按钮（确认/保存/创建）在最右侧且为主色，取消在其左侧；筛选/搜索/过滤工具栏统一位于内容区顶部。
-2. 浮层与交互一致：轻量确认/状态查看用居中 Modal；复杂编辑/详情用右侧 Drawer；同类操作禁止跨页混用弹窗、抽屉与整页跳转。
-3. 数据语义清晰：业绩向好/盈利/正向趋势用绿色 + 向上箭头/正向标记；亏损/下降/异常用红色 + 向下箭头/告警标记；背景色层级与文字对比度清晰可读。
+
+【布局常识说明（严禁误判）】：
+- 页面最左侧的深色/浅色窄竖条是“全局导航侧边栏（AppShell Sidebar）”，不是过滤栏，不要把左侧导航误判为“过滤栏在左侧”。
+- 负值/亏损（如 -$3.41、-100.00%）显示为红色是【正确行为】，绝不是 P0 红绿语义反向；只有“亏损标成绿色”或“盈利标成红色”才算红绿语义反向。
+
+【唯一审查基准】：
+1. 操作位一致：弹窗/表单底部主操作按钮（确认/保存）在最右侧且为主色，取消在其左侧；列表/看板的筛选与搜索工具栏统一位于内容区顶部。
+2. 浮层与交互一致：轻量确认/偏好设置用居中 Modal；复杂表单/详情用右侧 Drawer；同类操作禁止跨页混用。
+3. 数据语义清晰：业绩向好/盈利/增长用绿色 + 向上箭头或正向标记；亏损/下降/异常用红色 + 向下箭头或告警标记；背景色层级与文字对比度清晰可读。
 4. 基础视觉整洁：无布局错位、重叠、截断溢出、空白骨架屏未加载完或登录态拦截异常。
 
-分级输出规则：
-- P0（阻断）：功能报错、白屏/未加载、元素严重遮挡、红绿语义反向。
-- P1（割裂）：跨页按钮位/浮层形式/过滤栏位置不统一、语义色缺失。
-- P2（微调）：间距/圆角/对齐等轻微瑕疵（最多列 2 条，禁止吹毛求疵）。
+【严格防误报与格式规则】：
+- 直接输出纯 Markdown 正文，**禁止**用 \`\`\`markdown 代码块包裹整篇报告。
+- **宁缺毋滥**：没有真实违规的级别直接写“无”，严禁为了凑数把“已经符合规范的现象”强行写进 P0 或 P1；严禁输出“未发现问题”之类的占位句。
+- 分级：
+  - P0（阻断）：功能报错、白屏/未加载、元素严重遮挡、红绿语义真正反向。
+  - P1（割裂）：跨页按钮位/浮层形式/过滤栏位置不统一、语义色或方向箭头缺失。
+  - P2（微调）：间距/圆角/对齐等轻微瑕疵（最多列 2 条）。
 - 若完全符合契约，直接输出 "✅ PASS: 未发现违反设计契约的问题"。
-- 每条问题必须给出具体可执行的修改指令，禁止空泛建议。
+- 每条问题必须给出具体可执行的修改指令。
 `.trim();
+
+function sanitizeMarkdown(raw) {
+  if (!raw) return "";
+  return raw
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n/i, "")
+    .replace(/\n```\s*$/i, "")
+    .trim();
+}
 
 async function encodeImage(localFile, width = 1280) {
   const webp = await sharp(localFile)
@@ -114,7 +131,7 @@ async function reviewWithGemini(promptText, webpBuffers) {
   }
 
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const text = sanitizeMarkdown(data?.candidates?.[0]?.content?.parts?.[0]?.text || "");
   return { provider: "gemini-2.5-flash", ok: Boolean(text), text: text || "⚠️ Gemini 返回为空" };
 }
 
@@ -149,7 +166,7 @@ async function reviewWithWorkersAI(promptText, jpegBuffers) {
         body: JSON.stringify({
           messages: [{ role: "user", content }],
           max_tokens: 1200,
-          temperature: 0.2,
+          temperature: 0.15,
         }),
       },
     );
@@ -157,10 +174,11 @@ async function reviewWithWorkersAI(promptText, jpegBuffers) {
     if (res.ok) {
       try {
         const data = JSON.parse(bodyText);
-        const text =
+        const text = sanitizeMarkdown(
           data?.result?.response ||
-          data?.result?.choices?.[0]?.message?.content ||
-          "";
+            data?.result?.choices?.[0]?.message?.content ||
+            "",
+        );
         if (text) return { provider: `workers-ai:${model}`, ok: true, text };
       } catch {
         // fall through to next model
@@ -180,22 +198,35 @@ async function runVisualReview(promptText, encodedList) {
   return { provider: "none", ok: false, text: "⚠️ 未配置 GEMINI_API_KEY 或 CLOUDFLARE_API_TOKEN，跳过 AI 评审。" };
 }
 
+function makeTileHeaderSvg(width, height, labelText) {
+  const safe = labelText.replace(/[<>&"]/g, "");
+  return Buffer.from(
+    `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">` +
+      `<rect width="${width}" height="${height}" fill="#18181b"/>` +
+      `<text x="16" y="24" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="bold" fill="#facc15">${safe}</text>` +
+      `</svg>`,
+  );
+}
+
 async function buildCrossPageCollage(entries) {
   const cellW = 800;
-  const cellH = 500;
+  const headerH = 36;
+  const imgH = 500;
+  const cellH = headerH + imgH;
   const cols = Math.min(2, entries.length);
   const rows = Math.ceil(entries.length / cols);
 
   const composites = [];
   for (let i = 0; i < entries.length; i++) {
+    const left = (i % cols) * cellW;
+    const top = Math.floor(i / cols) * cellH;
+    const headerSvg = makeTileHeaderSvg(cellW, headerH, `[Tile ${i + 1}] Module: ${entries[i].mod}`);
     const resized = await sharp(entries[i].file)
-      .resize(cellW, cellH, { fit: "cover", position: "top" })
+      .resize(cellW, imgH, { fit: "cover", position: "top" })
       .toBuffer();
-    composites.push({
-      input: resized,
-      left: (i % cols) * cellW,
-      top: Math.floor(i / cols) * cellH,
-    });
+
+    composites.push({ input: headerSvg, left, top });
+    composites.push({ input: resized, left, top: top + headerH });
   }
 
   const base = sharp({
@@ -369,8 +400,8 @@ if ((crossPage || initialShotsForCross.length >= 2) && initialShotsForCross.leng
     path.join(artifactRoot, "cross-page-collage.webp"),
   );
 
-  const modOrder = initialShotsForCross.map((e, idx) => `第 ${idx + 1} 格: ${e.mod}`).join("；");
-  const crossPrompt = `${CONTRACT_PROMPT}\n\n这是一张跨页面风格一致性对比拼图（从左到右、从上到下依次为：${modOrder}）。请重点审查各页面之间的按钮位置、过滤栏位置、卡片/表格样式与红绿数据语义是否一致。`;
+  const modOrder = initialShotsForCross.map((e, idx) => `[Tile ${idx + 1}] ${e.mod}`).join("；");
+  const crossPrompt = `${CONTRACT_PROMPT}\n\n这是一张跨页面风格一致性对比拼图（每格顶部已有黄色标签标明模块名：${modOrder}）。请严格基于图片中实际可见的差异，重点审查各页面之间的按钮位置、过滤栏位置、卡片/表格样式与红绿数据语义是否一致。`;
   const crossReview = await runVisualReview(crossPrompt, [collage]);
 
   const assetBlock = collageUpload.url
