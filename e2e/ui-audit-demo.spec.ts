@@ -978,7 +978,8 @@ if (AUDIT_MODULE === "dashboard") {
         });
         await page.waitForTimeout(300);
         await rec.snap("recent_clicks_scroll_right", "Recent Clicks 横向滑动至最右侧 100%", {
-          extraWarnings: midInfo.max > 4 && rightPos <= midInfo.mid ? ["Recent Clicks 横向滑动至最右侧未产生增量位移"] : [],
+          extraWarnings:
+            midInfo.max > 4 && rightPos <= midInfo.mid ? ["Recent Clicks 横向滑动至最右侧未产生增量位移"] : [],
         });
 
         await page.setViewportSize({ width: 1440, height: 900 });
