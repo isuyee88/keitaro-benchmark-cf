@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Data } from "@puckeditor/core";
-import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Alert, Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   modularContentSchema,
@@ -9,7 +9,7 @@ import {
   type ModularContent,
 } from "../../../shared/landing-modular";
 import { BUILTIN_LANDING_PRESETS, createDefaultBlock, THEME_CATALOG } from "../../../shared/landing-presets";
-import { getToken } from "../lib/auth";
+import { apiFetch } from "../lib/api";
 import { modularContentToPuckData, puckDataToModularContent } from "../lib/puck-landing-adapter";
 import ModularSettingsDrawer from "./ModularSettingsDrawer";
 import { SaveTemplateModal, type SavedTemplateRecord } from "./ModularSettingsPanels";
@@ -94,21 +94,29 @@ function useModularTemplateState(
   onChangeTemplateUrl: (next: string) => void,
   onChangeModularContentJson: (next: string) => void,
 ) {
+  const { t } = useTranslation();
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplateRecord[]>([]);
+  const [templateLoadError, setTemplateLoadError] = useState<string | null>(null);
   const [puckKey, setPuckKey] = useState(0);
   const [mediaCallback, setMediaCallback] = useState<((url: string) => void) | null>(null);
   const parsed = useMemo(() => parseModularContent(modularContentJson) ?? emptyContent(), [modularContentJson]);
   const puckData = useMemo(() => modularContentToPuckData(parsed), [parsed]);
 
   useEffect(() => {
-    const token = getToken();
-    fetch("/api/admin/landings/templates", { headers: token ? { Authorization: `Bearer ${token}` } : {} })
-      .then((r) => r.json() as Promise<{ ok?: boolean; templates?: SavedTemplateRecord[] }>)
+    const controller = new AbortController();
+    apiFetch<{ ok?: boolean; templates?: SavedTemplateRecord[] }>("/api/admin/landings/templates", {
+      signal: controller.signal,
+    })
       .then((d) => {
         if (d.ok && Array.isArray(d.templates)) setSavedTemplates(d.templates);
+        setTemplateLoadError(null);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setTemplateLoadError(t("landingModular.loadTemplatesFailed", { defaultValue: "已存模板加载失败，请稍后重试" }));
+      });
+    return () => controller.abort();
+  }, [t]);
 
   const commit = (next: ModularContent, remountPuck = false) => {
     onChangeModularContentJson(JSON.stringify(next));
@@ -143,6 +151,7 @@ function useModularTemplateState(
   return {
     savedTemplates,
     setSavedTemplates,
+    templateLoadError,
     puckKey,
     mediaCallback,
     setMediaCallback,
@@ -202,6 +211,15 @@ function useSaveModalState() {
   };
 }
 
+function TemplateLoadErrorBanner({ error }: { error: string | null }) {
+  if (!error) return null;
+  return (
+    <Alert color="red" variant="light" data-testid="modular-template-load-error">
+      {error}
+    </Alert>
+  );
+}
+
 export default function ModularTemplateForm({
   templateUrl,
   modularContentJson,
@@ -243,6 +261,7 @@ export default function ModularTemplateForm({
           }}
           onOpenSaveModal={saveModal.openFromToolbar}
         />
+        <TemplateLoadErrorBanner error={st.templateLoadError} />
         <Suspense fallback={PUCK_LOADING_FALLBACK}>
           <LazyPuckModularEditor
             puckKey={st.puckKey}
