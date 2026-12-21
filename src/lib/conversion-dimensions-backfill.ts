@@ -13,7 +13,7 @@
  */
 import type { Env } from "../types";
 import { fetchClickSnapshotRowsFromAe, safeJsonObject } from "./click-snapshot-ae";
-import { executeSql, queryAll } from "../infra/db";
+import { chunkedInQuery, executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
 
 export interface ClickDimensionSnapshot {
   country: string | null;
@@ -197,36 +197,34 @@ async function writeRowDimensions(
   return Number(res?.changes ?? 0) > 0;
 }
 
-/** 对仍缺 AE 事件的 click：老化（或 immediate）后记入 conversion_backfill_state 静默。 */
-async function retireMissingClicks(env: Env, clickIds: Set<string>, immediate: boolean): Promise<{ retired: number }> {
-  if (clickIds.size === 0) return { retired: 0 };
-  const cutoff = new Date(Date.now() - MISSING_RETIRE_HOURS * 3600_000).toISOString();
-  let retired = 0;
-  for (const clickId of clickIds) {
-    if (immediate) {
-      await retireClick(env, clickId);
-      retired += 1;
-      continue;
-    }
-    const oldest = await queryAll<{ oldest_created: string }>(
-      env.DB!,
-      `SELECT MIN(created_at) AS oldest_created FROM conversions
-        WHERE click_id = ? AND ${MISSING_DIMS_PREDICATE}`,
-      [clickId],
-    );
-    const oldestCreated = oldest[0]?.oldest_created;
-    if (!oldestCreated || oldestCreated >= cutoff) continue;
-    await retireClick(env, clickId);
-    retired += 1;
-  }
-  return { retired };
-}
+const RETIRE_CLICK_SQL = `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
+  ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
 
-async function retireClick(env: Env, clickId: string): Promise<void> {
-  await executeSql(
-    env.DB!,
-    `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
-     ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-    [clickId],
-  );
+/** 对仍缺 AE 事件的 click：批量老化（或 immediate）后记入 conversion_backfill_state 静默（消除 N+1）。 */
+export async function retireMissingClicks(
+  env: Env,
+  clickIds: Set<string>,
+  immediate: boolean,
+): Promise<{ retired: number }> {
+  if (clickIds.size === 0 || !env.DB) return { retired: 0 };
+  const ids = [...clickIds];
+  let toRetire = ids;
+  if (!immediate) {
+    const cutoff = new Date(Date.now() - MISSING_RETIRE_HOURS * 3600_000).toISOString();
+    const oldestRows = await chunkedInQuery<{ click_id: string; oldest_created: string }>(
+      env.DB,
+      (placeholders) =>
+        `SELECT click_id, MIN(created_at) AS oldest_created FROM conversions
+          WHERE click_id IN (${placeholders}) AND ${MISSING_DIMS_PREDICATE}
+          GROUP BY click_id`,
+      ids,
+    );
+    toRetire = oldestRows
+      .filter((row) => Boolean(row.oldest_created) && row.oldest_created < cutoff)
+      .map((row) => row.click_id);
+  }
+  if (toRetire.length === 0) return { retired: 0 };
+  const stmts = toRetire.map((id) => prepareStmt(env.DB!, RETIRE_CLICK_SQL, [id]));
+  await executeBatch(env.DB, stmts);
+  return { retired: toRetire.length };
 }

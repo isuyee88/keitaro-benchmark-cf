@@ -7,6 +7,7 @@ import {
   backfillConversionDimensions,
   fetchClickDimensionsFromAe,
   hasAnyDimension,
+  retireMissingClicks,
 } from "./conversion-dimensions-backfill";
 import type { Env } from "../types";
 
@@ -334,5 +335,46 @@ describe("backfillConversionDimensions", () => {
       .prepare("SELECT site, mobile_operator FROM conversions WHERE conversion_id='r1'")
       .first()) as Record<string, unknown>;
     expect(row).toMatchObject({ site: "77", mobile_operator: "Globe Telecom" });
+  });
+
+  it("#1746 C1-7：retireMissingClicks 批量查询与写入（50 个 clickId 仅 <= 2 次 D1 往返，消除 N+1）", async () => {
+    const oldTs = new Date(Date.now() - 8 * 3600_000).toISOString();
+    const freshTs = new Date(Date.now() - 60_000).toISOString();
+    const clickIds = new Set<string>();
+    for (let i = 0; i < 50; i += 1) {
+      const clickId = `clk-batch-${i}`;
+      clickIds.add(clickId);
+      const convId = `conv-batch-${i}`;
+      await writeConversion(db, { conversionId: convId, clickId, campaignId: "1", offerId: "final" });
+      await db
+        .prepare("UPDATE conversions SET created_at = ?, country = NULL WHERE conversion_id = ?")
+        .bind(i < 30 ? oldTs : freshTs, convId)
+        .run();
+    }
+
+    let selectQueries = 0;
+    let batchCalls = 0;
+    const countedDb = {
+      prepare(sql: string) {
+        if (/^\s*SELECT\b/i.test(sql)) selectQueries += 1;
+        return db.prepare(sql);
+      },
+      batch(stmts: unknown[]) {
+        batchCalls += 1;
+        return db.batch(stmts);
+      },
+    };
+    const env = { DB: countedDb } as unknown as Env;
+
+    const aged = await retireMissingClicks(env, clickIds, false);
+    expect(aged.retired).toBe(30);
+    expect(selectQueries + batchCalls).toBeLessThanOrEqual(2);
+
+    selectQueries = 0;
+    batchCalls = 0;
+    const immediate = await retireMissingClicks(env, clickIds, true);
+    expect(immediate.retired).toBe(50);
+    expect(selectQueries).toBe(0);
+    expect(batchCalls).toBe(1);
   });
 });
