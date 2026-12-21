@@ -163,6 +163,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - run: npm run test:cloudflare
+      - run: node --test ops/scripts/dev/check-dual-worker-config.test.mjs ops/scripts/dev/check-worker-a-bundle.test.mjs
+      - run: node ops/scripts/dev/check-dual-worker-config.mjs
       - run: npm run build
       - run: npm run check:bundle
 
