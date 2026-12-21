@@ -1,4 +1,4 @@
-name: UI Audit Demo (Change-Driven + CF Remote/Cache)
+name: UI Audit Demo (Single-Module Deep + CF Remote/Cache)
 
 on:
   push:
@@ -9,10 +9,10 @@ on:
       - main
   workflow_dispatch:
     inputs:
-      modules:
-        description: "Comma-separated modules (e.g. dashboard,campaigns or cross)"
+      module:
+        description: "Single independent module to audit (e.g. dashboard, campaigns, offers, networks)"
         required: false
-        default: "dashboard,campaigns"
+        default: "dashboard"
       data_mode:
         description: "Data mode: remote (Cloudflare remote bindings) or cache (local persisted fixture)"
         required: false
@@ -22,7 +22,7 @@ on:
           - remote
           - cache
       email_to:
-        description: "Override recipient email for Gemini Web handoff (default: vars.UI_AUDIT_EMAIL_TO or suyee88@gmail.com)"
+        description: "Override recipient email (default: vars.UI_AUDIT_EMAIL_TO or suyee88@gmail.com)"
         required: false
         default: ""
 
@@ -39,7 +39,6 @@ jobs:
     outputs:
       should_run: ${{ steps.plan.outputs.should_run }}
       modules: ${{ steps.plan.outputs.modules }}
-      cross_page: ${{ steps.plan.outputs.cross_page }}
       data_mode: ${{ steps.plan.outputs.data_mode }}
     steps:
       - uses: actions/checkout@v7
@@ -51,7 +50,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           BASE_REF: ${{ github.base_ref }}
-          MANUAL_MODULES: ${{ inputs.modules }}
+          MANUAL_MODULE: ${{ inputs.module }}
           MANUAL_DATA_MODE: ${{ inputs.data_mode }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
@@ -59,24 +58,20 @@ jobs:
           const { execSync } = require("child_process");
           const fs = require("fs");
 
-          const DEMO_MODULES = ["dashboard", "campaigns"];
           const eventName = process.env.EVENT_NAME || "";
           const dataMode = (process.env.MANUAL_DATA_MODE || "remote").trim();
 
+          // Direct demo branch push or manual dispatch runs a single independent module
           if (eventName === "workflow_dispatch" || (eventName === "push" && process.env.REF_NAME === "feat/ui-audit-demo")) {
-            const raw = (process.env.MANUAL_MODULES || "dashboard,campaigns")
-              .split(",")
-              .map((s) => s.trim())
-              .filter(Boolean);
-            const cross = raw.includes("cross") || raw.length >= 2;
-            const mods = raw.includes("cross") ? DEMO_MODULES : raw;
+            const mod = (process.env.MANUAL_MODULE || "dashboard").trim() || "dashboard";
             fs.appendFileSync(
               process.env.GITHUB_OUTPUT,
-              `should_run=true\nmodules=${mods.join(",")}\ncross_page=${cross}\ndata_mode=${dataMode}\n`,
+              `should_run=true\nmodules=${mod}\ndata_mode=${dataMode}\n`,
             );
             process.exit(0);
           }
 
+          // PR change-driven routing: only hit frontend modules run
           const baseRef = process.env.BASE_REF || "main";
           const labels = process.env.PR_LABELS || "[]";
           const forceByLabel = labels.includes("needs-ui-check");
@@ -86,27 +81,21 @@ jobs:
             .filter(Boolean);
 
           const moduleRules = [
-            { test: (f) => f.startsWith("web/src/pages/dashboard/") || f === "web/src/pages/Dashboard.tsx", mod: "dashboard" },
-            { test: (f) => f.includes("Campaign") || f.startsWith("web/src/pages/entity-editor/"), mod: "campaigns" },
+            { test: (f) => f.startsWith("web/src/pages/dashboard/") || f === "web/src/pages/Dashboard.tsx" || f.includes("Dashboard"), mod: "dashboard" },
+            { test: (f) => f.includes("Campaign"), mod: "campaigns" },
             { test: (f) => f.includes("Offer"), mod: "offers" },
-            { test: (f) => f.startsWith("web/src/pages/reports/") || f.startsWith("web/src/pages/create-report/"), mod: "reports" },
+            { test: (f) => f.includes("Network"), mod: "networks" },
+            { test: (f) => f.includes("Flow"), mod: "flows" },
+            { test: (f) => f.includes("Source"), mod: "sources" },
+            { test: (f) => f.includes("Landing"), mod: "landings" },
+            { test: (f) => f.includes("Domain"), mod: "domains" },
           ];
-
-          const sharedFrontend = (f) =>
-            f.startsWith("web/src/components/AppShell") ||
-            f.startsWith("web/src/components/Modal") ||
-            f.startsWith("web/src/components/EntityModal") ||
-            f.startsWith("web/src/components/MantineEntityList") ||
-            f.startsWith("web/src/components/PageHeader") ||
-            f.endsWith(".css");
 
           const hitModules = new Set();
           let hasFrontend = false;
-          let crossPage = false;
 
           for (const f of diff) {
             if (f.startsWith("web/")) hasFrontend = true;
-            if (sharedFrontend(f)) crossPage = true;
             for (const rule of moduleRules) {
               if (rule.test(f)) hitModules.add(rule.mod);
             }
@@ -115,20 +104,15 @@ jobs:
           if (!hasFrontend && !forceByLabel) {
             fs.appendFileSync(
               process.env.GITHUB_OUTPUT,
-              `should_run=false\nmodules=\ncross_page=false\ndata_mode=${dataMode}\n`,
+              `should_run=false\nmodules=\ndata_mode=${dataMode}\n`,
             );
             process.exit(0);
           }
 
-          const finalMods = crossPage
-            ? DEMO_MODULES
-            : hitModules.size > 0
-              ? [...hitModules]
-              : ["dashboard"];
-
+          const finalMods = hitModules.size > 0 ? [...hitModules] : ["dashboard"];
           fs.appendFileSync(
             process.env.GITHUB_OUTPUT,
-            `should_run=true\nmodules=${finalMods.join(",")}\ncross_page=${crossPage}\ndata_mode=${dataMode}\n`,
+            `should_run=true\nmodules=${finalMods.join(",")}\ndata_mode=${dataMode}\n`,
           );
           EOF
 
@@ -136,10 +120,9 @@ jobs:
     needs: route-changes
     if: ${{ needs.route-changes.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       AUDIT_MODULES: ${{ needs.route-changes.outputs.modules }}
-      CROSS_PAGE: ${{ needs.route-changes.outputs.cross_page }}
       DATA_MODE: ${{ needs.route-changes.outputs.data_mode }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -250,14 +233,14 @@ jobs:
           echo "base_url=${BASE}" >> "$GITHUB_OUTPUT"
           echo "health_summary=${HEALTH_SUMMARY}" >> "$GITHUB_OUTPUT"
 
-      - name: Run real-state Playwright UI Audit capture
+      - name: Run real-state Playwright deep UI Audit capture
         env:
           PLAYWRIGHT_BASE_URL: ${{ steps.devserver.outputs.base_url }}
           ADMIN_USERNAME: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_USERNAME || 'ci-e2e-admin' }}
           ADMIN_PASSWORD: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_PASSWORD || 'ci-e2e-password-not-a-production-secret' }}
         run: npx playwright test e2e/ui-audit-demo.spec.ts --project=peripheral --workers=1
 
-      - name: Build module strips & collage, archive to R2, and email handoff for Gemini Web
+      - name: Stamp HD labels, upload to R2, and send 4-6 threaded part emails
         if: always()
         env:
           HEALTH_SUMMARY: ${{ steps.devserver.outputs.health_summary }}
