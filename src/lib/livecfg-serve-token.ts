@@ -160,9 +160,76 @@ export function parseLiveConfigManifest(raw: unknown): LiveConfigTieredManifest 
   return { version: o.version, epochs, updatedAt };
 }
 
+export type LiveConfigPublishStatus = "complete" | "partial" | "failed";
+
+export interface LiveConfigPublishOutcome {
+  ok: boolean;
+  status: LiveConfigPublishStatus;
+  succeeded: number;
+  total: number;
+}
+
+const MAX_MANIFEST_CAS_RETRIES = 4;
+const manifestChains = new Map<string, Promise<unknown>>();
+
+function serializeManifestWrite<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = manifestChains.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tracked = next.then(
+    () => {
+      if (manifestChains.get(key) === tracked) manifestChains.delete(key);
+    },
+    () => {
+      if (manifestChains.get(key) === tracked) manifestChains.delete(key);
+    },
+  );
+  manifestChains.set(key, tracked);
+  return next;
+}
+
+function summarizeBucketResults(total: number, succeeded: number): LiveConfigPublishOutcome {
+  if (total === 0 || succeeded === 0) return { ok: false, status: "failed", succeeded: 0, total };
+  if (succeeded === total) return { ok: true, status: "complete", succeeded, total };
+  return { ok: false, status: "partial", succeeded, total };
+}
+
+async function putToAllBuckets(
+  buckets: R2Bucket[],
+  key: string,
+  payload: string,
+  opts: R2PutOptions,
+): Promise<{ outcome: LiveConfigPublishOutcome; casConflict: boolean }> {
+  const conditional = Boolean(opts.onlyIf);
+  const attempt = async (bucket: R2Bucket) => {
+    const res = await bucket.put(key, payload, opts);
+    if (conditional && res === null) throw new Error("r2_cas_conflict");
+    return res;
+  };
+  const results = await Promise.allSettled(buckets.map(attempt));
+  const failedIndices: number[] = [];
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].status === "rejected") failedIndices.push(i);
+  }
+  const hasCasConflict = results.some(
+    (r) => r.status === "rejected" && r.reason instanceof Error && r.reason.message === "r2_cas_conflict",
+  );
+  if (hasCasConflict) {
+    return { outcome: summarizeBucketResults(buckets.length, 0), casConflict: true };
+  }
+  if (failedIndices.length > 0) {
+    const retries = await Promise.allSettled(failedIndices.map((idx) => attempt(buckets[idx])));
+    for (let j = 0; j < failedIndices.length; j++) {
+      results[failedIndices[j]] = retries[j];
+    }
+  }
+  const succeeded = results.filter((r) => r.status === "fulfilled").length;
+  return { outcome: summarizeBucketResults(buckets.length, succeeded), casConflict: false };
+}
+
 /**
  * Publishes `{ version, token, config }` JSON concurrently into all configured regional R2 buckets
  * (or legacy `LANDING_MEDIA` when regional bindings are absent).
+ * Returns `true` only when all configured buckets succeed (partial failures return `false`).
  */
 export async function publishLiveConfigTieredSnapshot(
   env: Env,
@@ -176,54 +243,86 @@ export async function publishLiveConfigTieredSnapshot(
     const token = await liveConfigServeToken(secret, campaignId);
     const key = liveConfigR2ObjectKey(campaignId, token);
     const payload = JSON.stringify(snapshot);
-    const opts = {
+    const opts: R2PutOptions = {
       httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
     };
-    const results = await Promise.allSettled(buckets.map((bucket) => bucket.put(key, payload, opts)));
-    return results.some((r) => r.status === "fulfilled");
+    const { outcome } = await putToAllBuckets(buckets, key, payload, opts);
+    return outcome.ok;
   } catch {
     return false;
   }
 }
 
+async function readManifestFromBuckets(
+  buckets: R2Bucket[],
+  key: string,
+): Promise<{ parsed: LiveConfigTieredManifest | null; etag?: string }> {
+  const reader = buckets.find((b) => typeof b.get === "function");
+  if (!reader) return { parsed: null };
+  const existing = await reader.get(key);
+  if (!existing) return { parsed: null };
+  const parsed = parseLiveConfigManifest(await existing.json().catch(() => null));
+  const etag =
+    typeof (existing as { etag?: unknown }).etag === "string" ? (existing as { etag: string }).etag : undefined;
+  return { parsed, etag };
+}
+
+function buildNextManifest(
+  version: string,
+  existing: LiveConfigTieredManifest | null,
+  epochPatch?: Record<string, string | null>,
+): LiveConfigTieredManifest {
+  const epochs: Record<string, string> = existing && existing.version === version ? { ...existing.epochs } : {};
+  if (epochPatch) {
+    for (const [cid, ep] of Object.entries(epochPatch)) {
+      if (ep) epochs[cid] = ep;
+      else delete epochs[cid];
+    }
+  }
+  const prevUpdated = existing?.updatedAt ?? 0;
+  return { version, epochs, updatedAt: Math.max(Date.now(), prevUpdated + 1) };
+}
+
 /**
- * Publishes or updates the global version/epoch manifest concurrently in all configured regional R2 buckets
- * so active colos revalidate against Edge Cache (zero KV reads) and detect DB updates within <=10s after purge.
+ * Publishes or updates the global version/epoch manifest in all configured regional R2 buckets
+ * using in-isolate serialization + conditional R2 etag CAS retries to prevent lost updates.
  */
+export async function publishLiveConfigManifestDetailed(
+  env: Env,
+  version: string,
+  epochPatch?: Record<string, string | null>,
+): Promise<LiveConfigPublishOutcome> {
+  const buckets = listLiveConfigBuckets(env);
+  const secret = env.CLICK_TOKEN_SECRET?.trim();
+  if (buckets.length === 0 || !secret || !version) return { ok: false, status: "failed", succeeded: 0, total: 0 };
+  try {
+    const token = await liveConfigServeToken(secret, MANIFEST_SCOPE);
+    const key = liveConfigManifestObjectKey(token);
+    return await serializeManifestWrite(key, async () => {
+      for (let attempt = 0; attempt <= MAX_MANIFEST_CAS_RETRIES; attempt++) {
+        const { parsed, etag } = epochPatch ? await readManifestFromBuckets(buckets, key) : { parsed: null };
+        const manifest = buildNextManifest(version, parsed, epochPatch);
+        const opts: R2PutOptions = {
+          httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
+          ...(epochPatch && etag ? { onlyIf: { etagMatches: etag } } : {}),
+        };
+        const { outcome, casConflict } = await putToAllBuckets(buckets, key, JSON.stringify(manifest), opts);
+        if (!casConflict) return outcome;
+      }
+      return { ok: false, status: "failed", succeeded: 0, total: buckets.length };
+    });
+  } catch {
+    return { ok: false, status: "failed", succeeded: 0, total: buckets.length };
+  }
+}
+
 export async function publishLiveConfigManifest(
   env: Env,
   version: string,
   epochPatch?: Record<string, string | null>,
 ): Promise<boolean> {
-  const buckets = listLiveConfigBuckets(env);
-  const secret = env.CLICK_TOKEN_SECRET?.trim();
-  if (buckets.length === 0 || !secret || !version) return false;
-  try {
-    const token = await liveConfigServeToken(secret, MANIFEST_SCOPE);
-    const key = liveConfigManifestObjectKey(token);
-    let epochs: Record<string, string> = {};
-    const reader = buckets.find((b) => typeof b.get === "function");
-    if (epochPatch && reader) {
-      const existing = await reader.get(key);
-      if (existing) {
-        const parsed = parseLiveConfigManifest(await existing.json());
-        if (parsed && parsed.version === version) epochs = { ...parsed.epochs };
-      }
-      for (const [cid, ep] of Object.entries(epochPatch)) {
-        if (ep) epochs[cid] = ep;
-        else delete epochs[cid];
-      }
-    }
-    const manifest: LiveConfigTieredManifest = { version, epochs, updatedAt: Date.now() };
-    const payload = JSON.stringify(manifest);
-    const opts = {
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
-    };
-    const results = await Promise.allSettled(buckets.map((bucket) => bucket.put(key, payload, opts)));
-    return results.some((r) => r.status === "fulfilled");
-  } catch {
-    return false;
-  }
+  const outcome = await publishLiveConfigManifestDetailed(env, version, epochPatch);
+  return outcome.ok;
 }
 
 interface CfZoneLookupSecrets {
