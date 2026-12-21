@@ -1,9 +1,10 @@
 // src/routes/v1/overview.test.ts —— 对外只读端点：API key 鉴权 + 响应形状（非敏感只读汇总）。
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 
 import { app } from "../../app";
 import { createTestD1 } from "../../lib/testing/sqlite-d1";
 import { generateApiKey, hashApiKey } from "../../lib/api-key-auth";
+import { startOfReportDay } from "../../lib/time";
 
 async function dbWithKey() {
   const db = await createTestD1();
@@ -54,11 +55,13 @@ describe("GET /api/v1/overview", () => {
     expect(r.status).toBe(401);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("有效 key → 200，返回非敏感只读汇总形状", async () => {
     const { db, token } = await dbWithKey();
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
-    const hour = todayStart.toISOString();
+    const hour = startOfReportDay(Date.now(), "Asia/Shanghai");
     await db
       .prepare(
         "INSERT INTO click_stats_hourly (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -78,6 +81,7 @@ describe("GET /api/v1/overview", () => {
     const body: any = await r.json();
     expect(body.ok).toBe(true);
     expect(body.scope).toBe("read:overview");
+    expect(body.timezone).toBe("Asia/Shanghai");
     expect(typeof body.generated_at).toBe("string");
     expect(body.summary).toMatchObject({
       total_clicks: 5,
@@ -90,5 +94,49 @@ describe("GET /api/v1/overview", () => {
     expect(body.summary).not.toHaveProperty("payout");
     expect(body.summary).not.toHaveProperty("revenue");
     expect(body).not.toHaveProperty("admin");
+  });
+
+  it("按 reportTimezone（默认 Asia/Shanghai）与 ?timezone= 覆写对齐今日窗口，非法 timezone → 400", async () => {
+    vi.useFakeTimers();
+    // 2026-12-19T18:00:00Z = 北京时间 2026-12-20 02:00，北京今日起点 = 2026-12-19T16:00:00.000Z，UTC 今日起点 = 2026-12-19T00:00:00.000Z
+    vi.setSystemTime(new Date("2026-12-19T18:00:00.000Z"));
+    const { db, token } = await dbWithKey();
+    await db
+      .prepare(
+        "INSERT INTO click_stats_hourly (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind("2026-12-19T10:00:00.000Z", "", "", "", "", "", "", "", "", "", "", 10, 8, "2026-12-19T10:00:00.000Z")
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO click_stats_hourly (hour_utc, campaign_id, offer_id, flow_id, landing_id, source_id, sub_id, country, device, os, browser, clicks, uniques, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .bind("2026-12-19T17:00:00.000Z", "", "", "", "", "", "", "", "", "", "", 7, 5, "2026-12-19T17:00:00.000Z")
+      .run();
+
+    const shRes = await app.request("/api/v1/overview", { headers: { authorization: `Bearer ${token}` } }, {
+      DB: db,
+    } as any);
+    expect(shRes.status).toBe(200);
+    const shBody: any = await shRes.json();
+    expect(shBody.timezone).toBe("Asia/Shanghai");
+    expect(shBody.summary.today_clicks).toBe(7);
+
+    const utcRes = await app.request(
+      "/api/v1/overview?timezone=UTC",
+      { headers: { authorization: `Bearer ${token}` } },
+      { DB: db } as any,
+    );
+    expect(utcRes.status).toBe(200);
+    const utcBody: any = await utcRes.json();
+    expect(utcBody.timezone).toBe("UTC");
+    expect(utcBody.summary.today_clicks).toBe(17);
+
+    const badRes = await app.request(
+      "/api/v1/overview?timezone=Mars/Olympus",
+      { headers: { authorization: `Bearer ${token}` } },
+      { DB: db } as any,
+    );
+    expect(badRes.status).toBe(400);
   });
 });
