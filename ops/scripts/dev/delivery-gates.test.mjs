@@ -14,6 +14,7 @@ test("gateFor：CI 显示名映射到 canonical gate", () => {
   assert.equal(gateFor("e2e (playwright, hermetic workerd+fixture)"), "e2e");
   assert.equal(gateFor("e2e-ui (playwright full matrix, shard 1/6)"), "e2e");
   assert.equal(gateFor("perf telemetry (302 P95 & Lighthouse, non-blocking)"), "perf");
+  assert.equal(gateFor("security (gitleaks + npm audit, non-blocking)"), "security");
   assert.equal(gateFor("unknown"), null);
 });
 
