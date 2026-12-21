@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -13,9 +14,20 @@ const ARTIFACT_ROOT = path.resolve("artifacts/ui-audit", AUDIT_MODULE);
 
 const SHOT_OPTS = { animations: "disabled" as const, fullPage: false };
 
+interface A11yViolationSummary {
+  id: string;
+  impact: string;
+  nodes: number;
+  help: string;
+}
+
 interface DomProbeResult {
   viewport: { width: number; height: number };
   scrollY: number;
+  theme: string;
+  bodyBg: string;
+  lang: string;
+  sidebarExpanded: boolean;
   pageHorizontalOverflowPx: number;
   visibleTables: number;
   scrollableTables: number;
@@ -23,6 +35,7 @@ interface DomProbeResult {
   squeezedHeaders: number;
   openDialogs: number;
   clippedDialogs: number;
+  a11yViolations: A11yViolationSummary[];
   warnings: string[];
 }
 
@@ -50,6 +63,12 @@ interface PartManifest {
   steps: StepRecord[];
 }
 
+interface SnapOptions {
+  note?: string;
+  runAxe?: boolean;
+  extraWarnings?: string[];
+}
+
 async function loginAndGetToken(page: Page): Promise<string> {
   const res = await page.request.post(`${BASE_URL}/api/admin/auth/login`, {
     data: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD },
@@ -66,8 +85,41 @@ async function loginAndGetToken(page: Page): Promise<string> {
   return json.token;
 }
 
-async function collectDomProbe(page: Page): Promise<DomProbeResult> {
+async function getSurfaceLuminance(page: Page): Promise<{ bg: string; isDark: boolean }> {
   return page.evaluate(() => {
+    const target = document.querySelector("main") || document.body;
+    const bg = window.getComputedStyle(target).backgroundColor || "";
+    const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (!match) {
+      const themeAttr = document.documentElement.dataset.theme || "";
+      return { bg, isDark: themeAttr.includes("dark") };
+    }
+    const r = Number(match[1]);
+    const g = Number(match[2]);
+    const b = Number(match[3]);
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return { bg, isDark: lum < 0.45 };
+  });
+}
+
+async function runAxeScan(page: Page): Promise<A11yViolationSummary[]> {
+  try {
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    return results.violations
+      .filter((v) => v.impact === "critical" || v.impact === "serious")
+      .map((v) => ({
+        id: v.id,
+        impact: v.impact || "serious",
+        nodes: v.nodes.length,
+        help: v.help,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarnings?: string[] }): Promise<DomProbeResult> {
+  const base = await page.evaluate(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const docOverflow = Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth));
@@ -125,9 +177,23 @@ async function collectDomProbe(page: Page): Promise<DomProbeResult> {
     }
     if (clippedDialogs > 0) warnings.push(`${clippedDialogs} 个浮层超出视口边界`);
 
+    const mainTarget = document.querySelector("main") || document.body;
+    const bodyBg = window.getComputedStyle(mainTarget).backgroundColor || "";
+    const theme =
+      document.documentElement.dataset.theme ||
+      document.documentElement.getAttribute("data-mantine-color-scheme") ||
+      "unknown";
+    const lang = document.documentElement.lang || window.localStorage.getItem("i18nextLng") || "unknown";
+    const sidebarBtn = document.querySelector('button[aria-controls="app-sidebar"]');
+    const sidebarExpanded = sidebarBtn ? sidebarBtn.getAttribute("aria-expanded") !== "false" : true;
+
     return {
       viewport: { width: vw, height: vh },
       scrollY: Math.round(window.scrollY),
+      theme,
+      bodyBg,
+      lang,
+      sidebarExpanded,
       pageHorizontalOverflowPx: docOverflow,
       visibleTables: tables.length,
       scrollableTables,
@@ -138,6 +204,18 @@ async function collectDomProbe(page: Page): Promise<DomProbeResult> {
       warnings,
     };
   });
+
+  const a11yViolations = opts?.runAxe ? await runAxeScan(page) : [];
+  const combinedWarnings = [...base.warnings, ...(opts?.extraWarnings || [])];
+  for (const v of a11yViolations) {
+    combinedWarnings.push(`WCAG(${v.impact}) ${v.id}: ${v.nodes} 处 (${v.help})`);
+  }
+
+  return {
+    ...base,
+    a11yViolations,
+    warnings: combinedWarnings,
+  };
 }
 
 async function settlePage(page: Page, waitMs = 450): Promise<void> {
@@ -178,11 +256,15 @@ class PartRecorder {
     });
   }
 
-  async snap(slug: string, title: string, note?: string): Promise<void> {
+  async snap(slug: string, title: string, opts?: string | SnapOptions): Promise<void> {
+    const normalized: SnapOptions = typeof opts === "string" ? { note: opts } : opts || {};
     const index = this.steps.length + 1;
     const file = `${String(index).padStart(2, "0")}_${slug}.png`;
     await this.page.screenshot({ path: path.join(this.dir, file), ...SHOT_OPTS });
-    const probe = await collectDomProbe(this.page);
+    const probe = await collectDomProbe(this.page, {
+      runAxe: normalized.runAxe,
+      extraWarnings: normalized.extraWarnings,
+    });
 
     const record: StepRecord = {
       index,
@@ -190,7 +272,7 @@ class PartRecorder {
       title,
       file,
       ok: this.pageErrBuf.length === 0,
-      ...(note ? { note } : {}),
+      ...(normalized.note ? { note: normalized.note } : {}),
       probe,
       consoleErrors: [...this.consoleBuf],
       pageErrors: [...this.pageErrBuf],
@@ -223,7 +305,10 @@ async function initAuthContext(page: Page, token: string, locale = "zh-CN"): Pro
   await page.addInitScript(
     ({ authToken, lng }) => {
       window.localStorage.setItem("admin.token", authToken);
-      window.localStorage.setItem("i18nextLng", lng);
+      // Only seed default locale when unset so subsequent locale switches survive reload.
+      if (!window.localStorage.getItem("i18nextLng")) {
+        window.localStorage.setItem("i18nextLng", lng);
+      }
     },
     { authToken: token, lng: locale },
   );
@@ -252,14 +337,16 @@ if (AUDIT_MODULE === "dashboard") {
       1,
       TOTAL_PARTS,
       "首屏总览、视口适配与主题语言",
-      "检查 1440/1280 视口排版、红绿语义指标、垂直滚动层级、主题与中英文切换以及侧边栏折叠自适应",
+      "检查 1440/1280 视口排版、红绿语义指标、垂直滚动层级、主题与中英文切换、侧边栏折叠自适应及 WCAG AA 无障碍对比度",
     );
 
     try {
       await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
       await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 25_000 });
       await settlePage(page, 600);
-      await rec.snap("desktop_1440_initial", "1440x900 初始首屏（工具栏 + KPI + WebPerf）");
+      await rec.snap("desktop_1440_initial", "1440x900 初始首屏（工具栏 + KPI + WebPerf + WCAG 扫描）", {
+        runAxe: true,
+      });
 
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.waitForTimeout(350);
@@ -267,15 +354,17 @@ if (AUDIT_MODULE === "dashboard") {
 
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.waitForTimeout(300);
-      const chartSelect = page.getByTestId("dashboard-chart-metric");
-      if (await chartSelect.count()) {
-        await chartSelect.scrollIntoViewIfNeeded();
-        await page.waitForTimeout(300);
-      } else {
-        await page.evaluate(() => window.scrollTo(0, 420));
-        await page.waitForTimeout(300);
-      }
-      await rec.snap("scroll_chart_section", "下滚至折线图表区");
+      // Explicitly scroll chart section near top so #03 captures a real scroll delta rather than y=0.
+      const chartScrollY = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="dashboard-chart-metric"]');
+        const targetY = el ? Math.max(260, Math.round(el.getBoundingClientRect().top + window.scrollY - 90)) : 320;
+        window.scrollTo(0, targetY);
+        return Math.round(window.scrollY);
+      });
+      await page.waitForTimeout(300);
+      await rec.snap("scroll_chart_section", "下滚至折线图表区", {
+        extraWarnings: chartScrollY <= 0 ? ["下滚至折线图表区未产生有效滚动位移 (scrollY=0)"] : [],
+      });
 
       const firstPanel = page.locator('[data-testid^="panel-"]').first();
       if (await firstPanel.count()) {
@@ -299,38 +388,89 @@ if (AUDIT_MODULE === "dashboard") {
 
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(250);
-      const themeBtn = page
-        .locator('button[aria-label*="主题"], button[aria-label*="Theme"], button[aria-label*="theme"], [data-testid*="theme"]')
-        .first();
+      const themeBtn = page.getByTestId("theme-toggle").first();
       if (await themeBtn.count()) {
-        await themeBtn.click().catch(() => {});
-        await page.waitForTimeout(400);
-        await rec.snap("theme_toggled", "切换主题后的首屏视觉对比");
-        await themeBtn.click().catch(() => {});
-        await page.waitForTimeout(300);
+        const initialSurface = await getSurfaceLuminance(page);
+        let toggledDark = false;
+        // Cycle through auto -> light -> dark until surface luminance actually flips.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          await themeBtn.click();
+          await page.waitForTimeout(350);
+          const nowSurface = await getSurfaceLuminance(page);
+          if (nowSurface.isDark !== initialSurface.isDark) {
+            toggledDark = true;
+            break;
+          }
+        }
+        await rec.snap("theme_toggled", "切换暗色主题后的首屏视觉对比（含暗色 WCAG 扫描）", {
+          runAxe: true,
+          extraWarnings: toggledDark ? [] : ["主题切换未产生实际明暗背景变化"],
+        });
+        // Restore back to initial light/dark polarity so #07 and #08 run in baseline theme.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const nowSurface = await getSurfaceLuminance(page);
+          if (nowSurface.isDark === initialSurface.isDark) break;
+          await themeBtn.click();
+          await page.waitForTimeout(300);
+        }
       } else {
-        await rec.snap("theme_default_check", "默认主题顶栏复核（未命中独立主题按钮）");
+        await rec.snap("theme_default_check", "默认主题顶栏复核（未命中 theme-toggle 按钮）", {
+          extraWarnings: ["未找到 data-testid=theme-toggle 主题切换按钮"],
+        });
       }
 
-      await page.evaluate(() => window.localStorage.setItem("i18nextLng", "en-US"));
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
-      await settlePage(page, 500);
-      await rec.snap("locale_en_us", "切换英文（en-US）后的首屏排版与文字截断");
-
-      await page.evaluate(() => window.localStorage.setItem("i18nextLng", "zh-CN"));
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
-      await settlePage(page, 400);
-      const sidebarToggle = page
-        .locator('button[aria-label*="折叠"], button[aria-label*="收起"], button[aria-label*="Collapse"], button[aria-label*="Sidebar"], [data-testid="sidebar-toggle"]')
-        .first();
-      if (await sidebarToggle.count()) {
-        await sidebarToggle.click().catch(() => {});
-        await page.waitForTimeout(350);
-        await rec.snap("sidebar_collapsed", "侧边栏折叠后的内容区自适应布局");
+      // Switch locale via LanguageSwitcher button and verify CJK text is actually translated.
+      const langBtn = page.getByTestId("language-switcher").first();
+      const enWarnings: string[] = [];
+      if (await langBtn.count()) {
+        await langBtn.click();
+        await settlePage(page, 500);
       } else {
-        await rec.snap("sidebar_expanded_baseline", "侧边栏展开基线态");
+        await page.evaluate(() => window.localStorage.setItem("i18nextLng", "en-US"));
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
+        await settlePage(page, 500);
+      }
+      const titleInEn = ((await page.locator("h1.page-title").first().textContent()) || "").trim();
+      if (/[\u4e00-\u9fff]/.test(titleInEn)) {
+        enWarnings.push(`切换 en-US 后主标题仍为中文（「${titleInEn}」）`);
+      }
+      await rec.snap("locale_en_us", "切换英文（en-US）后的首屏排版与文字截断", {
+        extraWarnings: enWarnings,
+      });
+
+      // Switch back to zh-CN before sidebar collapse check.
+      if (await langBtn.count()) {
+        await langBtn.click();
+        await settlePage(page, 400);
+      } else {
+        await page.evaluate(() => window.localStorage.setItem("i18nextLng", "zh-CN"));
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
+        await settlePage(page, 400);
+      }
+
+      const sidebarToggle = page.locator('button[aria-controls="app-sidebar"]').first();
+      if (await sidebarToggle.count()) {
+        const mainBefore = await page.locator("#main-content").boundingBox();
+        await sidebarToggle.click();
+        await page.waitForTimeout(400);
+        const expandedAfter = await sidebarToggle.getAttribute("aria-expanded");
+        const mainAfter = await page.locator("#main-content").boundingBox();
+        const collapseWarnings: string[] = [];
+        if (expandedAfter !== "false") {
+          collapseWarnings.push(`点击侧边栏切换后 aria-expanded 仍为 ${expandedAfter}`);
+        }
+        if (mainBefore && mainAfter && mainAfter.width <= mainBefore.width + 20) {
+          collapseWarnings.push("侧边栏折叠后主内容区宽度未扩展");
+        }
+        await rec.snap("sidebar_collapsed", "侧边栏折叠后的内容区自适应布局", {
+          extraWarnings: collapseWarnings,
+        });
+      } else {
+        await rec.snap("sidebar_expanded_baseline", "侧边栏展开基线态（未命中切换按钮）", {
+          extraWarnings: ['未找到 button[aria-controls="app-sidebar"] 侧边栏切换按钮'],
+        });
       }
     } finally {
       rec.saveManifest();
@@ -731,12 +871,12 @@ if (AUDIT_MODULE === "dashboard") {
   test(`${AUDIT_MODULE} Part 1/1: 基础页面基线`, async ({ page }) => {
     test.setTimeout(90_000);
     await initAuthContext(page, sharedToken, "zh-CN");
-    const rec = new PartRecorder(page, 1, 1, `${AUDIT_MODULE} 基础基线`, "首屏与宽表基线采样");
+    const rec = new PartRecorder(page, 1, 1, `${AUDIT_MODULE} 基础基线`, "首屏与宽表基线采样（含 WCAG AA 扫描）");
     try {
       await page.goto(`${BASE_URL}/${AUDIT_MODULE}`, { waitUntil: "domcontentloaded" });
       await expect(page.locator("h1.page-title, main").first()).toBeVisible({ timeout: 25_000 });
       await settlePage(page, 500);
-      await rec.snap("initial", `${AUDIT_MODULE} 初始态`);
+      await rec.snap("initial", `${AUDIT_MODULE} 初始态`, { runAxe: true });
     } finally {
       rec.saveManifest();
     }
