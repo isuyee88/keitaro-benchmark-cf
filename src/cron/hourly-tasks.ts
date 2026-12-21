@@ -13,7 +13,7 @@ import { runDomainChecks } from "../lib/domain-check";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { runFlowClickLedger } from "../lib/flow-click-ledger-schedule";
 import { syncCfRumVitals } from "../lib/cf-rum-sync";
-import { checkRecentHourlyConversionAnomalies } from "../lib/postback-anomaly";
+import { checkRecentHourlyConversionAnomalies, recordNetworkAnomalyPauses } from "../lib/postback-anomaly";
 import { runDueNetworkOfferSyncs } from "./network-offer-sync";
 
 export interface HourlyCronDeps {
@@ -213,6 +213,7 @@ async function runPostbackAnomalyCheckTask(
       "postback-anomaly",
     );
     if (anomalies.length === 0) return;
+    await recordNetworkAnomalyPauses(env.DB, anomalies, nowMs);
     console.warn(
       JSON.stringify({
         event: "postback-anomaly-spike",
@@ -229,7 +230,7 @@ async function runPostbackAnomalyCheckTask(
         entityId: item.networkId ?? "unassigned",
         action: "hourly_anomaly_spike",
         status: 429,
-        error: `Hourly anomaly (${item.reasons.join(",")}): count=${item.conversionCount}, rev=${item.revenueAmount}`,
+        error: `Hourly anomaly (${item.reasons.join(",")}): currency=${item.currency}, count=${item.conversionCount}, rev=${item.revenueAmount}, refund=${item.refundAmount}`,
         metadata: JSON.stringify(item),
       })),
     );
