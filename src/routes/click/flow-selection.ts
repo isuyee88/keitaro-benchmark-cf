@@ -18,6 +18,8 @@ import { parseFlowFilters } from "../../../shared/flow-filters";
 import { bindingTtlSeconds, visitorCookie } from "../../lib/visitor-binding";
 import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";
 import { reserveFlowCap } from "./flow-cap";
+import { assertSelectedFlowAvailable, historyAuthorized, resolveHistoryAllowed } from "./flow-selection-guards";
+export { historyAuthorized };
 import type {
   ClickDecisionContext,
   ClickRuntimeState,
@@ -44,23 +46,6 @@ export function buildCookieRecentVisits(uniqueness: ClickUniquenessState): FlowR
   for (const [k, v] of Object.entries(state.c)) if (v.x > nowSec) campaigns[k] = v.t;
   for (const [k, v] of Object.entries(state.o)) if (v.x > nowSec) offers[k] = v.t;
   return { campaigns, offers };
-}
-
-/**
- * Checks whether delivery side-effect controls authorize writing visitor history for a flow.
- *
- * @param controls Delivery side-effect controls for the campaign.
- * @param flow Candidate flow configuration.
- * @returns `true` if history cookies may be written.
- */
-export function historyAuthorized(controls: DeliverySideEffectControls | null, flow?: FlowConfig): boolean {
-  return (
-    controls?.status === "ok" &&
-    controls.privacy === true &&
-    controls.cookies === true &&
-    Boolean(flow) &&
-    controls.collectingFlowIds.includes(flow!.flowId)
-  );
 }
 
 async function tryKernelCanarySelection(
@@ -388,6 +373,8 @@ export async function selectFlowForCampaign(
       ? await tryKernelCanarySelection(ctx, payload, flows, cookieRecentVisits, bundleEpoch)
       : null;
   if (canary) {
+    assertSelectedFlowAvailable(canary.selectedFlow);
+    const { hasV2, controls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);
     return {
       payload,
       campaignCfg,
@@ -397,7 +384,9 @@ export async function selectFlowForCampaign(
       selectedFlow: canary.selectedFlow,
       capReservationId: null,
       historyAllowed:
-        canary.selectedFlow?.collectClicks !== false && ctx.privacyCollectionAllowed && runtime.main.trackingCookies,
+        resolveHistoryAllowed(canary.selectedFlow, hasV2, controls) &&
+        ctx.privacyCollectionAllowed &&
+        runtime.main.trackingCookies,
       kernelRoute: canary.kernelRoute,
     };
   }
@@ -438,8 +427,7 @@ export async function selectFlowForCampaign(
     boundFlow,
     selectedFlow,
     capReservationId: capResult.capReservationId,
-    historyAllowed:
-      selectedFlow?.collectClicks !== false && (!hasV2 || historyAuthorized(sideEffectControls, selectedFlow)),
+    historyAllowed: resolveHistoryAllowed(selectedFlow, hasV2, sideEffectControls),
     kernelRoute: null,
   };
 }
