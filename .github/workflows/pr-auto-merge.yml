@@ -48,7 +48,7 @@ jobs:
     # 最坏情况：2 轮 update-branch + 复验 ci（每轮 ~9 分钟）+ main ci（~9 分钟）+ 余量。
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
           sparse-checkout: |
