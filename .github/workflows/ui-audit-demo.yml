@@ -43,7 +43,7 @@ on:
         default: ""
 
 concurrency:
-  group: ui-audit-demo-${{ github.ref }}
+  group: ui-audit-demo-${{ github.ref }}-${{ inputs.module || 'auto' }}
   cancel-in-progress: true
 
 permissions:
