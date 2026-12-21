@@ -137,3 +137,52 @@ export async function auditRetentionDryRun(
   }
   return { checkedAt, totalExpired: tables.reduce((sum, item) => sum + item.expiredCount, 0), tables };
 }
+
+/** #1193 F8：成本账本默认保留天数（180 天，与 conversion_status_history 对齐，仅只读统计）。 */
+export const COST_LEDGER_DEFAULT_RETENTION_DAYS = 180;
+
+export interface CostLedgerRetentionAudit {
+  checkedAt: string;
+  retentionDays: number;
+  cutoffISO: string;
+  expiredLegacyCount: number;
+  expiredV2Count: number;
+  totalExpired: number;
+}
+
+/** #1193 F8：成本账本（0054 原表 + 0088 cpv v2 表）只读过期行审计，零删除零写入。 */
+export async function auditCostLedgerRetentionDryRun(
+  db: D1Database,
+  opts: { nowMs?: number; retentionDays?: number } = {},
+): Promise<CostLedgerRetentionAudit> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const checkedAt = new Date(nowMs).toISOString();
+  const rawDays = opts.retentionDays;
+  const retentionDays =
+    typeof rawDays === "number" && Number.isFinite(rawDays) && rawDays >= 1
+      ? Math.floor(rawDays)
+      : COST_LEDGER_DEFAULT_RETENTION_DAYS;
+  const cutoffISO = new Date(nowMs - retentionDays * 86_400_000).toISOString();
+  const [legacyRow, v2Row] = await Promise.all([
+    queryOne<{ expired: number | string }>(
+      db,
+      "SELECT COUNT(*) AS expired FROM cost_writeback_ledger WHERE created_at < ?",
+      [cutoffISO],
+    ),
+    queryOne<{ expired: number | string }>(
+      db,
+      "SELECT COUNT(*) AS expired FROM cost_writeback_ledger_v2 WHERE created_at < ?",
+      [cutoffISO],
+    ),
+  ]);
+  const expiredLegacyCount = Number(legacyRow?.expired) || 0;
+  const expiredV2Count = Number(v2Row?.expired) || 0;
+  return {
+    checkedAt,
+    retentionDays,
+    cutoffISO,
+    expiredLegacyCount,
+    expiredV2Count,
+    totalExpired: expiredLegacyCount + expiredV2Count,
+  };
+}

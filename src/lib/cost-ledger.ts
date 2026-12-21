@@ -52,7 +52,17 @@ export function costScopeEntityId(
   return `scope:${(h >>> 0).toString(16)}`;
 }
 
-/** 把一次确定求解结果投影为账本行（含逐点击 corrections 与 aggrega overlay 源）。 */
+/** #1193 F8：单行账本 corrections_json 最多保留 100 条明细样本，防止单行膨胀至 ~600KB。 */
+export const MAX_COST_LEDGER_CORRECTIONS = 100;
+
+/** 截断 corrections 明细样本；汇总金额、点击数与 aggregated_json 仍由全量结果推导。 */
+export function serializeCorrectionsBounded(corrections: readonly unknown[]): string {
+  const sample =
+    corrections.length > MAX_COST_LEDGER_CORRECTIONS ? corrections.slice(0, MAX_COST_LEDGER_CORRECTIONS) : corrections;
+  return JSON.stringify(sample);
+}
+
+/** 把一次确定求解结果投影为账本行（含逐点击 corrections 样本与 aggregated overlay 源）。 */
 export function toCostLedgerRow(resolution: CostWritebackResolution, opts: { skipBotCost?: boolean }): CostLedgerRow {
   const r = resolution.request;
   const corrections = resolution.corrections;
@@ -75,7 +85,7 @@ export function toCostLedgerRow(resolution: CostWritebackResolution, opts: { ski
     totalCorrected: resolution.totalCorrected,
     excludedBotsCount: corrections.filter((c) => c.excluded).length,
     explicitAppliedCount: corrections.filter((c) => c.source === "explicit").length,
-    correctionsJson: JSON.stringify(corrections),
+    correctionsJson: serializeCorrectionsBounded(corrections),
     aggregatedJson: JSON.stringify(resolution.aggregated),
     auditLogFingerprint: resolution.fingerprint,
     createdAt: serializedNow(),
