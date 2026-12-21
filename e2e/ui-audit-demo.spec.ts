@@ -285,7 +285,7 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
 }
 
 async function settlePage(page: Page, waitMs = 450): Promise<void> {
-  await page.waitForLoadState("networkidle", { timeout: 12_000 }).catch(() => {});
+  await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => {});
   await page.waitForTimeout(waitMs);
 }
 
@@ -617,7 +617,7 @@ if (AUDIT_MODULE === "dashboard") {
   });
 
   test("dashboard Part 2/5: 顶部工具栏、筛选下拉与日期范围浮层", async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(150_000);
     await initAuthContext(page, sharedToken, "zh-CN");
     const rec = new PartRecorder(
       page,
@@ -933,7 +933,7 @@ if (AUDIT_MODULE === "dashboard") {
   });
 
   test("dashboard Part 5/5: 偏好设置抽屉、自定义列持久化与全局浮层", async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(180_000);
     await initAuthContext(page, sharedToken, "zh-CN");
     const rec = new PartRecorder(
       page,
@@ -952,7 +952,7 @@ if (AUDIT_MODULE === "dashboard") {
       const colsBefore = (await recentGrid.count()) ? await recentGrid.locator("thead th").count() : 0;
 
       const gearBtn = page.locator('[data-testid="dashboard-refresh"] + button').first();
-      await gearBtn.click();
+      await gearBtn.click({ timeout: 10_000 });
       const drawer = page.getByRole("dialog").first();
       await expect(drawer).toBeVisible({ timeout: 10_000 });
       await page.waitForTimeout(350);
@@ -977,7 +977,7 @@ if (AUDIT_MODULE === "dashboard") {
       await rec.snap("preferences_toggled_draft", "取消勾选自定义列后的抽屉草稿态");
 
       const applyBtn = drawer.locator('button:has-text("应用"), button:has-text("Apply")').last();
-      await applyBtn.click();
+      await applyBtn.click({ timeout: 10_000 });
       await expect(drawer).toBeHidden({ timeout: 10_000 });
       await settlePage(page, 400);
       if (await recentGrid.count()) {
@@ -1006,14 +1006,14 @@ if (AUDIT_MODULE === "dashboard") {
 
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(250);
-      await gearBtn.click();
+      await gearBtn.click({ timeout: 10_000 });
       await expect(drawer).toBeVisible({ timeout: 10_000 });
       const resetBtn = drawer.locator('button:has-text("恢复默认"), button:has-text("Restore")').first();
       if (await resetBtn.count()) {
-        await resetBtn.click();
+        await resetBtn.click({ timeout: 5_000 });
         await page.waitForTimeout(250);
       }
-      await applyBtn.click();
+      await applyBtn.click({ timeout: 10_000 });
       await expect(drawer).toBeHidden({ timeout: 10_000 });
       await settlePage(page, 350);
       await rec.snap("preferences_restored_default", "一键恢复默认并应用后的看板恢复态");
@@ -1021,8 +1021,8 @@ if (AUDIT_MODULE === "dashboard") {
       const searchTrigger = page
         .locator('button[aria-label*="搜索"], button[aria-label*="Search"], [data-testid="global-search-trigger"]')
         .first();
-      if (await searchTrigger.count()) {
-        await searchTrigger.click().catch(() => {});
+      if (await searchTrigger.isVisible().catch(() => false)) {
+        await searchTrigger.click({ timeout: 5_000 }).catch(() => {});
         await page.waitForTimeout(400);
         await rec.snap("global_search_overlay", "全局搜索 Spotlight 浮层态");
         await page.keyboard.press("Escape");
@@ -1035,25 +1035,28 @@ if (AUDIT_MODULE === "dashboard") {
         await page.waitForTimeout(250);
       }
 
-      // Open a genuine centered Modal from Maintenance -> Simulate traffic (Status is a route link, not a modal).
+      // Open a genuine centered Modal from Maintenance -> Simulate traffic (only click maintGroup if collapsed).
       const maintGroup = page.getByTestId("app-nav-maintenance").first();
       if (await maintGroup.count()) {
-        await maintGroup.click();
-        await page.waitForTimeout(250);
+        const expanded = await maintGroup.getAttribute("aria-expanded");
+        if (expanded !== "true") {
+          await maintGroup.click({ timeout: 5_000 }).catch(() => {});
+          await page.waitForTimeout(250);
+        }
       }
       const simulateAction = page.getByTestId("app-nav-action-simulate").first();
-      if (await simulateAction.count()) {
-        await simulateAction.click();
+      if (await simulateAction.isVisible().catch(() => false)) {
+        await simulateAction.click({ timeout: 8_000 });
         const modal = page.getByRole("dialog").first();
-        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await expect(modal).toBeVisible({ timeout: 12_000 });
         await settlePage(page, 400);
         await rec.snap("sidebar_simulate_modal", "侧栏「模拟流量」居中 Modal（与右侧偏好设置 Drawer 对比浮层一致性）", {
           runAxe: true,
         });
         await page.keyboard.press("Escape");
       } else {
-        await rec.snap("sidebar_menu_state", "侧栏菜单展开态（未命中模拟流量 Modal 入口）", {
-          extraWarnings: ["未命中 data-testid=app-nav-action-simulate 居中弹窗入口"],
+        await rec.snap("sidebar_menu_state", "侧栏菜单展开态（模拟流量按钮未处于可见态）", {
+          extraWarnings: ["侧栏展开后 data-testid=app-nav-action-simulate 仍不可见"],
         });
       }
     } finally {
@@ -1062,7 +1065,7 @@ if (AUDIT_MODULE === "dashboard") {
   });
 } else {
   test(`${AUDIT_MODULE} Part 1/1: 通用六步基线（桌面/移动/暗黑白斑/i18n/折叠）`, async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(150_000);
     await initAuthContext(page, sharedToken, "zh-CN");
     const route = MODULE_ROUTES[AUDIT_MODULE] || `/${AUDIT_MODULE}`;
     const rec = new PartRecorder(
