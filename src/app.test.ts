@@ -97,7 +97,7 @@ describe("D1 usage attribution (opt-in)", () => {
 });
 
 describe("Probe fast-404 & SPA CSP cache", () => {
-  it("isLikelyProbeNotFoundPath 拦截扫描探针（含隐藏点文件）但放行合法 SPA 深链与静态根文件", () => {
+  it("isLikelyProbeNotFoundPath 拦截扫描探针（含隐藏点文件与调试端点）但放行合法 SPA 深链与静态根文件", () => {
     expect(isLikelyProbeNotFoundPath("/wp-login.php")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.env")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.npmrc")).toBe(true);
@@ -105,6 +105,11 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(isLikelyProbeNotFoundPath("/.aws/credentials")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.git/config")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.git-credentials")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/_profiler/phpinfo")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/_profiler")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/phpinfo")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/actuator/env")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/server-status")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/@id/react")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/README.md")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/package.json")).toBe(true);
@@ -137,6 +142,8 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(wpProbe.status).toBe(404);
     const npmrcProbe = await app.request("/.npmrc", {}, env);
     expect(npmrcProbe.status).toBe(404);
+    const profilerProbe = await app.request("/_profiler/phpinfo", {}, env);
+    expect(profilerProbe.status).toBe(404);
     expect(assetsFetch).not.toHaveBeenCalled();
     expect(dbPrepare).not.toHaveBeenCalled();
 
