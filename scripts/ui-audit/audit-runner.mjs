@@ -7,7 +7,6 @@ import sharp from "sharp";
 const artifactRoot = path.resolve("artifacts/ui-audit");
 const runId = process.env.RUN_ID || "local";
 const runNonce = crypto.randomUUID().slice(0, 8);
-const crossPage = process.env.CROSS_PAGE === "true";
 const r2Bucket = process.env.R2_BUCKET || "cf-agent-patrol-logs";
 const r2PublicBase = (process.env.R2_PUBLIC_BASE_URL || "").replace(/\/$/, "");
 const repo = process.env.REPO || "";
@@ -21,6 +20,8 @@ const emailTo = (process.env.UI_AUDIT_EMAIL_TO || "suyee88@gmail.com").trim();
 const emailFrom = (process.env.UI_AUDIT_EMAIL_FROM || "vox-github@isuyee.com").trim();
 const emailFromName = (process.env.UI_AUDIT_EMAIL_FROM_NAME || "Vox UI Audit").trim();
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 function escapeHtml(str) {
   return String(str || "")
     .replace(/&/g, "&amp;")
@@ -29,66 +30,76 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function makeTileHeaderSvg(width, height, labelText) {
-  const safe = labelText.replace(/[<>&"]/g, "");
+function summarizeStepProbe(step) {
+  const p = step.domProbe || {};
+  const flags = [];
+  if ((p.docOverflowX || 0) > 2) flags.push(`docOverflowX=${p.docOverflowX}px`);
+  if ((p.clippedCellsCount || 0) > 0) flags.push(`clippedCells=${p.clippedCellsCount}`);
+  if ((p.clippedButtonsCount || 0) > 0) flags.push(`clippedBtns=${p.clippedButtonsCount}`);
+  const badDialogs = (p.dialogs || []).filter((d) => d.overflowViewport);
+  if (badDialogs.length > 0) flags.push(`dialogOverflow=${badDialogs.length}`);
+  if ((step.consoleErrorsDelta || []).length > 0) flags.push(`consoleErr=${step.consoleErrorsDelta.length}`);
+  if ((step.pageErrorsDelta || []).length > 0) flags.push(`pageErr=${step.pageErrorsDelta.length}`);
+  if ((step.failedApiDelta || []).length > 0) flags.push(`apiErr=${step.failedApiDelta.length}`);
+  return {
+    ok: flags.length === 0,
+    badge: flags.length === 0 ? "DOM: OK" : `DOM: WARN (${flags.join(", ")})`,
+    flags,
+  };
+}
+
+function makeTopBannerSvg(width, height, text, isWarn) {
+  const safe = text.replace(/[<>&"]/g, "");
+  const bg = isWarn ? "#7f1d1d" : "#18181b";
+  const fg = isWarn ? "#fecaca" : "#facc15";
   return Buffer.from(
     `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">` +
-      `<rect width="${width}" height="${height}" fill="#18181b"/>` +
-      `<text x="16" y="24" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="bold" fill="#facc15">${safe}</text>` +
+      `<rect width="${width}" height="${height}" fill="${bg}"/>` +
+      `<text x="14" y="21" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" fill="${fg}">${safe}</text>` +
       `</svg>`,
   );
 }
 
 /**
- * Stitch 1..N screenshots into a clean labeled grid (16:10 tiles matching 1440x900 viewport).
+ * Stamp a 32px top metadata bar onto an individual screenshot without cropping the page content.
  */
-async function buildLabeledGrid(entries) {
-  const isSingle = entries.length === 1;
-  const cellW = isSingle ? 1280 : 900;
-  const imgH = isSingle ? 800 : 562;
-  const headerH = 36;
-  const cellH = headerH + imgH;
-  const cols = isSingle ? 1 : 2;
-  const rows = Math.ceil(entries.length / cols);
+async function encodeLabeledSingle(localFile, bannerText, isWarn) {
+  const resized = await sharp(localFile)
+    .resize({ width: 1280, withoutEnlargement: true })
+    .toBuffer({ resolveWithObject: true });
 
-  const composites = [];
-  for (let i = 0; i < entries.length; i++) {
-    const left = (i % cols) * cellW;
-    const top = Math.floor(i / cols) * cellH;
-    const headerSvg = makeTileHeaderSvg(cellW, headerH, entries[i].label);
-    const resized = await sharp(entries[i].file)
-      .resize(cellW, imgH, { fit: "contain", background: { r: 15, g: 23, b: 42, alpha: 1 } })
-      .toBuffer();
+  const imgW = resized.info.width;
+  const imgH = resized.info.height;
+  const headerH = 32;
+  const banner = makeTopBannerSvg(imgW, headerH, bannerText, isWarn);
 
-    composites.push({ input: headerSvg, left, top });
-    composites.push({ input: resized, left, top: top + headerH });
-  }
-
-  const base = sharp({
+  const composed = sharp({
     create: {
-      width: cols * cellW,
-      height: rows * cellH,
+      width: imgW,
+      height: imgH + headerH,
       channels: 4,
       background: { r: 24, g: 24, b: 27, alpha: 1 },
     },
-  }).composite(composites);
+  }).composite([
+    { input: banner, left: 0, top: 0 },
+    { input: resized.data, left: 0, top: headerH },
+  ]);
 
-  const webp = await base.clone().webp({ quality: 80 }).toBuffer();
-  const jpeg = await base.clone().jpeg({ quality: 80, mozjpeg: true }).toBuffer();
-  return { webp, jpeg };
-}
-
-async function encodeSingleWebp(localFile, width = 1280) {
-  return sharp(localFile)
-    .resize({ width, withoutEnlargement: true })
-    .webp({ quality: 78 })
-    .toBuffer();
+  const webp = await composed.clone().webp({ quality: 80 }).toBuffer();
+  const jpeg = await composed.clone().jpeg({ quality: 80, mozjpeg: true }).toBuffer();
+  return { webp, jpeg, width: imgW, height: imgH + headerH };
 }
 
 function uploadToR2ViaWrangler(buffer, key, tempPath, contentType = "image/webp") {
   fs.writeFileSync(tempPath, buffer);
   if (!process.env.CLOUDFLARE_API_TOKEN || !process.env.CLOUDFLARE_ACCOUNT_ID) {
-    return { uploaded: false, key, url: null, r2Uri: `r2://${r2Bucket}/${key}`, error: "missing CLOUDFLARE_API_TOKEN/ACCOUNT_ID" };
+    return {
+      uploaded: false,
+      key,
+      url: null,
+      r2Uri: `r2://${r2Bucket}/${key}`,
+      error: "missing CLOUDFLARE_API_TOKEN/ACCOUNT_ID",
+    };
   }
   try {
     execFileSync(
@@ -119,7 +130,7 @@ function uploadToR2ViaWrangler(buffer, key, tempPath, contentType = "image/webp"
   }
 }
 
-async function sendAuditEmail({ subject, text, html, attachments }) {
+async function sendPartEmail({ mod, partIndex, totalParts, subject, text, html, attachments }) {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!accountId || !token) {
@@ -129,7 +140,10 @@ async function sendAuditEmail({ subject, text, html, attachments }) {
     return { sent: false, reason: "UI_AUDIT_EMAIL_TO is empty" };
   }
 
+  const senderDomain = emailFrom.includes("@") ? emailFrom.split("@")[1] : "isuyee.com";
+  const threadId = `<ui-audit-${mod}-${runId}@${senderDomain}>`;
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/email/sending/send`;
+
   const basePayload = {
     to: emailTo,
     from: { address: emailFrom, name: emailFromName },
@@ -137,7 +151,11 @@ async function sendAuditEmail({ subject, text, html, attachments }) {
     text,
     html,
     headers: {
+      "In-Reply-To": threadId,
+      References: threadId,
       "X-Vox-Source": "ui-audit",
+      "X-Vox-Module": mod,
+      "X-Vox-Part": `${partIndex}/${totalParts}`,
       "X-Vox-Run-Id": String(runId),
       "X-Vox-Repo": repo || "keitaro-benchmark-cf",
     },
@@ -162,21 +180,30 @@ async function sendAuditEmail({ subject, text, html, attachments }) {
     return { ok: res.ok && parsed?.success !== false, status: res.status, body: parsed || raw.slice(0, 400) };
   }
 
-  // Attempt 1: send with JPEG collage attachments so user can copy/paste directly into Gemini Web
   if (attachments.length > 0) {
     const withAtt = await postEmail({ ...basePayload, attachments });
     if (withAtt.ok) {
-      return { sent: true, withAttachments: true, attachmentCount: attachments.length, to: emailTo, response: withAtt.body };
+      return {
+        sent: true,
+        withAttachments: true,
+        attachmentCount: attachments.length,
+        totalBytes: attachments.reduce((acc, a) => acc + Math.round((a.content.length * 3) / 4), 0),
+        to: emailTo,
+        messageId: withAtt.body?.result?.message_id || null,
+      };
     }
-    console.warn("[ui-audit] Email with attachments failed, retrying without attachments:", withAtt.status, JSON.stringify(withAtt.body));
+    console.warn(
+      `[ui-audit] Part ${partIndex}/${totalParts} email with attachments failed (${withAtt.status}), retrying without attachments:`,
+      JSON.stringify(withAtt.body),
+    );
   }
 
-  // Attempt 2: fallback without attachments (links to GitHub Actions Artifacts & R2 remain in body)
-  const fallbackNote = "\n\n(注：图片附件因发送接口限制未内嵌，请直接从上方 GitHub Actions Artifacts 或 R2 目录下载拼图后粘贴至网页版 Gemini。)";
+  const fallbackNote =
+    "\n\n(注：本分卷图片附件因发送接口限制未内嵌，请直接从 GitHub Actions Artifacts 或 R2 目录下载本分卷高清图后粘贴至网页版 Gemini。)";
   const withoutAtt = await postEmail({
     ...basePayload,
     text: text + fallbackNote,
-    html: html + `<p style="color:#b45309;font-size:12px;">注：图片附件因发送接口限制未内嵌，请直接从上方 GitHub Actions Artifacts 或 R2 目录下载拼图后粘贴至网页版 Gemini。</p>`,
+    html: html + `<p style="color:#b45309;font-size:12px;">注：本分卷图片附件因发送接口限制未内嵌，请直接从 GitHub Actions Artifacts 或 R2 目录下载本分卷高清图后粘贴至网页版 Gemini。</p>`,
   });
   return {
     sent: withoutAtt.ok,
@@ -193,17 +220,13 @@ if (!fs.existsSync(artifactRoot)) {
   process.exit(0);
 }
 
-const modules = fs
+const moduleDirs = fs
   .readdirSync(artifactRoot)
   .filter((d) => fs.statSync(path.join(artifactRoot, d)).isDirectory())
   .sort();
 
-const initialShotsForCross = [];
-const emailAttachments = [];
-const r2BasePrefix = `ui-audit/keitaro-benchmark-cf/${runId}-${runNonce}`;
-
 const runSummary = {
-  mode: "gemini-web-handoff",
+  mode: "gemini-web-multipart-handoff",
   runId,
   runNonce,
   repo,
@@ -213,208 +236,188 @@ const runSummary = {
   dataMode,
   healthSummary,
   r2Bucket,
-  r2Prefix: `r2://${r2Bucket}/${r2BasePrefix}/`,
   modules: [],
-  crossPage: null,
-  email: null,
 };
 
-for (const mod of modules) {
+for (const mod of moduleDirs) {
   const modDir = path.join(artifactRoot, mod);
-  const pngs = fs.readdirSync(modDir).filter((f) => f.endsWith(".png")).sort();
-  if (pngs.length === 0) continue;
+  const manifestPath = path.join(modDir, "manifest.json");
+  if (!fs.existsSync(manifestPath)) continue;
 
-  const stepEntries = [];
-  const stepUploads = [];
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  const parts = Array.isArray(manifest.parts) ? manifest.parts : [];
+  const totalParts = parts.length;
+  const r2ModPrefix = `ui-audit/keitaro-benchmark-cf/${mod}/${runId}-${runNonce}`;
 
-  for (let i = 0; i < pngs.length; i++) {
-    const file = pngs[i];
-    const fullPath = path.join(modDir, file);
-    if (file === "01_initial.png") {
-      initialShotsForCross.push({ mod, file: fullPath, label: `[Tile ${initialShotsForCross.length + 1}] Module: ${mod}` });
-    }
-    const stepLabel = `[Step ${i + 1}] ${mod} / ${file.replace(/\.png$/, "")}`;
-    stepEntries.push({ file: fullPath, label: stepLabel });
-
-    const webpBuf = await encodeSingleWebp(fullPath);
-    const webpName = file.replace(/\.png$/, ".webp");
-    const r2Key = `${r2BasePrefix}/${mod}/${webpName}`;
-    const up = uploadToR2ViaWrangler(webpBuf, r2Key, path.join(modDir, webpName), "image/webp");
-    stepUploads.push({ file: webpName, ...up });
-  }
-
-  // Build single-module multi-step strip (WebP for R2 + JPEG for Gmail attachment)
-  const strip = await buildLabeledGrid(stepEntries);
-  const stripWebpPath = path.join(artifactRoot, `${mod}-strip.webp`);
-  const stripJpgPath = path.join(artifactRoot, `${mod}-strip.jpg`);
-  fs.writeFileSync(stripJpgPath, strip.jpeg);
-
-  const stripUpload = uploadToR2ViaWrangler(
-    strip.webp,
-    `${r2BasePrefix}/${mod}/${mod}-strip.webp`,
-    stripWebpPath,
-    "image/webp",
-  );
-
-  emailAttachments.push({
-    filename: `${mod}-strip.jpg`,
-    type: "image/jpeg",
-    content: strip.jpeg.toString("base64"),
-    disposition: "attachment",
-  });
-
-  const telemetryPath = path.join(modDir, "telemetry.json");
-  const telemetry = fs.existsSync(telemetryPath)
-    ? JSON.parse(fs.readFileSync(telemetryPath, "utf8"))
-    : { consoleErrors: [], pageErrors: [], failedApiRequests: [], steps: [] };
-
-  runSummary.modules.push({
+  const modResult = {
     module: mod,
-    screenshots: stepUploads.length,
-    r2Uploaded: stepUploads.filter((u) => u.uploaded).length,
-    r2Folder: `r2://${r2Bucket}/${r2BasePrefix}/${mod}/`,
-    stripFile: `${mod}-strip.jpg`,
-    stripBytes: strip.jpeg.length,
-    stripR2Uri: stripUpload.r2Uri,
-    stripPublicUrl: stripUpload.url,
-    steps: (telemetry.steps || []).map((s) => s.name),
-    consoleErrorCount: (telemetry.consoleErrors || []).length,
-    pageErrorCount: (telemetry.pageErrors || []).length,
-    failedApiCount: (telemetry.failedApiRequests || []).length,
-    telemetry,
-  });
-}
-
-// Build cross-page consistency collage when 2+ modules captured
-if ((crossPage || initialShotsForCross.length >= 2) && initialShotsForCross.length >= 2) {
-  const collage = await buildLabeledGrid(initialShotsForCross);
-  const collageWebpPath = path.join(artifactRoot, "cross-page-collage.webp");
-  const collageJpgPath = path.join(artifactRoot, "cross-page-collage.jpg");
-  fs.writeFileSync(collageJpgPath, collage.jpeg);
-
-  const collageUpload = uploadToR2ViaWrangler(
-    collage.webp,
-    `${r2BasePrefix}/cross/cross-page-collage.webp`,
-    collageWebpPath,
-    "image/webp",
-  );
-
-  emailAttachments.push({
-    filename: "cross-page-collage.jpg",
-    type: "image/jpeg",
-    content: collage.jpeg.toString("base64"),
-    disposition: "attachment",
-  });
-
-  runSummary.crossPage = {
-    modules: initialShotsForCross.map((e) => e.mod),
-    collageFile: "cross-page-collage.jpg",
-    collageBytes: collage.jpeg.length,
-    r2Uploaded: collageUpload.uploaded,
-    r2Uri: collageUpload.r2Uri,
-    publicUrl: collageUpload.url,
+    totalParts,
+    totalScreenshots: 0,
+    totalR2Uploaded: 0,
+    r2Prefix: `r2://${r2Bucket}/${r2ModPrefix}/`,
+    consoleErrorCount: (manifest.consoleErrors || []).length,
+    pageErrorCount: (manifest.pageErrors || []).length,
+    failedApiCount: (manifest.failedApiRequests || []).length,
+    parts: [],
   };
-}
 
-// Compose concise handoff email for Gemini Web visual review
-const modNames = runSummary.modules.map((m) => m.module).join(", ") || "none";
-const subject = `[UI-AUDIT] ${repo || "keitaro-benchmark-cf"} Run #${runId} (${modNames}) — 待网页版 Gemini 评审`;
+  for (const part of parts) {
+    const partDir = path.join(modDir, part.partId);
+    const steps = Array.isArray(part.steps) ? part.steps : [];
+    const attachments = [];
+    const stepReports = [];
+    let partR2Uploaded = 0;
 
-const geminiPromptLine = `请按设计契约评审这些 UI Audit 拼图（Run ${runId}，分支 ${branchName || "feat/ui-audit-demo"} @ ${commitSha || "n/a"}），并通过 Modal Gemini MCP 读取该 Run 遥测后把评审报告分别写回对应模块 Issue。`;
+    for (const step of steps) {
+      const pngPath = path.join(partDir, step.file);
+      if (!fs.existsSync(pngPath)) continue;
 
-const textLines = [
-  `UI Audit 截图采集已完成（零 Workers AI，待网页版 Gemini 视觉评审）`,
-  ``,
-  `=== RUN SUMMARY ===`,
-  `Repo: ${repo}`,
-  `Branch / Commit: ${branchName} @ ${commitSha}`,
-  `Run ID: ${runId}`,
-  `Data Mode: ${dataMode} (/api/health: ${healthSummary})`,
-  `Actions Run & Artifacts: ${runUrl}`,
-  `R2 Archive Prefix: ${runSummary.r2Prefix}`,
-  ``,
-  `=== MODULE STRIPS (${runSummary.modules.length}) ===`,
-  ...runSummary.modules.map(
-    (m) =>
-      `- ${m.module}: ${m.screenshots} steps (${m.steps.join(", ")}) | consoleErr=${m.consoleErrorCount}, pageErr=${m.pageErrorCount}, apiErr=${m.failedApiCount} | file=${m.stripFile} (${Math.round(m.stripBytes / 1024)}KB) | R2=${m.stripR2Uri}`,
-  ),
-  ...(runSummary.crossPage
-    ? [
-        ``,
-        `=== CROSS-PAGE COLLAGE ===`,
-        `- modules: ${runSummary.crossPage.modules.join(" vs ")} | file=${runSummary.crossPage.collageFile} (${Math.round(runSummary.crossPage.collageBytes / 1024)}KB) | R2=${runSummary.crossPage.r2Uri}`,
-      ]
-    : []),
-  ``,
-  `=== 下一步（3 秒交给网页版 Gemini）===`,
-  `1. 复制或下载本邮件附件中的拼图（${emailAttachments.map((a) => a.filename).join(", ")}）`,
-  `2. 粘贴到网页版 Gemini 对话框并发送下面这句提示词：`,
-  geminiPromptLine,
-];
+      const probeSummary = summarizeStepProbe(step);
+      const vp = step.domProbe?.viewport ? `${step.domProbe.viewport.width}x${step.domProbe.viewport.height}` : "";
+      const bannerText = `[${mod} | Part ${part.partIndex}/${totalParts} | ${step.file.replace(/\.png$/, "")} | ${vp} | ${probeSummary.badge}]`;
 
-const moduleRowsHtml = runSummary.modules
-  .map(
-    (m) =>
-      `<tr>` +
-      `<td style="padding:6px 8px;border:1px solid #e2e8f0;"><strong>${escapeHtml(m.module)}</strong></td>` +
-      `<td style="padding:6px 8px;border:1px solid #e2e8f0;">${escapeHtml(m.steps.join(", "))}</td>` +
-      `<td style="padding:6px 8px;border:1px solid #e2e8f0;">console:${m.consoleErrorCount} / page:${m.pageErrorCount} / api:${m.failedApiCount}</td>` +
-      `<td style="padding:6px 8px;border:1px solid #e2e8f0;"><code>${escapeHtml(m.stripFile)}</code> (${Math.round(m.stripBytes / 1024)}KB)</td>` +
-      `</tr>`,
-  )
-  .join("");
+      const encoded = await encodeLabeledSingle(pngPath, bannerText, !probeSummary.ok);
+      const webpName = step.file.replace(/\.png$/, ".webp");
+      const jpgName = `p${part.partIndex}_${step.file.replace(/\.png$/, ".jpg")}`;
 
-const htmlBody = `
-<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:720px;margin:0 auto;color:#0f172a;">
-  <div style="background:#0f172a;color:#f8fafc;padding:16px 20px;border-radius:8px 8px 0 0;">
-    <div style="font-size:12px;color:#94a3b8;">UI Audit Handoff &bull; Zero-API-Key Mode (Gemini Web)</div>
-    <h2 style="margin:6px 0 0;font-size:18px;">Run #${escapeHtml(runId)} — 模块：${escapeHtml(modNames)}</h2>
+      const webpLocalPath = path.join(partDir, webpName);
+      const jpgLocalPath = path.join(partDir, jpgName);
+      fs.writeFileSync(jpgLocalPath, encoded.jpeg);
+
+      const r2Key = `${r2ModPrefix}/${part.partId}/${webpName}`;
+      const up = uploadToR2ViaWrangler(encoded.webp, r2Key, webpLocalPath, "image/webp");
+      if (up.uploaded) partR2Uploaded += 1;
+
+      attachments.push({
+        filename: jpgName,
+        type: "image/jpeg",
+        content: encoded.jpeg.toString("base64"),
+        disposition: "attachment",
+      });
+
+      stepReports.push({
+        file: jpgName,
+        name: step.name,
+        note: step.note || "",
+        bytes: encoded.jpeg.length,
+        r2Uri: up.r2Uri,
+        r2Uploaded: up.uploaded,
+        probeOk: probeSummary.ok,
+        probeBadge: probeSummary.badge,
+        domProbe: step.domProbe,
+      });
+    }
+
+    modResult.totalScreenshots += stepReports.length;
+    modResult.totalR2Uploaded += partR2Uploaded;
+
+    const warnCount = stepReports.filter((s) => !s.probeOk).length;
+    const statusTag = warnCount > 0 ? `⚠️ DOM告警 ${warnCount}` : "✅ DOM正常";
+    const subject = `[UI-AUDIT][${mod}][Part ${part.partIndex}/${totalParts}] Run #${runId} — ${part.partTitle} (${stepReports.length}图 | ${statusTag})`;
+    const geminiPromptLine = `请按设计契约评审模块 ${mod} 的 Part ${part.partIndex}/${totalParts}（${part.partTitle}，Run ${runId}，分支 ${branchName || "feat/ui-audit-demo"} @ ${commitSha || "n/a"}，共 ${stepReports.length} 张图），结合 DOM 探针输出 P0/P1/P2 评审意见；等我审完所有 Part 后统一通过 Modal Gemini MCP 汇总写回模块 Issue。`;
+
+    const textLines = [
+      `模块 ${mod} — Part ${part.partIndex}/${totalParts}：${part.partTitle}`,
+      `审查焦点：${part.focus}`,
+      `环境：${dataMode} (/api/health: ${healthSummary}) | 分支：${branchName} @ ${commitSha}`,
+      `R2 分卷目录：r2://${r2Bucket}/${r2ModPrefix}/${part.partId}/`,
+      `Actions Run：${runUrl}`,
+      ``,
+      `=== 本分卷截图与 DOM 几何探针 (${stepReports.length} 张) ===`,
+      ...stepReports.map(
+        (s) =>
+          `- ${s.file} (${Math.round(s.bytes / 1024)}KB) | ${s.probeBadge} | ${s.note}`,
+      ),
+      ``,
+      `=== 粘贴给网页版 Gemini 的提示词（附本邮件 ${stepReports.length} 张图）===`,
+      geminiPromptLine,
+    ];
+
+    const rowsHtml = stepReports
+      .map((s) => {
+        const badgeColor = s.probeOk ? "#15803d" : "#b91c1c";
+        const extra =
+          !s.probeOk && s.domProbe
+            ? `<br/><span style="color:#991b1b;font-size:11px;">overflowX=${s.domProbe.docOverflowX}, clippedCells=${s.domProbe.clippedCellsCount}, clippedBtns=${s.domProbe.clippedButtonsCount}</span>`
+            : "";
+        return (
+          `<tr>` +
+          `<td style="padding:6px 8px;border:1px solid #e2e8f0;"><code>${escapeHtml(s.file)}</code> (${Math.round(s.bytes / 1024)}KB)</td>` +
+          `<td style="padding:6px 8px;border:1px solid #e2e8f0;">${escapeHtml(s.note)}</td>` +
+          `<td style="padding:6px 8px;border:1px solid #e2e8f0;color:${badgeColor};font-weight:600;">${escapeHtml(s.probeBadge)}${extra}</td>` +
+          `</tr>`
+        );
+      })
+      .join("");
+
+    const htmlBody = `
+<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:760px;margin:0 auto;color:#0f172a;">
+  <div style="background:#0f172a;color:#f8fafc;padding:14px 18px;border-radius:8px 8px 0 0;">
+    <div style="font-size:12px;color:#94a3b8;">UI Audit 独立模块分卷 &bull; ${escapeHtml(mod)} &bull; Part ${part.partIndex}/${totalParts}</div>
+    <h2 style="margin:6px 0 0;font-size:17px;">${escapeHtml(part.partTitle)}（${stepReports.length} 张高清独立图）</h2>
   </div>
-  <div style="border:1px solid #cbd5e1;border-top:0;padding:18px 20px;border-radius:0 0 8px 8px;">
-    <ul style="font-size:13px;line-height:1.7;padding-left:18px;margin-top:0;">
+  <div style="border:1px solid #cbd5e1;border-top:0;padding:16px 18px;border-radius:0 0 8px 8px;">
+    <p style="margin:0 0 10px;font-size:13px;color:#334155;"><strong>审查焦点：</strong>${escapeHtml(part.focus)}</p>
+    <ul style="font-size:12px;line-height:1.65;padding-left:18px;margin:0 0 12px;color:#475569;">
       <li><strong>分支 / 提交</strong>：<code>${escapeHtml(branchName)}</code> @ <code>${escapeHtml(commitSha)}</code></li>
       <li><strong>环境 / Health</strong>：<code>${escapeHtml(dataMode)}</code> (<code>${escapeHtml(healthSummary)}</code>)</li>
-      <li><strong>R2 归档目录</strong>：<code>${escapeHtml(runSummary.r2Prefix)}</code></li>
+      <li><strong>R2 分卷归档</strong>：<code>r2://${escapeHtml(r2Bucket)}/${escapeHtml(r2ModPrefix)}/${escapeHtml(part.partId)}/</code></li>
       <li><strong>Actions Run</strong>：<a href="${escapeHtml(runUrl)}">${escapeHtml(runUrl)}</a></li>
     </ul>
-    <table style="width:100%;border-collapse:collapse;font-size:13px;margin:14px 0;">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin:10px 0;">
       <thead>
         <tr style="background:#f8fafc;">
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">模块</th>
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">交互步骤</th>
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">遥测异常</th>
-          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">附件拼图</th>
+          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">附件图片</th>
+          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">交互步骤说明</th>
+          <th style="padding:6px 8px;border:1px solid #e2e8f0;text-align:left;">DOM 几何探针</th>
         </tr>
       </thead>
-      <tbody>${moduleRowsHtml}</tbody>
+      <tbody>${rowsHtml}</tbody>
     </table>
-    ${
-      runSummary.crossPage
-        ? `<p style="font-size:13px;"><strong>跨页一致性拼图</strong>：<code>${escapeHtml(runSummary.crossPage.collageFile)}</code>（${escapeHtml(runSummary.crossPage.modules.join(" vs "))}，${Math.round(runSummary.crossPage.collageBytes / 1024)}KB）</p>`
-        : ""
-    }
-    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:12px 14px;font-size:13px;margin-top:14px;">
-      <strong>复制粘贴到网页版 Gemini 的指令（附本邮件拼图）：</strong><br/>
-      <pre style="white-space:pre-wrap;margin:8px 0 0;font-family:monospace;color:#1e3a8a;">${escapeHtml(geminiPromptLine)}</pre>
+    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:10px 12px;font-size:12px;margin-top:12px;">
+      <strong>复制粘贴到网页版 Gemini 的指令（拖入本邮件全部 ${stepReports.length} 张附件图）：</strong>
+      <pre style="white-space:pre-wrap;margin:6px 0 0;font-family:monospace;color:#1e3a8a;">${escapeHtml(geminiPromptLine)}</pre>
     </div>
   </div>
 </div>
 `.trim();
 
-runSummary.email = await sendAuditEmail({
-  subject,
-  text: textLines.join("\n"),
-  html: htmlBody,
-  attachments: emailAttachments,
-});
+    const emailRes = await sendPartEmail({
+      mod,
+      partIndex: part.partIndex,
+      totalParts,
+      subject,
+      text: textLines.join("\n"),
+      html: htmlBody,
+      attachments,
+    });
+
+    modResult.parts.push({
+      partId: part.partId,
+      partIndex: part.partIndex,
+      partTitle: part.partTitle,
+      screenshots: stepReports.length,
+      r2Uploaded: partR2Uploaded,
+      domWarnings: warnCount,
+      email: emailRes,
+    });
+
+    // Brief pause between part emails to keep Gmail threading & Cloudflare Email Sending smooth
+    if (part.partIndex < totalParts) {
+      await sleep(1500);
+    }
+  }
+
+  uploadToR2ViaWrangler(
+    Buffer.from(JSON.stringify(manifest, null, 2), "utf8"),
+    `${r2ModPrefix}/manifest.json`,
+    path.join(modDir, "manifest.json"),
+    "application/json",
+  );
+
+  runSummary.modules.push(modResult);
+}
 
 const summaryPath = path.join(artifactRoot, "summary.json");
 fs.writeFileSync(summaryPath, JSON.stringify(runSummary, null, 2));
-uploadToR2ViaWrangler(
-  Buffer.from(JSON.stringify(runSummary, null, 2), "utf8"),
-  `${r2BasePrefix}/summary.json`,
-  summaryPath,
-  "application/json",
-);
-
-console.log("[ui-audit] summary:", JSON.stringify({ ...runSummary, modules: runSummary.modules.map(({ telemetry: _t, ...rest }) => rest) }, null, 2));
+console.log("[ui-audit] summary:", JSON.stringify(runSummary, null, 2));
