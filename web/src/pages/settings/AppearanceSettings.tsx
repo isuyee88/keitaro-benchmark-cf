@@ -7,27 +7,24 @@ import { useTranslation } from "react-i18next";
 
 import {
   ACCENT_CHANGE_EVENT,
+  ACCENT_KEYS,
   ACCENT_VALUES,
   loadAccent,
   loadThemeMode,
   setAccent,
   setThemeMode,
   THEME_CHANGE_EVENT,
+  THEME_MODES,
   type AccentKey,
   type ThemeMode,
 } from "../../lib/theme";
 import { RadioLine, SettingsShell, SettingsRow } from "./SettingsShell";
 
-const PRESETS: readonly ThemeMode[] = ["auto", "light", "soft", "dark", "dark-hc"];
-// #1148：色板圆点取 theme.ts ACCENT_VALUES 单一真源（浅色档取值与原硬编码逐字相等），
-// 本页不再保存第二份 accent 色值。
-const ACCENTS: readonly AccentKey[] = ["blue", "green", "violet"];
-
 function ThemePresetOptions({ mode, onChange }: { mode: ThemeMode; onChange: (mode: ThemeMode) => void }) {
   const { t } = useTranslation();
   return (
     <>
-      {PRESETS.map((preset) => (
+      {THEME_MODES.map((preset) => (
         <div key={preset} className="mb-3">
           <RadioLine name="tc-theme-mode" value={preset} current={mode} onChange={(v) => onChange(v as ThemeMode)}>
             {t(`shell.theme.${preset}`)}
@@ -43,7 +40,7 @@ function AccentOptions({ accent, onChange }: { accent: AccentKey; onChange: (acc
   const { t } = useTranslation();
   return (
     <>
-      {ACCENTS.map((accentKey) => (
+      {ACCENT_KEYS.map((accentKey) => (
         <div key={accentKey} className="mb-3">
           <RadioLine name="tc-accent-key" value={accentKey} current={accent} onChange={(v) => onChange(v as AccentKey)}>
             <span className="inline-flex items-center gap-2">

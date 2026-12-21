@@ -32,13 +32,30 @@ export interface OptimizerThresholds {
   minRoiScaleUp?: number;
 }
 
+export interface AipProposalMeta {
+  aipReadOnly?: boolean;
+  executionMode?: "legacy" | "aip_readonly";
+  accountScope?: string;
+  window?: string;
+  deadline?: string;
+  version?: string;
+  costSource?: string;
+  blockCode?: string;
+  feishuReceipt?: string;
+}
+
 export interface ProposalDraft {
   campaignId: string;
   targetType: OptimizerInputRow["targetType"];
   targetId: string;
   action: "pause" | "blacklist" | "scale_up" | "lower_bid";
   reason: string;
-  metrics: { clicks: number; conversions: number; spend: number; revenue: number; roi: number };
+  metrics: { clicks: number; conversions: number; spend: number; revenue: number; roi: number } & AipProposalMeta;
+}
+
+export function isAipReadOnlyProposal(proposal: Pick<StoredProposal, "id" | "metrics">): boolean {
+  const m = proposal.metrics as AipProposalMeta | undefined;
+  return proposal.id.startsWith("aip:") || m?.aipReadOnly === true || m?.executionMode === "aip_readonly";
 }
 
 export interface StoredProposal extends ProposalDraft {
@@ -224,7 +241,7 @@ export async function getProposalById(db: DbLike, id: string): Promise<StoredPro
 
 export interface ExecuteProposalResult {
   ok: boolean;
-  code: "executed" | "not_found" | "invalid_state" | "unsupported_action" | "target_not_found";
+  code: "executed" | "not_found" | "invalid_state" | "aip_readonly" | "unsupported_action" | "target_not_found";
   proposal?: StoredProposal;
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
@@ -340,6 +357,9 @@ export async function executeApprovedProposal(
   if (!proposal) return { ok: false, code: "not_found" };
   if (proposal.status !== "approved") {
     return { ok: false, code: "invalid_state", proposal };
+  }
+  if (isAipReadOnlyProposal(proposal)) {
+    return { ok: false, code: "aip_readonly", proposal };
   }
 
   const handler = TARGET_ACTION_HANDLERS[`${proposal.targetType}:${proposal.action}`];

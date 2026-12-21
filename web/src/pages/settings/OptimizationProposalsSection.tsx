@@ -1,64 +1,98 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Group, Table } from "@mantine/core";
+import { Badge, Button, Group, SegmentedControl, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { apiFetch } from "../../lib/api";
 import { safeErrorMessage } from "../../lib/safe-error";
 import { decideProposal, type ProposalDecisionResult } from "../../lib/proposal-flow";
+import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
+import ProposalEvidenceDrawer, {
+  isAipReadOnlyItem,
+  KNOWN_PROPOSAL_STATUSES,
+  proposalStatusColor,
+  type ProposalItem,
+} from "./ProposalEvidenceDrawer";
 
-interface ProposalItem {
-  id: string;
-  campaignId: string;
-  targetType: string;
-  targetId: string;
-  action: "pause" | "blacklist" | "scale_up" | "lower_bid";
-  reason: string;
-  metrics: { clicks: number; conversions: number; spend: number; revenue: number; roi: number };
-  status: string;
-  reviewedBy: string | null;
-  createdAt: string;
-}
+type StatusFilter = "pending" | "approved" | "rejected" | "executed" | "all";
 
-function ProposalsList({
-  items,
+function buildProposalColumns({
+  t,
   busy,
   onDecide,
+  onInspect,
 }: {
-  items: ProposalItem[];
+  t: ReturnType<typeof useTranslation>["t"];
   busy: boolean;
-  onDecide: (id: string, decision: "approved" | "rejected") => void;
-}) {
-  const { t } = useTranslation();
-  if (items.length === 0)
-    return (
-      <p className="text-xs text-[var(--tc-muted)]">
-        {t("settings.proposals.empty", { defaultValue: "No pending optimization proposals." })}
-      </p>
-    );
-  return (
-    <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
-      <Table.Tbody>
-        {items.map((p) => (
-          <Table.Tr key={p.id}>
-            <Table.Td>
-              <strong className="uppercase">{p.action}</strong> · Campaign #{p.campaignId} · {p.targetType}{" "}
-              <code className="font-mono">{p.targetId}</code> — {p.reason}
-            </Table.Td>
-            <Table.Td w={170} style={{ textAlign: "right" }}>
-              <Group gap={4} justify="flex-end" wrap="nowrap">
-                <Button size="xs" disabled={busy} onClick={() => onDecide(p.id, "approved")}>
+  onDecide: (item: ProposalItem, decision: "approved" | "rejected") => void;
+  onInspect: (item: ProposalItem, triggerEl: HTMLElement | null) => void;
+}): TcDataTableColumn<ProposalItem>[] {
+  return [
+    {
+      accessor: "action",
+      title: t("settings.proposals.colAction", { defaultValue: "Action" }),
+      width: 110,
+      render: (p) => <strong className="uppercase">{p.action}</strong>,
+    },
+    {
+      accessor: "targetId",
+      title: t("settings.proposals.colTarget", { defaultValue: "Target" }),
+      render: (p) => (
+        <span className="text-xs">
+          Campaign #{p.campaignId} · {p.targetType} <code className="font-mono">{p.targetId}</code> — {p.reason}
+        </span>
+      ),
+    },
+    {
+      accessor: "status",
+      title: t("settings.proposals.colStatus", { defaultValue: "Status" }),
+      width: 130,
+      render: (p) => (
+        <Group gap={4} wrap="nowrap">
+          <Badge size="xs" variant="light" color={proposalStatusColor(p.status)}>
+            {p.status}
+          </Badge>
+          {isAipReadOnlyItem(p) && (
+            <Badge size="xs" variant="outline" color="violet">
+              AIP
+            </Badge>
+          )}
+        </Group>
+      ),
+    },
+    {
+      accessor: "actions",
+      title: t("settings.proposals.colActions", { defaultValue: "Actions" }),
+      width: 260,
+      textAlign: "right",
+      render: (p) => {
+        const readOnly = isAipReadOnlyItem(p);
+        const canExecute = !readOnly && p.status === "pending" && KNOWN_PROPOSAL_STATUSES.has(p.status);
+        return (
+          <Group gap={6} justify="flex-end" wrap="nowrap">
+            <Button
+              size="xs"
+              mih={36}
+              variant="subtle"
+              onClick={(e) => onInspect(p, e.currentTarget)}
+              data-testid={`proposal-evidence-${p.id}`}
+            >
+              {t("settings.proposals.evidence", { defaultValue: "Evidence" })}
+            </Button>
+            {canExecute && (
+              <>
+                <Button size="xs" mih={36} disabled={busy} onClick={() => onDecide(p, "approved")}>
                   {t("settings.proposals.approveApply", { defaultValue: "Approve & apply" })}
                 </Button>
-                <Button size="xs" variant="default" disabled={busy} onClick={() => onDecide(p.id, "rejected")}>
+                <Button size="xs" mih={36} variant="default" disabled={busy} onClick={() => onDecide(p, "rejected")}>
                   {t("settings.proposals.reject", { defaultValue: "Reject" })}
                 </Button>
-              </Group>
-            </Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
-  );
+              </>
+            )}
+          </Group>
+        );
+      },
+    },
+  ];
 }
 
 /** 列表三态：加载 / 失败（可重试）/ 成功（含真实空态），失败不得伪装成“没有提案”。 */
@@ -66,6 +100,7 @@ function ProposalListRegion({
   listQuery,
   busy,
   onDecide,
+  onInspect,
 }: {
   listQuery: {
     isLoading: boolean;
@@ -76,7 +111,8 @@ function ProposalListRegion({
     refetch: () => unknown;
   };
   busy: boolean;
-  onDecide: (id: string, decision: "approved" | "rejected") => void;
+  onDecide: (item: ProposalItem, decision: "approved" | "rejected") => void;
+  onInspect: (item: ProposalItem, triggerEl: HTMLElement | null) => void;
 }) {
   const { t } = useTranslation();
   if (listQuery.isLoading) {
@@ -99,16 +135,43 @@ function ProposalListRegion({
             defaultValue: `Failed to load optimization proposals: ${(listQuery.error as Error).message}`,
           })}
         </span>
-        <Button size="xs" variant="default" onClick={() => void listQuery.refetch()} loading={listQuery.isFetching}>
+        <Button
+          size="xs"
+          mih={36}
+          variant="default"
+          onClick={() => void listQuery.refetch()}
+          loading={listQuery.isFetching}
+        >
           {t("common.retry", { defaultValue: "Retry" })}
         </Button>
       </div>
     );
   }
-  return <ProposalsList items={listQuery.data?.items ?? []} busy={busy} onDecide={onDecide} />;
+  const items = listQuery.data?.items ?? [];
+  if (items.length === 0) {
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        {t("settings.proposals.empty", { defaultValue: "No pending optimization proposals." })}
+      </p>
+    );
+  }
+  const columns = buildProposalColumns({ t, busy, onDecide, onInspect });
+  return (
+    <TcDataTable
+      rows={items}
+      columns={columns}
+      getKey={(r) => r.id}
+      testId="proposals-table"
+      emptyText={t("settings.proposals.empty", { defaultValue: "No pending optimization proposals." })}
+      getRowAttributes={(r) => ({ "data-testid": `proposal-row-${r.id}` })}
+      resizableColumns
+      storeColumnsKey="tc-proposals-cols-v1"
+      columnToggleKey="tc-proposals-vis-v1"
+    />
+  );
 }
 
-/** 扫描与审批动作：Approve 必须走后端 /review + /apply 两步（见 proposal-flow.ts）。 */
+/** 扫描与审批动作：Legacy Approve 走 /review + /apply；AIP 仅走只读隔离（不调用 /apply）。 */
 function useProposalActions() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -136,8 +199,8 @@ function useProposalActions() {
       setError(safeErrorMessage(e, t("settings.proposals.scanFailed", { defaultValue: "Failed to scan zones." })));
     },
   });
-  const decide = useMutation<ProposalDecisionResult, Error, { id: string; decision: "approved" | "rejected" }>({
-    mutationFn: ({ id, decision }) =>
+  const decide = useMutation<ProposalDecisionResult, Error, { item: ProposalItem; decision: "approved" | "rejected" }>({
+    mutationFn: ({ item, decision }) =>
       decideProposal(
         {
           review: (proposalId, value) =>
@@ -151,8 +214,9 @@ function useProposalActions() {
               body: JSON.stringify({}),
             }),
         },
-        id,
+        item.id,
         decision,
+        { executionMode: isAipReadOnlyItem(item) ? "aip_readonly" : "legacy" },
       ),
     onSuccess: (res) => {
       setNotice(res.notice);
@@ -172,11 +236,21 @@ function useProposalActions() {
 export default function OptimizationProposalsSection() {
   const { t } = useTranslation();
   const { notice, error, scan, decide } = useProposalActions();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("pending");
+  const [inspected, setInspected] = useState<ProposalItem | null>(null);
+  const lastTriggerRef = useRef<HTMLElement | null>(null);
+  const queryPath = statusFilter === "all" ? "/api/admin/proposals" : `/api/admin/proposals?status=${statusFilter}`;
+
   const listQuery = useQuery({
-    queryKey: ["optimization-proposals"],
-    queryFn: () => apiFetch<{ ok: true; items: ProposalItem[] }>("/api/admin/proposals?status=pending"),
+    queryKey: ["optimization-proposals", statusFilter],
+    queryFn: () => apiFetch<{ ok: true; items: ProposalItem[] }>(queryPath),
     retry: false,
   });
+
+  const handleCloseDrawer = () => {
+    setInspected(null);
+    lastTriggerRef.current?.focus();
+  };
 
   return (
     <section className="mb-6 space-y-3 rounded border border-[var(--tc-border)] p-4" data-testid="proposals-section">
@@ -185,25 +259,41 @@ export default function OptimizationProposalsSection() {
           <h2 className="text-sm font-semibold text-[var(--tc-text-strong)]">
             {t("settings.proposals.title", { defaultValue: "Optimization Proposals (Approve & Execute)" })}
           </h2>
-          <p className="text-xs text-[var(--tc-muted)]">
+          <Text size="xs" c="dimmed">
             {t("settings.proposals.description", {
               defaultValue:
                 "Evaluates materialized zone performance and queues stop-loss / scale-up proposals for manual approval. Approving executes the proposal immediately; rejecting only records the decision.",
             })}
-          </p>
+          </Text>
         </div>
-        <Button size="sm" disabled={scan.isPending} onClick={() => scan.mutate()} data-testid="proposals-scan-zones">
-          {scan.isPending
-            ? t("settings.proposals.scanning", { defaultValue: "Scanning…" })
-            : t("settings.proposals.scan", { defaultValue: "Scan Zones (24h)" })}
-        </Button>
+        <Group gap="xs" wrap="wrap">
+          <SegmentedControl
+            size="xs"
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as StatusFilter)}
+            data={[
+              { label: "Pending", value: "pending" },
+              { label: "Approved", value: "approved" },
+              { label: "Executed", value: "executed" },
+              { label: "Rejected", value: "rejected" },
+              { label: "All", value: "all" },
+            ]}
+          />
+          <Button
+            size="sm"
+            mih={36}
+            disabled={scan.isPending}
+            onClick={() => scan.mutate()}
+            data-testid="proposals-scan-zones"
+          >
+            {scan.isPending
+              ? t("settings.proposals.scanning", { defaultValue: "Scanning…" })
+              : t("settings.proposals.scan", { defaultValue: "Scan Zones (24h)" })}
+          </Button>
+        </Group>
       </div>
       {notice && (
-        <p
-          role="status"
-          data-testid="proposals-notice"
-          className={`text-xs ${error ? "text-[var(--tc-text-muted)]" : "text-[var(--tc-pos)]"}`}
-        >
+        <p role="status" data-testid="proposals-notice" className="text-xs text-[var(--tc-pos)]">
           {notice}
         </p>
       )}
@@ -215,8 +305,13 @@ export default function OptimizationProposalsSection() {
       <ProposalListRegion
         listQuery={listQuery}
         busy={decide.isPending}
-        onDecide={(id, decision) => decide.mutate({ id, decision })}
+        onDecide={(item, decision) => decide.mutate({ item, decision })}
+        onInspect={(item, triggerEl) => {
+          lastTriggerRef.current = triggerEl;
+          setInspected(item);
+        }}
       />
+      <ProposalEvidenceDrawer proposal={inspected} onClose={handleCloseDrawer} />
     </section>
   );
 }

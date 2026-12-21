@@ -3,6 +3,7 @@
 // Approve 必须随后调用 apply，并把“已批准但未执行”的失败如实反馈给管理员。
 
 export type ProposalDecision = "approved" | "rejected";
+export type ProposalExecutionMode = "legacy" | "aip_readonly";
 
 export interface ProposalDecisionApi {
   review(id: string, decision: ProposalDecision): Promise<unknown>;
@@ -24,6 +25,7 @@ export async function decideProposal(
   api: ProposalDecisionApi,
   id: string,
   decision: ProposalDecision,
+  opts?: { executionMode?: ProposalExecutionMode },
 ): Promise<ProposalDecisionResult> {
   try {
     await api.review(id, decision);
@@ -37,6 +39,14 @@ export async function decideProposal(
   }
   if (decision === "rejected") {
     return { reviewed: true, applied: false, notice: `Proposal ${id} rejected.`, error: null };
+  }
+  if (opts?.executionMode === "aip_readonly") {
+    return {
+      reviewed: true,
+      applied: false,
+      notice: `AIP proposal ${id} reviewed (read-only; legacy apply disabled).`,
+      error: null,
+    };
   }
   try {
     await api.apply(id);
