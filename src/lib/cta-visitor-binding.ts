@@ -5,7 +5,7 @@ import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
 import { independentVisitorBinding } from "./independent-visitor-binding";
 import { DEFAULT_ALLOW_COLLECTING_DATA, DEFAULT_TRACKING_COOKIES } from "./settings-defaults";
-import { visitorIdentity, VISITOR_COOKIE_NAME, type VisitorBundleStub } from "./visitor-binding";
+import { verifyVisitorIdentity, type VisitorBundleStub } from "./visitor-binding";
 
 const defaultPrivacy = DEFAULT_ALLOW_COLLECTING_DATA;
 const defaultTrackingCookies = DEFAULT_TRACKING_COOKIES;
@@ -53,24 +53,9 @@ function settingAllowed(key: string | null, value: unknown, field: string, fallb
 
 /** CTA may reuse an authenticated cookie, but never creates or renews browser identity. */
 async function existingVisitor(request: Request, env: Env): Promise<string | null> {
-  const header = request.headers.get("cookie") ?? "";
-  if (header.length > 8192 || typeof env.CLICK_TOKEN_SECRET !== "string" || !env.CLICK_TOKEN_SECRET) return null;
-  const cookies = header
-    .split(";")
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith(`${VISITOR_COOKIE_NAME}=`));
-  if (cookies.length !== 1) return null;
-  const token = cookies[0].slice(VISITOR_COOKIE_NAME.length + 1);
+  if (typeof env.CLICK_TOKEN_SECRET !== "string" || !env.CLICK_TOKEN_SECRET) return null;
   const previous = typeof env.CLICK_TOKEN_SECRET_PREVIOUS === "string" ? env.CLICK_TOKEN_SECRET_PREVIOUS : "";
-  const browser = await visitorIdentity(header, env.CLICK_TOKEN_SECRET, previous);
-  if (browser.token !== token) {
-    if (!previous) return null;
-    // Re-signing a valid previous-key cookie preserves its identity but changes its signature.
-    // Reverify against that key to distinguish rotation from visitorIdentity's invalid-cookie fallback.
-    const old = await visitorIdentity(header, previous, "");
-    if (old.token !== token || old.visitorKey !== browser.visitorKey) return null;
-  }
-  return browser.visitorKey;
+  return verifyVisitorIdentity(request.headers.get("cookie") ?? "", env.CLICK_TOKEN_SECRET, previous);
 }
 
 /** 权威行校验：Campaign 匹配、绑定档位、代次、TTL 界与隐私/追踪开关全部放行才算有效。 */

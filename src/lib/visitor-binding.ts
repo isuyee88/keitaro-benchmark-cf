@@ -133,42 +133,65 @@ async function key(secret: string): Promise<CryptoKey> {
   ]);
 }
 
+function parseVisitorCookieToken(cookieHeader: string): string | null {
+  if (cookieHeader.length > 8192) return null;
+  const values = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${VISITOR_COOKIE_NAME}=`));
+  return values.length === 1 ? values[0].slice(VISITOR_COOKIE_NAME.length + 1) : null;
+}
+
+async function verifyVisitorCookieId(
+  token: string | null,
+  currentSecret: string,
+  previousSecret: string,
+): Promise<string | null> {
+  const candidate = token ? TOKEN.exec(token) : null;
+  if (!candidate) return null;
+  const signature = Uint8Array.from(atob(candidate[2].replace(/-/g, "+").replace(/_/g, "/") + "="), (char) =>
+    char.charCodeAt(0),
+  );
+  for (const secret of [currentSecret, previousSecret]) {
+    if (
+      secret &&
+      (await crypto.subtle.verify("HMAC", await key(secret), signature, encoder.encode(`${DOMAIN}${candidate[1]}`)))
+    ) {
+      return candidate[1];
+    }
+  }
+  return null;
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Verify an existing signed cookie without minting a new identity (SSOT for CTA & read-only paths). */
+export async function verifyVisitorIdentity(
+  cookieHeader: string,
+  currentSecret: string,
+  previousSecret: string,
+): Promise<string | null> {
+  const visitorId = await verifyVisitorCookieId(parseVisitorCookieToken(cookieHeader), currentSecret, previousSecret);
+  return visitorId ? sha256Hex(visitorId) : null;
+}
+
 /** Invalid, duplicate or unsigned cookies get a new random identity; previous-key cookies rotate safely. */
 export async function visitorIdentity(
   cookieHeader: string,
   currentSecret: string,
   previousSecret: string,
 ): Promise<{ visitorKey: string; token: string }> {
-  const values =
-    cookieHeader.length <= 8192
-      ? cookieHeader
-          .split(";")
-          .map((part) => part.trim())
-          .filter((part) => part.startsWith(`${VISITOR_COOKIE_NAME}=`))
-      : [];
-  const candidate = values.length === 1 ? TOKEN.exec(values[0].slice(VISITOR_COOKIE_NAME.length + 1)) : null;
-  let visitorId = "";
-  if (candidate) {
-    const signature = Uint8Array.from(atob(candidate[2].replace(/-/g, "+").replace(/_/g, "/") + "="), (char) =>
-      char.charCodeAt(0),
-    );
-    for (const secret of [currentSecret, previousSecret]) {
-      if (
-        secret &&
-        (await crypto.subtle.verify("HMAC", await key(secret), signature, encoder.encode(`${DOMAIN}${candidate[1]}`)))
-      ) {
-        visitorId = candidate[1];
-        break;
-      }
-    }
-  }
-  visitorId ||= crypto.randomUUID();
+  const visitorId =
+    (await verifyVisitorCookieId(parseVisitorCookieToken(cookieHeader), currentSecret, previousSecret)) ||
+    crypto.randomUUID();
   const signature = new Uint8Array(
     await crypto.subtle.sign("HMAC", await key(currentSecret), encoder.encode(`${DOMAIN}${visitorId}`)),
   );
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(visitorId)));
   return {
-    visitorKey: [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+    visitorKey: await sha256Hex(visitorId),
     token: `v1.${visitorId}.${encode(signature)}`,
   };
 }
