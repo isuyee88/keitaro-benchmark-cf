@@ -38,7 +38,7 @@ on:
           - remote
           - cache
       email_to:
-        description: "Override recipient email (default: vars.UI_AUDIT_EMAIL_TO or suyee88@gmail.com)"
+        description: "Override recipient email (default: vars.UI_AUDIT_EMAIL_TO or liujiandan2019@gmail.com)"
         required: false
         default: ""
 
@@ -166,7 +166,7 @@ jobs:
       CLICK_TOKEN_SECRET_PREVIOUS: ${{ secrets.CLICK_TOKEN_SECRET_PREVIOUS }}
       R2_BUCKET: ${{ vars.UI_AUDIT_R2_BUCKET || 'cf-agent-patrol-logs' }}
       R2_PUBLIC_BASE_URL: ${{ vars.UI_AUDIT_R2_PUBLIC_BASE_URL || 'https://ui-audit-r2-proxy.suyee88.workers.dev' }}
-      UI_AUDIT_EMAIL_TO: ${{ inputs.email_to || vars.UI_AUDIT_EMAIL_TO || 'suyee88@gmail.com' }}
+      UI_AUDIT_EMAIL_TO: ${{ inputs.email_to || vars.UI_AUDIT_EMAIL_TO || 'liujiandan2019@gmail.com' }}
       UI_AUDIT_EMAIL_FROM: ${{ vars.UI_AUDIT_EMAIL_FROM || 'vox-github@isuyee.com' }}
       RUN_ID: ${{ github.run_id }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
