@@ -171,18 +171,22 @@ async function runSection<T>(c: Context<{ Bindings: Env }>, fn: () => Promise<T>
 interface DashboardRuntimeContext {
   conversionTypes: MetricConversionType[] | undefined;
   accountCurrency: string | undefined;
+  statsCacheTtlSeconds: number | undefined;
 }
 
 async function readRuntimeContextOnce(env: Env): Promise<DashboardRuntimeContext> {
-  if (!env.DOMAIN_CONFIG_CACHE) return { conversionTypes: undefined, accountCurrency: undefined };
+  if (!env.DOMAIN_CONFIG_CACHE) {
+    return { conversionTypes: undefined, accountCurrency: undefined, statsCacheTtlSeconds: undefined };
+  }
   try {
     const runtime = await loadRuntimeSettings(env);
     return {
       conversionTypes: runtime.conversionTypes,
       accountCurrency: runtime.main?.currency ?? "USD",
+      statsCacheTtlSeconds: runtime.system?.statsCacheTtlSeconds,
     };
   } catch {
-    return { conversionTypes: undefined, accountCurrency: undefined };
+    return { conversionTypes: undefined, accountCurrency: undefined, statsCacheTtlSeconds: undefined };
   }
 }
 
@@ -225,13 +229,17 @@ dashboard.get("/bootstrap", async (c) => {
   } = parsed.data;
   const kv = observeEdgeCache(edgeCache(), serverTimingRecorder(c));
   const runtimeContext = await readRuntimeContextOnce(c.env);
-  const { conversionTypes, accountCurrency } = runtimeContext;
+  const { conversionTypes, accountCurrency, statsCacheTtlSeconds } = runtimeContext;
   const seriesFilters = campaignId ? { campaignId } : {};
 
   const [summary, series, panelEntries, recent, campaigns, compare] = await Promise.all([
     includeSummary
       ? runSection(c, () =>
-          loadStatsSummary(c.env, { since, until, campaignId }, { kv, conversionTypes, accountCurrency }),
+          loadStatsSummary(
+            c.env,
+            { since, until, campaignId },
+            { kv, conversionTypes, accountCurrency, statsCacheTtlSeconds },
+          ),
         )
       : undefined,
     runSection(c, () =>
@@ -287,7 +295,7 @@ async function loadCompareSections(
 ) {
   const { compareSince, since, campaignId, bucket, timeBasis, includeSummary } = params;
   if (!compareSince) return { compareSummary: undefined, compareSeries: undefined };
-  const { conversionTypes, accountCurrency } = runtimeContext;
+  const { conversionTypes, accountCurrency, statsCacheTtlSeconds } = runtimeContext;
   const filters = campaignId ? { campaignId } : {};
   const [compareSummary, compareSeries] = await Promise.all([
     includeSummary
@@ -295,7 +303,7 @@ async function loadCompareSections(
           loadStatsSummary(
             c.env,
             { since: compareSince, until: since, campaignId },
-            { kv, conversionTypes, accountCurrency },
+            { kv, conversionTypes, accountCurrency, statsCacheTtlSeconds },
           ),
         )
       : undefined,

@@ -194,15 +194,26 @@ function buildSummaryPayload(
 
 async function resolveSummaryRuntimeContext(
   env: Env,
-  options: { conversionTypes?: MetricConversionType[]; accountCurrency?: string },
-): Promise<{ types: MetricConversionType[] | undefined; accountCurrency: string }> {
+  options: {
+    conversionTypes?: MetricConversionType[];
+    accountCurrency?: string;
+    statsCacheTtlSeconds?: number;
+  },
+): Promise<{
+  types: MetricConversionType[] | undefined;
+  accountCurrency: string;
+  statsCacheTtlSeconds: number | undefined;
+}> {
   const needsRuntime =
     Boolean(env.DOMAIN_CONFIG_CACHE) &&
-    (options.conversionTypes === undefined || options.accountCurrency === undefined);
+    (options.conversionTypes === undefined ||
+      options.accountCurrency === undefined ||
+      options.statsCacheTtlSeconds === undefined);
   const runtime = needsRuntime ? await loadRuntimeSettings(env) : undefined;
   return {
     types: options.conversionTypes ?? runtime?.conversionTypes,
     accountCurrency: options.accountCurrency ?? runtime?.main?.currency ?? "USD",
+    statsCacheTtlSeconds: options.statsCacheTtlSeconds ?? runtime?.system?.statsCacheTtlSeconds,
   };
 }
 
@@ -225,7 +236,12 @@ function buildFilteredSummaryQuery(
 export async function loadStatsSummary(
   env: Env,
   params: { since: string; until?: string; campaignId?: string },
-  options: { kv?: EdgeJsonCache; conversionTypes?: MetricConversionType[]; accountCurrency?: string } = {},
+  options: {
+    kv?: EdgeJsonCache;
+    conversionTypes?: MetricConversionType[];
+    accountCurrency?: string;
+    statsCacheTtlSeconds?: number;
+  } = {},
 ): Promise<StatsSummaryPayload> {
   const { since, until, campaignId } = params;
   const dataset = clickAeDataset(env.ENVIRONMENT);
@@ -235,7 +251,11 @@ export async function loadStatsSummary(
 
   // #49 口径开关：conversion types 的 includeInConversions / includeInRevenue 接入汇总。
   // DOMAIN_CONFIG_CACHE 缺失（纯单测环境）时用旧 SQL，indexes.test 的覆盖索引断言不受影响。
-  const { types, accountCurrency } = await resolveSummaryRuntimeContext(env, options);
+  const {
+    types,
+    accountCurrency,
+    statsCacheTtlSeconds: statsTtlOverride,
+  } = await resolveSummaryRuntimeContext(env, options);
   const { sql, bindings, hasUnconvertedColumn } = buildFilteredSummaryQuery(params, types, accountCurrency);
   const hasD1 = Boolean(env.DB && typeof (env.DB as Partial<D1Database>).prepare === "function");
   const [clickRows, conv, currencyRows, rumVitals] = await Promise.all([
@@ -249,14 +269,6 @@ export async function loadStatsSummary(
     accountCurrency,
     rumVitals,
   });
-  let statsTtlOverride: number | undefined;
-  if (env.DOMAIN_CONFIG_CACHE) {
-    try {
-      statsTtlOverride = (await loadRuntimeSettings(env)).system?.statsCacheTtlSeconds;
-    } catch {
-      /* fallback to env-tuning default */
-    }
-  }
   await writeCachedSummary(options.kv, cacheKey, body, statsCacheTtlSeconds(env, statsTtlOverride));
   return body;
 }
