@@ -111,34 +111,30 @@ for (const mod of MODULES) {
       await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
       await settlePage(page);
 
+      // Step 1: Initial Dashboard state
       await page.screenshot({ path: path.join(outDir, "01_initial.png"), ...SHOT_OPTS });
       telemetry.steps.push({ name: "initial", file: "01_initial.png", ok: true });
 
-      const prefBtn = page
-        .locator('[data-testid="dashboard-preferences"], button:has-text("自定义"), button:has-text("偏好"), button:has-text("筛选")')
-        .first();
-      if (await prefBtn.count()) {
-        await prefBtn.click();
+      // Step 2: Open DateRange picker popover in DashboardToolbar
+      const dateBtn = page.locator("header button[aria-expanded]").first();
+      if (await dateBtn.count()) {
+        await dateBtn.click();
         await page.waitForTimeout(400);
-        await page.screenshot({ path: path.join(outDir, "02_toolbar_interaction.png"), ...SHOT_OPTS });
-        telemetry.steps.push({ name: "toolbar_interaction", file: "02_toolbar_interaction.png", ok: true });
+        await page.screenshot({ path: path.join(outDir, "02_date_range_popover.png"), ...SHOT_OPTS });
+        telemetry.steps.push({ name: "date_range_popover", file: "02_date_range_popover.png", ok: true });
         await page.keyboard.press("Escape");
         await page.waitForTimeout(250);
       }
 
-      const maintBtn = page.getByRole("button", { name: /维护|Maintenance/ }).first();
-      if (await maintBtn.count()) {
-        await maintBtn.click().catch(() => {});
-        await page.waitForTimeout(200);
-      }
-      const statusBtn = page.getByRole("button", { name: /^状态$|^Status$/ }).first();
-      if (await statusBtn.count()) {
-        await statusBtn.click();
+      // Step 3: Open Dashboard Preferences overlay (gear ActionIcon next to dashboard-refresh)
+      const gearBtn = page.locator('[data-testid="dashboard-refresh"] + button').first();
+      if (await gearBtn.count()) {
+        await gearBtn.click();
         const dialog = page.getByRole("dialog").first();
-        await expect(dialog).toBeVisible({ timeout: 15_000 });
-        await settlePage(page);
-        await page.screenshot({ path: path.join(outDir, "03_overlay_modal.png"), ...SHOT_OPTS });
-        telemetry.steps.push({ name: "overlay_modal", file: "03_overlay_modal.png", ok: true });
+        await expect(dialog).toBeVisible({ timeout: 10_000 });
+        await page.waitForTimeout(350);
+        await page.screenshot({ path: path.join(outDir, "03_preferences_overlay.png"), ...SHOT_OPTS });
+        telemetry.steps.push({ name: "preferences_overlay", file: "03_preferences_overlay.png", ok: true });
         await page.keyboard.press("Escape");
         await page.waitForTimeout(250);
       }
@@ -149,9 +145,11 @@ for (const mod of MODULES) {
       ).toBeVisible({ timeout: 20_000 });
       await settlePage(page);
 
+      // Step 1: Initial entity list state
       await page.screenshot({ path: path.join(outDir, "01_initial.png"), ...SHOT_OPTS });
       telemetry.steps.push({ name: "initial", file: "01_initial.png", ok: true });
 
+      // Step 2: Open Column Picker popover/menu
       const colPicker = page.getByTestId("column-picker").first();
       if (await colPicker.count()) {
         await colPicker.click();
@@ -162,6 +160,7 @@ for (const mod of MODULES) {
         await page.waitForTimeout(250);
       }
 
+      // Step 3: Filter / Search interaction
       const searchBox = page.getByRole("textbox", { name: /Search|搜索/ }).first();
       if (await searchBox.count()) {
         await searchBox.fill("test");
