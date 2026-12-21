@@ -6,10 +6,10 @@
  */
 import { app } from "./app";
 import { scheduled } from "./cron";
-import { handlePlacementTelemetryQueue } from "./lib/placement-telemetry";
+import { dispatchQueueBatch } from "./lib/queue-dispatch";
 
 export default {
   fetch: app.fetch,
   scheduled,
-  queue: handlePlacementTelemetryQueue,
+  queue: dispatchQueueBatch,
 };
