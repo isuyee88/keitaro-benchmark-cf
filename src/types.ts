@@ -222,6 +222,8 @@ export interface Env {
   POSTBACK_INGEST_MODE?: string;
   /** #1780 DO-RM-2a：队列投递延迟秒数（默认 10，允许 0..60；等待 AE 写入可见）。 */
   POSTBACK_INGEST_DELAY_SEC?: string;
+  /** #1780 DO-RM-3：流量配额检查后端，do（默认）| d1_lease（D1 条件原子租约 + 内存池）。 */
+  FLOW_CAP_BACKEND?: string;
   /** #1554 /t/e 行为上报 HMAC-SHA256 独立签名密钥（未设置时回落 ADMIN_JWT_SECRET）。 */
   TELEMETRY_SIGNING_SECRET?: string;
   /** #1188 F3：可选环境变量汇率覆盖（JSON 对象，如 {"EUR->USD":1.1}）。 */
