@@ -1070,6 +1070,14 @@ textarea {
   .mantine-Input-input:not(.mantine-Textarea-input) {
     height: 44px;
   }
+  .mantine-Input-input.mantine-NumberInput-input {
+    height: 52px;
+    min-height: 52px;
+  }
+  .mantine-NumberInput-control {
+    min-width: 28px;
+    min-height: 25px;
+  }
   .mantine-Pagination-control {
     height: 44px;
     min-width: 44px;
