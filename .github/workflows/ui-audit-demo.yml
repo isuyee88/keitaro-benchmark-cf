@@ -21,6 +21,10 @@ on:
         options:
           - remote
           - cache
+      email_to:
+        description: "Override recipient email for Gemini Web handoff (default: vars.UI_AUDIT_EMAIL_TO or suyee88@gmail.com)"
+        required: false
+        default: ""
 
 concurrency:
   group: ui-audit-demo-${{ github.ref }}
@@ -28,7 +32,6 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   route-changes:
@@ -146,15 +149,15 @@ jobs:
       POSTBACK_KEY: ${{ secrets.POSTBACK_KEY }}
       CLICK_TOKEN_SECRET: ${{ secrets.CLICK_TOKEN_SECRET }}
       CLICK_TOKEN_SECRET_PREVIOUS: ${{ secrets.CLICK_TOKEN_SECRET_PREVIOUS }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       R2_BUCKET: ${{ vars.UI_AUDIT_R2_BUCKET || 'cf-agent-patrol-logs' }}
       R2_PUBLIC_BASE_URL: ${{ vars.UI_AUDIT_R2_PUBLIC_BASE_URL || '' }}
+      UI_AUDIT_EMAIL_TO: ${{ inputs.email_to || vars.UI_AUDIT_EMAIL_TO || 'suyee88@gmail.com' }}
+      UI_AUDIT_EMAIL_FROM: ${{ vars.UI_AUDIT_EMAIL_FROM || 'vox-github@isuyee.com' }}
       RUN_ID: ${{ github.run_id }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       BRANCH_NAME: ${{ github.head_ref || github.ref_name }}
       COMMIT_SHA: ${{ github.sha }}
       REPO: ${{ github.repository }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
@@ -254,7 +257,7 @@ jobs:
           ADMIN_PASSWORD: ${{ env.DATA_MODE == 'remote' && secrets.ADMIN_PASSWORD || 'ci-e2e-password-not-a-production-secret' }}
         run: npx playwright test e2e/ui-audit-demo.spec.ts --project=peripheral --workers=1
 
-      - name: Compress, upload R2, run AI vision review & post per-module Issue comments
+      - name: Build module strips & collage, archive to R2, and email handoff for Gemini Web
         if: always()
         env:
           HEALTH_SUMMARY: ${{ steps.devserver.outputs.health_summary }}
