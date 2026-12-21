@@ -137,11 +137,17 @@ async function runAxeScan(page: Page): Promise<A11yViolationSummary[]> {
   }
 }
 
-async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarnings?: string[] }): Promise<DomProbeResult> {
+async function collectDomProbe(
+  page: Page,
+  opts?: { runAxe?: boolean; extraWarnings?: string[] },
+): Promise<DomProbeResult> {
   const base = await page.evaluate(() => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const docOverflow = Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth));
+    const docOverflow = Math.max(
+      0,
+      Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth),
+    );
     const warnings: string[] = [];
 
     if (docOverflow > 2) {
@@ -185,7 +191,9 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
 
     // Check dialogs, menus, listboxes, and Mantine popovers for viewport clipping (#1545).
     const overlays = Array.from(
-      document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], .mantine-Popover-dropdown, .mantine-Menu-dropdown'),
+      document.querySelectorAll(
+        '[role="dialog"], [role="menu"], [role="listbox"], .mantine-Popover-dropdown, .mantine-Menu-dropdown',
+      ),
     ).filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
@@ -238,7 +246,9 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
     // Detect undersized mobile touch targets below WCAG 2.2 2.5.8 AA (24px) (#1541 regression probe).
     let undersizedTouchTargets = 0;
     if (vw <= 480) {
-      const controls = Array.from(document.querySelectorAll('button, a[href], input:not([type="hidden"]), select, [role="button"]'));
+      const controls = Array.from(
+        document.querySelectorAll('button, a[href], input:not([type="hidden"]), select, [role="button"]'),
+      );
       for (const el of controls) {
         const r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > vh) continue;
@@ -457,7 +467,8 @@ async function runStandardModuleBaseline(page: Page, rec: PartRecorder, route: s
         .textContent({ timeout: 3_000 })
         .catch(() => "")) || ""
     ).trim();
-    const enWarnings = heading && /[\u4e00-\u9fff]/.test(heading) ? [`切换 en-US 后主标题仍为中文（「${heading}」）`] : [];
+    const enWarnings =
+      heading && /[\u4e00-\u9fff]/.test(heading) ? [`切换 en-US 后主标题仍为中文（「${heading}」）`] : [];
     await rec.snap("locale_en_us", `${AUDIT_MODULE} 英文（en-US）排版与 i18n 残留复核（#1549）`, {
       extraWarnings: enWarnings,
     });
@@ -662,9 +673,11 @@ if (AUDIT_MODULE === "dashboard") {
 
       const toolbar = page.locator("header:has(h1.page-title)").first();
       const campSelect = toolbar.locator("select").first();
-      const campOptions = await campSelect.locator("option").evaluateAll((opts) =>
-        opts.map((o) => ({ value: (o as HTMLOptionElement).value, label: o.textContent || "" })),
-      );
+      const campOptions = await campSelect
+        .locator("option")
+        .evaluateAll((opts) =>
+          opts.map((o) => ({ value: (o as HTMLOptionElement).value, label: o.textContent || "" })),
+        );
       const firstSpecific = campOptions.find((o) => o.value !== "");
       if (firstSpecific) {
         await campSelect.selectOption(firstSpecific.value);
@@ -741,9 +754,9 @@ if (AUDIT_MODULE === "dashboard") {
         await settlePage(page, 600);
         const factorSelect = toolbar.locator("select").nth(2);
         if (await factorSelect.count()) {
-          const factorOpts = await factorSelect.locator("option").evaluateAll((opts) =>
-            opts.map((o) => (o as HTMLOptionElement).value),
-          );
+          const factorOpts = await factorSelect
+            .locator("option")
+            .evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value));
           if (factorOpts.length > 1) {
             await factorSelect.selectOption(factorOpts[1]);
             await settlePage(page, 500);
@@ -815,9 +828,11 @@ if (AUDIT_MODULE === "dashboard") {
       }
 
       if (await metricSelect.count()) {
-        const optValues = await metricSelect.locator("option").evaluateAll((opts) =>
-          opts.map((o) => ({ value: (o as HTMLOptionElement).value, label: o.textContent || "" })),
-        );
+        const optValues = await metricSelect
+          .locator("option")
+          .evaluateAll((opts) =>
+            opts.map((o) => ({ value: (o as HTMLOptionElement).value, label: o.textContent || "" })),
+          );
         if (optValues.length > 1) {
           await metricSelect.selectOption(optValues[1].value);
           await page.waitForTimeout(450);
@@ -870,7 +885,14 @@ if (AUDIT_MODULE === "dashboard") {
 
         const sortableHeader = panels.first().locator("th button, th[role='button'], thead th").nth(1);
         if (await sortableHeader.count()) {
-          const rowBefore = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
+          const rowBefore = (
+            (await panels
+              .first()
+              .locator("tbody tr")
+              .first()
+              .textContent()
+              .catch(() => "")) || ""
+          ).trim();
           const sortBefore = (await sortableHeader.getAttribute("aria-sort")) || "";
           await sortableHeader.click();
           await page.waitForTimeout(300);
@@ -878,7 +900,14 @@ if (AUDIT_MODULE === "dashboard") {
 
           await sortableHeader.click();
           await page.waitForTimeout(300);
-          const rowAfter = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
+          const rowAfter = (
+            (await panels
+              .first()
+              .locator("tbody tr")
+              .first()
+              .textContent()
+              .catch(() => "")) || ""
+          ).trim();
           const sortAfter = (await sortableHeader.getAttribute("aria-sort")) || "";
           const sortWarnings =
             rowBefore && rowBefore === rowAfter && sortBefore === sortAfter
