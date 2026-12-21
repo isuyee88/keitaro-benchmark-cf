@@ -95,7 +95,7 @@ describe("scheduled worker tasks", () => {
 
   const minuteSeven = () =>
     scheduled(
-      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
       { DB: {} } as Env,
       {} as ExecutionContext,
     );
@@ -135,7 +135,7 @@ describe("scheduled worker tasks", () => {
     const log = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       await scheduled(
-        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
         env,
         {} as ExecutionContext,
       );
@@ -173,7 +173,7 @@ describe("scheduled worker tasks", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await scheduled(
-        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
         { DB: {} } as Env,
         {} as ExecutionContext,
       );
@@ -222,7 +222,7 @@ describe("scheduled worker tasks", () => {
   it("keeps rollup and domain checks on the existing UTC minute", async () => {
     const env = { DB: {} } as Env;
     await scheduled(
-      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
       env,
       {} as ExecutionContext,
     );
@@ -234,7 +234,7 @@ describe("scheduled worker tasks", () => {
 
   it("visits the permanent Flow ledger on minute seven through the existing Cron entry", async () => {
     const env = { DB: {}, ENVIRONMENT: "prod" } as unknown as Env;
-    const nowMs = Date.parse("2026-11-08T00:07:00.000Z");
+    const nowMs = Date.parse("2026-11-08T00:05:00.000Z");
     await scheduled({ cron: "* * * * *", scheduledTime: nowMs } as ScheduledController, env, {} as ExecutionContext);
     // Cursor storage is covered by flow-click-ledger-schedule.test.ts; Cron only owns the call site.
     expect(mocks.runFlowClickLedger).toHaveBeenCalledWith(env, { nowMs });
@@ -314,7 +314,7 @@ describe("scheduled worker tasks", () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await scheduled(
-        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-25T03:07:00Z") } as ScheduledController,
+        { cron: "* * * * *", scheduledTime: Date.parse("2026-11-25T03:05:00Z") } as ScheduledController,
         { DB: {} } as Env,
         {} as ExecutionContext,
       );
@@ -372,8 +372,8 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(mocks.drainFlowRuntimePublications).not.toHaveBeenCalled();
     expect(mocks.repairRuntimeSnapshots).not.toHaveBeenCalled();
     expect(mocks.runIpDbUpdatesDue).not.toHaveBeenCalled();
-    expect(mocks.runRollup).toHaveBeenCalledOnce();
-    expect(mocks.runDomainChecks).toHaveBeenCalledOnce();
+    expect(mocks.runRollup).not.toHaveBeenCalled();
+    expect(mocks.runDomainChecks).not.toHaveBeenCalled();
   });
 
   it("整 5 分钟槽执行 runIpDbUpdatesDue，空闲时跳过 repairRuntimeSnapshots；整点槽执行 repairRuntimeSnapshots", async () => {
@@ -419,7 +419,7 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     expect(mocks.runRollup).not.toHaveBeenCalled();
   });
 
-  it("非 5 分钟槽（如 UTC 00:07）不触发告警评估，仅保留小时级 rollup/domain-check", async () => {
+  it("非 5 分钟槽（如 UTC 00:07）不触发告警评估与小时级 rollup/domain-check (#1746 C1-9)", async () => {
     const preparedSqls: string[] = [];
     const db = {
       prepare: (sql: string) => {
@@ -438,7 +438,7 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
       {} as ExecutionContext,
     );
     expect(preparedSqls.some((s) => s.includes("alarm_rules"))).toBe(false);
-    expect(mocks.runRollup).toHaveBeenCalledOnce();
+    expect(mocks.runRollup).not.toHaveBeenCalled();
   });
 
   it("队列有活时仍执行 drain", async () => {
@@ -451,7 +451,7 @@ describe("queueHasLiveWork — #753-C3 轻量索引探测前置门控", () => {
     };
     const env = { DB: db, ENVIRONMENT: "test" } as unknown as Env;
     await scheduled(
-      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:07:00.000Z") } as ScheduledController,
+      { cron: "* * * * *", scheduledTime: Date.parse("2026-11-08T00:05:00.000Z") } as ScheduledController,
       env,
       {} as ExecutionContext,
     );

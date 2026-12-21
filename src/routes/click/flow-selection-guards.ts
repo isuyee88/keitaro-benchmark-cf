@@ -11,8 +11,63 @@
  */
 
 import type { FlowConfig } from "../../lib/flow-config";
+import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { flowRuntimeUnavailable } from "../../lib/click-legacy-snapshots";
+import { collectClickSpan } from "../../lib/click-telemetry";
+import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../../lib/click-kernel-canary";
+import type { Ct3TokenPayload } from "../../types";
+import type { ClickDecisionContext, ClickUniquenessState, FlowSelectionResult } from "./types";
+
+/** Runs the click-kernel canary selection branch and returns `null` when ineligible or unavailable. */
+export async function tryKernelCanarySelection(
+  ctx: ClickDecisionContext,
+  payload: Ct3TokenPayload,
+  flows: FlowConfig[],
+  cookieRecentVisits: FlowRecentVisits | undefined,
+  bundleEpoch: string | null | undefined,
+): Promise<Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute"> | null> {
+  const { state, clickId, normalizedInput, uniqueness } = ctx;
+  const { env, c, configReads, liveConfigsByCampaign } = state;
+  const canary = await trySelectFlowWithClickKernelFromKv({
+    env,
+    kv: env.DOMAIN_CONFIG_CACHE,
+    epoch: bundleEpoch === undefined ? resolveBundleEpochFromConfigReads(configReads) : bundleEpoch,
+    campaignId: payload.campaignId,
+    clickId,
+    liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? ctx.live,
+    input: normalizedInput,
+    flows,
+    filterDeps: { unique: uniqueness.unique, recentVisits: cookieRecentVisits, env: c.env },
+    flagshipContext: {
+      host: new URL(c.req.url).hostname,
+      country: normalizedInput.values.country?.state === "available" ? normalizedInput.values.country.value : undefined,
+    },
+  });
+  if (!canary || (canary.selectedFlow && flowRuntimeUnavailable(canary.selectedFlow))) return null;
+  collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
+  return {
+    selectedFlow: canary.selectedFlow,
+    kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
+  };
+}
+
+/**
+ * Builds the `FlowRecentVisits` filter input from a parsed `uc` uniqueness cookie state.
+ *
+ * @param uniqueness Resolved uniqueness state.
+ * @returns Active campaign/offer visit timestamps, or `undefined` when no history exists.
+ */
+export function buildCookieRecentVisits(uniqueness: ClickUniquenessState): FlowRecentVisits | undefined {
+  const state = uniqueness.preEvaluatedCookieState ?? uniqueness.cookieState;
+  if (!state || (Object.keys(state.c).length === 0 && Object.keys(state.o).length === 0)) return undefined;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const campaigns: Record<string, number> = {};
+  const offers: Record<string, number> = {};
+  for (const [k, v] of Object.entries(state.c)) if (v.x > nowSec) campaigns[k] = v.t;
+  for (const [k, v] of Object.entries(state.o)) if (v.x > nowSec) offers[k] = v.t;
+  return { campaigns, offers };
+}
 
 /**
  * Checks whether delivery side-effect controls authorize writing visitor history for a flow.

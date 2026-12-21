@@ -10,75 +10,30 @@ import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { flowRuntimeUnavailable, type OfferRecord } from "../../lib/click-legacy-snapshots";
 import { pickRandom, pickWeighted, visitorShardName } from "../../lib/click-flow-select";
-import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../../lib/click-kernel-canary";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../../lib/flow-click-counts";
 import { matchesNormalizedFlow } from "../../lib/flow-filter-match";
 import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
 import { parseFlowFilters } from "../../../shared/flow-filters";
 import { bindingTtlSeconds, visitorCookie } from "../../lib/visitor-binding";
-import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";
+import { timedClickPhase as timed } from "../../lib/click-telemetry";
 import { reserveFlowCap } from "./flow-cap";
-import { assertSelectedFlowAvailable, historyAuthorized, resolveHistoryAllowed } from "./flow-selection-guards";
-export { historyAuthorized };
+import {
+  assertSelectedFlowAvailable,
+  buildCookieRecentVisits,
+  historyAuthorized,
+  resolveHistoryAllowed,
+  tryKernelCanarySelection,
+} from "./flow-selection-guards";
+export { buildCookieRecentVisits, historyAuthorized };
 import type {
   ClickDecisionContext,
   ClickRuntimeState,
-  ClickUniquenessState,
   FlowSelectionResult,
   RuntimeSettings,
   UniqueStub,
 } from "./types";
 
 const MAX_CAP_RESELECTIONS = 8;
-
-/**
- * Builds the `FlowRecentVisits` filter input from a parsed `uc` uniqueness cookie state.
- *
- * @param uniqueness Resolved uniqueness state.
- * @returns Active campaign/offer visit timestamps, or `undefined` when no history exists.
- */
-export function buildCookieRecentVisits(uniqueness: ClickUniquenessState): FlowRecentVisits | undefined {
-  const state = uniqueness.preEvaluatedCookieState ?? uniqueness.cookieState;
-  if (!state || (Object.keys(state.c).length === 0 && Object.keys(state.o).length === 0)) return undefined;
-  const nowSec = Math.floor(Date.now() / 1000);
-  const campaigns: Record<string, number> = {};
-  const offers: Record<string, number> = {};
-  for (const [k, v] of Object.entries(state.c)) if (v.x > nowSec) campaigns[k] = v.t;
-  for (const [k, v] of Object.entries(state.o)) if (v.x > nowSec) offers[k] = v.t;
-  return { campaigns, offers };
-}
-
-async function tryKernelCanarySelection(
-  ctx: ClickDecisionContext,
-  payload: Ct3TokenPayload,
-  flows: FlowConfig[],
-  cookieRecentVisits: FlowRecentVisits | undefined,
-  bundleEpoch: string | null | undefined,
-): Promise<Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute"> | null> {
-  const { state, clickId, normalizedInput, uniqueness } = ctx;
-  const { env, c, configReads, liveConfigsByCampaign } = state;
-  const canary = await trySelectFlowWithClickKernelFromKv({
-    env,
-    kv: env.DOMAIN_CONFIG_CACHE,
-    epoch: bundleEpoch === undefined ? resolveBundleEpochFromConfigReads(configReads) : bundleEpoch,
-    campaignId: payload.campaignId,
-    clickId,
-    liveConfig: liveConfigsByCampaign.get(payload.campaignId) ?? ctx.live,
-    input: normalizedInput,
-    flows,
-    filterDeps: { unique: uniqueness.unique, recentVisits: cookieRecentVisits, env: c.env },
-    flagshipContext: {
-      host: new URL(c.req.url).hostname,
-      country: normalizedInput.values.country?.state === "available" ? normalizedInput.values.country.value : undefined,
-    },
-  });
-  if (!canary || (canary.selectedFlow && flowRuntimeUnavailable(canary.selectedFlow))) return null;
-  collectClickSpan(c, `kernel:canary:${canary.bundleSource}:${canary.flagSource}`, 0);
-  return {
-    selectedFlow: canary.selectedFlow,
-    kernelRoute: { flagSource: canary.flagSource, bundleSource: canary.bundleSource },
-  };
-}
 
 async function loadFlowCountsForCampaign(
   state: ClickRuntimeState,
@@ -339,6 +294,54 @@ async function selectTerminalFlowCandidate(
   return { selectedFlow, hasV2, sideEffectControls };
 }
 
+async function finalizeCanarySelection(
+  ctx: ClickDecisionContext,
+  runtime: RuntimeSettings,
+  cookieRecentVisits: FlowRecentVisits | undefined,
+  payload: Ct3TokenPayload,
+  campaignCfg: CampaignConfig | null,
+  flows: FlowConfig[],
+  tokenOffer: OfferRecord | null,
+  bundleEpoch: string | null | undefined,
+  depth: number,
+  capped: ReadonlySet<string>,
+  boundFlow: FlowConfig | undefined,
+  canary: Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute">,
+): Promise<FlowSelectionResult> {
+  assertSelectedFlowAvailable(canary.selectedFlow);
+  const capResult = await maybeReserveOrReselect(
+    ctx,
+    runtime,
+    cookieRecentVisits,
+    payload,
+    campaignCfg,
+    flows,
+    tokenOffer,
+    bundleEpoch,
+    depth,
+    capped,
+    boundFlow,
+    canary.selectedFlow,
+    new Set(),
+  );
+  if ("reselect" in capResult) return capResult.reselect;
+  const { hasV2, controls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);
+  return {
+    payload,
+    campaignCfg,
+    flows,
+    tokenOffer,
+    boundFlow,
+    selectedFlow: canary.selectedFlow,
+    capReservationId: capResult.capReservationId,
+    historyAllowed:
+      resolveHistoryAllowed(canary.selectedFlow, hasV2, controls) &&
+      ctx.privacyCollectionAllowed &&
+      runtime.main.trackingCookies,
+    kernelRoute: canary.kernelRoute,
+  };
+}
+
 /**
  * Selects an active flow for a campaign using Forced → Regular (weighted/sequential/random) → Default order,
  * respecting visitor bindings and atomic flow cap reservations.
@@ -368,27 +371,26 @@ export async function selectFlowForCampaign(
   capped: ReadonlySet<string> = new Set(),
 ): Promise<FlowSelectionResult> {
   const boundFlow = payload.flowId ? flows.find((f) => f.flowId === payload.flowId) : undefined;
+  const bindingActive = Boolean(campaignCfg?.bindVisitors);
   const canary =
-    !boundFlow && !capped.size && !payload.flowId
+    !boundFlow && !capped.size && !payload.flowId && !bindingActive
       ? await tryKernelCanarySelection(ctx, payload, flows, cookieRecentVisits, bundleEpoch)
       : null;
   if (canary) {
-    assertSelectedFlowAvailable(canary.selectedFlow);
-    const { hasV2, controls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);
-    return {
+    return finalizeCanarySelection(
+      ctx,
+      runtime,
+      cookieRecentVisits,
       payload,
       campaignCfg,
       flows,
       tokenOffer,
+      bundleEpoch,
+      depth,
+      capped,
       boundFlow,
-      selectedFlow: canary.selectedFlow,
-      capReservationId: null,
-      historyAllowed:
-        resolveHistoryAllowed(canary.selectedFlow, hasV2, controls) &&
-        ctx.privacyCollectionAllowed &&
-        runtime.main.trackingCookies,
-      kernelRoute: canary.kernelRoute,
-    };
+      canary,
+    );
   }
 
   const degradedFlowIds = new Set<string>();
