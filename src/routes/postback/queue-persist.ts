@@ -56,6 +56,48 @@ function finiteOrZero(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+function finiteOrFallback(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function extractAeContextFields(aeRow: PostbackAeLookupRow | null) {
+  if (aeRow === null) {
+    return {
+      country: null,
+      device: null,
+      os: null,
+      browser: null,
+      ua: null,
+      fbc: null,
+      fbp: null,
+      ttclid: null,
+      eventSourceUrl: null,
+    };
+  }
+  return {
+    country: firstNonEmpty(aeRow.country),
+    device: firstNonEmpty(aeRow.device),
+    os: firstNonEmpty(aeRow.os),
+    browser: firstNonEmpty(aeRow.browser),
+    ua: firstNonEmpty(aeRow.ua),
+    fbc: firstNonEmpty(aeRow.fbc),
+    fbp: firstNonEmpty(aeRow.fbp),
+    ttclid: firstNonEmpty(aeRow.ttclid),
+    eventSourceUrl: firstNonEmpty(aeRow.event_source_url),
+  };
+}
+
+function extractAttributionIds(msg: PostbackIngestMessageV1, aeRow: PostbackAeLookupRow | null) {
+  const row = aeRow ?? undefined;
+  return {
+    campaignId: firstNonEmpty(msg.campaignId, row?.campaign_id),
+    offerId: firstNonEmpty(msg.offerId, row?.offer_id),
+    flowId: firstNonEmpty(msg.flowId, row?.flow_id),
+    landingId: firstNonEmpty(msg.landingId, row?.landing_id),
+    sourceId: firstNonEmpty(msg.sourceId, row?.source_id),
+  };
+}
+
 /**
  * Merges queue message fields (higher priority when explicitly supplied) with AE click facts.
  * Preserves negative payout/revenue values for refund/chargeback accounting.
@@ -65,9 +107,10 @@ export function buildEnrichedPostbackRecord(
   aeRow: PostbackAeLookupRow | null,
 ): EnrichedPostbackConversionRecord {
   const payout = finiteOrZero(msg.payout);
-  const revenue = msg.revenue !== undefined && Number.isFinite(msg.revenue) ? msg.revenue : payout;
+  const revenue = finiteOrFallback(msg.revenue, payout);
   const currency = (firstNonEmpty(msg.currency) ?? "USD").toUpperCase().slice(0, 16);
-  const status = firstNonEmpty(msg.status)?.toLowerCase() ?? "unknown";
+  const rawStatus = firstNonEmpty(msg.status);
+  const status = rawStatus === null ? "unknown" : rawStatus.toLowerCase();
 
   return {
     messageId: msg.messageId,
@@ -78,22 +121,10 @@ export function buildEnrichedPostbackRecord(
     payout,
     revenue,
     currency,
-    campaignId: firstNonEmpty(msg.campaignId, aeRow?.campaign_id),
-    offerId: firstNonEmpty(msg.offerId, aeRow?.offer_id),
-    flowId: firstNonEmpty(msg.flowId, aeRow?.flow_id),
-    landingId: firstNonEmpty(msg.landingId, aeRow?.landing_id),
-    sourceId: firstNonEmpty(msg.sourceId, aeRow?.source_id),
+    ...extractAttributionIds(msg, aeRow),
     authNetworkId: firstNonEmpty(msg.authNetworkId),
     sourceIp: firstNonEmpty(msg.sourceIp),
-    country: firstNonEmpty(aeRow?.country),
-    device: firstNonEmpty(aeRow?.device),
-    os: firstNonEmpty(aeRow?.os),
-    browser: firstNonEmpty(aeRow?.browser),
-    ua: firstNonEmpty(aeRow?.ua),
-    fbc: firstNonEmpty(aeRow?.fbc),
-    fbp: firstNonEmpty(aeRow?.fbp),
-    ttclid: firstNonEmpty(aeRow?.ttclid),
-    eventSourceUrl: firstNonEmpty(aeRow?.event_source_url),
+    ...extractAeContextFields(aeRow),
     aeMatched: aeRow !== null,
     isRefund: payout < 0 || revenue < 0,
   };
