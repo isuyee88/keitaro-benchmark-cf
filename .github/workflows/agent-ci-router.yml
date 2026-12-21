@@ -284,7 +284,7 @@ jobs:
 
       - name: Upload Playwright failure report & traces
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: async-e2e-failure-${{ github.run_id }}
           path: |
