@@ -12,7 +12,7 @@
 import type { Env } from "../../types";
 
 export const DEFAULT_POSTBACK_INGEST_DELAY_SEC = 10;
-export const MAX_POSTBACK_INGEST_DELAY_SEC = 60;
+export const MAX_POSTBACK_INGEST_DELAY_SEC = 900;
 
 export interface PostbackIngestQueuePayloadV1 {
   version: 1;
@@ -53,9 +53,13 @@ export type PostbackEnqueueResult =
   | { enqueued: false; reason: "disabled" | "unbound" | "send_failed"; error?: string };
 
 /**
- * Parses `POSTBACK_INGEST_DELAY_SEC` into a bounded integer in `[0, MAX_POSTBACK_INGEST_DELAY_SEC]`.
+ * Resolves delaySeconds in `[0, MAX_POSTBACK_INGEST_DELAY_SEC]`.
+ * Settings override (`overrideSeconds`) takes precedence over env `POSTBACK_INGEST_DELAY_SEC`.
  */
-export function resolvePostbackIngestDelaySec(raw: string | undefined): number {
+export function resolvePostbackIngestDelaySec(raw: string | undefined, overrideSeconds?: number): number {
+  if (typeof overrideSeconds === "number" && Number.isFinite(overrideSeconds) && overrideSeconds >= 0) {
+    return Math.min(Math.floor(overrideSeconds), MAX_POSTBACK_INGEST_DELAY_SEC);
+  }
   if (raw === undefined || raw.trim() === "") return DEFAULT_POSTBACK_INGEST_DELAY_SEC;
   const parsed = Number(raw.trim());
   if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_POSTBACK_INGEST_DELAY_SEC;
@@ -97,6 +101,7 @@ export function buildPostbackQueuePayload(input: BuildPostbackQueuePayloadInput)
 export async function tryEnqueuePostbackIngest(
   env: Pick<Env, "POSTBACK_INGEST_MODE" | "POSTBACK_INGEST_DELAY_SEC" | "POSTBACK_QUEUE">,
   payload: PostbackIngestQueuePayloadV1,
+  opts?: { delaySeconds?: number },
 ): Promise<PostbackEnqueueResult> {
   if (env.POSTBACK_INGEST_MODE?.trim().toLowerCase() !== "queue") {
     return { enqueued: false, reason: "disabled" };
@@ -104,7 +109,7 @@ export async function tryEnqueuePostbackIngest(
   if (!env.POSTBACK_QUEUE) {
     return { enqueued: false, reason: "unbound" };
   }
-  const delaySeconds = resolvePostbackIngestDelaySec(env.POSTBACK_INGEST_DELAY_SEC);
+  const delaySeconds = resolvePostbackIngestDelaySec(env.POSTBACK_INGEST_DELAY_SEC, opts?.delaySeconds);
   try {
     await env.POSTBACK_QUEUE.send(payload, delaySeconds > 0 ? { delaySeconds } : undefined);
     return { enqueued: true, messageId: payload.messageId, delaySeconds };

@@ -54,6 +54,11 @@ export interface SystemSettings {
   reportConversionDate: "click" | "conversion";
   statsEnabled: boolean;
   statsRetentionDays: number;
+  postbackQueueDelaySeconds: number;
+  s2sRetryBaseSeconds: number;
+  reportCacheTtlSeconds: number;
+  statsCacheTtlSeconds: number;
+  backfillIntervalMinutes: number;
 }
 
 export interface PrivacySettings {

@@ -294,6 +294,11 @@ export function parseSystemSettingsSection(raw: unknown, fallback: SystemSetting
     ),
     statsEnabled: readBool(raw, "statsEnabled", true),
     statsRetentionDays: readInt(raw, "statsRetentionDays", 0, 3650, 256),
+    postbackQueueDelaySeconds: readInt(raw, "postbackQueueDelaySeconds", 0, 900, 10),
+    s2sRetryBaseSeconds: readInt(raw, "s2sRetryBaseSeconds", 5, 300, 15),
+    reportCacheTtlSeconds: readInt(raw, "reportCacheTtlSeconds", 10, 3600, 120),
+    statsCacheTtlSeconds: readInt(raw, "statsCacheTtlSeconds", 10, 1800, 60),
+    backfillIntervalMinutes: readInt(raw, "backfillIntervalMinutes", 0, 60, 5),
   };
   return hasNullValue(fields) ? fallback : (fields as SystemSettings);
 }

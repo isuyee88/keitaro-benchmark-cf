@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import type { SystemSettings as SystemValue } from "../../lib/settings";
 import { CheckCard, CheckLine, RadioLine, SettingsRow, SettingsShell, UnitInput } from "./SettingsShell";
+import { RuntimeTuningSection } from "./RuntimeTuningSection";
 
 export default function SystemSettings({
   initial,
@@ -171,6 +172,8 @@ export default function SystemSettings({
           </div>
         </div>
       </CheckCard>
+
+      <RuntimeTuningSection draft={draft} set={set} />
 
       {/* #499：保留真实行为说明。审计保留在“审计记录写入”时机执行；Archive 保留在“打开 Archive”时执行
           （超期行永久删除、不可恢复，0 = 保留全部）；其余项目前仅持久化，逐项照实标注（m6.4 卡 §12）。 */}

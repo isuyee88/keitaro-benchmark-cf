@@ -193,6 +193,11 @@ export const systemSettingsSchema = z.object({
   reportConversionDate: z.enum(["click", "conversion"]).default("click"),
   statsEnabled: bool.default(true),
   statsRetentionDays: nonNegInt(3650).default(256),
+  postbackQueueDelaySeconds: nonNegInt(900).default(10),
+  s2sRetryBaseSeconds: z.number().int().min(5).max(300).default(15),
+  reportCacheTtlSeconds: z.number().int().min(10).max(3600).default(120),
+  statsCacheTtlSeconds: z.number().int().min(10).max(1800).default(60),
+  backfillIntervalMinutes: nonNegInt(60).default(5),
 });
 
 export type SystemSettings = z.infer<typeof systemSettingsSchema>;

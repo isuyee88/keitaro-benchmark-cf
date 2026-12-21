@@ -16,7 +16,11 @@ describe("postback queue-producer (#1780 DO-RM-2a Slice 2.3d)", () => {
     expect(resolvePostbackIngestDelaySec("abc")).toBe(DEFAULT_POSTBACK_INGEST_DELAY_SEC);
     expect(resolvePostbackIngestDelaySec("0")).toBe(0);
     expect(resolvePostbackIngestDelaySec("15.8")).toBe(15);
+    expect(resolvePostbackIngestDelaySec("180")).toBe(180);
     expect(resolvePostbackIngestDelaySec("999")).toBe(MAX_POSTBACK_INGEST_DELAY_SEC);
+    expect(resolvePostbackIngestDelaySec("12", 180)).toBe(180);
+    expect(resolvePostbackIngestDelaySec("12", 0)).toBe(0);
+    expect(resolvePostbackIngestDelaySec("12", 1200)).toBe(MAX_POSTBACK_INGEST_DELAY_SEC);
   });
 
   it("enables queue mode only when flag is queue and binding exists", () => {

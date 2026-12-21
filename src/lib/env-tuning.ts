@@ -144,17 +144,27 @@ export function configPrewarmActiveWindowHours(env?: Partial<Pick<Env, "CONFIG_P
 /** 17c. Cron 转化维度 AE 兜底回填间隔（分钟），默认 5，允许 0..60；0=关闭，1=每次 tick，>1 按 UTC 分钟槽门控。 */
 export function backfillConversionIntervalMinutes(
   env?: Partial<Pick<Env, "BACKFILL_CONVERSION_INTERVAL_MIN">>,
+  overrideMinutes?: number,
 ): number {
+  if (typeof overrideMinutes === "number" && Number.isFinite(overrideMinutes)) {
+    return parseEnvInt(overrideMinutes, 5, 0, 60);
+  }
   return parseEnvInt(env?.BACKFILL_CONVERSION_INTERVAL_MIN, 5, 0, 60);
 }
 
 /** 2. 报表即时缓存 TTL（s），默认 120s，允许 10..3600s。 */
-export function reportCacheTtlSeconds(env?: Partial<Pick<Env, "REPORT_CACHE_TTL">>): number {
+export function reportCacheTtlSeconds(env?: Partial<Pick<Env, "REPORT_CACHE_TTL">>, overrideSeconds?: number): number {
+  if (typeof overrideSeconds === "number" && Number.isFinite(overrideSeconds)) {
+    return parseEnvInt(overrideSeconds, 120, 10, 3_600);
+  }
   return parseEnvInt(env?.REPORT_CACHE_TTL, 120, 10, 3_600);
 }
 
 /** 3. 统计概览缓存 TTL（s），默认 60s，允许 10..1800s。 */
-export function statsCacheTtlSeconds(env?: Partial<Pick<Env, "STATS_CACHE_TTL">>): number {
+export function statsCacheTtlSeconds(env?: Partial<Pick<Env, "STATS_CACHE_TTL">>, overrideSeconds?: number): number {
+  if (typeof overrideSeconds === "number" && Number.isFinite(overrideSeconds)) {
+    return parseEnvInt(overrideSeconds, 60, 10, 1_800);
+  }
   return parseEnvInt(env?.STATS_CACHE_TTL, 60, 10, 1_800);
 }
 

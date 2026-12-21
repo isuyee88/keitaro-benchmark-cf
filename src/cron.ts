@@ -4,6 +4,7 @@
 import type { Env } from "./types";
 import { executeBatch, prepareStmt, queryOne } from "./infra/db";
 import { backfillConversionIntervalMinutes } from "./lib/env-tuning";
+import { loadRuntimeSettings } from "./lib/runtime-settings";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
@@ -106,8 +107,16 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       console.warn({ event: "conversion-context", error: "resolution-unavailable" });
     }
   }
-  // 转化维度 AE 兜底回填：按 BACKFILL_CONVERSION_INTERVAL_MIN 门控（默认 5 分钟槽，0=关闭，1=每次执行）。
-  const backfillIntervalMin = backfillConversionIntervalMinutes(env);
+  let runtimeSystem: Awaited<ReturnType<typeof loadRuntimeSettings>>["system"] | undefined;
+  if (env.DOMAIN_CONFIG_CACHE && (hasPostbackOutbox || (env.DB && env.ANALYTICS_SQL))) {
+    try {
+      runtimeSystem = (await loadRuntimeSettings(env)).system;
+    } catch {
+      /* fail-open to env-tuning defaults */
+    }
+  }
+  // 转化维度 AE 兜底回填：优先读取 Settings → System backfillIntervalMinutes，其次 env BACKFILL_CONVERSION_INTERVAL_MIN（默认 5 分钟槽，0=关闭，1=每次执行）。
+  const backfillIntervalMin = backfillConversionIntervalMinutes(env, runtimeSystem?.backfillIntervalMinutes);
   const backfillDue = backfillIntervalMin > 0 && (!hasRealDb || utcMin % backfillIntervalMin === 0);
   if (backfillDue && env.DB && env.ANALYTICS_SQL) {
     try {
@@ -122,6 +131,9 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
     try {
       const outbox = await drainPostbackOutbox(env.DB, {
         macroContextFallback: createAeMacroContextResolver(env),
+        ...(typeof runtimeSystem?.s2sRetryBaseSeconds === "number"
+          ? { baseRetryDelayMs: runtimeSystem.s2sRetryBaseSeconds * 1000 }
+          : {}),
       });
       if (outbox.attempted > 0) {
         const logs = postbackResultsToLogs(outbox.results);
