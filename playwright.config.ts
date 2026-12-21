@@ -65,6 +65,7 @@ const AUDIT_SPECS = [
   "**/entity-modal-short-height.spec.ts",
   "**/chart-tooltip.spec.ts",
   "**/audit-frontend.spec.ts",
+  "**/high-risk-deep-audit.spec.ts",
 ];
 
 export default defineConfig({
