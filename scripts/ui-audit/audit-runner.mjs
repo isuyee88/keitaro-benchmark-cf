@@ -320,7 +320,12 @@ for (const partDirName of partDirs) {
     ? `Lighthouse: Perf=${lighthouseSummary.performance ?? "n/a"}, A11y=${lighthouseSummary.accessibility ?? "n/a"}, BP=${lighthouseSummary.bestPractices ?? "n/a"}, LCP=${lighthouseSummary.lcpMs ?? "n/a"}ms, CLS=${lighthouseSummary.cls ?? "n/a"}`
     : null;
 
-  const geminiPrompt = `请按设计契约评审模块 ${auditModule} Part ${partNum}/${totalParts}（${manifest.partTitle}，Run ${runId}，共 ${uploadedSteps.length} 张图），结合 DOM/WCAG 探针与截图给出可执行改善报告，并通过 Modal Gemini MCP 回写到模块 Issue（ui-audit:${auditModule}）。`;
+  const geminiPrompt = [
+    `请按设计契约评审模块 ${auditModule} Part ${partNum}/${totalParts}（${manifest.partTitle}，Run ${runId}，共 ${uploadedSteps.length} 张图）：`,
+    `1. 反假绿灯核验：逐图核对 theme/lang/scrollY/侧栏状态是否真实生效，明确区分「产品 UI 缺陷」与「审计脚本缺陷」。`,
+    `2. 历史高频回归核查：重点检查暗黑模式刺眼白斑（#1676）、移动端 <24px 触控热区与横向溢出（#1541）、浮层/下拉裁切（#1545）、中英文混排（#1549）、数值列排序与侧栏互斥（#1651）、以及表单/编辑器动作闭环（如保存/取消/破坏性二次确认 #1836）。`,
+    `3. 结合 WCAG AA 探针与 Lighthouse 指标，输出 P0–P3 分级清单与 web/src 具体文件修改点，并通过 Modal Gemini MCP 回写到模块 Issue（ui-audit:${auditModule}）。`,
+  ].join("\n");
 
   const textLines = [
     `模块 ${auditModule} — Part ${partNum}/${totalParts}：${manifest.partTitle}`,
