@@ -10,7 +10,7 @@ import {
   type OfferOutboundMode,
   type OfferProbeStatus,
 } from "../../../shared/offer-metadata";
-import { getToken } from "../lib/auth";
+import { apiFetch } from "../lib/api";
 import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 import { OfferMetadataCard } from "./OfferMetadataCard";
 import { R2MediaPickerModal } from "./R2MediaPickerModal";
@@ -132,16 +132,14 @@ function OfferProbeCard({
     setProbing(true);
     setProbeError(null);
     try {
-      const token = getToken();
-      const res = await fetch(`/api/admin/offers/${encodeURIComponent(offerId)}/probe`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      const json = await apiFetch<{ ok?: boolean; probe?: OfferProbeStatus }>(
+        `/api/admin/offers/${encodeURIComponent(offerId)}/probe`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
         },
-      });
-      const json = (await res.json()) as { ok?: boolean; probe?: OfferProbeStatus; error?: string };
-      if (!res.ok || !json.probe) throw new Error(json.error || `Probe failed (${res.status})`);
+      );
+      if (!json.probe) throw new Error("Probe failed");
       onProbeUpdated?.(JSON.stringify(json.probe));
     } catch (err) {
       setProbeError(err instanceof Error ? err.message : "Probe request failed");
