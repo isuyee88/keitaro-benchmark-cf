@@ -39,4 +39,13 @@ describe("decideProposal", () => {
     expect(result).toMatchObject({ reviewed: false, applied: false });
     expect(result.error).toContain("pending proposal not found");
   });
+
+  it("never calls apply for aip_readonly proposals even when approved (#1791 A6.1)", async () => {
+    const api = { review: vi.fn().mockResolvedValue({ ok: true }), apply: vi.fn() };
+    const result = await decideProposal(api, "aip:p-5", "approved", { executionMode: "aip_readonly" });
+    expect(api.review).toHaveBeenCalledWith("aip:p-5", "approved");
+    expect(api.apply).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ reviewed: true, applied: false, error: null });
+    expect(result.notice).toContain("read-only");
+  });
 });

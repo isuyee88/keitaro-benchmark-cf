@@ -9,6 +9,7 @@ import { adminClaimsOf } from "../lib/auth";
 import {
   executeApprovedProposal,
   generateOptimizationProposals,
+  isAipReadOnlyProposal,
   listProposals,
   reviewProposal,
   saveProposal,
@@ -48,7 +49,10 @@ proposals.get("/", async (c) => {
   const rawStatus = c.req.query("status");
   const validStatuses = new Set(["pending", "approved", "rejected", "executed", "expired"]);
   const status = rawStatus && validStatuses.has(rawStatus) ? (rawStatus as StoredProposal["status"]) : undefined;
-  const items = await listProposals(c.env.DB, status);
+  const items = (await listProposals(c.env.DB, status)).map((item) => ({
+    ...item,
+    executionMode: isAipReadOnlyProposal(item) ? ("aip_readonly" as const) : ("legacy" as const),
+  }));
   return c.json({ ok: true, items });
 });
 
@@ -99,6 +103,7 @@ const APPLY_ERROR_STATUS: Record<string, 404 | 409 | 422> = {
   not_found: 404,
   target_not_found: 404,
   invalid_state: 409,
+  aip_readonly: 409,
   unsupported_action: 422,
 };
 

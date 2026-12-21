@@ -12,7 +12,8 @@ const KEY = "tc-theme";
 /** 档位变更广播事件：顶栏 ThemeToggle 与设置页互相同步都走它（#58）。 */
 export const THEME_CHANGE_EVENT = "tc-theme-change";
 
-const MODES: ThemeMode[] = ["auto", "light", "soft", "dark", "dark-hc"];
+export const THEME_MODES: readonly ThemeMode[] = ["auto", "light", "soft", "dark", "dark-hc"];
+const MODES = THEME_MODES;
 
 export function isThemeMode(v: string | null): v is ThemeMode {
   return v !== null && (MODES as string[]).includes(v);
@@ -108,7 +109,8 @@ export type AccentKey = "blue" | "green" | "violet";
 export const ACCENT_CHANGE_EVENT = "tc-accent-change";
 
 const ACCENT_STORAGE_KEY = "tc-accent";
-const ACCENTS: AccentKey[] = ["blue", "green", "violet"];
+export const ACCENT_KEYS: readonly AccentKey[] = ["blue", "green", "violet"];
+const ACCENTS = ACCENT_KEYS;
 
 export interface AccentTokenSet {
   accent: string;
