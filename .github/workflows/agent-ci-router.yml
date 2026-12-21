@@ -56,7 +56,7 @@ jobs:
         with:
           sparse-checkout: .node-version
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: ".node-version"
       - name: Resolve policy & parameters
@@ -121,7 +121,7 @@ jobs:
         with:
           sparse-checkout: .node-version
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version-file: ".node-version"
       - name: Dispatch direct webhook to Agent
