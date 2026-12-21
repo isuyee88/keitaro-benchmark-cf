@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../app";
 import { signJwt } from "./jwt";
-import { auditRetentionDryRun, DEFAULT_RETENTION_DAYS } from "./retention";
+import { auditCostLedgerRetentionDryRun, auditRetentionDryRun, DEFAULT_RETENTION_DAYS } from "./retention";
 import { createTestD1 } from "./testing/sqlite-d1";
 
 describe("#663 C3 retention dry-run audit", () => {
@@ -129,5 +129,42 @@ describe("#663 C3 retention dry-run audit", () => {
       ["click_stats_hourly", 180],
     ]);
     expect(customReport.totalExpired).toBe(1);
+  });
+
+  it("counts expired cost ledger rows across legacy and v2 tables read-only (#1193 F8)", async () => {
+    const nowMs = Date.parse("2026-12-03T12:00:00.000Z");
+    const ts = (daysAgo: number) => new Date(nowMs - daysAgo * 86_400_000).toISOString();
+    await db
+      .prepare(
+        `INSERT INTO cost_writeback_ledger (
+          basis_fingerprint, entity_id, period_from, operator, source, basis_model,
+          clicks_count, total_original, total_corrected, excluded_bots_count, explicit_applied_count,
+          corrections_json, aggregated_json, audit_log_fingerprint, created_at
+        ) VALUES ('fp-old','s1','2026-01-01T00:00:00Z','admin','static','cpc',1,0,1,0,0,'[]','[]','fp-old',?),
+                 ('fp-new','s1','2026-11-20T00:00:00Z','admin','static','cpc',1,0,1,0,0,'[]','[]','fp-new',?)`,
+      )
+      .bind(ts(200), ts(10))
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO cost_writeback_ledger_v2 (
+          basis_fingerprint, entity_id, period_from, operator, source, basis_model,
+          clicks_count, total_original, total_corrected, excluded_bots_count, explicit_applied_count,
+          corrections_json, aggregated_json, audit_log_fingerprint, created_at
+        ) VALUES ('fp-v2-old','s2','2026-01-01T00:00:00Z','admin','static','cpv',1,0,1,0,0,'[]','[]','fp-v2-old',?)`,
+      )
+      .bind(ts(190))
+      .run();
+
+    const audit = await auditCostLedgerRetentionDryRun(db, { nowMs });
+    expect(audit.retentionDays).toBe(180);
+    expect(audit.expiredLegacyCount).toBe(1);
+    expect(audit.expiredV2Count).toBe(1);
+    expect(audit.totalExpired).toBe(2);
+    // 零删除验证
+    expect(((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger").first()) as { n: number }).n).toBe(2);
+    expect(((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger_v2").first()) as { n: number }).n).toBe(
+      1,
+    );
   });
 });
