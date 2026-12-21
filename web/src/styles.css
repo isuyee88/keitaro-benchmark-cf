@@ -1212,6 +1212,12 @@ textarea {
     height: 24px;
     flex: 0 0 auto;
   }
+  .tc-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    min-width: 24px;
+  }
   .tc-row-link {
     min-height: 44px;
     min-width: 44px;
