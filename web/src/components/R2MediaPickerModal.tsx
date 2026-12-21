@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { ActionIcon, Button, FileButton, Group, Modal, Paper, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { getToken } from "../lib/auth";
+import { apiFetch } from "../lib/api";
 
 /**
  * Metadata for an image object stored in R2 landing media storage.
@@ -19,37 +19,30 @@ export interface MediaItem {
 }
 
 async function fetchR2MediaList(): Promise<MediaItem[]> {
-  const token = getToken();
-  const res = await fetch("/api/admin/landings/media", {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  const json = (await res.json()) as { ok?: boolean; items?: MediaItem[]; error?: string };
-  if (!res.ok || !json.ok) throw new Error(json.error || "Failed to load media");
+  const json = await apiFetch<{ ok?: boolean; items?: MediaItem[]; error?: string }>("/api/admin/landings/media");
+  if (!json.ok) throw new Error(json.error || "Failed to load media");
   return json.items ?? [];
 }
 
 async function uploadR2MediaFile(file: File): Promise<MediaItem> {
   const fd = new FormData();
   fd.append("file", file);
-  const token = getToken();
-  const res = await fetch("/api/admin/landings/media", {
+  const json = await apiFetch<{ ok?: boolean; media?: MediaItem; error?: string }>("/api/admin/landings/media", {
     method: "POST",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: fd,
   });
-  const json = (await res.json()) as { ok?: boolean; media?: MediaItem; error?: string };
-  if (!res.ok || !json.ok || !json.media) throw new Error(json.error || "Upload failed");
+  if (!json.ok || !json.media) throw new Error(json.error || "Upload failed");
   return json.media;
 }
 
 async function deleteR2MediaFile(key: string): Promise<void> {
-  const token = getToken();
-  const res = await fetch(`/api/admin/landings/media/${key}`, {
-    method: "DELETE",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  const json = (await res.json()) as { ok?: boolean; error?: string };
-  if (!res.ok || !json.ok) throw new Error(json.error || "Delete failed");
+  const json = await apiFetch<{ ok?: boolean; error?: string }>(
+    `/api/admin/landings/media/${encodeURIComponent(key)}`,
+    {
+      method: "DELETE",
+    },
+  );
+  if (!json.ok) throw new Error(json.error || "Delete failed");
 }
 
 function MediaLibraryGrid({

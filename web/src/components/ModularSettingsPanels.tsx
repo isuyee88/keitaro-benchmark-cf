@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Group, NumberInput, Stack, Switch, Text, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { FloatingConfig, LandingThemeId, TrackingConfig, TrafficChannelId } from "../../../shared/landing-modular";
-import { getToken } from "../lib/auth";
+import { apiFetch } from "../lib/api";
 import Modal from "./Modal";
 import StackedSelect from "./StackedSelect";
 
@@ -185,14 +185,15 @@ async function postTemplateSave(payload: {
   template_url: string | null;
   modular_content_json: string;
 }): Promise<SavedTemplateRecord> {
-  const token = getToken();
-  const res = await fetch("/api/admin/landings/templates", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(payload),
-  });
-  const json = (await res.json()) as { ok?: boolean; template?: SavedTemplateRecord; error?: string };
-  if (!res.ok || !json.ok || !json.template) throw new Error(json.error || "Save failed");
+  const json = await apiFetch<{ ok?: boolean; template?: SavedTemplateRecord; error?: string }>(
+    "/api/admin/landings/templates",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!json.ok || !json.template) throw new Error(json.error || "Save failed");
   return json.template;
 }
 
