@@ -94,6 +94,9 @@ function LandingEditorHeader({
         >
           Documentation
         </Button>
+        <Button type="button" variant="default" onClick={onClose}>
+          Cancel
+        </Button>
         <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={onRequestSave}>
           {savePending ? "Saving…" : isNew ? "Create" : "Save"}
         </Button>
