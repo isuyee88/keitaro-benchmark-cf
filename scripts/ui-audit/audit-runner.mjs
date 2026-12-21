@@ -30,6 +30,26 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function readLighthouseSummary() {
+  const lhPath = path.join(artifactRoot, "lighthouse.json");
+  if (!fs.existsSync(lhPath)) return null;
+  try {
+    const lh = JSON.parse(fs.readFileSync(lhPath, "utf8"));
+    const score = (cat) => (typeof lh?.categories?.[cat]?.score === "number" ? Math.round(lh.categories[cat].score * 100) : null);
+    const lcpMs = lh?.audits?.["largest-contentful-paint"]?.numericValue;
+    const cls = lh?.audits?.["cumulative-layout-shift"]?.numericValue;
+    return {
+      performance: score("performance"),
+      accessibility: score("accessibility"),
+      bestPractices: score("best-practices"),
+      lcpMs: typeof lcpMs === "number" ? Math.round(lcpMs) : null,
+      cls: typeof cls === "number" ? Number(cls.toFixed(3)) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function makeBannerSvg(width, height, leftText, rightText, hasWarn) {
   const safeLeft = leftText.replace(/[<>&"]/g, "");
   const safeRight = rightText.replace(/[<>&"]/g, "");
@@ -207,6 +227,11 @@ if (!fs.existsSync(artifactRoot)) {
 const proxyHealth = await ensureR2ProxyReachable();
 console.log("[ui-audit] R2 proxy health:", JSON.stringify(proxyHealth));
 
+const lighthouseSummary = readLighthouseSummary();
+if (lighthouseSummary) {
+  console.log("[ui-audit] Lighthouse summary:", JSON.stringify(lighthouseSummary));
+}
+
 const partDirs = fs
   .readdirSync(artifactRoot)
   .filter((d) => d.startsWith("part-") && fs.statSync(path.join(artifactRoot, d)).isDirectory())
@@ -226,6 +251,7 @@ const runSummary = {
   runUrl,
   dataMode,
   healthSummary,
+  lighthouse: lighthouseSummary,
   r2Bucket,
   r2PublicBase,
   r2ProxyHealth: proxyHealth,
@@ -233,6 +259,7 @@ const runSummary = {
   totalParts: partDirs.length,
   totalScreenshots: 0,
   totalWarnings: 0,
+  totalA11yViolations: 0,
   parts: [],
 };
 
@@ -250,6 +277,7 @@ for (const partDirName of partDirs) {
     const pngPath = path.join(partDir, step.file);
     if (!fs.existsSync(pngPath)) continue;
 
+    const a11yCount = step.probe?.a11yViolations?.length || 0;
     const warnCount =
       (step.probe?.warnings?.length || 0) +
       (step.consoleErrors?.length || 0) +
@@ -258,7 +286,7 @@ for (const partDirName of partDirs) {
 
     const vp = step.probe?.viewport ? `${step.probe.viewport.width}x${step.probe.viewport.height}` : "1440x900";
     const leftText = `[${auditModule} | Part ${partNum}/${totalParts} | #${String(step.index).padStart(2, "0")}] ${step.slug}`;
-    const rightText = `${vp} | ${warnCount > 0 ? `WARN:${warnCount}` : "DOM:OK"}`;
+    const rightText = `${vp} | y=${step.probe?.scrollY ?? 0} | ${warnCount > 0 ? `WARN:${warnCount}` : "DOM:OK"}`;
 
     const webpBuf = await stampAndEncodeWebp(pngPath, {
       leftText,
@@ -277,16 +305,22 @@ for (const partDirName of partDirs) {
       r2Uri: uploadRes.r2Uri,
       uploaded: uploadRes.uploaded,
       warnCount,
+      a11yCount,
     });
     runSummary.totalScreenshots += 1;
     runSummary.totalWarnings += warnCount;
+    runSummary.totalA11yViolations += a11yCount;
   }
 
   const partWarnings = uploadedSteps.reduce((acc, s) => acc + s.warnCount, 0);
   const statusBadge = partWarnings === 0 ? "PASS" : `WARN(${partWarnings})`;
   const subject = `[UI-AUDIT][${auditModule}][Part ${partNum}/${totalParts}][${statusBadge}] ${manifest.partTitle} (Run #${runId})`;
 
-  const geminiPrompt = `请按设计契约评审模块 ${auditModule} Part ${partNum}/${totalParts}（${manifest.partTitle}，Run ${runId}，共 ${uploadedSteps.length} 张图），结合 DOM 探针与截图给出可执行改善报告，并通过 Modal Gemini MCP 回写到模块 Issue（ui-audit:${auditModule}）。`;
+  const lhText = lighthouseSummary
+    ? `Lighthouse: Perf=${lighthouseSummary.performance ?? "n/a"}, A11y=${lighthouseSummary.accessibility ?? "n/a"}, BP=${lighthouseSummary.bestPractices ?? "n/a"}, LCP=${lighthouseSummary.lcpMs ?? "n/a"}ms, CLS=${lighthouseSummary.cls ?? "n/a"}`
+    : null;
+
+  const geminiPrompt = `请按设计契约评审模块 ${auditModule} Part ${partNum}/${totalParts}（${manifest.partTitle}，Run ${runId}，共 ${uploadedSteps.length} 张图），结合 DOM/WCAG 探针与截图给出可执行改善报告，并通过 Modal Gemini MCP 回写到模块 Issue（ui-audit:${auditModule}）。`;
 
   const textLines = [
     `模块 ${auditModule} — Part ${partNum}/${totalParts}：${manifest.partTitle}`,
@@ -295,7 +329,8 @@ for (const partDirName of partDirs) {
     `=== RUN METADATA ===`,
     `Repo: ${repo} | Branch: ${branchName} @ ${commitSha}`,
     `Data Mode: ${dataMode} (/api/health: ${healthSummary})`,
-    `DOM/Console/API Warnings in this Part: ${partWarnings}`,
+    ...(lhText ? [lhText] : []),
+    `DOM/WCAG/Console/API Warnings in this Part: ${partWarnings}`,
     `R2 Directory: r2://${r2Bucket}/${r2BasePrefix}/${partDirName}/`,
     `Actions Run: ${runUrl}`,
     ``,
@@ -310,8 +345,8 @@ for (const partDirName of partDirs) {
               ...(s.pageErrors || []).map((e) => `pageerror:${e.slice(0, 80)}`),
               ...(s.failedApiRequests || []).map((r) => `api:${r.status}`),
             ].join("; ")}]`
-          : " ✅ DOM/Console/API OK";
-      return `${String(s.index).padStart(2, "0")}. ${s.title} (${p.viewport?.width || 1440}x${p.viewport?.height || 900}, tables=${p.visibleTables ?? 0}, scrollable=${p.scrollableTables ?? 0})${warnStr}\n    URL: ${s.url || s.r2Uri}`;
+          : " ✅ DOM/WCAG/Console/API OK";
+      return `${String(s.index).padStart(2, "0")}. ${s.title} (${p.viewport?.width || 1440}x${p.viewport?.height || 900}, y=${p.scrollY ?? 0}, theme=${p.theme || "?"}, lang=${p.lang || "?"}, a11y=${s.a11yCount})${warnStr}\n    URL: ${s.url || s.r2Uri}`;
     }),
     ``,
     `=== GEMINI WEB REVIEW PROMPT ===`,
@@ -345,9 +380,11 @@ for (const partDirName of partDirs) {
           </div>
           <div style="font-size:12px;color:#475569;margin-top:4px;">
             视口: ${p.viewport?.width || 1440}x${p.viewport?.height || 900} &bull;
+            滚动: y=${p.scrollY ?? 0} &bull;
+            主题/语言: ${escapeHtml(p.theme || "?")} / ${escapeHtml(p.lang || "?")} &bull;
             表格: ${p.visibleTables ?? 0} (可横滚 ${p.scrollableTables ?? 0}) &bull;
-            页面溢出: ${p.pageHorizontalOverflowPx ?? 0}px &bull;
-            浮层: ${p.openDialogs ?? 0} &bull;
+            溢出: ${p.pageHorizontalOverflowPx ?? 0}px &bull;
+            WCAG: ${s.a11yCount} &bull;
             大小: ${Math.round(s.bytes / 1024)}KB
           </div>
           <div style="font-size:12px;margin-top:4px;word-break:break-all;">
@@ -360,6 +397,10 @@ for (const partDirName of partDirs) {
     })
     .join("\n");
 
+  const lhHtml = lhText
+    ? `<div style="font-size:12px;color:#334155;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:6px;padding:6px 10px;margin-bottom:12px;">${escapeHtml(lhText)}</div>`
+    : "";
+
   const htmlBody = `
 <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:760px;margin:0 auto;color:#0f172a;">
   <div style="background:#0f172a;color:#f8fafc;padding:16px 20px;border-radius:8px 8px 0 0;">
@@ -368,11 +409,12 @@ for (const partDirName of partDirs) {
   </div>
   <div style="border:1px solid #cbd5e1;border-top:0;padding:16px 20px;border-radius:0 0 8px 8px;background:#f8fafc;">
     <p style="margin:0 0 10px;font-size:13px;color:#334155;"><strong>审查焦点：</strong>${escapeHtml(manifest.focus)}</p>
-    <div style="font-size:12px;color:#475569;margin-bottom:14px;">
+    <div style="font-size:12px;color:#475569;margin-bottom:12px;">
       分支：<code>${escapeHtml(branchName)}@${escapeHtml(commitSha)}</code> &bull;
       环境：<code>${escapeHtml(dataMode)}</code> (<code>${escapeHtml(healthSummary)}</code>) &bull;
       <a href="${escapeHtml(runUrl)}">Actions Run #${escapeHtml(runId)}</a>
     </div>
+    ${lhHtml}
     ${cardsHtml}
     <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:12px 14px;font-size:12px;">
       <strong>交给网页版 Gemini 评审指令：</strong>
@@ -398,6 +440,7 @@ for (const partDirName of partDirs) {
     screenshots: uploadedSteps.length,
     r2Uploaded: uploadedSteps.filter((s) => s.uploaded).length,
     warnings: partWarnings,
+    a11yViolations: uploadedSteps.reduce((acc, s) => acc + s.a11yCount, 0),
     emailSent: emailRes.sent,
     emailMessageId: emailRes.messageId,
     steps: uploadedSteps.map((s) => ({
@@ -406,6 +449,7 @@ for (const partDirName of partDirs) {
       title: s.title,
       url: s.url,
       warnCount: s.warnCount,
+      a11yCount: s.a11yCount,
       warnings: s.probe?.warnings || [],
     })),
   });
