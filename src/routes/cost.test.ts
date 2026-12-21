@@ -67,8 +67,8 @@ describe("POST /api/admin/cost/writeback", () => {
     expect(json.persisted).toBe(true);
     // src-A 去掉 bot 后成本 1；src-B 1
     expect(json.aggregate).toEqual([
-      { key: "src-A", clicks: 2, costOriginal: 2.5, costCorrected: 1 },
-      { key: "src-B", clicks: 1, costOriginal: 0, costCorrected: 1 },
+      { key: "src-A", clicks: 2, rowCount: 2, costOriginal: 2.5, costCorrected: 1 },
+      { key: "src-B", clicks: 1, rowCount: 1, costOriginal: 0, costCorrected: 1 },
     ]);
     // 账本一行
     expect((await db.prepare("SELECT COUNT(*) AS n FROM cost_writeback_ledger").first()).n).toBe(1);
