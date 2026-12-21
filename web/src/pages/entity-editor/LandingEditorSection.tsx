@@ -43,7 +43,8 @@ export interface LandingEditorSectionProps {
   landingTabOverride: LandingWorkspaceTab | null;
   setLandingTabOverride: (next: LandingWorkspaceTab | null) => void;
   landingRefs:
-    Array<{ flow_id: number; flow_name: string; campaign_id: number | null; campaign_name: string | null }> | undefined;
+    | Array<{ flow_id: number; flow_name: string; campaign_id: number | null; campaign_name: string | null }>
+    | undefined;
   savePending: boolean;
   saveDisabled: boolean;
   onClose: () => void;
@@ -93,6 +94,9 @@ function LandingEditorHeader({
           onClick={() => help.open(entityHelpTopic(name))}
         >
           Documentation
+        </Button>
+        <Button type="button" variant="default" onClick={onClose}>
+          Cancel
         </Button>
         <Button variant="action-primary" type="button" disabled={saveDisabled} onClick={onRequestSave}>
           {savePending ? "Saving…" : isNew ? "Create" : "Save"}
