@@ -201,7 +201,7 @@ export interface I2Result {
   staleLeaseThresholdMs: number;
 }
 
-export const OUTBOX_VALID_STATES = ["pending", "in_flight", "delivered", "failed"] as const;
+export const OUTBOX_VALID_STATES = ["pending", "in_flight", "delivered", "failed", "dead"] as const;
 
 export function evaluateOutboxViolations(
   violations: OutboxViolationRow[],
