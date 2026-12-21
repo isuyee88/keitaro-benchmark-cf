@@ -46,7 +46,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -69,7 +69,7 @@ jobs:
         run: npm run test:e2e:smoke
       - name: Upload Playwright smoke report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-smoke
           path: |
@@ -94,7 +94,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -120,7 +120,7 @@ jobs:
         run: npx playwright test --project=core --shard=${{ matrix.shard }}/4
       - name: Upload Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-shard-${{ matrix.shard }}
           path: |
@@ -141,7 +141,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: Cache Playwright browsers
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -164,7 +164,7 @@ jobs:
         run: npx playwright test --project=audit --workers=2
       - name: Upload Playwright audit report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-report-audit
           path: |
