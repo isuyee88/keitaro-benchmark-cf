@@ -14,6 +14,23 @@ const ARTIFACT_ROOT = path.resolve("artifacts/ui-audit", AUDIT_MODULE);
 
 const SHOT_OPTS = { animations: "disabled" as const, fullPage: false };
 
+const MODULE_ROUTES: Record<string, string> = {
+  dashboard: "/",
+  campaigns: "/campaigns",
+  offers: "/offers",
+  networks: "/networks",
+  flows: "/flows",
+  sources: "/sources",
+  landings: "/landings",
+  domains: "/domains",
+  trends: "/trends",
+  "create-report": "/reports/create",
+  "click-log": "/reports/clicks",
+  "conversion-log": "/reports/conversions",
+  settings: "/settings/main",
+  maintenance: "/maintenance/geo-profiles",
+};
+
 interface A11yViolationSummary {
   id: string;
   impact: string;
@@ -35,6 +52,8 @@ interface DomProbeResult {
   squeezedHeaders: number;
   openDialogs: number;
   clippedDialogs: number;
+  darkModeWhitePatches: number;
+  undersizedTouchTargets: number;
   a11yViolations: A11yViolationSummary[];
   warnings: string[];
 }
@@ -164,18 +183,21 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
     if (squeezedHeaders > 0) warnings.push(`${squeezedHeaders} 个表头高度异常(>52px，疑挤压换行)`);
     if (clippedCells > 0) warnings.push(`${clippedCells} 个单元格内容溢出且无省略号`);
 
-    const dialogs = Array.from(document.querySelectorAll('[role="dialog"]')).filter((el) => {
+    // Check dialogs, menus, listboxes, and Mantine popovers for viewport clipping (#1545).
+    const overlays = Array.from(
+      document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], .mantine-Popover-dropdown, .mantine-Menu-dropdown'),
+    ).filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
     let clippedDialogs = 0;
-    for (const d of dialogs) {
+    for (const d of overlays) {
       const r = d.getBoundingClientRect();
       if (r.right > vw + 4 || r.left < -4 || r.bottom > vh + 4) {
         clippedDialogs += 1;
       }
     }
-    if (clippedDialogs > 0) warnings.push(`${clippedDialogs} 个浮层超出视口边界`);
+    if (clippedDialogs > 0) warnings.push(`${clippedDialogs} 个浮层/菜单超出视口边界`);
 
     const mainTarget = document.querySelector("main") || document.body;
     const bodyBg = window.getComputedStyle(mainTarget).backgroundColor || "";
@@ -186,6 +208,48 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
     const lang = document.documentElement.lang || window.localStorage.getItem("i18nextLng") || "unknown";
     const sidebarBtn = document.querySelector('button[aria-controls="app-sidebar"]');
     const sidebarExpanded = sidebarBtn ? sidebarBtn.getAttribute("aria-expanded") !== "false" : true;
+
+    // Detect un-themed glaring white patches inside Dark Mode (#1676 regression probe).
+    let darkModeWhitePatches = 0;
+    const bgMatch = bodyBg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    const mainIsDark = bgMatch
+      ? (0.299 * Number(bgMatch[1]) + 0.587 * Number(bgMatch[2]) + 0.114 * Number(bgMatch[3])) / 255 < 0.45
+      : theme.includes("dark");
+    if (mainIsDark) {
+      const blocks = Array.from(document.querySelectorAll("main div, main section, main article, main iframe"));
+      for (const el of blocks) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 200 || r.height < 160 || r.bottom < 0 || r.top > vh) continue;
+        const c = window.getComputedStyle(el).backgroundColor || "";
+        const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (!m) continue;
+        const alpha = m[4] === undefined ? 1 : Number(m[4]);
+        const lum = (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+        if (alpha > 0.8 && lum > 0.88) {
+          darkModeWhitePatches += 1;
+          break;
+        }
+      }
+      if (darkModeWhitePatches > 0) {
+        warnings.push(`暗黑模式下检测到 ${darkModeWhitePatches} 处大面积纯白未适配容器（疑似 #1676 回归）`);
+      }
+    }
+
+    // Detect undersized mobile touch targets below WCAG 2.2 2.5.8 AA (24px) (#1541 regression probe).
+    let undersizedTouchTargets = 0;
+    if (vw <= 480) {
+      const controls = Array.from(document.querySelectorAll('button, a[href], input:not([type="hidden"]), select, [role="button"]'));
+      for (const el of controls) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > vh) continue;
+        if (Math.min(r.width, r.height) < 24) {
+          undersizedTouchTargets += 1;
+        }
+      }
+      if (undersizedTouchTargets > 0) {
+        warnings.push(`移动端检测到 ${undersizedTouchTargets} 个交互控件尺寸 < 24px（低于 WCAG 2.2 AA 触控底线）`);
+      }
+    }
 
     return {
       viewport: { width: vw, height: vh },
@@ -199,8 +263,10 @@ async function collectDomProbe(page: Page, opts?: { runAxe?: boolean; extraWarni
       scrollableTables,
       clippedCells,
       squeezedHeaders,
-      openDialogs: dialogs.length,
+      openDialogs: overlays.length,
       clippedDialogs,
+      darkModeWhitePatches,
+      undersizedTouchTargets,
       warnings,
     };
   });
@@ -314,6 +380,74 @@ async function initAuthContext(page: Page, token: string, locale = "zh-CN"): Pro
   );
 }
 
+/**
+ * Reusable 6-step baseline audit for any non-dashboard module (Desktop 1440/1280, Mobile 390, Dark Mode + White-Patch/WCAG, en-US i18n, Sidebar Collapse).
+ */
+async function runStandardModuleBaseline(page: Page, rec: PartRecorder, route: string): Promise<void> {
+  await page.goto(`${BASE_URL}${route}`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator("h1.page-title, main").first()).toBeVisible({ timeout: 25_000 });
+  await settlePage(page, 600);
+  await rec.snap("desktop_1440_initial", `${AUDIT_MODULE} 1440x900 初始首屏（含 WCAG AA 扫描）`, { runAxe: true });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(350);
+  await rec.snap("desktop_1280_narrow", `${AUDIT_MODULE} 1280x800 窄桌面与工具栏换行复核`);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  await rec.snap("mobile_390_layout", `${AUDIT_MODULE} 390x844 移动端布局与触控热区复核（#1541）`);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(350);
+  const themeBtn = page.getByTestId("theme-toggle").first();
+  if (await themeBtn.count()) {
+    const initialSurface = await getSurfaceLuminance(page);
+    let toggledDark = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await themeBtn.click();
+      await page.waitForTimeout(350);
+      const nowSurface = await getSurfaceLuminance(page);
+      if (nowSurface.isDark !== initialSurface.isDark) {
+        toggledDark = true;
+        break;
+      }
+    }
+    await rec.snap("theme_dark_mode", `${AUDIT_MODULE} 暗色模式与白斑/WCAG 对比度检查（#1676）`, {
+      runAxe: true,
+      extraWarnings: toggledDark ? [] : ["主题切换未产生实际明暗背景变化"],
+    });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const nowSurface = await getSurfaceLuminance(page);
+      if (nowSurface.isDark === initialSurface.isDark) break;
+      await themeBtn.click();
+      await page.waitForTimeout(300);
+    }
+  }
+
+  const langBtn = page.getByTestId("language-switcher").first();
+  if (await langBtn.count()) {
+    await langBtn.click();
+    await settlePage(page, 500);
+    const heading = ((await page.locator("h1.page-title").first().textContent().catch(() => "")) || "").trim();
+    const enWarnings = heading && /[\u4e00-\u9fff]/.test(heading) ? [`切换 en-US 后主标题仍为中文（「${heading}」）`] : [];
+    await rec.snap("locale_en_us", `${AUDIT_MODULE} 英文（en-US）排版与 i18n 残留复核（#1549）`, {
+      extraWarnings: enWarnings,
+    });
+    await langBtn.click();
+    await settlePage(page, 400);
+  }
+
+  const sidebarToggle = page.locator('button[aria-controls="app-sidebar"]').first();
+  if (await sidebarToggle.count()) {
+    await sidebarToggle.click();
+    await page.waitForTimeout(400);
+    const expandedAfter = await sidebarToggle.getAttribute("aria-expanded");
+    await rec.snap("sidebar_collapsed", `${AUDIT_MODULE} 侧边栏折叠自适应布局`, {
+      extraWarnings: expandedAfter !== "false" ? [`点击侧边栏切换后 aria-expanded 仍为 ${expandedAfter}`] : [],
+    });
+  }
+}
+
 let sharedToken = "";
 
 test.beforeAll(async ({ browser }) => {
@@ -337,7 +471,7 @@ if (AUDIT_MODULE === "dashboard") {
       1,
       TOTAL_PARTS,
       "首屏总览、视口适配与主题语言",
-      "检查 1440/1280 视口排版、红绿语义指标、垂直滚动层级、主题与中英文切换、侧边栏折叠自适应及 WCAG AA 无障碍对比度",
+      "检查 1440/1280/390 视口排版、触控热区、红绿语义指标、暗黑主题白斑与 WCAG 对比度、中英文切换以及侧边栏折叠与互斥",
     );
 
     try {
@@ -352,9 +486,13 @@ if (AUDIT_MODULE === "dashboard") {
       await page.waitForTimeout(350);
       await rec.snap("desktop_1280_narrow", "1280x800 窄桌面首屏（检验工具栏换行与卡片挤压）");
 
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(400);
+      await rec.snap("mobile_390_initial", "390x844 移动端首屏（检验横向溢出与 WCAG 2.2 触控热区 #1541）");
+
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.waitForTimeout(300);
-      // Explicitly scroll chart section near top so #03 captures a real scroll delta rather than y=0.
+      // Explicitly scroll chart section near top so scroll shot captures a real scroll delta rather than y=0.
       const chartScrollY = await page.evaluate(() => {
         const el = document.querySelector('[data-testid="dashboard-chart-metric"]');
         const targetY = el ? Math.max(260, Math.round(el.getBoundingClientRect().top + window.scrollY - 90)) : 320;
@@ -365,16 +503,6 @@ if (AUDIT_MODULE === "dashboard") {
       await rec.snap("scroll_chart_section", "下滚至折线图表区", {
         extraWarnings: chartScrollY <= 0 ? ["下滚至折线图表区未产生有效滚动位移 (scrollY=0)"] : [],
       });
-
-      const firstPanel = page.locator('[data-testid^="panel-"]').first();
-      if (await firstPanel.count()) {
-        await firstPanel.scrollIntoViewIfNeeded();
-        await page.waitForTimeout(300);
-      } else {
-        await page.evaluate(() => window.scrollTo(0, 950));
-        await page.waitForTimeout(300);
-      }
-      await rec.snap("scroll_panels_grid", "下滚至维度 Top 面板网格");
 
       const recentHeading = page.locator('[data-testid="recent-clicks"]').first();
       if (await recentHeading.count()) {
@@ -392,7 +520,6 @@ if (AUDIT_MODULE === "dashboard") {
       if (await themeBtn.count()) {
         const initialSurface = await getSurfaceLuminance(page);
         let toggledDark = false;
-        // Cycle through auto -> light -> dark until surface luminance actually flips.
         for (let attempt = 0; attempt < 3; attempt++) {
           await themeBtn.click();
           await page.waitForTimeout(350);
@@ -402,11 +529,10 @@ if (AUDIT_MODULE === "dashboard") {
             break;
           }
         }
-        await rec.snap("theme_toggled", "切换暗色主题后的首屏视觉对比（含暗色 WCAG 扫描）", {
+        await rec.snap("theme_toggled", "切换暗色主题后的首屏视觉对比（含暗色白斑与 WCAG 扫描）", {
           runAxe: true,
           extraWarnings: toggledDark ? [] : ["主题切换未产生实际明暗背景变化"],
         });
-        // Restore back to initial light/dark polarity so #07 and #08 run in baseline theme.
         for (let attempt = 0; attempt < 3; attempt++) {
           const nowSurface = await getSurfaceLuminance(page);
           if (nowSurface.isDark === initialSurface.isDark) break;
@@ -419,7 +545,6 @@ if (AUDIT_MODULE === "dashboard") {
         });
       }
 
-      // Switch locale via LanguageSwitcher button and verify CJK text is actually translated.
       const langBtn = page.getByTestId("language-switcher").first();
       const enWarnings: string[] = [];
       if (await langBtn.count()) {
@@ -439,7 +564,6 @@ if (AUDIT_MODULE === "dashboard") {
         extraWarnings: enWarnings,
       });
 
-      // Switch back to zh-CN before sidebar collapse check.
       if (await langBtn.count()) {
         await langBtn.click();
         await settlePage(page, 400);
@@ -450,6 +574,22 @@ if (AUDIT_MODULE === "dashboard") {
         await settlePage(page, 400);
       }
 
+      // Verify sidebar accordion mutual exclusion (#1651) before collapsing sidebar.
+      const sidebarWarnings: string[] = [];
+      const reportsGroup = page.getByTestId("app-nav-reports").first();
+      const settingsGroup = page.getByTestId("app-nav-settings").first();
+      if ((await reportsGroup.count()) && (await settingsGroup.count())) {
+        await reportsGroup.click();
+        await page.waitForTimeout(150);
+        await settingsGroup.click();
+        await page.waitForTimeout(150);
+        if ((await reportsGroup.getAttribute("aria-expanded")) === "true") {
+          sidebarWarnings.push("侧边栏同级菜单组未互斥折叠（展开设置后报表仍展开，疑似 #1651 回归）");
+        }
+        await settingsGroup.click();
+        await page.waitForTimeout(150);
+      }
+
       const sidebarToggle = page.locator('button[aria-controls="app-sidebar"]').first();
       if (await sidebarToggle.count()) {
         const mainBefore = await page.locator("#main-content").boundingBox();
@@ -457,15 +597,14 @@ if (AUDIT_MODULE === "dashboard") {
         await page.waitForTimeout(400);
         const expandedAfter = await sidebarToggle.getAttribute("aria-expanded");
         const mainAfter = await page.locator("#main-content").boundingBox();
-        const collapseWarnings: string[] = [];
         if (expandedAfter !== "false") {
-          collapseWarnings.push(`点击侧边栏切换后 aria-expanded 仍为 ${expandedAfter}`);
+          sidebarWarnings.push(`点击侧边栏切换后 aria-expanded 仍为 ${expandedAfter}`);
         }
         if (mainBefore && mainAfter && mainAfter.width <= mainBefore.width + 20) {
-          collapseWarnings.push("侧边栏折叠后主内容区宽度未扩展");
+          sidebarWarnings.push("侧边栏折叠后主内容区宽度未扩展");
         }
-        await rec.snap("sidebar_collapsed", "侧边栏折叠后的内容区自适应布局", {
-          extraWarnings: collapseWarnings,
+        await rec.snap("sidebar_collapsed", "侧边栏折叠与互斥检查后的内容区自适应布局", {
+          extraWarnings: sidebarWarnings,
         });
       } else {
         await rec.snap("sidebar_expanded_baseline", "侧边栏展开基线态（未命中切换按钮）", {
@@ -493,7 +632,6 @@ if (AUDIT_MODULE === "dashboard") {
       await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 25_000 });
       await settlePage(page, 500);
 
-      // Strictly scope to DashboardToolbar header (avoid matching AppShell header)
       const toolbar = page.locator("header:has(h1.page-title)").first();
       const campSelect = toolbar.locator("select").first();
       const campOptions = await campSelect.locator("option").evaluateAll((opts) =>
@@ -517,7 +655,9 @@ if (AUDIT_MODULE === "dashboard") {
       const dateDialog = page.getByRole("dialog").first();
       await expect(dateDialog).toBeVisible({ timeout: 10_000 });
       await page.waitForTimeout(350);
-      await rec.snap("daterange_popover_open", "展开 DateRange 日期范围浮层（快捷预设 + 双月日历 + 精确时间）");
+      await rec.snap("daterange_popover_open", "展开 DateRange 日期范围浮层（含 WCAG 与浮层裁切检测）", {
+        runAxe: true,
+      });
 
       const presetBtns = dateDialog.locator("button");
       const presetCount = await presetBtns.count();
@@ -530,6 +670,7 @@ if (AUDIT_MODULE === "dashboard") {
       await dateBtn.click();
       await expect(dateDialog).toBeVisible({ timeout: 10_000 });
       await page.waitForTimeout(300);
+      const alertWarnings: string[] = [];
       const dtInputs = dateDialog.locator('input[type="datetime-local"]');
       if ((await dtInputs.count()) >= 2) {
         await dtInputs.nth(0).fill("2026-12-20T12:00");
@@ -539,8 +680,14 @@ if (AUDIT_MODULE === "dashboard") {
           await applyCustomBtn.click();
           await page.waitForTimeout(300);
         }
+        const alertCount = await dateDialog.locator('[role="alert"]').count();
+        if (alertCount === 0) {
+          alertWarnings.push("自定义时间起止倒置后未渲染 role=alert 校验提示");
+        }
       }
-      await rec.snap("daterange_custom_validation_error", "自定义时间起止倒置触发 role=alert 校验报错态");
+      await rec.snap("daterange_custom_validation_error", "自定义时间起止倒置触发 role=alert 校验报错态", {
+        extraWarnings: alertWarnings,
+      });
 
       const cancelBtn = dateDialog.locator('button:has-text("取消"), button:has-text("Cancel")').last();
       if (await cancelBtn.count()) {
@@ -549,7 +696,12 @@ if (AUDIT_MODULE === "dashboard") {
         await page.keyboard.press("Escape");
       }
       await page.waitForTimeout(300);
-      await rec.snap("daterange_closed_restored", "点击 Cancel 关闭日期浮层并恢复焦点");
+      const closeWarnings = (await dateDialog.isVisible().catch(() => false))
+        ? ["点击 Cancel 后 DateRange 浮层未关闭"]
+        : [];
+      await rec.snap("daterange_closed_restored", "点击 Cancel 关闭日期浮层并恢复焦点", {
+        extraWarnings: closeWarnings,
+      });
 
       const compareSelect = toolbar.locator("select").nth(1);
       if (await compareSelect.count()) {
@@ -593,17 +745,29 @@ if (AUDIT_MODULE === "dashboard") {
       await settlePage(page, 500);
 
       const metricSelect = page.getByTestId("dashboard-chart-metric");
-      if (await metricSelect.count()) {
-        await metricSelect.scrollIntoViewIfNeeded();
-        await page.waitForTimeout(350);
-      }
+      await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="dashboard-chart-metric"]');
+        const y = el ? Math.max(240, Math.round(el.getBoundingClientRect().top + window.scrollY - 90)) : 280;
+        window.scrollTo(0, y);
+      });
+      await page.waitForTimeout(350);
       await rec.snap("chart_overview_default", "图表默认 Overview (all KPIs) 态");
 
-      const chartSvg = page.locator("svg").filter({ has: page.locator("path, line, rect") }).nth(1);
-      const fallbackSvg = page.locator("main svg").first();
-      const targetSvg = (await chartSvg.count()) ? chartSvg : fallbackSvg;
-      const box = await targetSvg.boundingBox();
-      if (box && box.width > 100 && box.height > 60) {
+      // Find the actual main chart SVG by rendered bounding box (> 200x100) rather than fragile nth(1).
+      const box = await page.evaluate(() => {
+        const svgs = Array.from(document.querySelectorAll("main svg"));
+        let best: { x: number; y: number; width: number; height: number } | null = null;
+        for (const svg of svgs) {
+          const r = svg.getBoundingClientRect();
+          if (r.width > 200 && r.height > 100) {
+            if (!best || r.width * r.height > best.width * best.height) {
+              best = { x: r.x, y: r.y, width: r.width, height: r.height };
+            }
+          }
+        }
+        return best;
+      });
+      if (box) {
         await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.45);
         await page.waitForTimeout(350);
         await rec.snap("chart_hover_left", "图表左侧悬停 Tooltip 态");
@@ -617,9 +781,9 @@ if (AUDIT_MODULE === "dashboard") {
         await rec.snap("chart_hover_right_edge", "图表右侧边缘悬停 Tooltip 防溢出态");
         await page.mouse.move(5, 5);
       } else {
-        await rec.snap("chart_area_check_1", "图表区形态复核 1");
-        await rec.snap("chart_area_check_2", "图表区形态复核 2");
-        await rec.snap("chart_area_check_3", "图表区形态复核 3");
+        await rec.snap("chart_area_missing_svg", "图表区未命中有效主 SVG（>200x100）", {
+          extraWarnings: ["主区域未找到宽高 > 200x100 的图表 SVG 元素"],
+        });
       }
 
       if (await metricSelect.count()) {
@@ -661,7 +825,7 @@ if (AUDIT_MODULE === "dashboard") {
       4,
       TOTAL_PARTS,
       "维度面板表格、列宽排序与上下左右滑动",
-      "检查所有维度面板表头排序、汇总行对齐，以及 Recent Clicks 宽表在 1440/1280 下的左/中/右横向滚动与列宽齐整度",
+      "检查所有维度面板表头排序有效性（#1651）、汇总行对齐，以及 Recent Clicks 宽表在真实触发横滚视口下的左/中/右滚动",
     );
 
     try {
@@ -678,13 +842,23 @@ if (AUDIT_MODULE === "dashboard") {
 
         const sortableHeader = panels.first().locator("th button, th[role='button'], thead th").nth(1);
         if (await sortableHeader.count()) {
-          await sortableHeader.click().catch(() => {});
+          const rowBefore = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
+          const sortBefore = (await sortableHeader.getAttribute("aria-sort")) || "";
+          await sortableHeader.click();
           await page.waitForTimeout(300);
           await rec.snap("panel_first_sort_1", "首个维度面板点击列头排序（第 1 次）");
 
-          await sortableHeader.click().catch(() => {});
+          await sortableHeader.click();
           await page.waitForTimeout(300);
-          await rec.snap("panel_first_sort_2", "首个维度面板再次点击列头切换升降序");
+          const rowAfter = ((await panels.first().locator("tbody tr").first().textContent().catch(() => "")) || "").trim();
+          const sortAfter = (await sortableHeader.getAttribute("aria-sort")) || "";
+          const sortWarnings =
+            rowBefore && rowBefore === rowAfter && sortBefore === sortAfter
+              ? ["连续两次点击数值列头后首行数据与 aria-sort 均未变化（疑似 #1651 数值排序回归）"]
+              : [];
+          await rec.snap("panel_first_sort_2", "首个维度面板再次点击列头切换升降序", {
+            extraWarnings: sortWarnings,
+          });
         }
 
         if (panelCount > 2) {
@@ -698,7 +872,22 @@ if (AUDIT_MODULE === "dashboard") {
       if (await recentGrid.count()) {
         await recentGrid.scrollIntoViewIfNeeded();
         await page.waitForTimeout(350);
-        await rec.snap("recent_clicks_left", "Recent Clicks 宽表最左侧初始态");
+        await rec.snap("recent_clicks_left", "Recent Clicks 宽表最左侧初始态（1440）");
+
+        const maxAt1440 = await recentGrid.evaluate((el) => {
+          const scroller =
+            el.scrollWidth > el.clientWidth
+              ? el
+              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
+          return Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+        });
+
+        // Switch to 1280x800 if 1440 fits without horizontal scrolling so mid/right shots aren't duplicates.
+        if (maxAt1440 <= 4) {
+          await page.setViewportSize({ width: 1280, height: 800 });
+          await recentGrid.scrollIntoViewIfNeeded();
+          await page.waitForTimeout(300);
+        }
 
         const scrollInfo = await recentGrid.evaluate((el) => {
           const scroller =
@@ -721,18 +910,6 @@ if (AUDIT_MODULE === "dashboard") {
         });
         await page.waitForTimeout(300);
         await rec.snap("recent_clicks_scroll_right", "Recent Clicks 横向滑动至最右侧 100%");
-
-        await page.setViewportSize({ width: 1280, height: 800 });
-        await recentGrid.scrollIntoViewIfNeeded();
-        await recentGrid.evaluate((el) => {
-          const scroller =
-            el.scrollWidth > el.clientWidth
-              ? el
-              : Array.from(el.querySelectorAll<HTMLElement>("*")).find((c) => c.scrollWidth > c.clientWidth + 4) || el;
-          scroller.scrollLeft = Math.round(scroller.scrollWidth * 0.5);
-        });
-        await page.waitForTimeout(350);
-        await rec.snap("recent_clicks_narrow_1280", "1280x800 窄屏下的 Recent Clicks 横向滚动与列宽齐整度");
 
         await page.setViewportSize({ width: 1440, height: 900 });
         await recentGrid.scrollIntoViewIfNeeded();
@@ -763,13 +940,16 @@ if (AUDIT_MODULE === "dashboard") {
       5,
       TOTAL_PARTS,
       "偏好设置抽屉、自定义列持久化与全局浮层",
-      "检查右侧 DashboardPreferences 抽屉布局与按钮位、自定义列/KPI 取消勾选并 Apply 保存、刷新持久化验证、一键恢复默认、全局搜索与居中 Modal 一致性",
+      "检查右侧 DashboardPreferences 抽屉布局与按钮位、自定义列取消勾选并刷新持久化验证、一键恢复默认、全局搜索与居中 Modal 一致性",
     );
 
     try {
       await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
       await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 25_000 });
       await settlePage(page, 500);
+
+      const recentGrid = page.getByTestId("recent-clicks").first();
+      const colsBefore = (await recentGrid.count()) ? await recentGrid.locator("thead th").count() : 0;
 
       const gearBtn = page.locator('[data-testid="dashboard-refresh"] + button').first();
       await gearBtn.click();
@@ -800,12 +980,14 @@ if (AUDIT_MODULE === "dashboard") {
       await applyBtn.click();
       await expect(drawer).toBeHidden({ timeout: 10_000 });
       await settlePage(page, 400);
-      const recentGrid = page.getByTestId("recent-clicks").first();
       if (await recentGrid.count()) {
         await recentGrid.scrollIntoViewIfNeeded();
         await page.waitForTimeout(250);
       }
-      await rec.snap("preferences_applied_view", "点击 Apply 保存后的自定义列生效态");
+      const colsApplied = (await recentGrid.count()) ? await recentGrid.locator("thead th").count() : 0;
+      await rec.snap("preferences_applied_view", "点击 Apply 保存后的自定义列生效态", {
+        extraWarnings: colsBefore > 0 && colsApplied >= colsBefore ? ["取消勾选列并 Apply 后表头列数未减少"] : [],
+      });
 
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(page.locator("h1.page-title").first()).toBeVisible({ timeout: 20_000 });
@@ -814,7 +996,13 @@ if (AUDIT_MODULE === "dashboard") {
         await recentGrid.scrollIntoViewIfNeeded();
         await page.waitForTimeout(250);
       }
-      await rec.snap("preferences_persisted_after_reload", "刷新页面后验证自定义列配置持久化仍生效");
+      const colsAfterReload = (await recentGrid.count()) ? await recentGrid.locator("thead th").count() : 0;
+      await rec.snap("preferences_persisted_after_reload", "刷新页面后验证自定义列配置持久化仍生效", {
+        extraWarnings:
+          colsApplied > 0 && colsAfterReload !== colsApplied
+            ? [`刷新后自定义列数回退（期望 ${colsApplied}，实际 ${colsAfterReload}）`]
+            : [],
+      });
 
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(250);
@@ -847,36 +1035,45 @@ if (AUDIT_MODULE === "dashboard") {
         await page.waitForTimeout(250);
       }
 
-      const maintBtn = page.getByRole("button", { name: /维护|Maintenance/ }).first();
-      if (await maintBtn.count()) {
-        await maintBtn.click().catch(() => {});
+      // Open a genuine centered Modal from Maintenance -> Simulate traffic (Status is a route link, not a modal).
+      const maintGroup = page.getByTestId("app-nav-maintenance").first();
+      if (await maintGroup.count()) {
+        await maintGroup.click();
         await page.waitForTimeout(250);
       }
-      const statusBtn = page.getByRole("button", { name: /^状态$|^Status$/ }).first();
-      if (await statusBtn.count()) {
-        await statusBtn.click();
-        const statusModal = page.getByRole("dialog").first();
-        await expect(statusModal).toBeVisible({ timeout: 15_000 });
-        await settlePage(page, 500);
-        await rec.snap("sidebar_status_modal", "侧栏「状态」居中 Modal（与右侧偏好设置 Drawer 对比浮层一致性）");
+      const simulateAction = page.getByTestId("app-nav-action-simulate").first();
+      if (await simulateAction.count()) {
+        await simulateAction.click();
+        const modal = page.getByRole("dialog").first();
+        await expect(modal).toBeVisible({ timeout: 15_000 });
+        await settlePage(page, 400);
+        await rec.snap("sidebar_simulate_modal", "侧栏「模拟流量」居中 Modal（与右侧偏好设置 Drawer 对比浮层一致性）", {
+          runAxe: true,
+        });
         await page.keyboard.press("Escape");
       } else {
-        await rec.snap("sidebar_menu_state", "侧栏菜单展开态");
+        await rec.snap("sidebar_menu_state", "侧栏菜单展开态（未命中模拟流量 Modal 入口）", {
+          extraWarnings: ["未命中 data-testid=app-nav-action-simulate 居中弹窗入口"],
+        });
       }
     } finally {
       rec.saveManifest();
     }
   });
 } else {
-  test(`${AUDIT_MODULE} Part 1/1: 基础页面基线`, async ({ page }) => {
-    test.setTimeout(90_000);
+  test(`${AUDIT_MODULE} Part 1/1: 通用六步基线（桌面/移动/暗黑白斑/i18n/折叠）`, async ({ page }) => {
+    test.setTimeout(120_000);
     await initAuthContext(page, sharedToken, "zh-CN");
-    const rec = new PartRecorder(page, 1, 1, `${AUDIT_MODULE} 基础基线`, "首屏与宽表基线采样（含 WCAG AA 扫描）");
+    const route = MODULE_ROUTES[AUDIT_MODULE] || `/${AUDIT_MODULE}`;
+    const rec = new PartRecorder(
+      page,
+      1,
+      1,
+      `${AUDIT_MODULE} 全维基线（1440/1280/390/暗黑/en-US/侧栏）`,
+      `核查 ${route} 的桌面/移动响应式、WCAG AA 对比度与触控热区、暗黑模式白斑（#1676）、en-US 本地化及侧边栏折叠自适应`,
+    );
     try {
-      await page.goto(`${BASE_URL}/${AUDIT_MODULE}`, { waitUntil: "domcontentloaded" });
-      await expect(page.locator("h1.page-title, main").first()).toBeVisible({ timeout: 25_000 });
-      await settlePage(page, 500);
-      await rec.snap("initial", `${AUDIT_MODULE} 初始态`, { runAxe: true });
+      await runStandardModuleBaseline(page, rec, route);
     } finally {
       rec.saveManifest();
     }
