@@ -68,8 +68,17 @@ async function invalidateCampaigns(env: Env, campaignIds: string[], caller: stri
   const willPrewarm = version !== null && Boolean(env.DB) && prewarmTargets.length > 0 && prewarmTargets.length <= 5;
   if (willPrewarm && version !== null) {
     await Promise.all(
-      prewarmTargets.map(({ campaignId, token }) => prewarmCampaignConfig(env, version, token, campaignId)),
+      prewarmTargets.map(({ campaignId, token }) =>
+        prewarmCampaignConfig(env, version, token, campaignId, { publishManifest: false, purgeTiered: false }),
+      ),
     );
+    const epochPatch: Record<string, string | null> = {};
+    for (const { campaignId, token } of prewarmTargets) epochPatch[campaignId] = token;
+    await publishLiveConfigManifest(env, version, epochPatch).catch(() => false);
+    await purgeLiveConfigTieredUrls(
+      env,
+      prewarmTargets.map(({ campaignId }) => campaignId),
+    ).catch(() => false);
   } else {
     await clearCampaignL1AndTiered(env, version, prewarmTargets);
   }
