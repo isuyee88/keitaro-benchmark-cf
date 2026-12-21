@@ -39,7 +39,7 @@ jobs:
       cross_page: ${{ steps.plan.outputs.cross_page }}
       data_mode: ${{ steps.plan.outputs.data_mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -60,7 +60,6 @@ jobs:
           const eventName = process.env.EVENT_NAME || "";
           const dataMode = (process.env.MANUAL_DATA_MODE || "remote").trim();
 
-          // Direct demo branch push or manual dispatch always runs the demo
           if (eventName === "workflow_dispatch" || (eventName === "push" && process.env.REF_NAME === "feat/ui-audit-demo")) {
             const raw = (process.env.MANUAL_MODULES || "dashboard,campaigns")
               .split(",")
@@ -75,7 +74,6 @@ jobs:
             process.exit(0);
           }
 
-          // PR change-driven routing
           const baseRef = process.env.BASE_REF || "main";
           const labels = process.env.PR_LABELS || "[]";
           const forceByLabel = labels.includes("needs-ui-check");
@@ -158,7 +156,7 @@ jobs:
       REPO: ${{ github.repository }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
 
       - name: Install isolated UI Audit deps (sharp)
@@ -166,7 +164,7 @@ jobs:
 
       - name: Cache Playwright browsers
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -183,7 +181,7 @@ jobs:
 
       - name: Cache local Wrangler state (cache mode)
         if: ${{ env.DATA_MODE == 'cache' }}
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .wrangler/state
           key: wrangler-ui-audit-${{ hashFiles('wrangler.jsonc', 'migrations/**') }}
@@ -264,7 +262,7 @@ jobs:
 
       - name: Upload UI Audit artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-audit-demo-${{ github.run_id }}
           path: artifacts/ui-audit/
