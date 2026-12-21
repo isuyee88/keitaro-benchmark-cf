@@ -177,4 +177,29 @@ describe("Optimizer engine P0 & sync_jobs registry (#984/#985/#987)", () => {
       "proposal_apply_rejected",
     ]);
   });
+
+  it("POST /api/admin/proposals/:id/apply rejects AIP-managed proposals (409 aip_readonly) without mutating campaigns (#1791 A6.2)", async () => {
+    DB.raw.exec("INSERT INTO campaigns(id, name, state, blacklist) VALUES (2, 'Camp AIP', 'active', '[]')");
+    DB.raw.exec(`
+      INSERT INTO optimization_proposals (id, campaign_id, target_type, target_id, action, reason, metrics_json, status, reviewed_by)
+      VALUES ('aip:prop-1', '2', 'zone', 'z-aip', 'blacklist', 'AIP pilot stop-loss', '{"clicks":100,"conversions":0,"spend":25,"revenue":0,"roi":-100,"aipReadOnly":true,"executionMode":"aip_readonly"}', 'approved', 'ops@isuyee.com')
+    `);
+
+    const listed = await app.request("/api/admin/proposals?status=approved", { headers: auth }, env());
+    expect(listed.status).toBe(200);
+    const listBody = (await listed.json()) as { items: Array<{ id: string; executionMode: string }> };
+    expect(listBody.items.find((i) => i.id === "aip:prop-1")?.executionMode).toBe("aip_readonly");
+
+    const applyRes = await app.request(
+      "/api/admin/proposals/aip:prop-1/apply",
+      { method: "POST", headers: auth },
+      env(),
+    );
+    expect(applyRes.status).toBe(409);
+    const applyBody = (await applyRes.json()) as { ok: boolean; error: string };
+    expect(applyBody).toMatchObject({ ok: false, error: "aip_readonly" });
+
+    const camp = (await DB.prepare("SELECT blacklist FROM campaigns WHERE id = 2").first()) as { blacklist: string };
+    expect(JSON.parse(camp.blacklist)).toEqual([]);
+  });
 });
