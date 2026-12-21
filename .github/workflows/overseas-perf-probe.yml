@@ -54,7 +54,7 @@ jobs:
           fi
           node ops/scripts/ci/three-plane-smoke.mjs "${args[@]}" | tee three-plane-smoke.json
       - name: Upload probe artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: overseas-perf-probe-${{ github.run_id }}

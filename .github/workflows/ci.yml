@@ -115,7 +115,7 @@ jobs:
         run: npx vitest run --reporter=default --reporter=junit --outputFile=vitest-report.xml
       - name: Upload Vitest JUnit report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vitest-junit-report
           path: vitest-report.xml
@@ -158,7 +158,7 @@ jobs:
           fi
       - name: Upload Cloudflare audit artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cf-audit
           path: cf-audit.json
@@ -211,7 +211,7 @@ jobs:
           node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --lh-base http://127.0.0.1:8812 --out perf-telemetry.json
       - name: Upload performance telemetry artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perf-telemetry
           path: |
@@ -240,7 +240,7 @@ jobs:
           node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --skip-lighthouse --strict --iterations 100 --warmup 10 --out perf-gate.json
       - name: Upload perf gate report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perf-gate
           path: perf-gate.json

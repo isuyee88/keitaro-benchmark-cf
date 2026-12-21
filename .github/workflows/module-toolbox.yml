@@ -73,7 +73,7 @@ jobs:
             --out module-report.json
       - name: Upload module report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: module-toolbox-report
           path: module-report.json
@@ -119,7 +119,7 @@ jobs:
       - run: node ops/scripts/ci/module-runner.mjs --modules "${{ matrix.module }}" --out "module-${{ matrix.module }}.json"
       - name: Upload module report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: module-${{ matrix.module }}-report
           path: module-${{ matrix.module }}.json
@@ -161,7 +161,7 @@ jobs:
           node ops/scripts/ci/perf-telemetry.mjs --base http://127.0.0.1:8811 --out perf-telemetry.json
       - name: Upload performance telemetry
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: toolbox-perf-telemetry
           path: perf-telemetry.json
