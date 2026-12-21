@@ -4,7 +4,7 @@
 // 判定（三重，全部满足才回收）：
 //   1. 不是主工作树、不在 --keep 列表；
 //   2. `git status --porcelain` 为空（无未提交改动；node_modules 等 ignored 项不算）；
-//   3. 分支已合并进 origin/main（`git merge-base --is-ancestor`），即无未合并提交。
+//   3. 分支已合并进 origin/main（`git merge-base --is-ancestor`）或对应 PR 已 squash-merged 且 headRefOid === HEAD。
 //
 // 默认 dry-run；加 --apply 才真正删除。
 //
@@ -12,8 +12,9 @@
 //   node ops/scripts/dev/worktree-gc.mjs                 # 只报告
 //   node ops/scripts/dev/worktree-gc.mjs --apply         # 执行回收
 //   node ops/scripts/dev/worktree-gc.mjs --keep tmp/wt-  # 额外保留前缀（可多次）
+//   node ops/scripts/dev/worktree-gc.mjs --offline       # 跳过远端 fetch
 import { execFileSync } from "node:child_process";
-import { lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, rmSync } from "node:fs";
 
 /**
  * 安全删除：绝不进入 Windows 目录联接（junction）。
@@ -41,6 +42,7 @@ function removePathSafely(target) {
 
 const argv = process.argv.slice(2);
 const APPLY = argv.includes("--apply");
+const OFFLINE = argv.includes("--offline");
 const ALLOW_LINKED = argv.includes("--allow-linked-node-modules");
 const KEEPS = argv.reduce((acc, a, i) => (a === "--keep" && argv[i + 1] ? [...acc, argv[i + 1]] : acc), []);
 
@@ -55,7 +57,46 @@ const gitOk = (args, cwd = process.cwd()) => {
   }
 };
 
-git(["fetch", "origin", "main"]);
+function fetchOriginMainWithRetry() {
+  if (OFFLINE) return;
+  const ghGitPath = "ops/scripts/dev/gh-git.mjs";
+  if (existsSync(ghGitPath)) {
+    try {
+      execFileSync("node", [ghGitPath, "fetch", "origin", "main"], { stdio: ["ignore", "pipe", "pipe"] });
+      return;
+    } catch {
+      /* fallback to direct git with retry */
+    }
+  }
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      git(["fetch", "origin", "main"]);
+      return;
+    } catch (err) {
+      if (attempt === 3) {
+        console.warn(
+          `[worktree-gc] warning: fetch origin/main failed (${String(err.message).slice(0, 120)}); using cached ref`,
+        );
+      }
+    }
+  }
+}
+
+function findSquashMergedPr(branchName, localHead) {
+  try {
+    const raw = execFileSync(
+      "gh",
+      ["pr", "list", "--head", branchName, "--state", "merged", "--limit", "3", "--json", "number,headRefOid"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const prs = JSON.parse(raw);
+    return Array.isArray(prs) ? (prs.find((p) => p?.headRefOid === localHead) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+fetchOriginMainWithRetry();
 
 const porcelain = git(["worktree", "list", "--porcelain"]);
 const trees = [];
@@ -98,7 +139,11 @@ for (const t of trees) {
     results.push({ path: t.path, action: "keep", reason: `dirty(${dirty.split("\n").length})` });
     continue;
   }
-  const merged = gitOk(["merge-base", "--is-ancestor", `refs/heads/${branchName}`, "origin/main"]);
+  let merged = gitOk(["merge-base", "--is-ancestor", `refs/heads/${branchName}`, "origin/main"]);
+  if (!merged && !OFFLINE) {
+    const localHead = git(["rev-parse", `refs/heads/${branchName}`]);
+    if (findSquashMergedPr(branchName, localHead)) merged = true;
+  }
   if (!merged) {
     results.push({ path: t.path, action: "keep", reason: "分支有未合并提交" });
     continue;
