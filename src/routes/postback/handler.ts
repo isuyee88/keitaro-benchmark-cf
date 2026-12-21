@@ -13,6 +13,7 @@ import type { Env } from "../../types";
 import { resolvePostbackClickAttribution } from "./attribution";
 import { authenticatePostbackRequest } from "./auth";
 import { parsePostbackInput } from "./input";
+import { buildPostbackQueuePayload, isPostbackQueueModeEnabled, tryEnqueuePostbackIngest } from "./queue-producer";
 import { createPostbackResponders } from "./responses";
 import { settlePostbackConversion } from "./settlement";
 import type { ParsedPostbackInput, PostbackEntityRef, PostbackResponders } from "./types";
@@ -102,6 +103,45 @@ export async function resolveConversionId(
   return derived.length <= 128 ? derived : `auto:${(await sha256Hex(`${clickId}:${statusKey}`)).slice(0, 40)}`;
 }
 
+async function maybeEnqueuePostback(
+  c: Context<{ Bindings: Env }>,
+  env: Env,
+  input: ParsedPostbackInput,
+  rawClickId: string,
+  authNetworkId: string | undefined,
+  sourceIp: string,
+  requestUrl: URL,
+): Promise<Response | null> {
+  if (!rawClickId.trim() || !isPostbackQueueModeEnabled(env)) return null;
+  const payload = buildPostbackQueuePayload({
+    clickId: rawClickId,
+    conversionId: input.body.conversionId,
+    status: input.normalizedStatus.status ?? input.body.status,
+    payout: input.payout,
+    revenue: input.revenue,
+    currency: input.currency,
+    authNetworkId,
+    sourceIp,
+    rawQuery: requestUrl.search ? requestUrl.search.slice(1) : undefined,
+  });
+  const result = await tryEnqueuePostbackIngest(env, payload);
+  if (!result.enqueued) return null;
+  return c.json(
+    {
+      ok: true,
+      status: 200,
+      queued: true,
+      messageId: result.messageId,
+      delaySeconds: result.delaySeconds,
+    },
+    200,
+  );
+}
+
+function extractSourceIp(c: Context<{ Bindings: Env }>): string {
+  return c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
 /** Handles `GET`, `POST`, and `HEAD` requests on `/api/postback`. */
 export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Response> {
   const env = c.env;
@@ -109,8 +149,7 @@ export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Res
   if (method === "HEAD" || method === "OPTIONS") return c.body(null, 200);
 
   const requestUrl = new URL(c.req.url);
-  const sourceIp =
-    c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const sourceIp = extractSourceIp(c);
   const responders = createPostbackResponders(c, method, requestUrl, sourceIp);
 
   const auth = await authenticatePostbackRequest(c, requestUrl, sourceIp, responders);
@@ -122,6 +161,17 @@ export async function handlePostback(c: Context<{ Bindings: Env }>): Promise<Res
 
   const { body, normalizedStatus } = parsed.data;
   const rawClickId = body.clickId ?? "";
+  const queuedResponse = await maybeEnqueuePostback(
+    c,
+    env,
+    parsed.data,
+    rawClickId,
+    auth.authNetworkId ?? undefined,
+    sourceIp,
+    requestUrl,
+  );
+  if (queuedResponse) return queuedResponse;
+
   const attributionResult = await resolvePostbackClickAttribution(
     env,
     rawClickId,
