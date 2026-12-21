@@ -15,6 +15,8 @@ import { parseFilterRules, type FilterRule } from "../../shared/table-filters";
 import { FilterExpansionError, resolveClickNetworkFilters } from "../lib/table-filters";
 import { parseLogSearch } from "../lib/log-search";
 import { safeQueryError } from "../lib/query-error";
+import { adminClaimsOf } from "../lib/auth";
+import { recordPiiAuditEvent, redactClicksPageForClaims } from "../lib/pii-redaction";
 
 export const clicks = new Hono<{ Bindings: Env }>();
 
@@ -114,6 +116,12 @@ clicks.get("/export", async (c) => {
       format,
       maxRows,
     });
+    recordPiiAuditEvent(c, "pii_export", {
+      format,
+      maxRows,
+      since: base.data.since,
+      until: base.data.until ?? null,
+    });
     const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
     return new Response(stream, {
       status: 200,
@@ -186,16 +194,20 @@ clicks.get("/", async (c) => {
   const page = parseClicksListPagination(c);
   if (!page.ok) return c.json({ ok: false, error: page.error }, 400);
   try {
-    return c.json(
-      await loadClicksPage(c.env, {
-        ...base.data,
-        limit: page.limit,
-        sortCol: page.sortCol,
-        sortDir: page.sortDir,
-        offset: page.offset,
-        cacheKeySuffix: c.req.url.split("?")[1] ?? "",
-      }),
-    );
+    const pageData = await loadClicksPage(c.env, {
+      ...base.data,
+      limit: page.limit,
+      sortCol: page.sortCol,
+      sortDir: page.sortDir,
+      offset: page.offset,
+      cacheKeySuffix: c.req.url.split("?")[1] ?? "",
+    });
+    const redacted = redactClicksPageForClaims(pageData, adminClaimsOf(c));
+    recordPiiAuditEvent(c, "pii_read", {
+      rowCount: redacted.rows.length,
+      piiRedacted: redacted.piiRedacted,
+    });
+    return c.json(redacted);
   } catch (e: unknown) {
     if (e instanceof FilterExpansionError) return c.json({ ok: false, error: e.message }, 400);
     return c.json({ ok: false, ...safeQueryError(c) }, 502);
