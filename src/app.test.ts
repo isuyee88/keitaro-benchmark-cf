@@ -74,6 +74,7 @@ describe("D1 usage attribution (opt-in)", () => {
         ENVIRONMENT: "test",
       },
     );
+    expect(res.status).toBe(200);
     expect(res.headers.get("x-d1-usage")).toBeNull();
   });
 
@@ -96,14 +97,19 @@ describe("D1 usage attribution (opt-in)", () => {
 });
 
 describe("Probe fast-404 & SPA CSP cache", () => {
-  it("isLikelyProbeNotFoundPath 拦截扫描探针但放行合法 SPA 深链与静态根文件", () => {
+  it("isLikelyProbeNotFoundPath 拦截扫描探针（含隐藏点文件）但放行合法 SPA 深链与静态根文件", () => {
     expect(isLikelyProbeNotFoundPath("/wp-login.php")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.env")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.npmrc")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.htaccess")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.aws/credentials")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/.git/config")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/.git-credentials")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/@id/react")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/README.md")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/package.json")).toBe(true);
 
+    expect(isLikelyProbeNotFoundPath("/.well-known/acme-challenge/token")).toBe(false);
     expect(isLikelyProbeNotFoundPath("/campaigns/61")).toBe(false);
     expect(isLikelyProbeNotFoundPath("/robots.txt")).toBe(false);
     expect(isLikelyProbeNotFoundPath("/manifest.json")).toBe(false);
@@ -111,20 +117,30 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(isLikelyProbeNotFoundPath("/assets/index.js")).toBe(false);
   });
 
-  it("扫描探针路径直接 404，不触发 ASSETS.fetch", async () => {
+  it("扫描探针路径直接 404，不触发 D1 查域与 ASSETS.fetch", async () => {
     const assetsFetch = vi.fn(
       async () =>
         new Response('<html><div id="root"></div></html>', {
           headers: { "content-type": "text/html; charset=utf-8" },
         }),
     );
-    const env = { DB: null as never, ENVIRONMENT: "test", ASSETS: { fetch: assetsFetch } as never };
+    const dbPrepare = vi.fn(() => {
+      throw new Error("should not query DB on probe path");
+    });
+    const env = {
+      DB: { prepare: dbPrepare } as never,
+      ENVIRONMENT: "test",
+      ASSETS: { fetch: assetsFetch } as never,
+    };
 
-    const probe = await app.request("/wp-login.php", {}, env);
-    expect(probe.status).toBe(404);
+    const wpProbe = await app.request("/wp-login.php", {}, env);
+    expect(wpProbe.status).toBe(404);
+    const npmrcProbe = await app.request("/.npmrc", {}, env);
+    expect(npmrcProbe.status).toBe(404);
     expect(assetsFetch).not.toHaveBeenCalled();
+    expect(dbPrepare).not.toHaveBeenCalled();
 
-    const spa = await app.request("/campaigns/61", {}, env);
+    const spa = await app.request("/campaigns/61", {}, { DB: null as never, ENVIRONMENT: "test", ASSETS: env.ASSETS });
     expect(spa.status).toBe(200);
     expect(assetsFetch).toHaveBeenCalledOnce();
   });
