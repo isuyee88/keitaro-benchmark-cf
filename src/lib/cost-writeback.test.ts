@@ -142,4 +142,16 @@ describe("#135 applyCostWriteback：幂等 + 审计去重", () => {
     expect(s2.auditInserted).toBe(0);
     expect((await auditRows()).length).toBe(2); // 静态 1 + 显式 1，无重复
   });
+
+  it("#1746 C1-6：并发同指纹调用通过 cost_writeback_runs 主键原子抢占，仅写 1 条审计与运行记录", async () => {
+    const [a, b] = await Promise.all([
+      applyCostWriteback(db, req(), clicks(), { basis, skipBotCost: true }),
+      applyCostWriteback(db, req(), clicks(), { basis, skipBotCost: true }),
+    ]);
+    expect(a.auditInserted + b.auditInserted).toBe(1);
+    expect([a.auditAlreadyPresent, b.auditAlreadyPresent].sort()).toEqual([false, true]);
+    expect((await auditRows()).length).toBe(1);
+    const runs = (await db.prepare("SELECT idempotency_key FROM cost_writeback_runs").all()).results;
+    expect(runs.length).toBe(1);
+  });
 });

@@ -126,6 +126,8 @@ const MIGRATIONS = [
   "0097_exported_reports_created_by.sql",
   // #1780 DO-RM-3 Slice 4d：flow_cap_leases D1 配额租约表与过期清理索引（expand-only）。
   "0098_flow_cap_leases.sql",
+  // #1746 C1-6：cost_writeback 原子幂等运行记录表（expand-only）。
+  "0099_cost_writeback_runs.sql",
 ];
 
 interface SqliteStatement {

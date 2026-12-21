@@ -23,6 +23,7 @@
 // 只读纪律：本模块全部 SELECT，绝不写业务数据；唯一写路径是 admin_logs 观测落痕（软指标表）。
 import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
+import { OUTBOX_STATES } from "../../shared/postback-outbox";
 import { round2 as round2Money } from "./money";
 import type { AdminLogEntry } from "./admin-logs";
 import { BLOCKED_INDEX_EXCLUSION, clickAeDataset, clickAeTable } from "./ae-dataset";
@@ -201,7 +202,7 @@ export interface I2Result {
   staleLeaseThresholdMs: number;
 }
 
-export const OUTBOX_VALID_STATES = ["pending", "in_flight", "delivered", "failed", "dead"] as const;
+export const OUTBOX_VALID_STATES = OUTBOX_STATES;
 
 export function evaluateOutboxViolations(
   violations: OutboxViolationRow[],

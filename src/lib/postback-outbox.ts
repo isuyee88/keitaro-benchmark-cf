@@ -4,6 +4,7 @@ import type { PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { deliverOutboxRow, DEFAULT_TIMEOUT_MS } from "./postback-outbox-execute";
 import type { MacroContextFallback } from "./postback-outbox-macros";
+import type { OutboxState } from "../../shared/postback-outbox";
 
 export interface OutboxRow {
   id: number;
@@ -50,8 +51,8 @@ export type RetryOutboxResult =
         conversionId: string;
         entityType: string | null;
         entityId: string | null;
-        previousState: string;
-        state: "pending";
+        previousState: OutboxState | string;
+        state: Extract<OutboxState, "pending">;
         attempts: 0;
       };
     }
