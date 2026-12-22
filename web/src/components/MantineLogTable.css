@@ -1,6 +1,6 @@
 .tc-log-table tbody td {
   white-space: nowrap;
-  max-width: 280px;
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }

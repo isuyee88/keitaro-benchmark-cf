@@ -38,6 +38,8 @@ export interface EntityListTableProps {
   visibleColumns: ListColumn[];
   metricColumns: ListColumn[];
   columnsWithActions: DataTableColumn<EntityRow>[];
+  widths: Record<string, number>;
+  columnWidth: (key: string) => number;
   reorder: ReturnType<typeof useColumnReorder>;
   listLoading: boolean;
   listFetching: boolean;
@@ -64,11 +66,49 @@ export interface EntityListTableProps {
   onExportCsv: () => Promise<void>;
 }
 
+function syncEntityTableColumnWidths(
+  table: HTMLTableElement | null,
+  widths: Record<string, number>,
+  columnWidth: (key: string) => number,
+) {
+  if (!table) return;
+  const hasCustomWidths = Object.keys(widths).length > 0;
+  table.style.tableLayout = hasCustomWidths ? "fixed" : "";
+  let totalWidth = 0;
+  table.querySelectorAll<HTMLTableCellElement>("thead th").forEach((th) => {
+    const key = th.querySelector<HTMLElement>("[data-col-key]")?.dataset.colKey;
+    if (!hasCustomWidths) {
+      if (key) {
+        th.style.minWidth = "";
+        th.style.maxWidth = "";
+      }
+      return;
+    }
+    if (key) {
+      const w = widths[key] ?? columnWidth(key);
+      const px = `${w}px`;
+      th.style.width = px;
+      th.style.minWidth = px;
+      th.style.maxWidth = px;
+      totalWidth += w;
+      return;
+    }
+    const measured = Math.round(th.getBoundingClientRect().width) || 44;
+    th.style.width = `${measured}px`;
+    th.style.minWidth = `${measured}px`;
+    totalWidth += measured;
+  });
+  table.style.width = hasCustomWidths && totalWidth > 0 ? `${Math.round(totalWidth)}px` : "";
+  table.style.minWidth = hasCustomWidths ? "100%" : "";
+}
+
 function useEntityTableRefs(
   visibleColumns: ListColumn[],
   sortableKeys: Set<string>,
   sort: string,
   order: "asc" | "desc",
+  widths: Record<string, number>,
+  columnWidth: (key: string) => number,
 ) {
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -84,7 +124,8 @@ function useEntityTableRefs(
   );
   useLayoutEffect(() => {
     applyTableHeaderSemantics(tableRef.current, semanticColumns, { key: sort, dir: order });
-  }, [semanticColumns, sort, order]);
+    syncEntityTableColumnWidths(tableRef.current, widths, columnWidth);
+  }, [semanticColumns, sort, order, widths, columnWidth]);
   return { scrollViewportRef, setTableRef };
 }
 
@@ -93,7 +134,14 @@ function useEntityTableRefs(
  */
 export function EntityListTable(props: EntityListTableProps) {
   const { name, narrow, rows, total, sort, order, sortableKeys, visibleColumns, columnsWithActions, reorder } = props;
-  const { scrollViewportRef, setTableRef } = useEntityTableRefs(visibleColumns, sortableKeys, sort, order);
+  const { scrollViewportRef, setTableRef } = useEntityTableRefs(
+    visibleColumns,
+    sortableKeys,
+    sort,
+    order,
+    props.widths,
+    props.columnWidth,
+  );
   const hideEmpty = props.listLoading || props.listFetching || props.listError;
 
   return (

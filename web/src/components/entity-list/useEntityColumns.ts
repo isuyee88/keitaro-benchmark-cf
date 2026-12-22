@@ -2,7 +2,7 @@
  * @module web/src/components/entity-list/useEntityColumns
  * Column order, visibility, width persistence, drag-reorder, and resize hook for MantineEntityList.
  */
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { reorderVisibleSlots } from "../../lib/column-order";
 import { DialogDepth, useEscapeLayer } from "../../lib/dialog-layer";
@@ -36,31 +36,65 @@ function useColumnResize(
   setWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>,
   narrow: boolean,
 ) {
-  const columnWidth = (key: string) => {
-    if (widths[key] != null) return widths[key];
-    if (key === "name") return narrow ? 260 : 320;
-    return BASE_WIDTH_BY_KEY[key] ?? 110;
-  };
+  const cleanupRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      cleanupRef.current?.();
+    },
+    [],
+  );
+
+  const columnWidth = useCallback(
+    (key: string) => {
+      if (widths[key] != null) return widths[key];
+      if (key === "name") return narrow ? 260 : 320;
+      return BASE_WIDTH_BY_KEY[key] ?? 110;
+    },
+    [widths, narrow],
+  );
 
   const startResize = (key: string, event: React.PointerEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
     const th = event.currentTarget.closest("th") as HTMLElement | null;
     if (!th) return;
+    cleanupRef.current?.();
     const startX = event.clientX;
-    const startWidth = columnWidth(key) || th.getBoundingClientRect().width;
+    const startWidth = widths[key] ?? (Math.round(th.getBoundingClientRect().width) || columnWidth(key));
     let latest = Math.round(startWidth);
+    const prevUserSelect = typeof document !== "undefined" && document.body ? document.body.style.userSelect : null;
+    const prevCursor = typeof document !== "undefined" && document.body ? document.body.style.cursor : null;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+    }
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onCancel);
+      if (typeof document !== "undefined" && document.body) {
+        if (prevUserSelect !== null) document.body.style.userSelect = prevUserSelect;
+        if (prevCursor !== null) document.body.style.cursor = prevCursor;
+      }
+      cleanupRef.current = null;
+    };
     const onMove = (moveEvent: PointerEvent) => {
       latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
       setWidths((current) => ({ ...current, [key]: latest }));
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      stop();
       setWidths((current) => ({ ...current, [key]: latest }));
     };
+    const onCancel = () => {
+      stop();
+    };
+    cleanupRef.current = stop;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
   };
 
   const resizeByKey = (key: string, event: React.KeyboardEvent<HTMLElement>) => {
@@ -72,7 +106,19 @@ function useColumnResize(
     setWidths((current) => ({ ...current, [key]: next }));
   };
 
-  return { columnWidth, startResize, resizeByKey };
+  const resetColumnWidth = useCallback(
+    (key: string) => {
+      setWidths((current) => {
+        if (!(key in current)) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    },
+    [setWidths],
+  );
+
+  return { columnWidth, startResize, resizeByKey, resetColumnWidth };
 }
 
 function useColumnsPanelControl() {
@@ -175,6 +221,7 @@ export function useEntityColumns(name: EntityName, narrow: boolean) {
   const visibleColumns = visibleKeys.map((key) => columnByKey.get(key)).filter((c): c is ListColumn => Boolean(c));
 
   return {
+    widths,
     visibleKeys,
     visibleColumns,
     metricColumns: visibleColumns.filter((column) => column.metric),
