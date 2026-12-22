@@ -212,17 +212,20 @@ function buildDimensionColumns(
   queryData: GroupedReportData | undefined,
   t: TFunction,
 ) {
-  return (activeApplied?.dims ?? []).map((d, i) => ({
-    key: `dim-${d}`,
-    label: dimLabel(d, t),
-    sortValue: (r: GroupedRow) => r.values[i] ?? "",
-    width: estimateAutoColumnWidth(d, dimLabel(d, t), pageRows, (r) => {
+  return (activeApplied?.dims ?? []).map((d, i) => {
+    const resolveDisplayLabel = (r: GroupedRow) => {
       const val = r.values[i] ?? "";
       const rawLabel = queryData?.labels?.[d]?.[val];
-      return rawLabel ? entityLabel(rawLabel, val) : groupingValueText(d, val, t) || "—";
-    }),
-    render: (r: GroupedRow) => renderDimCell(d, r.values[i] ?? "", queryData, t),
-  }));
+      return rawLabel ? entityLabel(rawLabel, val) : groupingValueText(d, val, t) || "";
+    };
+    return {
+      key: `dim-${d}`,
+      label: dimLabel(d, t),
+      sortValue: (r: GroupedRow) => resolveDisplayLabel(r),
+      width: estimateAutoColumnWidth(d, dimLabel(d, t), pageRows, (r) => resolveDisplayLabel(r) || "—"),
+      render: (r: GroupedRow) => renderDimCell(d, r.values[i] ?? "", queryData, t),
+    };
+  });
 }
 
 function isValidCellValue(value: string | undefined): value is string {

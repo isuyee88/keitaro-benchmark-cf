@@ -1,10 +1,11 @@
 /**
  * @module web/src/pages/dashboard/DashboardToolbar
- * Top header and filter/action controls for the Dashboard page using Mantine v9 primitives.
+ * Top header and filter/action controls for the Dashboard page using shared PageHeader and Mantine v9 primitives.
  */
 import { ActionIcon, Button, NativeSelect } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import DateRange, { type DateRangeValue } from "../../components/DateRange";
+import PageHeader from "../../components/PageHeader";
 import { Icon } from "../../components/icons";
 import { isoToDateTimeLocal } from "../../lib/calendar";
 import type { CampaignOption } from "../../lib/dashboard-bootstrap";
@@ -149,60 +150,63 @@ export function DashboardToolbar(props: DashboardToolbarProps) {
     t("dashboard.campaignOption", { id: props.campaignId, defaultValue: `Campaign ${props.campaignId}` }),
   );
   return (
-    <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="page-title" style={{ marginBottom: 0 }}>
-        {t("dashboard.title", { defaultValue: "Dashboard" })}
-      </h1>
-      <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
-        <NativeSelect
-          aria-label={t("dashboard.campaigns", { defaultValue: "Campaigns" })}
-          className="w-full sm:w-[220px]"
-          value={props.campaignId}
-          onChange={(e) => props.onUpdateQuery({ campaignId: e.target.value })}
-          data={campaignData}
-        />
-        <DashboardDatePickerButton
-          dateValue={props.dateValue}
-          range={props.range}
-          dateOpen={props.dateOpen}
-          setDateOpen={props.setDateOpen}
-          onChange={(value) => props.onUpdateQuery({ dateValue: value })}
-        />
-        <DashboardCompareControls
-          compare={props.compare}
-          compareFactor={props.compareFactor}
-          onUpdateQuery={props.onUpdateQuery}
-        />
-        <ActionIcon
-          type="button"
-          variant="default"
-          size="input-sm"
-          aria-label={t("dashboard.refresh.label")}
-          aria-busy={props.dashFetching}
-          data-testid="dashboard-refresh"
-          disabled={props.refreshPending}
-          onClick={props.onRefresh}
-        >
-          <Icon
-            name="refresh"
-            width={18}
-            height={18}
-            className={props.dashFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+    <PageHeader
+      title={t("dashboard.title", { defaultValue: "Dashboard" })}
+      className="mb-6 flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap"
+      titleClassName="!mb-0 shrink-0"
+      actionsClassName="ml-auto flex w-full flex-wrap items-center justify-end gap-2 xl:w-auto"
+      actions={
+        <>
+          <NativeSelect
+            aria-label={t("dashboard.campaigns", { defaultValue: "Campaigns" })}
+            className="w-full sm:w-[220px]"
+            value={props.campaignId}
+            onChange={(e) => props.onUpdateQuery({ campaignId: e.target.value })}
+            data={campaignData}
           />
-        </ActionIcon>
-        <ActionIcon
-          type="button"
-          variant="default"
-          size="input-sm"
-          aria-label={t("dashboard.settings.label")}
-          onClick={() => {
-            props.setDateOpen(false);
-            props.onOpenPreferences();
-          }}
-        >
-          <Icon name="gear" width={18} height={18} className="text-[var(--tc-text-muted)]" />
-        </ActionIcon>
-      </div>
-    </header>
+          <DashboardDatePickerButton
+            dateValue={props.dateValue}
+            range={props.range}
+            dateOpen={props.dateOpen}
+            setDateOpen={props.setDateOpen}
+            onChange={(value) => props.onUpdateQuery({ dateValue: value })}
+          />
+          <DashboardCompareControls
+            compare={props.compare}
+            compareFactor={props.compareFactor}
+            onUpdateQuery={props.onUpdateQuery}
+          />
+          <ActionIcon
+            type="button"
+            variant="default"
+            size="input-sm"
+            aria-label={t("dashboard.refresh.label")}
+            aria-busy={props.dashFetching}
+            data-testid="dashboard-refresh"
+            disabled={props.refreshPending}
+            onClick={props.onRefresh}
+          >
+            <Icon
+              name="refresh"
+              width={18}
+              height={18}
+              className={`text-[var(--tc-text-muted)]${props.dashFetching ? " animate-spin" : ""}`}
+            />
+          </ActionIcon>
+          <ActionIcon
+            type="button"
+            variant="default"
+            size="input-sm"
+            aria-label={t("dashboard.settings.label")}
+            onClick={() => {
+              props.setDateOpen(false);
+              props.onOpenPreferences();
+            }}
+          >
+            <Icon name="gear" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+          </ActionIcon>
+        </>
+      }
+    />
   );
 }

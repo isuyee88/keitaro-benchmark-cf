@@ -32,6 +32,7 @@ export const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
     Main: [
       "name",
       "network_id",
+      "country",
       "group_name",
       "url",
       "offer_type",
@@ -44,7 +45,6 @@ export const TAB_FIELDS: Record<EntityName, Record<string, string[]>> = {
       "status",
     ],
     Settings: [
-      "country",
       "conversion_cap_enabled",
       "daily_cap",
       "total_cap",
