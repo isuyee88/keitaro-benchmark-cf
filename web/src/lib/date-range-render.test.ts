@@ -1,6 +1,8 @@
 // date-range-render.test.ts —— #1544：DateRange 保留快捷预设 + 按天日历 + 恢复 UTC+8 精确时间范围。
 // SSR 静态渲染校验能力面仍在（AGENTS §7.1：不得以简化名义删用户可见能力）；
 // 精确时间校验抽成纯函数 validateCustomRangeInputs，单测覆盖非空/先后/未来/合法写回。
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
@@ -139,5 +141,24 @@ describe("DateRange reopen clamping (#1618 I-03) and mobile touch target (V-04)"
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("DateRange DatePicker WCAG AA contrast overrides (#1841)", () => {
+  it("imports DateRange.css and overrides weekend, outside, and selected day tokens", () => {
+    const tsx = readFileSync(resolve(__dirname, "../components/DateRange.tsx"), "utf8");
+    const css = readFileSync(resolve(__dirname, "../components/DateRange.css"), "utf8");
+    expect(tsx).toContain('import "./DateRange.css";');
+    expect(css).toContain(
+      ".mantine-DatePicker-day[data-weekend]:not(:disabled):not([data-disabled]):not([data-selected]):not([data-outside])",
+    );
+    expect(css).toContain("color: var(--tc-neg);");
+    expect(css).toContain(
+      ".mantine-DatePicker-day[data-outside]:not(:disabled):not([data-disabled]):not([data-selected])",
+    );
+    expect(css).toContain("opacity: 1;");
+    expect(css).toContain(".mantine-DatePicker-day[data-selected],");
+    expect(css).toContain("background-color: var(--tc-primary);");
+    expect(css).toContain("color: var(--tc-on-success);");
   });
 });

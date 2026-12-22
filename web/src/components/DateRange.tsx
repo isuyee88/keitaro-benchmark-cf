@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 import { dateTimeLocalToIso, isoToDateTimeLocal, TZ_OFFSET_MS } from "../lib/calendar";
 import { RANGES, dayKeyRange, rangeLabel, startOfLocalDay, type RangeKey } from "../lib/report";
+import "./DateRange.css";
 
 export interface CustomRange {
   sinceIso: string;
