@@ -16,47 +16,32 @@ import {
 } from "./puck-block-shared";
 import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
-/**
- * Builds the Puck component config for the Trust Header section block.
- */
+const COMMON_FIELDS = { enabled: ENABLED_FIELD, deviceVisibility: DEVICE_VISIBILITY_FIELD, anchorId: ANCHOR_ID_FIELD };
+
+/** Builds the Puck component config for the Trust Header section block. */
 export function buildTrustHeaderBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("trust_header"),
     defaultProps: defaultsFor("trust_header"),
     fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
+      ...COMMON_FIELDS,
       brandName: { type: "text", label: "品牌 / 站点名" },
       updatedText: { type: "text", label: "更新时间标签" },
       disclosureText: { type: "textarea", label: "顶部广告披露" },
     },
     render: ({ enabled, deviceVisibility, brandName, updatedText, disclosureText }: Record<string, unknown>) => (
-      <BlockShell
-        type="trust_header"
-        enabled={enabled as boolean}
-        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-        accent={accent}
-      >
+      <BlockShell type="trust_header" enabled={enabled as boolean} deviceVisibility={deviceVisibility as BlockDeviceVisibility} accent={accent}>
         <Group justify="space-between">
-          <Text fw={700} size="sm">
-            {String(brandName ?? "")}
-          </Text>
-          <Text size="xs" c="dimmed">
-            {String(updatedText ?? "")}
-          </Text>
+          <Text fw={700} size="sm">{String(brandName ?? "")}</Text>
+          <Text size="xs" c="dimmed">{String(updatedText ?? "")}</Text>
         </Group>
-        <Text size="xs" c="dimmed" mt={4}>
-          {String(disclosureText ?? "")}
-        </Text>
+        <Text size="xs" c="dimmed" mt={4}>{String(disclosureText ?? "")}</Text>
       </BlockShell>
     ),
   };
 }
 
-/**
- * Builds the Puck component config for the Hero section block.
- */
+/** Builds the Puck component config for the Hero section block. */
 export function buildHeroBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -65,9 +50,7 @@ export function buildHeroBlock(
     label: labelFor("hero"),
     defaultProps: defaultsFor("hero"),
     fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
+      ...COMMON_FIELDS,
       offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "角标" },
       title: { type: "text", label: "主标题" },
@@ -77,23 +60,12 @@ export function buildHeroBlock(
       ctaUrl: { type: "text", label: "按钮链接 ({target})" },
     },
     render: ({ enabled, deviceVisibility, badge, title, subtitle, image, ctaText }: Record<string, unknown>) => (
-      <BlockShell
-        type="hero"
-        enabled={enabled as boolean}
-        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-        accent={accent}
-      >
+      <BlockShell type="hero" enabled={enabled as boolean} deviceVisibility={deviceVisibility as BlockDeviceVisibility} accent={accent}>
         {Boolean(badge) && (
-          <Badge size="xs" style={{ backgroundColor: accent, color: "#fff" }} mb={6}>
-            {String(badge)}
-          </Badge>
+          <Badge size="xs" style={{ backgroundColor: accent, color: "#fff" }} mb={6}>{String(badge)}</Badge>
         )}
-        <Text fw={700} size="lg" lh={1.25}>
-          {String(title ?? "")}
-        </Text>
-        <Text size="sm" c="dimmed" mt={4}>
-          {String(subtitle ?? "")}
-        </Text>
+        <Text fw={700} size="lg" lh={1.25}>{String(title ?? "")}</Text>
+        <Text size="sm" c="dimmed" mt={4}>{String(subtitle ?? "")}</Text>
         {Boolean(image) && (
           <img
             src={String(image)}
@@ -132,22 +104,12 @@ function OfferBoxHeader({ badge, title, rating }: { badge: unknown; title: unkno
   return (
     <Group justify="space-between" align="flex-start" wrap="wrap" gap="xs">
       <Group gap="xs" wrap="wrap">
-        {Boolean(badge) && (
-          <Badge size="xs" variant="light" color="teal">
-            {String(badge)}
-          </Badge>
-        )}
-        <Text fw={700} size="md" style={{ color: "var(--tc-text-strong)" }}>
-          {String(title ?? "")}
-        </Text>
+        {Boolean(badge) && <Badge size="xs" variant="light" color="teal">{String(badge)}</Badge>}
+        <Text fw={700} size="md" style={{ color: "var(--tc-text-strong)" }}>{String(title ?? "")}</Text>
       </Group>
       <Group gap="xs" align="center" wrap="wrap">
         {stars > 0 && <Rating value={stars} fractions={2} readOnly size="xs" aria-label={`Rating ${String(rating)}`} />}
-        {Boolean(rating) && (
-          <Badge size="sm" variant="light" color="orange">
-            {String(rating)}
-          </Badge>
-        )}
+        {Boolean(rating) && <Badge size="sm" variant="light" color="orange">{String(rating)}</Badge>}
       </Group>
     </Group>
   );
@@ -171,26 +133,10 @@ function OfferBoxFooter({
   return (
     <Group justify="space-between" align="center" wrap="wrap" gap="xs">
       <Group gap="xs" align="baseline" wrap="wrap">
-        {Boolean(price) && (
-          <Text fw={700} size="lg" style={{ color: "var(--tc-text-strong)" }}>
-            {String(price)}
-          </Text>
-        )}
-        {Boolean(oldPrice) && (
-          <Text size="xs" td="line-through" style={{ color: "var(--tc-muted)" }}>
-            {String(oldPrice)}
-          </Text>
-        )}
-        {Boolean(discountTag) && (
-          <Badge size="xs" variant="filled" color="red">
-            {String(discountTag)}
-          </Badge>
-        )}
-        {Boolean(couponCode) && (
-          <Badge variant="outline" color="orange" size="sm">
-            Code: {String(couponCode)}
-          </Badge>
-        )}
+        {Boolean(price) && <Text fw={700} size="lg" style={{ color: "var(--tc-text-strong)" }}>{String(price)}</Text>}
+        {Boolean(oldPrice) && <Text size="xs" td="line-through" style={{ color: "var(--tc-muted)" }}>{String(oldPrice)}</Text>}
+        {Boolean(discountTag) && <Badge size="xs" variant="filled" color="red">{String(discountTag)}</Badge>}
+        {Boolean(couponCode) && <Badge variant="outline" color="orange" size="sm">Code: {String(couponCode)}</Badge>}
       </Group>
       <span
         style={{
@@ -214,49 +160,25 @@ function OfferBoxFooter({
 }
 
 function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
-  const {
-    enabled,
-    deviceVisibility,
-    badge,
-    title,
-    rating,
-    price,
-    oldPrice,
-    discountTag,
-    couponCode,
-    image,
-    summary,
-    ctaText,
-  } = props;
+  const { enabled, deviceVisibility, badge, title, rating, price, oldPrice, discountTag, couponCode } = props;
   return (
-    <BlockShell
-      type="offer_box"
-      enabled={enabled as boolean}
-      deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-      accent={accent}
-    >
+    <BlockShell type="offer_box" enabled={enabled as boolean} deviceVisibility={deviceVisibility as BlockDeviceVisibility} accent={accent}>
       <Card
         withBorder
         padding="sm"
         radius="md"
-        style={{
-          backgroundColor: "var(--tc-surface-muted2)",
-          borderColor: "var(--tc-border)",
-          color: "var(--tc-text)",
-        }}
+        style={{ backgroundColor: "var(--tc-surface-muted2)", borderColor: "var(--tc-border)", color: "var(--tc-text)" }}
       >
         <OfferBoxHeader badge={badge} title={title} rating={rating} />
-        {Boolean(image) && (
+        {Boolean(props.image) && (
           <img
-            src={String(image)}
+            src={String(props.image)}
             alt={String(title ?? "Offer preview")}
             style={{ marginTop: 8, maxHeight: 140, borderRadius: 6, objectFit: "cover", width: "100%" }}
           />
         )}
-        {Boolean(summary) && (
-          <Text size="xs" style={{ color: "var(--tc-text-muted)" }} mt={8}>
-            {String(summary)}
-          </Text>
+        {Boolean(props.summary) && (
+          <Text size="xs" style={{ color: "var(--tc-text-muted)" }} mt={8}>{String(props.summary)}</Text>
         )}
         <Divider my={10} color="var(--tc-divider)" />
         <OfferBoxFooter
@@ -264,7 +186,7 @@ function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; ac
           oldPrice={oldPrice}
           discountTag={discountTag}
           couponCode={couponCode}
-          ctaText={ctaText}
+          ctaText={props.ctaText}
           accent={accent}
         />
       </Card>
@@ -272,9 +194,7 @@ function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; ac
   );
 }
 
-/**
- * Builds the Puck component config for the Offer Box section block.
- */
+/** Builds the Puck component config for the Offer Box section block. */
 export function buildOfferBoxBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -283,9 +203,7 @@ export function buildOfferBoxBlock(
     label: labelFor("offer_box"),
     defaultProps: defaultsFor("offer_box"),
     fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
+      ...COMMON_FIELDS,
       offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "推荐角标" },
       title: { type: "text", label: "产品名称" },
@@ -303,17 +221,13 @@ export function buildOfferBoxBlock(
   };
 }
 
-/**
- * Builds the Puck component config for the Top List section block.
- */
+/** Builds the Puck component config for the Top List section block. */
 export function buildTopListBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("top_list"),
     defaultProps: defaultsFor("top_list"),
     fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
+      ...COMMON_FIELDS,
       heading: { type: "text", label: "榜单标题" },
       items: {
         type: "array",
@@ -334,36 +248,19 @@ export function buildTopListBlock(accent: string): ComponentConfig {
     render: ({ enabled, deviceVisibility, heading, items }: Record<string, unknown>) => {
       const list = Array.isArray(items) ? (items as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell
-          type="top_list"
-          enabled={enabled as boolean}
-          deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-          accent={accent}
-        >
-          <Text fw={700} size="md" mb={8}>
-            {String(heading ?? "Top Picks")}
-          </Text>
+        <BlockShell type="top_list" enabled={enabled as boolean} deviceVisibility={deviceVisibility as BlockDeviceVisibility} accent={accent}>
+          <Text fw={700} size="md" mb={8}>{String(heading ?? "Top Picks")}</Text>
           <Stack gap={6}>
             {list.map((it, idx) => (
               <Paper key={idx} withBorder p="xs" radius="xs">
                 <Group justify="space-between">
                   <Group gap="xs">
-                    <Badge size="xs" color="dark">
-                      #{String(it.rank ?? idx + 1)}
-                    </Badge>
-                    <Text size="sm" fw={600}>
-                      {String(it.title ?? "")}
-                    </Text>
+                    <Badge size="xs" color="dark">#{String(it.rank ?? idx + 1)}</Badge>
+                    <Text size="sm" fw={600}>{String(it.title ?? "")}</Text>
                   </Group>
                   <Group gap="xs">
-                    {Boolean(it.rating) && (
-                      <Badge size="xs" color="green">
-                        {String(it.rating)}
-                      </Badge>
-                    )}
-                    <Text size="xs" fw={600}>
-                      {String(it.price ?? "")}
-                    </Text>
+                    {Boolean(it.rating) && <Badge size="xs" color="green">{String(it.rating)}</Badge>}
+                    <Text size="xs" fw={600}>{String(it.price ?? "")}</Text>
                   </Group>
                 </Group>
               </Paper>
@@ -375,17 +272,13 @@ export function buildTopListBlock(accent: string): ComponentConfig {
   };
 }
 
-/**
- * Builds the Puck component config for the Comparison Table section block.
- */
+/** Builds the Puck component config for the Comparison Table section block. */
 export function buildComparisonTableBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("comparison_table"),
     defaultProps: defaultsFor("comparison_table"),
     fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
+      ...COMMON_FIELDS,
       heading: { type: "text", label: "对比表标题" },
       rows: {
         type: "array",
@@ -403,15 +296,8 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
     render: ({ enabled, deviceVisibility, heading, rows }: Record<string, unknown>) => {
       const list = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell
-          type="comparison_table"
-          enabled={enabled as boolean}
-          deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-          accent={accent}
-        >
-          <Text fw={700} size="md" mb={8}>
-            {String(heading ?? "Comparison")}
-          </Text>
+        <BlockShell type="comparison_table" enabled={enabled as boolean} deviceVisibility={deviceVisibility as BlockDeviceVisibility} accent={accent}>
+          <Text fw={700} size="md" mb={8}>{String(heading ?? "Comparison")}</Text>
           <Table fz={13} style={{ tableLayout: "fixed", wordBreak: "break-word" }}>
             <Table.Thead>
               <Table.Tr>
@@ -424,9 +310,7 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
             <Table.Tbody>
               {list.map((r, i) => (
                 <Table.Tr key={i}>
-                  <Table.Td p="4px 6px" fw={600}>
-                    {String(r.name ?? "")}
-                  </Table.Td>
+                  <Table.Td p="4px 6px" fw={600}>{String(r.name ?? "")}</Table.Td>
                   <Table.Td p="4px 6px">{String(r.rating ?? "")}</Table.Td>
                   <Table.Td p="4px 6px">{String(r.highlight ?? "")}</Table.Td>
                   <Table.Td p="4px 6px">{String(r.price ?? "")}</Table.Td>
