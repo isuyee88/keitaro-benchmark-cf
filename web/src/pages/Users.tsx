@@ -1,7 +1,6 @@
 /**
  * @module web/src/pages/Users
- * #70 多用户管理页：用户列表、新建/编辑（Account/Access）、逐对象权限矩阵与 API key 管理。
- */
+ * #70 多用户管理页：用户列表、新建/编辑（Account/Access）、逐对象权限矩阵与 API key 管理。\n */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,8 +35,19 @@ type ApiKeyModalState = { user: User } | null;
 
 const ACTION_KEYS = ["read", "write"] as const;
 
-/** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户。 */
-type TableRow = { kind: "environment-admin"; admin: EnvironmentAdmin } | { kind: "user"; user: User };
+type SortableUserFields = {
+  username: string;
+  role: string;
+  language: string;
+  timeZone: string;
+  apiKeys: number;
+  access: string;
+};
+
+/** 表格行：环境账号登录（无权限矩阵、不可编辑）或常规用户，附带扁平排序字段供 TcDataTable 排序。 */
+type TableRow =
+  | ({ kind: "environment-admin"; admin: EnvironmentAdmin } & SortableUserFields)
+  | ({ kind: "user"; user: User } & SortableUserFields);
 
 /** 多用户与权限管理页面。 */
 export default function Users() {
@@ -87,14 +97,42 @@ export default function Users() {
     },
   });
 
+  const formatAccessText = (user: User) => {
+    if (user.role === "administrator") return t("users.allObjects", { defaultValue: "All objects (read/write)" });
+    return (
+      Object.entries(user.permissions ?? {})
+        .map(([obj, actions]) => `${objectLabel(obj)}:${actions.map((action) => actionLabel(action)).join("/")}`)
+        .join(", ") || "—"
+    );
+  };
+
   const rows: TableRow[] = [];
   if (users.data?.environmentAdmin) {
-    rows.push({ kind: "environment-admin", admin: users.data.environmentAdmin });
+    const admin = users.data.environmentAdmin;
+    rows.push({
+      kind: "environment-admin",
+      admin,
+      username: admin.username,
+      role: roleLabel(admin.role ?? "administrator"),
+      language: "",
+      timeZone: "",
+      apiKeys: -1,
+      access: t("users.allObjects", { defaultValue: "All objects (read/write)" }),
+    });
   }
   for (const user of users.data?.users ?? []) {
-    rows.push({ kind: "user", user });
+    rows.push({
+      kind: "user",
+      user,
+      username: user.username,
+      role: roleLabel(user.role),
+      language: user.language ?? "",
+      timeZone: user.timeZone ?? "",
+      apiKeys: user.apiKeyCount ?? 0,
+      access: formatAccessText(user),
+    });
   }
-  const visibleRows = filterUserRows(rows, searchQuery, roleFilter);
+  const visibleRows = filterUserRows(rows, searchQuery, roleFilter) as TableRow[];
 
   const closeEditor = () => {
     setEditor(null);
@@ -225,7 +263,6 @@ export default function Users() {
               {
                 accessor: "language",
                 title: t("users.columns.language", "Language"),
-                sortable: false,
                 render: (row) =>
                   row.kind === "environment-admin" ? (
                     <span className="text-xs text-[var(--tc-muted)]">—</span>
@@ -236,7 +273,6 @@ export default function Users() {
               {
                 accessor: "timeZone",
                 title: t("users.columns.timeZone", "Time zone"),
-                sortable: false,
                 render: (row) =>
                   row.kind === "environment-admin" ? (
                     <span className="text-xs text-[var(--tc-muted)]">—</span>
@@ -247,7 +283,6 @@ export default function Users() {
               {
                 accessor: "apiKeys",
                 title: t("users.columns.apiKeys", "API keys"),
-                sortable: false,
                 render: (row) =>
                   row.kind === "environment-admin" ? (
                     <span className="text-xs text-[var(--tc-muted)]">—</span>
@@ -274,23 +309,7 @@ export default function Users() {
               {
                 accessor: "access",
                 title: t("users.columns.access", { defaultValue: "Access" }),
-                render: (row) => {
-                  const isAdmin = row.kind === "environment-admin" || row.user.role === "administrator";
-                  return (
-                    <span className="text-xs text-[var(--tc-muted)]">
-                      {isAdmin
-                        ? t("users.allObjects", { defaultValue: "All objects (read/write)" })
-                        : `${
-                            Object.entries(row.user.permissions ?? {})
-                              .map(
-                                ([obj, actions]) =>
-                                  `${objectLabel(obj)}:${actions.map((action) => actionLabel(action)).join("/")}`,
-                              )
-                              .join(", ") || "—"
-                          }`}
-                    </span>
-                  );
-                },
+                render: (row) => <span className="text-xs text-[var(--tc-muted)]">{row.access}</span>,
               },
               {
                 accessor: "__actions",

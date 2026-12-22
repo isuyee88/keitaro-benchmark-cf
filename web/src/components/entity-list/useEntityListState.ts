@@ -13,22 +13,12 @@ import { entityConfig, type EntityConfig, type EntityName, type EntityRow } from
 import { ENTITY_UI } from "../../lib/entity-ui";
 import { parseJumpPage, totalPages } from "../../lib/pagination";
 import { RANGES, rangeLabel, type ReportRow } from "../../lib/report";
-import { compareSortValues } from "../../lib/sort-compare";
 
-import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
+import { buildServerSortableKeys, buildSortableKeys, COLUMN_TO_SERVER_SORT, sortEntityRowsClient } from "./clientSort";
+import { METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
 import { useEntityQueries } from "./useEntityQueries";
 import { useEntityPaginationEffects } from "./useEntitySyncHooks";
 import { useEntitySessionGuards, useEntityUrlControls } from "./useEntityUrlAndGuards";
-
-function buildSortableKeys(config: EntityConfig, ui: EntityUiSpec, metricSortable: boolean): Set<string> {
-  return new Set<string>([
-    ...AUDIT_SORT_COLUMNS,
-    ...config.fields.map((field) => field.key),
-    ...(metricSortable
-      ? ui.columns.filter((column) => column.metric && METRIC_SORT_COLUMNS.has(column.key)).map((column) => column.key)
-      : []),
-  ]);
-}
 
 function buildListFilters(deferredSearch: string, urlState: CampaignListState, landing: string | null) {
   return {
@@ -46,16 +36,18 @@ function buildListFilters(deferredSearch: string, urlState: CampaignListState, l
 function buildSortOptions(
   urlState: CampaignListState,
   scopedTotals: boolean,
+  serverSortableKeys: Set<string>,
   serverMetricSort: boolean,
   since: string,
   until?: string,
 ) {
-  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort);
+  const isServerSortable = serverSortableKeys.has(urlState.sort);
+  const mappedSort = COLUMN_TO_SERVER_SORT[urlState.sort] ?? urlState.sort;
   const needsBounds =
     scopedTotals && ((serverMetricSort && METRIC_SORT_COLUMNS.has(urlState.sort)) || urlState.clicks === "1");
   return {
-    sort: clientMetricSort ? "created_at" : urlState.sort,
-    order: clientMetricSort ? ("desc" as const) : urlState.order,
+    sort: isServerSortable ? mappedSort : "created_at",
+    order: isServerSortable ? urlState.order : ("desc" as const),
     sinceIso: needsBounds ? since : undefined,
     untilIso: needsBounds ? until : undefined,
   };
@@ -99,6 +91,10 @@ function useEntityScopeAndFilters(
   const scopedTotals =
     name === "sources" || name === "networks" || name === "campaigns" || name === "offers" || name === "landings";
   const serverMetricSort = name === "sources" || name === "networks";
+  const serverSortableKeys = useMemo(
+    () => buildServerSortableKeys(config, ui, serverMetricSort),
+    [config, serverMetricSort, ui],
+  );
   const sortableKeys = useMemo(() => buildSortableKeys(config, ui, scopedTotals), [config, scopedTotals, ui]);
   const url = useEntityUrlControls(name, sortableKeys);
   const { since, until } = useMemo(() => rangeBounds(url.dateValue), [url.dateValue]);
@@ -108,8 +104,8 @@ function useEntityScopeAndFilters(
     [url.deferredSearch, url.urlState, landing],
   );
   const sortOptions = useMemo(
-    () => buildSortOptions(url.urlState, scopedTotals, serverMetricSort, since, until),
-    [url.urlState, scopedTotals, serverMetricSort, since, until],
+    () => buildSortOptions(url.urlState, scopedTotals, serverSortableKeys, serverMetricSort, since, until),
+    [url.urlState, scopedTotals, serverSortableKeys, serverMetricSort, since, until],
   );
   const scopeSignature = useMemo(
     () => JSON.stringify([name, listFilters, sortOptions, url.urlState.size]),
@@ -117,7 +113,18 @@ function useEntityScopeAndFilters(
   );
   const selection = useSelectionScopeState(scopeSignature, onClearBulkResult);
 
-  return { scopedTotals, sortableKeys, url, since, until, landing, listFilters, sortOptions, selection };
+  return {
+    scopedTotals,
+    serverSortableKeys,
+    sortableKeys,
+    url,
+    since,
+    until,
+    landing,
+    listFilters,
+    sortOptions,
+    selection,
+  };
 }
 
 type UseEntityQueriesAndPaginationParams = {
@@ -125,34 +132,30 @@ type UseEntityQueriesAndPaginationParams = {
   ui: EntityUiSpec;
   guards: ReturnType<typeof useEntitySessionGuards>;
   scopedTotals: boolean;
+  serverSortableKeys: Set<string>;
   sortableKeys: Set<string>;
   url: ReturnType<typeof useEntityUrlControls>;
   since: string;
   until?: string;
   listFilters: Record<string, unknown>;
-  sortOptions: Record<string, unknown>;
+  sortOptions: { sort: string; order: "asc" | "desc"; sinceIso?: string; untilIso?: string };
   selectedCount: number;
   visibleKeys: string[];
 };
 
-function resolveMetricSortKey(serverMetricSort: boolean, sort: string): keyof ReportRow | null {
-  if (serverMetricSort || !METRIC_SORT_COLUMNS.has(sort)) return null;
-  return (sort === "reportPayout" ? "payout" : sort) as keyof ReportRow;
-}
-
-function useSortedMetricRows(
+function useSortedRows(
   rawRows: EntityRow[] | undefined,
   stats: Map<string, ReportRow>,
-  metricSortKey: keyof ReportRow | null,
+  sourceNames: Map<string, string>,
+  networkNames: Map<string, string>,
+  clientSortKey: string | null,
   order: "asc" | "desc",
 ): EntityRow[] {
   return useMemo(() => {
     const base = rawRows ?? [];
-    if (!metricSortKey) return base;
-    return [...base].sort((a, b) =>
-      compareSortValues(stats.get(String(a.id))?.[metricSortKey], stats.get(String(b.id))?.[metricSortKey], order),
-    );
-  }, [rawRows, metricSortKey, stats, order]);
+    if (!clientSortKey) return base;
+    return sortEntityRowsClient(base, clientSortKey, order, stats, sourceNames, networkNames);
+  }, [rawRows, clientSortKey, stats, sourceNames, networkNames, order]);
 }
 
 function useEntityNameMap(rows: EntityRow[] | undefined): Map<string, string> {
@@ -164,6 +167,7 @@ function useEntityQueriesAndPagination({
   ui,
   guards,
   scopedTotals,
+  serverSortableKeys,
   sortableKeys,
   url,
   since,
@@ -175,8 +179,7 @@ function useEntityQueriesAndPagination({
 }: UseEntityQueriesAndPaginationParams) {
   const supportsGroup = entityConfig(name).fields.some((field) => field.key === "group_name");
   const flowsColumnVisible = name === "campaigns" && visibleKeys.includes("flows");
-  const serverMetricSort = name === "sources" || name === "networks";
-  const clientMetricSort = !serverMetricSort && METRIC_SORT_COLUMNS.has(url.urlState.sort);
+  const isClientSort = !serverSortableKeys.has(url.urlState.sort);
   const queries = useEntityQueries({
     name,
     ui,
@@ -189,8 +192,8 @@ function useEntityQueriesAndPagination({
     scopedTotals,
     listFilters,
     sortOptions,
-    sort: clientMetricSort ? "created_at" : url.urlState.sort,
-    order: clientMetricSort ? "desc" : url.urlState.order,
+    sort: sortOptions.sort,
+    order: sortOptions.order,
     page: url.page,
     pageSize: url.urlState.size,
     flowsColumnVisible,
@@ -199,11 +202,14 @@ function useEntityQueriesAndPagination({
     clicksFlag: url.urlState.clicks,
     assertOfferReadSession: guards.assertOfferReadSession,
   });
-  const metricSortKey = resolveMetricSortKey(serverMetricSort, url.urlState.sort);
-  const rows = useSortedMetricRows(
+  const sourceNames = useEntityNameMap(queries.sourcesQ.data);
+  const networkNames = useEntityNameMap(queries.networksQ.data);
+  const rows = useSortedRows(
     guards.offersReadable ? queries.listQ.data?.rows : undefined,
     queries.stats,
-    metricSortKey,
+    sourceNames,
+    networkNames,
+    isClientSort ? url.urlState.sort : null,
     url.urlState.order,
   );
   const total = guards.offersReadable ? (queries.listQ.data?.total ?? 0) : 0;
@@ -222,8 +228,6 @@ function useEntityQueriesAndPagination({
     assertOfferReadSession: guards.assertOfferReadSession,
     writeListState: url.writeListState,
   });
-  const sourceNames = useEntityNameMap(queries.sourcesQ.data);
-  const networkNames = useEntityNameMap(queries.networksQ.data);
   return {
     supportsGroup,
     flowsColumnVisible,
@@ -338,8 +342,18 @@ export function useEntityListState({
   const ui = ENTITY_UI[name];
   const qc = useQueryClient();
   const guards = useEntitySessionGuards(name);
-  const { scopedTotals, sortableKeys, url, since, until, landing, listFilters, sortOptions, selection } =
-    useEntityScopeAndFilters(name, config, ui, onClearBulkResult);
+  const {
+    scopedTotals,
+    serverSortableKeys,
+    sortableKeys,
+    url,
+    since,
+    until,
+    landing,
+    listFilters,
+    sortOptions,
+    selection,
+  } = useEntityScopeAndFilters(name, config, ui, onClearBulkResult);
 
   const [jumpValue, setJumpValue] = useState("");
   const [dateOpen, setDateOpen] = useState(false);
@@ -349,6 +363,7 @@ export function useEntityListState({
     ui,
     guards,
     scopedTotals,
+    serverSortableKeys,
     sortableKeys,
     url,
     since,
