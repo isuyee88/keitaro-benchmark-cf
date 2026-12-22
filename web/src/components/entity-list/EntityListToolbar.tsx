@@ -1,14 +1,15 @@
 /**
  * @module web/src/components/entity-list/EntityListToolbar
- * Header actions, date range picker, column popover, search, and filter controls for MantineEntityList.
+ * Single-row PageHeader with inline search, filter controls, date range picker, column popover, and actions.
  */
 import { Link } from "react-router";
-import { ActionIcon, Button, Checkbox, Group, TextInput, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, Checkbox, Group, TextInput, Tooltip } from "@mantine/core";
 
 import DateRange, { type DateRangeValue } from "../../components/DateRange";
 import FlowFavouriteFilter from "../../components/FlowFavouriteFilter";
 import { useHelp } from "../../components/HelpPanel";
 import { Icon } from "../../components/icons";
+import PageHeader from "../../components/PageHeader";
 import StackedSelect from "../StackedSelect";
 import { customRangeToQueryValues } from "../../lib/calendar";
 import type { CampaignListState } from "../../lib/campaign-list-state";
@@ -54,66 +55,13 @@ export interface EntityListToolbarProps {
   columnsPopoverProps: EntityColumnsPopoverProps;
 }
 
-function EntityHeaderLeftActions({
+function EntityHeaderRightTools({
   name,
   config,
   ui,
   writable,
   importBusy,
   onImportCsvClick,
-}: Pick<EntityListToolbarProps, "name" | "config" | "ui" | "writable" | "importBusy" | "onImportCsvClick">) {
-  const help = useHelp();
-  return (
-    <Group gap="xs" align="center" wrap="wrap">
-      <Title order={2} mr={4}>
-        {L(config.title)}
-      </Title>
-      {writable && (
-        <span data-testid="object-create">
-          <Button
-            component={Link}
-            to={`${config.path}/new`}
-            size="sm"
-            variant="filled"
-            style={{
-              background: "var(--tc-primary)",
-              color: "var(--tc-on-success)",
-              borderColor: "var(--tc-primary)",
-            }}
-            data-testid={`${name}-create`}
-          >
-            {L(ui.createLabel)}
-          </Button>
-        </span>
-      )}
-      {name === "offers" && writable && (
-        <Button
-          size="xs"
-          variant="default"
-          data-testid={`${name}-import-csv`}
-          loading={importBusy}
-          onClick={onImportCsvClick}
-        >
-          {L("Import CSV")}
-        </Button>
-      )}
-      {ui.groups && (
-        <span data-testid="groups-link">
-          <Button component={Link} to="/groups" size="xs" variant="default" data-testid={`${name}-groups`}>
-            {L("Groups")}
-          </Button>
-        </span>
-      )}
-      <Button size="xs" variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
-        {L("Help")}
-      </Button>
-    </Group>
-  );
-}
-
-function EntityHeaderRightTools({
-  name,
-  ui,
   dateOpen,
   setDateOpen,
   dateValue,
@@ -126,7 +74,11 @@ function EntityHeaderRightTools({
 }: Pick<
   EntityListToolbarProps,
   | "name"
+  | "config"
   | "ui"
+  | "writable"
+  | "importBusy"
+  | "onImportCsvClick"
   | "dateOpen"
   | "setDateOpen"
   | "dateValue"
@@ -137,8 +89,9 @@ function EntityHeaderRightTools({
   | "clearSelection"
   | "columnsPopoverProps"
 >) {
+  const help = useHelp();
   return (
-    <Group gap="xs" align="center" wrap="wrap" justify="flex-end" ml="auto" className="tc-entity-tools">
+    <Group gap="xs" align="center" wrap="wrap" justify="flex-end" className="tc-entity-tools">
       {ui.range && (
         <div className="relative">
           <Button
@@ -171,6 +124,24 @@ function EntityHeaderRightTools({
           )}
         </div>
       )}
+      {name === "offers" && writable && (
+        <Button
+          size="xs"
+          variant="default"
+          data-testid={`${name}-import-csv`}
+          loading={importBusy}
+          onClick={onImportCsvClick}
+        >
+          {L("Import CSV")}
+        </Button>
+      )}
+      {ui.groups && (
+        <span data-testid="groups-link">
+          <Button component={Link} to="/groups" size="xs" variant="default" data-testid={`${name}-groups`}>
+            {L("Groups")}
+          </Button>
+        </span>
+      )}
       <Tooltip withinPortal label={L("Refresh")}>
         <ActionIcon
           variant="default"
@@ -184,6 +155,16 @@ function EntityHeaderRightTools({
         </ActionIcon>
       </Tooltip>
       <EntityColumnsPopover {...columnsPopoverProps} />
+      <Button size="xs" variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
+        {L("Help")}
+      </Button>
+      {writable && (
+        <span data-testid="object-create">
+          <Button component={Link} to={`${config.path}/new`} size="xs" variant="filled" data-testid={`${name}-create`}>
+            {L(ui.createLabel)}
+          </Button>
+        </span>
+      )}
     </Group>
   );
 }
@@ -318,11 +299,12 @@ function EntityExtraFilters({
 }
 
 /**
- * Renders the entity list top action bar and filter row.
+ * Renders the entity list single-row PageHeader with inline filters, search, and right-aligned actions.
  */
 export function EntityListToolbar(props: EntityListToolbarProps) {
   const {
     name,
+    config,
     ui,
     search,
     writeSearch,
@@ -341,39 +323,13 @@ export function EntityListToolbar(props: EntityListToolbarProps) {
   const filterValues: Record<string, string | null> = { state, group, source, network };
 
   return (
-    <>
-      <Group justify="space-between" align="center" wrap="wrap" gap="xs">
-        <EntityHeaderLeftActions {...props} />
-        <EntityHeaderRightTools {...props} />
-      </Group>
+    <PageHeader
+      title={L(config.title)}
+      className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2"
+      titleClassName="!mb-0 shrink-0"
+      actions={<EntityHeaderRightTools {...props} />}
+    >
       <Group gap="xs" align="center" wrap="wrap">
-        <div data-testid={`${name}-search`} className="tc-entity-search">
-          <TextInput
-            size="xs"
-            className="tc-entity-search-input"
-            aria-label={L("Search")}
-            placeholder={L("Search")}
-            value={search}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              writeSearch(next);
-              writeListState({ q: next.slice(0, 100), page: 0 }, { replace: true });
-              clearSelection();
-            }}
-          />
-        </div>
-        {name === "flows" && (
-          <div data-testid={`${name}-filter-favourite`}>
-            <FlowFavouriteFilter
-              value={favouriteOnly}
-              onChange={(next) => {
-                writeFavouriteOnly(next);
-                writeListState({ favourite: next ? "1" : undefined, page: 0 });
-                clearSelection();
-              }}
-            />
-          </div>
-        )}
         {ui.filters
           .filter((filter) => filter.enabled)
           .map((filter) => (
@@ -389,9 +345,36 @@ export function EntityListToolbar(props: EntityListToolbarProps) {
               clearSelection={clearSelection}
             />
           ))}
+        {name === "flows" && (
+          <div data-testid={`${name}-filter-favourite`}>
+            <FlowFavouriteFilter
+              value={favouriteOnly}
+              onChange={(next) => {
+                writeFavouriteOnly(next);
+                writeListState({ favourite: next ? "1" : undefined, page: 0 });
+                clearSelection();
+              }}
+            />
+          </div>
+        )}
+        <div data-testid={`${name}-search`} className="tc-entity-search">
+          <TextInput
+            size="xs"
+            className="tc-entity-search-input"
+            aria-label={L("Search")}
+            placeholder={L("Search")}
+            value={search}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              writeSearch(next);
+              writeListState({ q: next.slice(0, 100), page: 0 }, { replace: true });
+              clearSelection();
+            }}
+          />
+        </div>
         <EntityExtraFilters {...props} />
         <EntityFiltersResetButton {...props} />
       </Group>
-    </>
+    </PageHeader>
   );
 }
