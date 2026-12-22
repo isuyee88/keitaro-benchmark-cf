@@ -131,6 +131,13 @@ function computeFlowValidation(
   return { poolDraft, schemaError, flowRulesError };
 }
 
+function computeOfferValidation(name: EntityName, form: Record<string, string | number>): string {
+  if (name !== "offers") return "";
+  if (!String(form.network_id ?? "").trim()) return "Affiliate network is required";
+  if (!String(form.country ?? "").trim()) return "Countries is required";
+  return "";
+}
+
 export function computeEditorValidation(params: {
   name: EntityName;
   isNew: boolean;
@@ -159,7 +166,9 @@ export function computeEditorValidation(params: {
   const sourceScopeError =
     name === "sources" && !readSourcePostbackScope(form.s2s_statuses ?? "").ok ? "Invalid saved status scope" : "";
   const landingError = name === "landings" ? landingFormError(form, window.location.origin) : "";
-  const editorValidationError = schemaError || flowRulesError || inboundError || sourceScopeError || landingError;
+  const offerError = computeOfferValidation(name, form);
+  const editorValidationError =
+    schemaError || flowRulesError || inboundError || sourceScopeError || landingError || offerError;
   return {
     ...listState,
     poolDraft,
@@ -168,6 +177,7 @@ export function computeEditorValidation(params: {
     inboundError,
     sourceScopeError,
     landingError,
+    offerError,
     editorValidationError,
   };
 }
