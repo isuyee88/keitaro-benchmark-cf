@@ -74,7 +74,12 @@ export function LogDateRangeTrigger({
         <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-text-muted)]" />
       </UnstyledButton>
       {dateOpen && (
-        <DateRange ariaLabel={dateRangeLabel} value={dateRange} onChange={onChange} onClose={() => setDateOpen(false)} />
+        <DateRange
+          ariaLabel={dateRangeLabel}
+          value={dateRange}
+          onChange={onChange}
+          onClose={() => setDateOpen(false)}
+        />
       )}
     </div>
   );
