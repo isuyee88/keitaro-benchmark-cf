@@ -1,6 +1,7 @@
 import type { Data } from "@puckeditor/core";
 import {
   modularContentSchema,
+  type BlockDeviceVisibility,
   type LandingThemeId,
   type ModularBlock,
   type ModularBlockType,
@@ -11,6 +12,8 @@ export interface PuckLandingBlockProps {
   id: string;
   enabled?: boolean;
   label?: string;
+  deviceVisibility?: BlockDeviceVisibility;
+  anchorId?: string;
   [key: string]: unknown;
 }
 
@@ -23,6 +26,8 @@ export function modularContentToPuckData(content: ModularContent): Data {
         id: block.id,
         enabled: block.enabled !== false,
         label: block.label ?? "",
+        deviceVisibility: block.deviceVisibility ?? "all",
+        anchorId: block.anchorId ?? "",
       },
     })),
     root: {
@@ -39,13 +44,17 @@ export function puckDataToModularContent(data: Partial<Data>, prev: ModularConte
   const blocks: ModularBlock[] = rawItems.map((item, idx) => {
     const type = item.type as ModularBlockType;
     const rawProps = (item.props ?? {}) as Record<string, unknown>;
-    const { id, enabled, label, ...restProps } = rawProps;
+    const { id, enabled, label, deviceVisibility, anchorId, ...restProps } = rawProps;
     const blockId = typeof id === "string" && id.trim() ? id : `blk_${type}_${idx + 1}`;
+    const normalizedVis: BlockDeviceVisibility =
+      deviceVisibility === "mobile" || deviceVisibility === "desktop" ? deviceVisibility : "all";
     return {
       id: blockId,
       type,
       enabled: enabled !== false,
       label: typeof label === "string" ? label : "",
+      deviceVisibility: normalizedVis,
+      anchorId: typeof anchorId === "string" ? anchorId.trim() : "",
       props: restProps,
     };
   });

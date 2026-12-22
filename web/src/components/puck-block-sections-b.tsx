@@ -1,8 +1,16 @@
 import { lazy, Suspense } from "react";
 import type { ComponentConfig } from "@puckeditor/core";
 import { Badge, Card, Group, Paper, Rating, Stack, Text } from "@mantine/core";
-import { sanitizeRichHtml } from "../../../shared/landing-modular";
-import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor } from "./puck-block-shared";
+import { sanitizeRichHtml, type BlockDeviceVisibility } from "../../../shared/landing-modular";
+import {
+  ANCHOR_ID_FIELD,
+  BlockShell,
+  DEVICE_VISIBILITY_FIELD,
+  defaultsFor,
+  ENABLED_FIELD,
+  labelFor,
+} from "./puck-block-shared";
+import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
 const LazyRichMediaEditor = lazy(() => import("./RichMediaEditor"));
 
@@ -12,6 +20,8 @@ export function buildVersusBoxBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("versus_box"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       heading: { type: "text", label: "对决标题" },
       leftName: { type: "text", label: "左侧产品" },
       leftScore: { type: "text", label: "左侧评分" },
@@ -31,8 +41,21 @@ export function buildVersusBoxBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, leftName, leftScore, rightName, rightScore }: Record<string, unknown>) => (
-      <BlockShell type="versus_box" enabled={enabled as boolean} accent={accent}>
+    render: ({
+      enabled,
+      deviceVisibility,
+      heading,
+      leftName,
+      leftScore,
+      rightName,
+      rightScore,
+    }: Record<string, unknown>) => (
+      <BlockShell
+        type="versus_box"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         <Text fw={700} size="md" mb={8}>
           {String(heading ?? "Versus")}
         </Text>
@@ -68,6 +91,8 @@ export function buildRichMediaBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("rich_media"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       html: {
         type: "custom",
         label: "富媒体内容",
@@ -84,8 +109,13 @@ export function buildRichMediaBlock(accent: string): ComponentConfig {
         ),
       },
     },
-    render: ({ enabled, html }: Record<string, unknown>) => (
-      <BlockShell type="rich_media" enabled={enabled as boolean} accent={accent}>
+    render: ({ enabled, deviceVisibility, html }: Record<string, unknown>) => (
+      <BlockShell
+        type="rich_media"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         <div
           style={{ fontSize: 13, lineHeight: 1.5 }}
           dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(String(html ?? "")) }}
@@ -101,6 +131,9 @@ export function buildQuizBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("quiz"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
+      offerBinding: OFFER_BINDING_FIELD,
       heading: { type: "text", label: "漏斗标题" },
       question: { type: "text", label: "核心问题" },
       resultTitle: { type: "text", label: "匹配结果标题" },
@@ -108,8 +141,13 @@ export function buildQuizBlock(accent: string): ComponentConfig {
       ctaText: { type: "text", label: "结果 CTA 文案" },
       ctaUrl: { type: "text", label: "结果 CTA 链接" },
     },
-    render: ({ enabled, heading, question, ctaText }: Record<string, unknown>) => (
-      <BlockShell type="quiz" enabled={enabled as boolean} accent={accent}>
+    render: ({ enabled, deviceVisibility, heading, question, ctaText }: Record<string, unknown>) => (
+      <BlockShell
+        type="quiz"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         <Text fw={700} size="sm">
           {String(heading ?? "")}
         </Text>
@@ -136,6 +174,8 @@ export function buildSocialProofBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("social_proof"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       heading: { type: "text", label: "证言标题" },
       reviews: {
         type: "array",
@@ -147,10 +187,15 @@ export function buildSocialProofBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, reviews }: Record<string, unknown>) => {
+    render: ({ enabled, deviceVisibility, heading, reviews }: Record<string, unknown>) => {
       const list = Array.isArray(reviews) ? (reviews as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell type="social_proof" enabled={enabled as boolean} accent={accent}>
+        <BlockShell
+          type="social_proof"
+          enabled={enabled as boolean}
+          deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+          accent={accent}
+        >
           <Text fw={700} size="sm" mb={8} style={{ color: "var(--tc-text-strong)" }}>
             {String(heading ?? "")}
           </Text>
@@ -199,6 +244,8 @@ export function buildComplianceFooterBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("compliance_footer"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       presetRegion: {
         type: "select",
         label: "合规模板",
@@ -219,8 +266,13 @@ export function buildComplianceFooterBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, disclaimer, copyright }: Record<string, unknown>) => (
-      <BlockShell type="compliance_footer" enabled={enabled as boolean} accent={accent}>
+    render: ({ enabled, deviceVisibility, disclaimer, copyright }: Record<string, unknown>) => (
+      <BlockShell
+        type="compliance_footer"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         <Text size="xs" c="dimmed">
           {String(disclaimer ?? "")}
         </Text>

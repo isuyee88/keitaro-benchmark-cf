@@ -4,7 +4,16 @@
  */
 import type { ComponentConfig } from "@puckeditor/core";
 import { Badge, Card, Divider, Group, Paper, Rating, Stack, Table, Text } from "@mantine/core";
-import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor, makeImageField } from "./puck-block-shared";
+import type { BlockDeviceVisibility } from "../../../shared/landing-modular";
+import {
+  ANCHOR_ID_FIELD,
+  BlockShell,
+  DEVICE_VISIBILITY_FIELD,
+  defaultsFor,
+  ENABLED_FIELD,
+  labelFor,
+  makeImageField,
+} from "./puck-block-shared";
 import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
 /**
@@ -16,12 +25,19 @@ export function buildTrustHeaderBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("trust_header"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       brandName: { type: "text", label: "品牌 / 站点名" },
       updatedText: { type: "text", label: "更新时间标签" },
       disclosureText: { type: "textarea", label: "顶部广告披露" },
     },
-    render: ({ enabled, brandName, updatedText, disclosureText }: Record<string, unknown>) => (
-      <BlockShell type="trust_header" enabled={enabled as boolean} accent={accent}>
+    render: ({ enabled, deviceVisibility, brandName, updatedText, disclosureText }: Record<string, unknown>) => (
+      <BlockShell
+        type="trust_header"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         <Group justify="space-between">
           <Text fw={700} size="sm">
             {String(brandName ?? "")}
@@ -50,6 +66,9 @@ export function buildHeroBlock(
     defaultProps: defaultsFor("hero"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
+      offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "角标" },
       title: { type: "text", label: "主标题" },
       subtitle: { type: "textarea", label: "副标题" },
@@ -57,8 +76,13 @@ export function buildHeroBlock(
       ctaText: { type: "text", label: "按钮文案" },
       ctaUrl: { type: "text", label: "按钮链接 ({target})" },
     },
-    render: ({ enabled, badge, title, subtitle, image, ctaText }: Record<string, unknown>) => (
-      <BlockShell type="hero" enabled={enabled as boolean} accent={accent}>
+    render: ({ enabled, deviceVisibility, badge, title, subtitle, image, ctaText }: Record<string, unknown>) => (
+      <BlockShell
+        type="hero"
+        enabled={enabled as boolean}
+        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+        accent={accent}
+      >
         {Boolean(badge) && (
           <Badge size="xs" style={{ backgroundColor: accent, color: "#fff" }} mb={6}>
             {String(badge)}
@@ -190,9 +214,27 @@ function OfferBoxFooter({
 }
 
 function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
-  const { enabled, badge, title, rating, price, oldPrice, discountTag, couponCode, image, summary, ctaText } = props;
+  const {
+    enabled,
+    deviceVisibility,
+    badge,
+    title,
+    rating,
+    price,
+    oldPrice,
+    discountTag,
+    couponCode,
+    image,
+    summary,
+    ctaText,
+  } = props;
   return (
-    <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
+    <BlockShell
+      type="offer_box"
+      enabled={enabled as boolean}
+      deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+      accent={accent}
+    >
       <Card
         withBorder
         padding="sm"
@@ -242,6 +284,8 @@ export function buildOfferBoxBlock(
     defaultProps: defaultsFor("offer_box"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "推荐角标" },
       title: { type: "text", label: "产品名称" },
@@ -268,6 +312,8 @@ export function buildTopListBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("top_list"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       heading: { type: "text", label: "榜单标题" },
       items: {
         type: "array",
@@ -285,10 +331,15 @@ export function buildTopListBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, items }: Record<string, unknown>) => {
+    render: ({ enabled, deviceVisibility, heading, items }: Record<string, unknown>) => {
       const list = Array.isArray(items) ? (items as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell type="top_list" enabled={enabled as boolean} accent={accent}>
+        <BlockShell
+          type="top_list"
+          enabled={enabled as boolean}
+          deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+          accent={accent}
+        >
           <Text fw={700} size="md" mb={8}>
             {String(heading ?? "Top Picks")}
           </Text>
@@ -333,6 +384,8 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
     defaultProps: defaultsFor("comparison_table"),
     fields: {
       enabled: ENABLED_FIELD,
+      deviceVisibility: DEVICE_VISIBILITY_FIELD,
+      anchorId: ANCHOR_ID_FIELD,
       heading: { type: "text", label: "对比表标题" },
       rows: {
         type: "array",
@@ -347,10 +400,15 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, rows }: Record<string, unknown>) => {
+    render: ({ enabled, deviceVisibility, heading, rows }: Record<string, unknown>) => {
       const list = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell type="comparison_table" enabled={enabled as boolean} accent={accent}>
+        <BlockShell
+          type="comparison_table"
+          enabled={enabled as boolean}
+          deviceVisibility={deviceVisibility as BlockDeviceVisibility}
+          accent={accent}
+        >
           <Text fw={700} size="md" mb={8}>
             {String(heading ?? "Comparison")}
           </Text>

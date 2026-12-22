@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sanitizeRichHtml } from "../../shared/landing-modular";
 import { assembleModularLandingHtml, fetchTemplateSkeleton, isAllowedTemplateUrl } from "./landing-template-assembler";
 
 describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("sanitizeRichHtml 剥离 script/iframe/on* 事件与 javascript: 协议，保留安全排版标签", () => {
     const dirty =
       '<h2 onclick="alert(1)">Top Picks</h2><script>evil()</script><p>Read <a href="javascript:alert(1)">bad</a> and <a href="https://offer.example/go">good</a></p><img src="/lp/media/a.png" onerror="x()" alt="Pic" />';
@@ -39,6 +43,43 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
     expect(await fetchTemplateSkeleton("https://templates.pages.dev/top5.html", jsonFetcher)).toBeNull();
+  });
+
+  it("fetchTemplateSkeleton 命中 Workers caches.default 边缘缓存后跳过重复回源", async () => {
+    const store = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      default: {
+        match: async (req: Request) => store.get(req.url)?.clone(),
+        put: async (req: Request, res: Response) => {
+          store.set(req.url, res.clone());
+        },
+      },
+    });
+
+    const fetcher = vi.fn(
+      async () =>
+        new Response("<html><body><main data-slot='blocks'></main></body></html>", {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+
+    const first = await fetchTemplateSkeleton(
+      "https://templates.pages.dev/edge-cached.html",
+      fetcher as unknown as typeof fetch,
+      1500,
+      { useEdgeCache: true },
+    );
+    const second = await fetchTemplateSkeleton(
+      "https://templates.pages.dev/edge-cached.html",
+      fetcher as unknown as typeof fetch,
+      1500,
+      { useEdgeCache: true },
+    );
+
+    expect(first).toContain("data-slot='blocks'");
+    expect(second).toBe(first);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it("assembleModularLandingHtml 正确填充 Top N 榜单、富文本正文、英雄图与安全 {target}", async () => {

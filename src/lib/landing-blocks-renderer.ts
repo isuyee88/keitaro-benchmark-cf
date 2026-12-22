@@ -19,7 +19,14 @@ export function escapeHtmlText(value: string): string {
 export function isSafeDisplayUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith("/lp/media/") || trimmed.startsWith("{target}") || trimmed.startsWith("#")) return true;
+  if (
+    trimmed.startsWith("/lp/media/") ||
+    trimmed.startsWith("{target}") ||
+    trimmed.startsWith("{{offer:") ||
+    trimmed.startsWith("#")
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "https:" || parsed.protocol === "http:";
@@ -36,7 +43,7 @@ export function resolveTrackingUrl(
 ): string {
   const base = rawUrl && isSafeDisplayUrl(rawUrl) ? rawUrl.replaceAll("{target}", checkedTargetUrl) : checkedTargetUrl;
   const entries = Object.entries(subIdParams).filter(([k, v]) => k.trim() && v.trim());
-  if (!entries.length || base.startsWith("#")) return base;
+  if (!entries.length || base.startsWith("#") || base.startsWith("{{offer:")) return base;
 
   const targetClickId = extractClickIdFromTarget(checkedTargetUrl);
   try {
@@ -73,6 +80,35 @@ function strList(props: Record<string, unknown>, key: string): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
+function resolveBlockCtaUrl(
+  props: Record<string, unknown>,
+  target: string,
+  subIds: Record<string, string>,
+  blockTag: string,
+): string {
+  const rawCta = str(props, "ctaUrl", "{target}").trim();
+  const binding = props.offerBinding as { offerId?: string | number; mode?: string } | undefined;
+  const offerId = binding?.offerId != null ? String(binding.offerId).trim() : "";
+  const effectiveRaw =
+    offerId && /^\d+$/.test(offerId) && binding?.mode !== "snapshot" && (!rawCta || rawCta === "{target}")
+      ? `{{offer:${offerId}:url}}`
+      : rawCta || "{target}";
+  return resolveTrackingUrl(effectiveRaw, target, subIds, blockTag);
+}
+
+const SAFE_ANCHOR_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
+
+function wrapBlockWithMeta(html: string, block: ModularBlock): string {
+  const vis = block.deviceVisibility;
+  const visClass = vis === "mobile" ? "mod-vis-mobile" : vis === "desktop" ? "mod-vis-desktop" : "";
+  const rawAnchor = typeof block.anchorId === "string" ? block.anchorId.trim() : "";
+  const safeAnchor = SAFE_ANCHOR_RE.test(rawAnchor) ? rawAnchor : "";
+  if (!visClass && !safeAnchor) return html;
+  const idAttr = safeAnchor ? ` id="${safeAnchor}"` : "";
+  const clsAttr = visClass ? ` class="${visClass}"` : "";
+  return `<div${idAttr}${clsAttr}>${html}</div>`;
+}
+
 function renderTrustHeader(props: Record<string, unknown>): string {
   const brand = escapeHtmlText(str(props, "brandName", "Review Hub"));
   const updated = escapeHtmlText(str(props, "updatedText"));
@@ -89,7 +125,7 @@ function renderHeroBlock(props: Record<string, unknown>, target: string, subIds:
   const imgUrl = str(props, "image");
   const img =
     imgUrl && isSafeDisplayUrl(imgUrl) ? `<img src="${escapeHtmlText(imgUrl)}" alt="${title}" loading="lazy" />` : "";
-  const ctaHref = escapeHtmlText(resolveTrackingUrl(str(props, "ctaUrl", "{target}"), target, subIds, "hero"));
+  const ctaHref = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, "hero"));
   const ctaText = escapeHtmlText(str(props, "ctaText", "Continue"));
   return `<section class="mod-block mod-hero">${badge}<h1>${title}</h1>${subtitle}${img}<a class="mod-cta" data-lp-cta="hero" href="${ctaHref}" rel="noreferrer noopener">${ctaText}</a></section>`;
 }
@@ -122,7 +158,7 @@ function renderOfferBoxBlock(
     : "";
   const prosCons = prosHtml || consHtml ? `<div class="mod-pros-cons">${prosHtml}${consHtml}</div>` : "";
   const summary = str(props, "summary") ? `<p>${escapeHtmlText(str(props, "summary"))}</p>` : "";
-  const href = escapeHtmlText(resolveTrackingUrl(str(props, "ctaUrl", "{target}"), target, subIds, `offer_${idx}`));
+  const href = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, `offer_${idx}`));
   const ctaText = escapeHtmlText(str(props, "ctaText", "Claim Offer"));
   return `<section class="mod-block mod-offer" id="offer-${idx}">${corner}<div class="mod-offer-head"><h2>${title}</h2>${rating}</div><div class="mod-price-row">${oldP}${nowP}${couponBtn}</div>${summary}${prosCons}<a class="mod-cta" data-lp-cta="offer_${idx}" href="${href}" rel="noreferrer noopener">${ctaText}</a></section>`;
 }
@@ -198,7 +234,7 @@ function renderQuizBlock(props: Record<string, unknown>, target: string, subIds:
   const question = escapeHtmlText(str(props, "question"));
   const opts = strList(props, "options");
   const optsHtml = opts.map((o) => `<button type="button" class="mod-quiz-btn">${escapeHtmlText(o)}</button>`).join("");
-  const href = escapeHtmlText(resolveTrackingUrl(str(props, "ctaUrl", "{target}"), target, subIds, "quiz_result"));
+  const href = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, "quiz_result"));
   return `<section class="mod-block" data-quiz="1"><h2>${heading}</h2><p>${question}</p><div class="mod-quiz-opts">${optsHtml}</div><div data-quiz-result="1" style="display:none;margin-top:12px"><h3>${escapeHtmlText(str(props, "resultTitle"))}</h3><p>${escapeHtmlText(str(props, "resultSubtitle"))}</p><a class="mod-cta" data-lp-cta="quiz" href="${href}" rel="noreferrer noopener">${escapeHtmlText(str(props, "ctaText", "Continue"))}</a></div></section>`;
 }
 
@@ -251,6 +287,38 @@ function renderSmartFormBlock(
   return `<section class="mod-block mod-smart-form" data-smart-form="${encodedCfg}"><h3>${escapeHtmlText(cfg.title)}</h3><p>${escapeHtmlText(cfg.subtitle || "")}</p><form method="get" action="${escapeHtmlText(actionUrl)}">${stepsHtml}<button type="submit">${escapeHtmlText(cfg.submitLabel)}</button></form></section>`;
 }
 
+function renderSingleBlock(
+  block: ModularBlock,
+  idx: number,
+  checkedTargetUrl: string,
+  subIdParams: Record<string, string>,
+): string {
+  switch (block.type) {
+    case "trust_header":
+      return renderTrustHeader(block.props);
+    case "hero":
+      return renderHeroBlock(block.props, checkedTargetUrl, subIdParams);
+    case "offer_box":
+      return renderOfferBoxBlock(block.props, checkedTargetUrl, subIdParams, idx);
+    case "top_list":
+      return renderTopListBlock(block.props, checkedTargetUrl, subIdParams);
+    case "comparison_table":
+      return renderComparisonTableBlock(block.props, checkedTargetUrl, subIdParams);
+    case "versus_box":
+      return renderVersusBoxBlock(block.props, checkedTargetUrl, subIdParams);
+    case "rich_media":
+      return `<section class="mod-block mod-rich">${sanitizeRichHtml(str(block.props, "html"))}</section>`;
+    case "quiz":
+      return renderQuizBlock(block.props, checkedTargetUrl, subIdParams);
+    case "smart_form":
+      return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
+    case "social_proof":
+      return renderSocialProofBlock(block.props);
+    case "compliance_footer":
+      return renderComplianceFooter(block.props);
+  }
+}
+
 export function renderModularBlocksHtml(
   blocks: readonly ModularBlock[],
   checkedTargetUrl: string,
@@ -258,32 +326,7 @@ export function renderModularBlocksHtml(
 ): string {
   return blocks
     .filter((b) => b.enabled !== false)
-    .map((block, idx) => {
-      switch (block.type) {
-        case "trust_header":
-          return renderTrustHeader(block.props);
-        case "hero":
-          return renderHeroBlock(block.props, checkedTargetUrl, subIdParams);
-        case "offer_box":
-          return renderOfferBoxBlock(block.props, checkedTargetUrl, subIdParams, idx);
-        case "top_list":
-          return renderTopListBlock(block.props, checkedTargetUrl, subIdParams);
-        case "comparison_table":
-          return renderComparisonTableBlock(block.props, checkedTargetUrl, subIdParams);
-        case "versus_box":
-          return renderVersusBoxBlock(block.props, checkedTargetUrl, subIdParams);
-        case "rich_media":
-          return `<section class="mod-block mod-rich">${sanitizeRichHtml(str(block.props, "html"))}</section>`;
-        case "quiz":
-          return renderQuizBlock(block.props, checkedTargetUrl, subIdParams);
-        case "smart_form":
-          return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
-        case "social_proof":
-          return renderSocialProofBlock(block.props);
-        case "compliance_footer":
-          return renderComplianceFooter(block.props);
-      }
-    })
+    .map((block, idx) => wrapBlockWithMeta(renderSingleBlock(block, idx, checkedTargetUrl, subIdParams), block))
     .join("\n");
 }
 

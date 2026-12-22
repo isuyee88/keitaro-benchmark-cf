@@ -68,6 +68,8 @@ body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-
 .mod-sticky-bar{position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--card);border-top:2px solid var(--accent);padding:10px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;box-shadow:0 -4px 16px rgba(0,0,0,.12)}
 .mod-sticky-bar[data-scroll-hidden="1"]{display:none}
 @media(max-width:600px){.mod-vs-grid{grid-template-columns:1fr}.mod-sticky-bar{padding:10px 12px}}
+@media(min-width:641px){.mod-vis-mobile{display:none!important}}
+@media(max-width:640px){.mod-vis-desktop{display:none!important}}
 `;
 
 export function buildBuiltInThemeSkeleton(theme: LandingThemeId = "rehub-green", title = "Landing Page"): string {

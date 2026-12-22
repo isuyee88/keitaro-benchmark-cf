@@ -8,8 +8,11 @@ import {
   renderTrackingPixelsHtml,
   resolveTrackingUrl,
 } from "./landing-blocks-renderer";
+import { buildEdgeCacheKey, getEdgeCache } from "./landing-site/edge-cache";
 import { buildBuiltInThemeSkeleton } from "./landing-themes-css";
 import { injectTargetIntoMiddlewareHtml } from "./redirection-middleware";
+
+const SKELETON_EDGE_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=3600";
 
 export function isAllowedTemplateUrl(raw: string): boolean {
   try {
@@ -35,14 +38,28 @@ export function isAllowedTemplateUrl(raw: string): boolean {
 }
 
 /**
- * 从 Cloudflare Pages 拉取静态 HTML 骨架（带 1.5s 超时与 SSRF 校验）。
+ * 从 Cloudflare Pages 拉取静态 HTML 骨架（带 1.5s 超时、SSRF 校验与 Workers `caches.default` 边缘缓存）。
  */
 export async function fetchTemplateSkeleton(
   templateUrl: string,
   fetcher: typeof fetch = fetch,
   timeoutMs = 1500,
+  options?: { useEdgeCache?: boolean },
 ): Promise<string | null> {
   if (!isAllowedTemplateUrl(templateUrl)) return null;
+  const useEdgeCache = options?.useEdgeCache ?? fetcher === fetch;
+  const edgeCache = useEdgeCache ? getEdgeCache() : null;
+  const cacheKey = edgeCache
+    ? buildEdgeCacheKey(templateUrl, `/__edge_cache/lp-skeleton/${encodeURIComponent(templateUrl)}`)
+    : null;
+  if (edgeCache && cacheKey) {
+    try {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) return await cached.text();
+    } catch {
+      // 忽略边缘缓存读异常，回退直拉 Pages 骨架。
+    }
+  }
   try {
     const res = await fetcher(templateUrl, {
       signal: AbortSignal.timeout(timeoutMs),
@@ -51,7 +68,18 @@ export async function fetchTemplateSkeleton(
     if (!res.ok) return null;
     const ct = (res.headers.get("content-type") ?? "").toLowerCase();
     if (!ct.includes("text/html") && !ct.includes("application/xhtml+xml")) return null;
-    return await res.text();
+    const html = await res.text();
+    if (edgeCache && cacheKey) {
+      const cacheResp = new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": SKELETON_EDGE_CACHE_CONTROL,
+        },
+      });
+      void edgeCache.put(cacheKey, cacheResp).catch(() => undefined);
+    }
+    return html;
   } catch {
     return null;
   }

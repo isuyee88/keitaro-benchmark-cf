@@ -45,12 +45,19 @@ export const BLOCK_TYPES = [
 /** Union of supported modular block type strings. */
 export type ModularBlockType = (typeof BLOCK_TYPES)[number];
 
+/** Supported per-block device visibility modes. */
+export const BLOCK_DEVICE_VISIBILITY = ["all", "mobile", "desktop"] as const;
+/** Union of supported block device visibility values. */
+export type BlockDeviceVisibility = (typeof BLOCK_DEVICE_VISIBILITY)[number];
+
 /** Zod schema for landing theme selection with default fallback. */
 export const landingThemeSchema = z.enum(LANDING_THEMES).default("rehub-green");
 /** Zod schema for traffic channel selection with default fallback. */
 export const trafficChannelSchema = z.enum(TRAFFIC_CHANNELS).default("cps");
 /** Zod schema validating modular block type identifiers. */
 export const modularBlockTypeSchema = z.enum(BLOCK_TYPES);
+/** Zod schema validating per-block device visibility. */
+export const blockDeviceVisibilitySchema = z.enum(BLOCK_DEVICE_VISIBILITY).default("all");
 
 /** Zod schema for a single item inside list-based modular blocks. */
 export const modularListItemSchema = z.object({
@@ -74,6 +81,8 @@ export const modularBlockSchema = z.object({
   type: modularBlockTypeSchema,
   enabled: z.boolean().default(true),
   label: z.string().trim().max(80).optional().default(""),
+  deviceVisibility: blockDeviceVisibilitySchema.optional().default("all"),
+  anchorId: z.string().trim().max(48).optional().default(""),
   props: z.record(z.string(), z.unknown()).default({}),
 });
 
@@ -235,6 +244,7 @@ const ALLOWED_ATTRS_BY_TAG: Record<string, Set<string>> = {
 function isAllowedUrlAttr(attrName: string, trimmed: string): boolean {
   if (attrName === "src" && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed)) return true;
   if (trimmed === "{target}" || trimmed.startsWith("{target}")) return true;
+  if (/^\{\{offer:/i.test(trimmed)) return true;
   if (/^\{(click_id|subid|campaign_id)\}/i.test(trimmed)) return true;
   return SAFE_URL_PROTOCOLS.test(trimmed);
 }

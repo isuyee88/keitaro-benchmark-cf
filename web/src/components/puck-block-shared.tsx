@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
-import type { ModularBlockType } from "../../../shared/landing-modular";
+import type { BlockDeviceVisibility, ModularBlockType } from "../../../shared/landing-modular";
 import { BLOCK_CATALOG, createDefaultBlock } from "../../../shared/landing-presets";
 import type { PuckLandingBlockProps } from "../lib/puck-landing-adapter";
 
@@ -13,6 +13,21 @@ export const ENABLED_FIELD = {
   ],
 };
 
+export const DEVICE_VISIBILITY_FIELD = {
+  type: "radio" as const,
+  label: "展示终端",
+  options: [
+    { label: "全端显示", value: "all" },
+    { label: "仅移动端", value: "mobile" },
+    { label: "仅桌面端", value: "desktop" },
+  ],
+};
+
+export const ANCHOR_ID_FIELD = {
+  type: "text" as const,
+  label: "锚点 ID（可选，如 pricing）",
+};
+
 export function labelFor(type: ModularBlockType): string {
   return BLOCK_CATALOG.find((b) => b.type === type)?.label ?? type;
 }
@@ -23,6 +38,8 @@ export function defaultsFor(type: ModularBlockType): PuckLandingBlockProps {
     id: def.id,
     enabled: true,
     label: "",
+    deviceVisibility: "all",
+    anchorId: "",
     ...def.props,
   };
 }
@@ -30,15 +47,18 @@ export function defaultsFor(type: ModularBlockType): PuckLandingBlockProps {
 export function BlockShell({
   type,
   enabled,
+  deviceVisibility,
   accent,
   children,
 }: {
   type: ModularBlockType;
   enabled?: boolean;
+  deviceVisibility?: BlockDeviceVisibility;
   accent: string;
   children: ReactNode;
 }) {
   const active = enabled !== false;
+  const visLabel = deviceVisibility === "mobile" ? "仅移动端" : deviceVisibility === "desktop" ? "仅桌面端" : null;
   return (
     <div
       data-testid={`puck-block-${type}`}
@@ -55,9 +75,16 @@ export function BlockShell({
       }}
     >
       <Group justify="space-between" mb={6}>
-        <Badge size="xs" variant="light" color="gray">
-          {labelFor(type)}
-        </Badge>
+        <Group gap={6}>
+          <Badge size="xs" variant="light" color="gray">
+            {labelFor(type)}
+          </Badge>
+          {visLabel && (
+            <Badge size="xs" variant="light" color="indigo">
+              {visLabel}
+            </Badge>
+          )}
+        </Group>
         {!active && (
           <Badge size="xs" color="red" variant="light">
             已停用
