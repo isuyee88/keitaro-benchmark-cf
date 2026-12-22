@@ -61,12 +61,13 @@ export function startT0IpPrefetch(state: ClickRuntimeState, ip: string): T0IpPre
       });
   };
   const deferUntilRules = clickRawContextMode(env) === "off";
+  const allowBotFlatPrefetch = botIpdbSyncBudgetMs(env) > 0 && env.BOT_ENFORCEMENT !== "off";
   const t0IpPrefetch =
     !deferUntilRules && env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, state.observeIpdb)
       : null;
   const t0FlatPrefetch =
-    !deferUntilRules && flatModeCandidate && lastKnownIpReputationEnabled !== false
+    (!deferUntilRules || allowBotFlatPrefetch) && flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   return { flatModeCandidate, t0IpPrefetch, t0FlatPrefetch, trackFlatLoad };

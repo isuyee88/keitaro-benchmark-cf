@@ -44,7 +44,7 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
     ).toBe("https://cfg.isuyee.com");
   });
 
-  it("publishes signed JSON snapshot to R2 and fetches it via external tiered origin", async () => {
+  it("publishes signed JSON snapshot to R2 with SWR cache-control and fetches via external tiered origin", async () => {
     const put = vi.fn(async () => null);
     const env = {
       CLICK_TOKEN_SECRET: "test-secret",
@@ -72,6 +72,7 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
       expect.objectContaining({
         httpMetadata: expect.objectContaining({
           contentType: "application/json; charset=utf-8",
+          cacheControl: "public, max-age=600, s-maxage=600, stale-while-revalidate=86400",
         }),
       }),
     );
@@ -87,6 +88,52 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
         method: "GET",
         cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 600, "400-599": 0 } },
       }),
+    );
+  });
+
+  it("prefers executing colo over visitor continent to avoid cross-continent R2 fetches", async () => {
+    const env = {
+      CLICK_TOKEN_SECRET: "test-secret",
+      TRACKER_ORIGIN: "https://p.isuyee.com",
+      LIVECFG_TIERED_ORIGIN: "https://cfg.isuyee.com",
+      LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.isuyee.com",
+      LIVECFG_TIERED_ORIGIN_EU: "https://cfg-eu.isuyee.com",
+      LIVECFG_TIERED_ORIGIN_AP: "https://cfg-ap.isuyee.com",
+    } as unknown as Env;
+
+    // CN visitor (AS) routed via AMS (EU) -> must hit EU bucket, not AP
+    expect(pickLiveConfigTieredOrigin(env, "AS", "AMS")).toBe("https://cfg-eu.isuyee.com");
+    // US visitor (NA) routed via ARN/LHR/DUB (EU) -> must hit EU bucket, not US
+    expect(pickLiveConfigTieredOrigin(env, "NA", "ARN")).toBe("https://cfg-eu.isuyee.com");
+    expect(pickLiveConfigTieredOrigin(env, "NA", "LHR")).toBe("https://cfg-eu.isuyee.com");
+    expect(pickLiveConfigTieredOrigin(env, "NA", "DUB")).toBe("https://cfg-eu.isuyee.com");
+    // US visitor (NA) routed via HKG (AP) -> must hit AP bucket
+    expect(pickLiveConfigTieredOrigin(env, "NA", "HKG")).toBe("https://cfg-ap.isuyee.com");
+    // EU visitor routed via IAD (US) -> must hit US bucket
+    expect(pickLiveConfigTieredOrigin(env, "EU", "IAD")).toBe("https://cfg-us.isuyee.com");
+    // Unknown colo falls back to continent
+    expect(pickLiveConfigTieredOrigin(env, "EU", "ZZZ")).toBe("https://cfg-eu.isuyee.com");
+    expect(pickLiveConfigTieredOrigin(env, "AS", "ZZZ")).toBe("https://cfg-ap.isuyee.com");
+    expect(pickLiveConfigTieredOrigin(env, "NA", "ZZZ")).toBe("https://cfg-us.isuyee.com");
+
+    const snap = {
+      version: "v3",
+      token: "ep3",
+      config: {
+        campaign: { id: "59", name: "Test", status: "active" },
+        campaignConfig: { defaultOfferId: null },
+        flows: [],
+        runtimeSettings: {},
+        sourceAliases: {},
+      },
+    };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(snap), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const token59 = await liveConfigServeToken("test-secret", "59");
+    await fetchTieredLiveConfigSnapshot(env, "59", "AS", "AMS");
+    expect(fetchMock).toHaveBeenCalledWith(
+      buildLiveConfigTieredUrl("https://cfg-eu.isuyee.com", "59", token59),
+      expect.anything(),
     );
   });
 

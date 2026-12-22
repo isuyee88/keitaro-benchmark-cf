@@ -37,15 +37,16 @@ async function fetchTieredJson(url: string): Promise<unknown> {
 
 /**
  * Fetches a campaign's live config snapshot through the nearest regional R2 custom domain backed by
- * Cloudflare Smart Tiered Cache (10-minute edge cache, 0s negative cache on 4xx/5xx).
+ * Cloudflare Smart Tiered Cache (10-minute edge cache + 24h SWR, 0s negative cache on 4xx/5xx).
  */
 export async function fetchTieredLiveConfigSnapshot(
   env: Env,
   campaignId: string,
   continent?: string,
+  colo?: string,
 ): Promise<LiveConfigL1Snapshot<LiveConfig> | null> {
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  const origin = resolveLiveConfigTieredOrigin(env, continent);
+  const origin = resolveLiveConfigTieredOrigin(env, continent, colo);
   if (!secret || !origin || typeof fetch !== "function") return null;
   try {
     const token = await liveConfigServeToken(secret, campaignId);
@@ -63,9 +64,10 @@ export async function fetchTieredLiveConfigSnapshot(
 export async function fetchTieredLiveConfigManifest(
   env: Env,
   continent?: string,
+  colo?: string,
 ): Promise<LiveConfigTieredManifest | null> {
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  const origin = resolveLiveConfigTieredOrigin(env, continent);
+  const origin = resolveLiveConfigTieredOrigin(env, continent, colo);
   if (!secret || !origin || typeof fetch !== "function") return null;
   try {
     const token = await liveConfigServeToken(secret, "__manifest__");

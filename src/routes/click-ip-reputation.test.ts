@@ -430,6 +430,41 @@ describe("IP reputation at the real click boundary", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it("prefetches flat IPDB snapshot at t0 when CLICK_RAW_CONTEXT_MODE=off and BOT_IPDB_SYNC_BUDGET_MS>0", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-t0-bot", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const fetchMock = vi.fn(
+      async (_request: Request) =>
+        new Response(raw, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
+            "cf-cache-status": "HIT",
+          },
+        }),
+    );
+    const deferred: Promise<unknown>[] = [];
+    const executionCtx = {
+      waitUntil: (task: Promise<unknown>) => deferred.push(task),
+      passThroughOnException: () => {},
+      exports: { IpdbSnapshot: { fetch: fetchMock } },
+    } as unknown as ExecutionContext;
+    const get = vi.fn(async () => null);
+    const result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get },
+      env: { CLICK_IPDB_READ_MODE: "flat", CLICK_RAW_CONTEXT_MODE: "off", BOT_IPDB_SYNC_BUDGET_MS: "80" },
+      executionCtx,
+    });
+    expect(result.response.status).toBe(302);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
+    await Promise.all(deferred);
+  });
+
   it("still runs IPDB when CLICK_RAW_CONTEXT_MODE=off if flow has ip_class rules", async () => {
     const deferred: Promise<unknown>[] = [];
     const executionCtx = {

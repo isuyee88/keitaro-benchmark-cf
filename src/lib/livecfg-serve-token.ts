@@ -1,15 +1,32 @@
 /**
  * @module livecfg-serve-token
  * @description Single-path R2 Smart Tiered Cache snapshot & version manifest publisher/purger.
- * Uses a 10-minute edge cache (`max-age=600`) when DB is idle (zero KV R/W on hot/cold reads)
- * and immediate Cloudflare Zone Cache Purge on DB writes (<=10s global freshness).
+ * Uses a 10-minute edge cache (`max-age=600`) with 24h `stale-while-revalidate` when DB is idle
+ * (zero KV R/W on hot/cold reads) and immediate Cloudflare Zone Cache Purge on DB writes (<=10s global freshness).
  */
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { Env } from "../types";
 
 export const TIERED_CACHE_TTL_SEC = 600;
-const TIERED_CACHE_CONTROL = `public, max-age=${TIERED_CACHE_TTL_SEC}, s-maxage=${TIERED_CACHE_TTL_SEC}`;
+export const TIERED_CACHE_SWR_SEC = 86400;
+const TIERED_CACHE_CONTROL = `public, max-age=${TIERED_CACHE_TTL_SEC}, s-maxage=${TIERED_CACHE_TTL_SEC}, stale-while-revalidate=${TIERED_CACHE_SWR_SEC}`;
 const MANIFEST_SCOPE = "__manifest__";
+
+const EU_COLOS = new Set(
+  "AMS ARN ATH BCN BEG BER BGW BOD BRU BTS BUD CAI CDG CPH CPT DAR DKR DME DOH DUB DUR DUS DXB EDI FCO FRA GOT GVA HAM HEL IST JED JNB KBP KEF KWI LCA LED LHR LIS LOS LUX LYS MAD MAN MCT MRS MUC MXP NBO OSL OTP PMO PRG RIX RUH SKG SOF STR TIA TLL TLV TUN VIE VNO WAW ZAG ZRH".split(
+    " ",
+  ),
+);
+const AP_COLOS = new Set(
+  "AKL AMD BKK BLR BNE BOM CAN CBR CCU CEB CGK CHC CMB CNX CSX CTU DAC DEL DPS FUK HAN HKG HND HYD ICN ISB JHB KCH KHH KHI KIX KUL LHE MAA MEL MFM MNL NAG NRT OKA PEK PER PNH PVG REP SGN SHA SIN SYD SZX TPE TSN ULN VTE WUH XIY".split(
+    " ",
+  ),
+);
+const US_COLOS = new Set(
+  "ABQ ANC ATL AUS BNA BOG BOS BSB BUF BZE CLE CLT CMH CNF COR CWB DEN DFW DTW EWR EZE FLL FOR GDL GIG GRU GUA GYE HNL IAD IAH IND JAX JFK KIN LAS LAX LGA LIM MCI MCO MDE MEM MEX MIA MKE MSP MVD OMA ORD ORF PDX PHL PHX PIT POA PTY QRO RDU RIC SAN SAT SCL SDQ SEA SFO SJC SJO SJU SLC SMF SSA STL TPA UIO YHZ YOW YUL YVR YWG YYC YYZ".split(
+    " ",
+  ),
+);
 
 export interface LiveConfigTieredManifest {
   version: string;
@@ -109,18 +126,39 @@ export function resolveLiveConfigTieredOrigins(env: Env): LiveConfigTieredOrigin
   };
 }
 
-/**
- * Picks the nearest regional R2 Smart Tiered Cache origin based on `request.cf.continent`:
- * - EU / AF -> WEUR (`cfg-eu`)
- * - AS / OC -> APAC (`cfg-ap`)
- * - NA / SA / default -> WNAM (`cfg-us`)
- */
-export function pickLiveConfigTieredOrigin(env: Env, continent?: string): string | null {
-  const o = resolveLiveConfigTieredOrigins(env);
+function resolveColoRegion(colo?: string): "eu" | "ap" | "us" | null {
+  const code = (colo ?? "").trim().toUpperCase();
+  if (!code) return null;
+  if (EU_COLOS.has(code)) return "eu";
+  if (AP_COLOS.has(code)) return "ap";
+  if (US_COLOS.has(code)) return "us";
+  return null;
+}
+
+function resolveTieredRegion(continent?: string, colo?: string): "eu" | "ap" | "us" {
+  const coloRegion = resolveColoRegion(colo);
+  if (coloRegion) return coloRegion;
   const c = (continent ?? "").trim().toUpperCase();
-  if (c === "EU" || c === "AF") return o.eu ?? o.fallback ?? o.us ?? o.ap;
-  if (c === "AS" || c === "OC") return o.ap ?? o.fallback ?? o.us ?? o.eu;
-  return o.us ?? o.fallback ?? o.eu ?? o.ap;
+  if (c === "EU" || c === "AF") return "eu";
+  if (c === "AS" || c === "OC") return "ap";
+  return "us";
+}
+
+/**
+ * Picks the nearest regional R2 Smart Tiered Cache origin, preferring the executing
+ * Cloudflare PoP (`request.cf.colo`) to avoid cross-continent fetches when a visitor IP
+ * geolocates differently from the serving colo, and falling back to `request.cf.continent`.
+ */
+export function pickLiveConfigTieredOrigin(env: Env, continent?: string, colo?: string): string | null {
+  const o = resolveLiveConfigTieredOrigins(env);
+  const region = resolveTieredRegion(continent, colo);
+  const order =
+    region === "eu"
+      ? [o.eu, o.fallback, o.us, o.ap]
+      : region === "ap"
+        ? [o.ap, o.fallback, o.us, o.eu]
+        : [o.us, o.fallback, o.eu, o.ap];
+  return order.find((x): x is string => Boolean(x)) ?? null;
 }
 
 /**
@@ -128,8 +166,8 @@ export function pickLiveConfigTieredOrigin(env: Env, continent?: string): string
  * Never falls back to `TRACKER_ORIGIN` and rejects any origin sharing its hostname so the
  * Worker can never trigger same-zone self-fetch `522` / `bypass` loops.
  */
-export function resolveLiveConfigTieredOrigin(env: Env, continent?: string): string | null {
-  return pickLiveConfigTieredOrigin(env, continent);
+export function resolveLiveConfigTieredOrigin(env: Env, continent?: string, colo?: string): string | null {
+  return pickLiveConfigTieredOrigin(env, continent, colo);
 }
 
 function listLiveConfigPurgeOrigins(env: Env): string[] {
