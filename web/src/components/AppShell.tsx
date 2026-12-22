@@ -486,7 +486,7 @@ export default function AppShell() {
         </NavLink>
 
         <Suspense fallback={null}>
-          <GlobalSearch actions={searchable} onMobileOpen={() => setSidebarOpen(false)} />
+          <GlobalSearch actions={searchable} onMobileOpen={closeMobileSidebar} />
         </Suspense>
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5 pr-2 md:gap-1 md:pr-4">
