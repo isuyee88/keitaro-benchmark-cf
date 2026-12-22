@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Env } from "../../types";
 import { isValidMediaKey } from "../../infra/media/r2-media";
 import {
@@ -23,6 +23,52 @@ function notModifiedResponse(etag: string, cacheControl: string): Response {
   });
 }
 
+async function tryMatchEdgeMedia(
+  edgeCache: Cache | null,
+  cacheKey: Request,
+  ifNoneMatch: string | null,
+): Promise<Response | null> {
+  if (!edgeCache) return null;
+  const cached = await edgeCache.match(cacheKey).catch(() => undefined);
+  if (!cached) return null;
+  const cachedEtag = cached.headers.get("etag");
+  if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
+    return notModifiedResponse(cachedEtag, cached.headers.get("cache-control") || IMMUTABLE_CACHE_CONTROL);
+  }
+  return cached;
+}
+
+async function serveMediaFromOrigin(
+  c: Context<{ Bindings: Env }>,
+  bucket: NonNullable<Env["LANDING_MEDIA"]>,
+  key: string,
+  ifNoneMatch: string | null,
+  edgeCache: Cache | null,
+  cacheKey: Request,
+): Promise<Response> {
+  const obj = await bucket.get(key);
+  if (!obj) {
+    return c.json({ ok: false, error: "not found" }, 404);
+  }
+
+  const cacheControl = obj.httpMetadata?.cacheControl || IMMUTABLE_CACHE_CONTROL;
+  const etag = formatQuotedEtag(obj.httpEtag || obj.etag);
+  if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
+    return notModifiedResponse(etag, cacheControl);
+  }
+
+  const headers = new Headers();
+  headers.set("Content-Type", obj.httpMetadata?.contentType || "application/octet-stream");
+  headers.set("Cache-Control", cacheControl);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
+  if (etag) headers.set("ETag", etag);
+
+  const response = new Response(obj.body as BodyInit, { status: 200, headers });
+  scheduleEdgeCachePut(c, edgeCache, cacheKey, response);
+  return response;
+}
+
 /**
  * 公开媒体分发路由 `/lp/media/:key{.*}`：
  * - Workers Cache API (`caches.default`) 边缘优先命中（忽略无关查询参数），显著削减 R2 Class B 读消耗；
@@ -45,39 +91,10 @@ export function createLandingMediaPublicRouter() {
     const ifNoneMatch = c.req.header("if-none-match") ?? null;
     const edgeCache = getEdgeCache();
     const cacheKey = buildEdgeCacheKey(c.req.url, `/lp/media/${key}`);
+    const cached = await tryMatchEdgeMedia(edgeCache, cacheKey, ifNoneMatch);
+    if (cached) return cached;
 
-    if (edgeCache) {
-      const cached = await edgeCache.match(cacheKey).catch(() => undefined);
-      if (cached) {
-        const cachedEtag = cached.headers.get("etag");
-        if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
-          return notModifiedResponse(cachedEtag, cached.headers.get("cache-control") || IMMUTABLE_CACHE_CONTROL);
-        }
-        return cached;
-      }
-    }
-
-    const obj = await bucket.get(key);
-    if (!obj) {
-      return c.json({ ok: false, error: "not found" }, 404);
-    }
-
-    const cacheControl = obj.httpMetadata?.cacheControl || IMMUTABLE_CACHE_CONTROL;
-    const etag = formatQuotedEtag(obj.httpEtag || obj.etag);
-    if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
-      return notModifiedResponse(etag, cacheControl);
-    }
-
-    const headers = new Headers();
-    headers.set("Content-Type", obj.httpMetadata?.contentType || "application/octet-stream");
-    headers.set("Cache-Control", cacheControl);
-    headers.set("X-Content-Type-Options", "nosniff");
-    headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
-    if (etag) headers.set("ETag", etag);
-
-    const response = new Response(obj.body as BodyInit, { status: 200, headers });
-    scheduleEdgeCachePut(c, edgeCache, cacheKey, response);
-    return response;
+    return serveMediaFromOrigin(c, bucket, key, ifNoneMatch, edgeCache, cacheKey);
   });
 
   return app;
