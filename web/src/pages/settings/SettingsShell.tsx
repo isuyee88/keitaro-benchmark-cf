@@ -108,7 +108,7 @@ export function SettingsShell({
   error?: string | null;
   onSave?: () => void;
   footer?: ReactNode;
-  /** 表格页（Custom metrics / Conversion types / Geo DBs）占满内容区；表单页保持 588px。 */
+  /** 表格页（Custom metrics / Conversion types / Geo DBs）占满内容区；表单页适配宽屏容器。 */
   wide?: boolean;
   /** #1546：覆盖「放弃未保存设置」确认文案（默认英文，与设置页既有文案一致）。 */
   unsavedMessage?: string;
@@ -145,7 +145,7 @@ export function SettingsShell({
         </p>
       )}
 
-      <div className={wide ? "max-w-none" : "max-w-[588px]"}>{children}</div>
+      <div className={wide ? "max-w-none" : "max-w-[1040px]"}>{children}</div>
       {footer}
       <ConfirmDialog {...leaveGuard.confirmProps} />
     </section>
@@ -153,7 +153,7 @@ export function SettingsShell({
 }
 
 /**
- * 参考表单行：左标签 211px，右控件 374px。
+ * 参考表单行：左标签 211px，右控件自适应至 560px。
  */
 export function SettingsRow({
   label,
@@ -173,8 +173,8 @@ export function SettingsRow({
     <div
       className={
         responsive
-          ? "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_minmax(0,374px)]"
-          : "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_374px]"
+          ? "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_minmax(0,560px)]"
+          : "mb-6 grid min-w-0 grid-cols-1 items-start gap-y-2 lg:grid-cols-[211px_560px]"
       }
     >
       <Label htmlFor={htmlFor} className="pt-0 text-sm text-[var(--tc-text)] lg:pt-[9px]">

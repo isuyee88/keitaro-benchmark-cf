@@ -165,18 +165,75 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
   );
 }
 
-function StandardEditorHeader({
-  name,
-  id,
-  isNew,
-  ui,
-  entityModalCloseRef,
-  onClose,
-  onNavigate,
-}: StandardEditorSectionProps) {
+function StandardEditorHeader(props: StandardEditorSectionProps) {
+  const { name, id, isNew, singular, ui, formId, savePending, saveDisabled, removePending, offersBlocked } = props;
   const { t } = useTranslation();
   const help = useHelp();
   const logUrl = !isNew ? entityClicksLogUrl(name, id) : null;
+  const isPageEditor = PAGE_EDITOR_ENTITIES.has(name);
+
+  if (isPageEditor) {
+    return (
+      <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <Button type="button" variant="default" onClick={props.onClose}>
+            ← Back
+          </Button>
+          <h1 className="text-lg font-medium text-[var(--tc-text-strong)]">
+            {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+          </h1>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {logUrl && (
+            <Button
+              type="button"
+              variant="default"
+              title="View raw click logs for this item"
+              onClick={() => props.onNavigate(logUrl)}
+            >
+              Log
+            </Button>
+          )}
+          <a
+            className="tc-link inline-flex items-center gap-1 text-sm"
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              help.open(entityHelpTopic(name));
+            }}
+          >
+            <Icon name="external" width={14} height={14} />
+            Documentation
+          </a>
+          {!isNew && (
+            <Button
+              type="button"
+              variant="light"
+              color="red"
+              disabled={removePending || offersBlocked}
+              onClick={() =>
+                props.setEditorConfirm({
+                  title: `Delete ${singular}`,
+                  message: `Delete this ${singular}?`,
+                  confirmLabel: "Delete",
+                  tone: "danger",
+                  onConfirm: props.onDelete,
+                })
+              }
+            >
+              Delete
+            </Button>
+          )}
+          <Button type="button" variant="default" onClick={props.onClose}>
+            Cancel
+          </Button>
+          <Button variant="action-primary" type="submit" form={formId} disabled={saveDisabled}>
+            {savePending ? "Saving…" : isNew ? ui.submitLabel : "Save"}
+          </Button>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
@@ -189,7 +246,7 @@ function StandardEditorHeader({
             type="button"
             variant="default"
             title="View raw click logs for this item"
-            onClick={() => onNavigate(logUrl)}
+            onClick={() => props.onNavigate(logUrl)}
           >
             Log
           </Button>
@@ -206,11 +263,11 @@ function StandardEditorHeader({
           Documentation
         </a>
         <ActionIcon
-          ref={entityModalCloseRef}
+          ref={props.entityModalCloseRef}
           variant="subtle"
           aria-label={t("common.close")}
           className="h-11 w-11 text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
-          onClick={onClose}
+          onClick={props.onClose}
         >
           <Icon name="close" width={18} height={18} />
         </ActionIcon>
@@ -273,8 +330,9 @@ function StandardFormContent(props: StandardEditorSectionProps) {
   } = props;
   const visibleKeys = name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys;
   const fieldsetDisabled = offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked));
+  const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   return (
-    <div className="min-h-0 overflow-y-auto px-6 py-5">
+    <div className={pageLayout ? "p-5" : "min-h-0 overflow-y-auto px-6 py-5"}>
       <StandardEditorAlerts {...props} />
       {name === "offers" && !isNew && tab === "Main" && (
         <OfferCapacityStatus
@@ -304,7 +362,11 @@ function StandardEditorForm(props: StandardEditorSectionProps & { footer: ReactN
     <form
       id={formId}
       data-testid="entity-form"
-      className={pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"}
+      className={
+        pageLayout
+          ? "flex flex-col rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm"
+          : "flex min-h-0 flex-1 flex-col overflow-hidden"
+      }
       noValidate={name === "flows" && isNew}
       onSubmit={(e) => {
         e.preventDefault();
@@ -312,7 +374,7 @@ function StandardEditorForm(props: StandardEditorSectionProps & { footer: ReactN
       }}
     >
       <StandardFormContent {...props} />
-      {footer}
+      {!pageLayout && footer}
     </form>
   );
 }
@@ -344,7 +406,7 @@ function StandardEditorBody(props: StandardEditorSectionProps) {
       ) : qIsError ? (
         <>
           {detailError}
-          {renderFooter("Save")}
+          {!PAGE_EDITOR_ENTITIES.has(props.name) && renderFooter("Save")}
         </>
       ) : (
         <StandardEditorForm {...props} footer={renderFooter(isNew ? ui.submitLabel : "Save")} />
@@ -358,15 +420,16 @@ function StandardEditorBody(props: StandardEditorSectionProps) {
  */
 export function StandardEditorSection(props: StandardEditorSectionProps) {
   const { name, id, isNew, embedded, singular, ui, entityModalLayer, entityModalDialogRef, editorConfirm } = props;
+  const isPageEditor = PAGE_EDITOR_ENTITIES.has(name);
 
   return (
     <>
       {!embedded && <SingleLeaveBlocker />}
       <section>
-        <h1 className="sr-only">{singular} 编辑器</h1>
+        {!isPageEditor && <h1 className="sr-only">{singular} 编辑器</h1>}
         <DialogDepth value={entityModalLayer.depth}>
-          {PAGE_EDITOR_ENTITIES.has(name) ? (
-            <section className="mx-auto w-full max-w-[920px] py-5" data-testid="object-editor">
+          {isPageEditor ? (
+            <section className="tc-page-enter w-full space-y-4" data-testid="object-editor">
               <StandardEditorBody {...props} />
             </section>
           ) : (
