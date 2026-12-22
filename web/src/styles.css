@@ -1030,7 +1030,7 @@ textarea {
     min-width: 44px;
     min-height: 44px;
   }
-  /* 触摸端不提供 24px 列宽拖拽，避免与横向滚动争抢手势；列重排走 44px 握柄/按钮。 */
+  /* 纯触屏/窄屏不提供 24px 列宽拖拽，避免与横向滚动争抢手势；带鼠标/触控板的混合桌面在下方保留。 */
   .tc-col-resize {
     display: none;
   }
