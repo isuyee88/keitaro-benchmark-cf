@@ -295,6 +295,7 @@ export default function Trends() {
             rows={data}
             page={safePage}
             pageSize={pageSize}
+            initialSort={{ key: "day", dir: "desc" }}
             onSortChange={() => changePage(0)}
             getKey={(row) => (groupDim ? `${(row as TrendDimensionPoint).dimValue}\u0000${row.bucket}` : row.bucket)}
             emptyText={hasFilters ? t("report.empty.noMatchInline") : t("common.noData", { defaultValue: "No data" })}
