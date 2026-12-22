@@ -1,5 +1,5 @@
 /**
- * #64 / F-DASH-22：ReportGrid 列宽冻结与键盘调宽纯函数。
+ * #64 / F-DASH-22：ReportGrid 列宽冻结、持久化与键盘调宽纯函数。
  *
  * 指针拖拽已在首次拖动时按当前实际宽度冻结全部列；键盘路径此前直接从默认 120px
  * 起步，导致一次 ArrowLeft/Right 后其他自动布局列全部跳到 120px。这里统一两条
@@ -18,6 +18,36 @@ export interface ResizableColumn {
 export function clampReportGridWidth(width: number): number {
   if (!Number.isFinite(width)) return REPORT_GRID_DEFAULT_COL_WIDTH;
   return Math.round(Math.min(REPORT_GRID_MAX_COL_WIDTH, Math.max(REPORT_GRID_MIN_COL_WIDTH, width)));
+}
+
+export const gridWidthsStorageKey = (name: string) => `reportgrid.${name}.widths.v1`;
+
+export function loadGridWidths(name?: string): Record<string, number> {
+  if (!name) return {};
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(gridWidthsStorageKey(name)) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = clampReportGridWidth(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveGridWidths(name: string | undefined, widths: Readonly<Record<string, number>>): void {
+  if (!name) return;
+  try {
+    if (Object.keys(widths).length === 0) {
+      localStorage.removeItem(gridWidthsStorageKey(name));
+    } else {
+      localStorage.setItem(gridWidthsStorageKey(name), JSON.stringify(widths));
+    }
+  } catch {
+    /* Current view remains usable. */
+  }
 }
 
 /**
