@@ -72,7 +72,7 @@
 
 - **异步交付**：本地快检通过后走 `node ops/scripts/dev/module-deliver.mjs autopilot ... --no-wait --auto-merge`（参数、收件箱 `npm run inbox` 与重试口径见 `track-delivery` skill）；husky 已配置 `pre-commit`=`lint-staged`、`pre-push`=`npm run lint`。
 - **CI 门禁真源**：阻塞与非阻塞门禁映射以 [`ops/scripts/dev/delivery-gates.mjs`](ops/scripts/dev/delivery-gates.mjs) 为唯一真相源，调整 CI 门禁必须同步更新该文件。
-- **生产发布唯一入口**：仅本机在干净 `exact-main` 执行 `node ops/run.mjs deploy prod --yes`（QA 接收器用 `npm run deploy:qa -- --yes`；持 Git common-dir 锁，残留锁不抢占）。**严禁**裸 `wrangler deploy` / `versions upload` / 远端 `d1 migrations apply` / 直推 `main`。
+- **生产自动发布（默认路径）**：PR 合入 `main` 且 GitHub Actions 主 CI 阻塞门禁（`quality` / `unit` / `ops-gate` / `qa` / `cloudflare`）验证合格后，由 `.github/workflows/deploy.yml` 自动触发 Cloudflare 生产部署（`node ops/run.mjs deploy prod --yes --bypass`）并完成 `/api/health` 与 `wrangler deployments status` 权威版本核验，无需再在本机手动处理部署上线；本机 `node ops/run.mjs deploy prod --yes` 仅保留作为应急或需本机 strict 收据时的兜底入口（QA 接收器用 `npm run deploy:qa -- --yes`；持 Git common-dir 锁，残留锁不抢占）。**严禁**裸 `wrangler deploy` / `versions upload` / 远端 `d1 migrations apply` / 直推 `main`。
 
 ---
 
@@ -99,7 +99,7 @@
 - **读写往返对称**：写入端接受的输入，读取端必须无损解析（如全角标点双侧 NFKC 归一化，严禁「写宽读严」致配置静默失效）；改解析校验**必补往返单测**。
 
 ### 7.2 受控 `--bypass` 发布授权
-- 已授权模块迭代遇 `preflight / stage / reader-floor` 证据阻塞可直用 `deploy prod --yes --bypass`（免逐批请示），但**不豁免**已合并 PR、干净 `exact-main`、构建、D1/DO/capture、单次上传及权威版本+health 核验；须如实记 `evidenceMode=bypass`（不可作后续 strict floor）。
+- 已授权模块迭代及 GitHub Actions 自动部署遇 `preflight / stage / reader-floor` 证据阻塞可直用 `deploy prod --yes --bypass`（免逐批请示），但**不豁免**已合并 PR、干净 `exact-main`、构建、D1/DO/capture、单次上传及权威版本+health 核验；须如实记 `evidenceMode=bypass`（不可作后续 strict floor）。
 
 ### 7.3 产品目标
 - **完整替代并超越 Keitaro**：优先用 Cloudflare 原生能力（账户/三级域名自动化、`request.cf` 全字段 Bot、Workers 边缘性能、Flagship 热配）。更优替代方案须**先报告**（旧→新、范围、迁移与回滚路径）确认后再替换。
