@@ -390,7 +390,13 @@ function ClickLogView({
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
         </Button>
-        <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} showDate={false} />
+        <LogQuickFilterBar
+          scope="clicks"
+          filters={filters}
+          dateRange={dateRange}
+          onApply={log.apply}
+          showDate={false}
+        />
         <TextInput
           type="search"
           size="sm"
