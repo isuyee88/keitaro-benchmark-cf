@@ -13,7 +13,11 @@ export const COLUMN_TO_SERVER_SORT: Record<string, string> = {
   group: "group_name",
 };
 
-export function buildServerSortableKeys(config: EntityConfig, ui: EntityUiSpec, serverMetricSort: boolean): Set<string> {
+export function buildServerSortableKeys(
+  config: EntityConfig,
+  ui: EntityUiSpec,
+  serverMetricSort: boolean,
+): Set<string> {
   const fieldKeys = new Set(config.fields.map((field) => field.key));
   const keys = new Set<string>([...AUDIT_SORT_COLUMNS, ...fieldKeys]);
   for (const [colKey, serverKey] of Object.entries(COLUMN_TO_SERVER_SORT)) {
