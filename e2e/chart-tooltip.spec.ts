@@ -169,7 +169,7 @@ test("Dashboard tooltip shows current and comparison business values on normaliz
   await expect(value(page, tooltip, "Comparison · Clicks")).toHaveText("20");
   await expect(value(page, tooltip, "Cost")).toHaveText("$0.0035");
   await expect(value(page, tooltip, "Revenue (confirmed)")).toHaveText("$12.50");
-  await expect(value(page, tooltip, "Profit/Loss (confirmed)")).toHaveText("$-3.50");
+  await expect(value(page, tooltip, "Profit/Loss (confirmed)")).toHaveText("-$3.50");
   await expect(value(page, tooltip, "ROI (confirmed)")).toHaveText("-25.00%");
   await expect(value(page, tooltip, "CR")).toHaveText("50.00%");
   expect(["transparent", "rgba(0, 0, 0, 0)"]).not.toContain(
