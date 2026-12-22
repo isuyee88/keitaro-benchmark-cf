@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
 import path from "node:path";
+import { runInteractiveModuleFlows } from "./ui-audit-interactive-flows";
 
 const DEFAULT_PORT = process.env.AUDIT_PORT || "5173";
 const BASE_URL = (process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${DEFAULT_PORT}`).replace(/\/$/, "");
@@ -1149,19 +1150,20 @@ if (AUDIT_MODULE === "dashboard") {
     }
   });
 } else {
-  test(`${AUDIT_MODULE} Part 1/1: 通用六步基线（桌面/移动/暗黑白斑/i18n/折叠）`, async ({ page }) => {
-    test.setTimeout(150_000);
+  test(`${AUDIT_MODULE} Part 1/1: 通用六步基线 + L1-L5 全交互业务流复核`, async ({ page }) => {
+    test.setTimeout(180_000);
     await initAuthContext(page, sharedToken, "zh-CN");
     const route = MODULE_ROUTES[AUDIT_MODULE] || `/${AUDIT_MODULE}`;
     const rec = new PartRecorder(
       page,
       1,
       1,
-      `${AUDIT_MODULE} 全维基线（1440/1280/390/暗黑/en-US/侧栏）`,
-      `核查 ${route} 的桌面/移动响应式、WCAG AA 对比度与触控热区、暗黑模式白斑（#1676）、en-US 本地化及侧边栏折叠自适应`,
+      `${AUDIT_MODULE} 全维基线与交互流（1440/1280/390/暗黑/en-US/侧栏/表头拖拽/L2新建）`,
+      `核查 ${route} 的桌面/移动响应式、WCAG AA、暗黑模式白斑、en-US 本地化、跨页工具栏槽位对齐、表头拖拽排序/调宽及 L2 新建表单全宽布局`,
     );
     try {
       await runStandardModuleBaseline(page, rec, route);
+      await runInteractiveModuleFlows(page, (slug, title, opts) => rec.snap(slug, title, opts), AUDIT_MODULE);
     } finally {
       rec.saveManifest();
     }
