@@ -7,7 +7,16 @@ async function fixture(page: Page) {
   await seedLocale(page);
   const unexpected: string[] = [];
   const store: Record<string, Row[]> = {
-    offers: [{ id: "o1", name: "Original offer", url: "https://offer.example.test", status: "active" }],
+    offers: [
+      {
+        id: "o1",
+        name: "Original offer",
+        url: "https://offer.example.test",
+        network_id: "n1",
+        country: '["US"]',
+        status: "active",
+      },
+    ],
     sources: [{ id: "s1", name: "Original source", status: "active" }],
     networks: [{ id: "n1", name: "Original network", status: "active" }],
     campaigns: [],
