@@ -107,6 +107,13 @@ function EntityHeaderRightTools(props: EntityListToolbarProps) {
   const help = useHelp();
   return (
     <Group gap="xs" align="center" wrap="wrap" justify="flex-end" className="tc-entity-tools">
+      {writable && (
+        <span data-testid="object-create">
+          <Button component={Link} to={`${config.path}/new`} size="sm" variant="filled" data-testid={`${name}-create`}>
+            {L(ui.createLabel)}
+          </Button>
+        </span>
+      )}
       {ui.range && <EntityDateRangeControl {...props} />}
       {name === "offers" && writable && (
         <Button
@@ -142,13 +149,6 @@ function EntityHeaderRightTools(props: EntityListToolbarProps) {
       <Button size="xs" variant="subtle" data-testid={`${name}-help`} onClick={() => help.open(entityHelpTopic(name))}>
         {L("Help")}
       </Button>
-      {writable && (
-        <span data-testid="object-create">
-          <Button component={Link} to={`${config.path}/new`} size="xs" variant="filled" data-testid={`${name}-create`}>
-            {L(ui.createLabel)}
-          </Button>
-        </span>
-      )}
     </Group>
   );
 }
