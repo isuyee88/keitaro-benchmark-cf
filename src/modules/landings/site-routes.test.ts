@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 
 import { createLandingSiteRouter } from "./site-routes";
 import { unpackZip } from "../../lib/landing-site/zip";
@@ -20,11 +20,34 @@ function makeKv() {
   } as unknown as Env["LANDING_PAGE_CACHE"] & { __store: Map<string, string> };
 }
 
+function makeMemoryCache() {
+  const map = new Map<string, Response>();
+  return {
+    match: vi.fn(async (req: Request) => {
+      const hit = map.get(req.url);
+      return hit ? hit.clone() : undefined;
+    }),
+    put: vi.fn(async (req: Request, res: Response) => {
+      map.set(req.url, res.clone());
+    }),
+    __map: map,
+  };
+}
+
 function env(kv: ReturnType<typeof makeKv>): Env {
   return { LANDING_PAGE_CACHE: kv } as unknown as Env;
 }
 
 const decoder = new TextDecoder();
+const originalCaches = (globalThis as { caches?: unknown }).caches;
+
+afterEach(() => {
+  if (originalCaches === undefined) {
+    delete (globalThis as { caches?: unknown }).caches;
+  } else {
+    (globalThis as { caches?: unknown }).caches = originalCaches;
+  }
+});
 
 async function seedSite(kv: ReturnType<typeof makeKv>, entries: Parameters<typeof buildZip>[0]) {
   const zip = await buildZip(entries);
@@ -35,8 +58,13 @@ async function seedSite(kv: ReturnType<typeof makeKv>, entries: Parameters<typeo
 }
 
 /** 带 Env bindings 调用独立路由（Hono request 第三参提供 Bindings，否则 c.env 为 undefined）。 */
-function request(router: ReturnType<typeof createLandingSiteRouter>, kv: ReturnType<typeof makeKv>, url: string) {
-  return router.request(url, {}, env(kv));
+function request(
+  router: ReturnType<typeof createLandingSiteRouter>,
+  kv: ReturnType<typeof makeKv>,
+  url: string,
+  init: RequestInit = {},
+) {
+  return router.request(url, init, env(kv));
 }
 
 describe("landing site store + serve (createLandingSiteRouter)", () => {
@@ -65,8 +93,9 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     const css = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`);
     expect(css.status).toBe(200);
     expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
-    // 非 HTML 资产不受宏/CTA 影响，保持既有公共缓存头。
+    // 非 HTML 资产不受宏/CTA 影响，保持既有公共缓存头并附带 ETag。
     expect(css.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(css.headers.get("etag")).toBeTruthy();
     expect(await css.text()).toBe("body{color:red}");
 
     const img = await request(router, kv, `http://tracker.example/site/${id}/assets/img/logo.webp`);
@@ -75,12 +104,44 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(Array.from(new Uint8Array(await img.arrayBuffer()))).toEqual([255, 216, 255, 224]);
   });
 
+  it("serves 304 Not Modified on If-None-Match and uses edge cache for non-HTML assets", async () => {
+    const cache = makeMemoryCache();
+    (globalThis as { caches?: unknown }).caches = { default: cache };
+
+    const kv = makeKv();
+    const router = createLandingSiteRouter();
+    const { id } = await seedSite(kv, [
+      { path: "index.html", content: "<h1>Hi</h1>" },
+      { path: "css/app.css", content: "body{color:green}" },
+    ]);
+
+    const first = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`);
+    expect(first.status).toBe(200);
+    const etag = first.headers.get("etag");
+    expect(etag).toBeTruthy();
+    expect(cache.put).toHaveBeenCalledTimes(1);
+
+    // Conditional request returns 304 without reading file payload again
+    const fileGetsBefore = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    const notMod = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`, {
+      headers: { "If-None-Match": etag as string },
+    });
+    expect(notMod.status).toBe(304);
+    const fileGetsAfter = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    expect(fileGetsAfter).toBe(fileGetsBefore);
+
+    // Unconditional second request hits caches.default without reading file payload again
+    const cachedRes = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`);
+    expect(cachedRes.status).toBe(200);
+    expect(await cachedRes.text()).toBe("body{color:green}");
+    const fileGetsAfterHit = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    expect(fileGetsAfterHit).toBe(fileGetsBefore);
+  });
+
   it("rejects path traversal on serve (both bare and URL-encoded)", async () => {
     const kv = makeKv();
     const router = createLandingSiteRouter();
     const { id } = await seedSite(kv, [{ path: "index.html", content: "ok" }]);
-    // 穿越不可达，具体 4xx 由 Hono/URL 规范化决定（裸 `..` 被 URL 解析器折叠、编码形态由路径白名单拒绝），
-    // 关键是绝不返回 2xx、绝不放行内容。
     const attempts = [
       `http://tracker.example/site/${id}/../secret`,
       `http://tracker.example/site/${id}/%2e%2e/secret`,

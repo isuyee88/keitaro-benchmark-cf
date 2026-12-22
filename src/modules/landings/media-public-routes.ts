@@ -1,9 +1,32 @@
 import { Hono } from "hono";
 import type { Env } from "../../types";
 import { isValidMediaKey } from "../../infra/media/r2-media";
+import {
+  buildEdgeCacheKey,
+  formatQuotedEtag,
+  getEdgeCache,
+  matchesIfNoneMatch,
+  scheduleEdgeCachePut,
+} from "../../lib/landing-site/edge-cache";
+
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
+function notModifiedResponse(etag: string, cacheControl: string): Response {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ETag: etag,
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    },
+  });
+}
 
 /**
  * 公开媒体分发路由 `/lp/media/:key{.*}`：
+ * - Workers Cache API (`caches.default`) 边缘优先命中（忽略无关查询参数），显著削减 R2 Class B 读消耗；
+ * - 支持 `ETag` + `If-None-Match` 304 条件响应；
  * - 强制 `X-Content-Type-Options: nosniff` 与隔离 CSP `default-src 'none'; sandbox`；
  * - 强不可变缓存 `public, max-age=31536000, immutable`。
  */
@@ -19,19 +42,42 @@ export function createLandingMediaPublicRouter() {
       return c.json({ ok: false, error: "invalid media key" }, 400);
     }
 
+    const ifNoneMatch = c.req.header("if-none-match") ?? null;
+    const edgeCache = getEdgeCache();
+    const cacheKey = buildEdgeCacheKey(c.req.url, `/lp/media/${key}`);
+
+    if (edgeCache) {
+      const cached = await edgeCache.match(cacheKey).catch(() => undefined);
+      if (cached) {
+        const cachedEtag = cached.headers.get("etag");
+        if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
+          return notModifiedResponse(cachedEtag, cached.headers.get("cache-control") || IMMUTABLE_CACHE_CONTROL);
+        }
+        return cached;
+      }
+    }
+
     const obj = await bucket.get(key);
     if (!obj) {
       return c.json({ ok: false, error: "not found" }, 404);
     }
 
+    const cacheControl = obj.httpMetadata?.cacheControl || IMMUTABLE_CACHE_CONTROL;
+    const etag = formatQuotedEtag(obj.httpEtag || obj.etag);
+    if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return notModifiedResponse(etag, cacheControl);
+    }
+
     const headers = new Headers();
     headers.set("Content-Type", obj.httpMetadata?.contentType || "application/octet-stream");
-    headers.set("Cache-Control", obj.httpMetadata?.cacheControl || "public, max-age=31536000, immutable");
+    headers.set("Cache-Control", cacheControl);
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
-    if (obj.etag) headers.set("ETag", obj.etag);
+    if (etag) headers.set("ETag", etag);
 
-    return new Response(obj.body as BodyInit, { status: 200, headers });
+    const response = new Response(obj.body as BodyInit, { status: 200, headers });
+    scheduleEdgeCachePut(c, edgeCache, cacheKey, response);
+    return response;
   });
 
   return app;
