@@ -46,20 +46,11 @@ export default function UsersFilterBar({
   const activeCount = (query.trim() ? 1 : 0) + (roleFilter ? 1 : 0);
 
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="users-filter-bar">
-      <TextInput
-        aria-label={t("users.filter.searchAria", { defaultValue: "Search users" })}
-        className="w-full sm:w-[240px]"
-        size="sm"
-        data-testid="users-search"
-        placeholder={t("users.filter.searchPlaceholder", { defaultValue: "Search by username…" })}
-        value={query}
-        onChange={(e) => onQueryChange(e.currentTarget.value)}
-      />
+    <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="users-filter-bar">
       <NativeSelect
         aria-label={t("users.filter.roleAria", { defaultValue: "Filter by role" })}
         className="w-full sm:w-[160px]"
-        size="sm"
+        size="xs"
         data-testid="users-role-filter"
         value={roleFilter}
         onChange={(e) => onRoleFilterChange(e.currentTarget.value as UserRoleFilter)}
@@ -69,9 +60,18 @@ export default function UsersFilterBar({
           { value: "member", label: t("users.role.member", { defaultValue: "Member" }) },
         ]}
       />
+      <TextInput
+        aria-label={t("users.filter.searchAria", { defaultValue: "Search users" })}
+        className="w-full sm:w-[240px]"
+        size="xs"
+        data-testid="users-search"
+        placeholder={t("users.filter.searchPlaceholder", { defaultValue: "Search by username…" })}
+        value={query}
+        onChange={(e) => onQueryChange(e.currentTarget.value)}
+      />
       {activeCount > 0 && (
         <>
-          <Button type="button" variant="subtle" size="sm" data-testid="users-filters-clear" onClick={onClear}>
+          <Button type="button" variant="subtle" size="xs" data-testid="users-filters-clear" onClick={onClear}>
             {t("common.clear", { defaultValue: "Clear" })} <span className="tabular-nums">({activeCount})</span>
           </Button>
           <span className="ml-auto text-xs tabular-nums text-[var(--tc-muted)]" data-testid="users-filter-count">

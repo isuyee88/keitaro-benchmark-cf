@@ -6,6 +6,7 @@ import { Anchor, Table, UnstyledButton } from "@mantine/core";
 
 import { formatDateTime } from "../../lib/display-format";
 import CursorPager from "../../components/CursorPager";
+import PageHeader from "../../components/PageHeader";
 import QueryErrorNotice from "../../components/QueryErrorNotice";
 import TcDataTable from "../../components/TcDataTable";
 import S2SLogs from "./S2SLogs";
@@ -25,17 +26,21 @@ export default function Logs() {
 
   return (
     <section data-testid="maintenance-logs">
-      <header className="mb-4 flex flex-wrap items-center gap-3">
-        <h1 className="page-title !mb-0">{t("maintenance.logs.title", { defaultValue: "Logs" })}</h1>
-        <Anchor
-          component="button"
-          type="button"
-          className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
-          onClick={() => help.open("logs")}
-        >
-          {t("maintenance.logs.help", { defaultValue: "How to work with logs?" })}
-        </Anchor>
-      </header>
+      <PageHeader
+        title={t("maintenance.logs.title", { defaultValue: "Logs" })}
+        className="mb-4 flex flex-wrap items-center gap-3"
+        titleClassName="!mb-0"
+        help={
+          <Anchor
+            component="button"
+            type="button"
+            className="tc-link inline-flex min-h-[44px] items-center gap-1 sm:min-h-0"
+            onClick={() => help.open("logs")}
+          >
+            {t("maintenance.logs.help", { defaultValue: "How to work with logs?" })}
+          </Anchor>
+        }
+      />
 
       <div
         role="tablist"
