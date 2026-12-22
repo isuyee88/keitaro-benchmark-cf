@@ -38,6 +38,8 @@ export interface EntityListTableProps {
   visibleColumns: ListColumn[];
   metricColumns: ListColumn[];
   columnsWithActions: DataTableColumn<EntityRow>[];
+  widths?: Record<string, number>;
+  columnWidth?: (key: string) => number;
   reorder: ReturnType<typeof useColumnReorder>;
   listLoading: boolean;
   listFetching: boolean;
@@ -64,11 +66,37 @@ export interface EntityListTableProps {
   onExportCsv: () => Promise<void>;
 }
 
+function syncEntityHeaderWidths(
+  table: HTMLTableElement | null,
+  widths: Record<string, number> | undefined,
+  columnWidth: ((key: string) => number) | undefined,
+) {
+  if (!table || !widths || !columnWidth) return;
+  const hasCustom = Object.keys(widths).length > 0;
+  table.style.tableLayout = hasCustom ? "fixed" : "";
+  table.querySelectorAll<HTMLTableCellElement>("thead th").forEach((th) => {
+    const key = th.querySelector<HTMLElement>("[data-col-key]")?.dataset.colKey;
+    if (!key) return;
+    if (hasCustom) {
+      const px = `${columnWidth(key)}px`;
+      th.style.width = px;
+      th.style.minWidth = px;
+      th.style.maxWidth = px;
+    } else {
+      th.style.width = "";
+      th.style.minWidth = "";
+      th.style.maxWidth = "";
+    }
+  });
+}
+
 function useEntityTableRefs(
   visibleColumns: ListColumn[],
   sortableKeys: Set<string>,
   sort: string,
   order: "asc" | "desc",
+  widths: Record<string, number> | undefined,
+  columnWidth: ((key: string) => number) | undefined,
 ) {
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -84,7 +112,8 @@ function useEntityTableRefs(
   );
   useLayoutEffect(() => {
     applyTableHeaderSemantics(tableRef.current, semanticColumns, { key: sort, dir: order });
-  }, [semanticColumns, sort, order]);
+    syncEntityHeaderWidths(tableRef.current, widths, columnWidth);
+  }, [semanticColumns, sort, order, widths, columnWidth]);
   return { scrollViewportRef, setTableRef };
 }
 
@@ -93,7 +122,14 @@ function useEntityTableRefs(
  */
 export function EntityListTable(props: EntityListTableProps) {
   const { name, narrow, rows, total, sort, order, sortableKeys, visibleColumns, columnsWithActions, reorder } = props;
-  const { scrollViewportRef, setTableRef } = useEntityTableRefs(visibleColumns, sortableKeys, sort, order);
+  const { scrollViewportRef, setTableRef } = useEntityTableRefs(
+    visibleColumns,
+    sortableKeys,
+    sort,
+    order,
+    props.widths,
+    props.columnWidth,
+  );
   const hideEmpty = props.listLoading || props.listFetching || props.listError;
 
   return (
