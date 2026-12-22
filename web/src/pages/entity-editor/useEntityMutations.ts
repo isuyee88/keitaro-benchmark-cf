@@ -257,7 +257,7 @@ function useEntityCrudMutations(
       const payload = buildEntitySubmitBody(opts, qc);
       return opts.isNew ? createEntity(opts.name, payload) : updateEntity(opts.name, opts.id!, payload);
     },
-    onSuccess: () => {
+    onSuccess: (savedRow) => {
       if (opts.name === "offers" && opts.offersIdentity !== sessionIdentity()) return;
       opts.markCleanSnapshot(opts.submittedFormSnapshot.current);
       if (opts.name === "flows") opts.markPayloadClean();
@@ -268,7 +268,15 @@ function useEntityCrudMutations(
       }
       if (opts.name === "landings" && !opts.isNew) opts.setLandingMetaCollapsed(true);
       opts.feedback.saved(opts.isNew);
-      if (opts.isNew) opts.navigate(opts.leaveTo);
+      if (opts.isNew) {
+        const createdId =
+          savedRow && typeof savedRow.id === "string" && savedRow.id.trim() ? savedRow.id.trim() : null;
+        if (createdId && (opts.name === "campaigns" || opts.name === "networks")) {
+          opts.navigate(`/${opts.name}/${createdId}`);
+        } else {
+          opts.navigate(opts.leaveTo);
+        }
+      }
     },
     onError: (e) => opts.feedback.fail(e, `Failed to save ${opts.config.singular}`),
     onSettled: () => {
