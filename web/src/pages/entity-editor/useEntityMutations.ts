@@ -243,8 +243,13 @@ function navigateAfterCreate(
   pendingFlow: "create" | "attach" | null,
 ) {
   const createdId = (created as { id?: string | number } | undefined)?.id;
-  if (opts.name === "campaigns" && pendingFlow && createdId != null) {
-    opts.navigate(`/campaigns/${encodeURIComponent(String(createdId))}?openFlow=${pendingFlow}`);
+  const normalizedId = createdId != null ? String(createdId).trim() : "";
+  if (opts.name === "campaigns" && pendingFlow && normalizedId) {
+    opts.navigate(`/campaigns/${encodeURIComponent(normalizedId)}?openFlow=${pendingFlow}`);
+    return;
+  }
+  if ((opts.name === "campaigns" || opts.name === "networks") && normalizedId) {
+    opts.navigate(`/${opts.name}/${encodeURIComponent(normalizedId)}`);
     return;
   }
   opts.navigate(opts.leaveTo);
