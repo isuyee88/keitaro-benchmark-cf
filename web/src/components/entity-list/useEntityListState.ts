@@ -13,8 +13,8 @@ import { entityConfig, type EntityConfig, type EntityName, type EntityRow } from
 import { ENTITY_UI } from "../../lib/entity-ui";
 import { parseJumpPage, totalPages } from "../../lib/pagination";
 import { RANGES, rangeLabel, type ReportRow } from "../../lib/report";
-import { compareSortValues } from "../../lib/sort-compare";
 
+import { sortEntityRowsClient } from "./clientSort";
 import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
 import { useEntityQueries } from "./useEntityQueries";
 import { useEntityPaginationEffects } from "./useEntitySyncHooks";
@@ -45,32 +45,6 @@ function buildSortableKeys(config: EntityConfig, ui: EntityUiSpec, scopedTotals:
     ...config.fields.map((field) => field.key),
     ...ui.columns.filter((column) => !column.metric || scopedTotals).map((column) => column.key),
   ]);
-}
-
-function resolveClientRowSortValue(
-  row: EntityRow,
-  sort: string,
-  stats: Map<string, ReportRow>,
-  sourceNames: Map<string, string>,
-  networkNames: Map<string, string>,
-): unknown {
-  if (METRIC_SORT_COLUMNS.has(sort) || sort in (stats.get(String(row.id)) ?? {})) {
-    const metricKey = (sort === "reportPayout" ? "payout" : sort) as keyof ReportRow;
-    const statsRow = stats.get(String(row.id));
-    if (statsRow && metricKey in statsRow) return statsRow[metricKey];
-  }
-  if (sort === "flows") return row.flow_count ?? null;
-  if (sort === "source") {
-    const id = String(row.default_source_id ?? row.source ?? "");
-    return sourceNames.get(id) ?? (id || null);
-  }
-  if (sort === "network_id") {
-    const id = String(row.network_id ?? "");
-    return networkNames.get(id) ?? (id || null);
-  }
-  if (sort === "group") return row.group_name ?? null;
-  if (sort === "capacity") return row.daily_cap ?? row.total_cap ?? null;
-  return row[sort] ?? null;
 }
 
 function buildListFilters(deferredSearch: string, urlState: CampaignListState, landing: string | null) {
@@ -207,13 +181,7 @@ function useSortedRows(
   return useMemo(() => {
     const base = rawRows ?? [];
     if (!clientSortKey) return base;
-    return [...base].sort((a, b) =>
-      compareSortValues(
-        resolveClientRowSortValue(a, clientSortKey, stats, sourceNames, networkNames),
-        resolveClientRowSortValue(b, clientSortKey, stats, sourceNames, networkNames),
-        order,
-      ),
-    );
+    return sortEntityRowsClient(base, clientSortKey, order, stats, sourceNames, networkNames);
   }, [rawRows, clientSortKey, stats, sourceNames, networkNames, order]);
 }
 
