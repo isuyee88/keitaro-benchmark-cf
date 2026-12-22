@@ -8,8 +8,12 @@ import type { Env } from "../../types";
 
 function makeKv() {
   const store = new Map<string, string>();
+  const getCalls: string[] = [];
   return {
-    get: vi.fn(async (key: string) => store.get(key) ?? null),
+    get: vi.fn(async (key: string) => {
+      getCalls.push(key);
+      return store.get(key) ?? null;
+    }),
     put: vi.fn(async (key: string, value: string) => {
       store.set(key, value);
     }),
@@ -17,7 +21,8 @@ function makeKv() {
       store.delete(key);
     }),
     __store: store,
-  } as unknown as Env["LANDING_PAGE_CACHE"] & { __store: Map<string, string> };
+    __getCalls: getCalls,
+  } as unknown as Env["LANDING_PAGE_CACHE"] & { __store: Map<string, string>; __getCalls: string[] };
 }
 
 function makeMemoryCache() {
@@ -122,19 +127,19 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(cache.put).toHaveBeenCalledTimes(1);
 
     // Conditional request returns 304 without reading file payload again
-    const fileGetsBefore = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    const fileGetsBefore = kv.__getCalls.filter((k) => k.includes(":file:")).length;
     const notMod = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`, {
       headers: { "If-None-Match": etag as string },
     });
     expect(notMod.status).toBe(304);
-    const fileGetsAfter = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    const fileGetsAfter = kv.__getCalls.filter((k) => k.includes(":file:")).length;
     expect(fileGetsAfter).toBe(fileGetsBefore);
 
     // Unconditional second request hits caches.default without reading file payload again
     const cachedRes = await request(router, kv, `http://tracker.example/site/${id}/css/app.css`);
     expect(cachedRes.status).toBe(200);
     expect(await cachedRes.text()).toBe("body{color:green}");
-    const fileGetsAfterHit = kv.get.mock.calls.filter(([k]) => String(k).includes(":file:")).length;
+    const fileGetsAfterHit = kv.__getCalls.filter((k) => k.includes(":file:")).length;
     expect(fileGetsAfterHit).toBe(fileGetsBefore);
   });
 
