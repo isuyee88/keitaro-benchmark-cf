@@ -43,6 +43,43 @@ function thirdQuickData(scope: "clicks" | "conversions", t: ReturnType<typeof us
       ];
 }
 
+/**
+ * Standalone DateRange trigger for ClickLog / ConversionLog right-aligned toolbar actions.
+ */
+export function LogDateRangeTrigger({
+  dateRange,
+  onChange,
+}: {
+  dateRange: DateRangeValue;
+  onChange: (next: DateRangeValue) => void;
+}) {
+  const { t } = useTranslation();
+  const [dateOpen, setDateOpen] = useState(false);
+  const fallback = rangeLabel("24h", "Last 24 hours");
+  const triggerText = dateButtonLabel(dateRange, fallback);
+  const dateRangeLabel = t("common.dateRange", { defaultValue: "Date range" });
+
+  return (
+    <div className="relative">
+      <UnstyledButton
+        type="button"
+        data-testid="log-quick-date"
+        aria-label={t("logs.quick.dateAria", { text: triggerText, defaultValue: `Date range: ${triggerText}` })}
+        title={triggerText}
+        aria-expanded={dateOpen}
+        className="tc-select tc-log-date-btn flex items-center justify-between gap-2 text-left"
+        onClick={() => setDateOpen((v) => !v)}
+      >
+        <span className="truncate">{triggerText}</span>
+        <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-text-muted)]" />
+      </UnstyledButton>
+      {dateOpen && (
+        <DateRange ariaLabel={dateRangeLabel} value={dateRange} onChange={onChange} onClose={() => setDateOpen(false)} />
+      )}
+    </div>
+  );
+}
+
 function DesktopQuickSelects({
   scope,
   filters,
@@ -127,42 +164,19 @@ export default function LogQuickFilterBar({
   filters,
   dateRange,
   onApply,
+  showDate = true,
 }: {
   scope: "clicks" | "conversions";
   filters: FilterRule[];
   dateRange: DateRangeValue;
   onApply: (filters: FilterRule[], dateRange: DateRangeValue) => void;
+  showDate?: boolean;
 }) {
   const { t } = useTranslation();
-  const [dateOpen, setDateOpen] = useState(false);
-  const fallback = rangeLabel("24h", "Last 24 hours");
-  const triggerText = dateButtonLabel(dateRange, fallback);
-  const dateRangeLabel = t("common.dateRange", { defaultValue: "Date range" });
 
   return (
     <div className="tc-log-quick-root flex min-w-0 flex-wrap items-center gap-2">
-      <div className="relative">
-        <UnstyledButton
-          type="button"
-          data-testid="log-quick-date"
-          aria-label={t("logs.quick.dateAria", { text: triggerText, defaultValue: `Date range: ${triggerText}` })}
-          title={triggerText}
-          aria-expanded={dateOpen}
-          className="tc-select tc-log-date-btn flex items-center justify-between gap-2 text-left"
-          onClick={() => setDateOpen((v) => !v)}
-        >
-          <span className="truncate">{triggerText}</span>
-          <Icon name="chevron" width={14} height={14} className="shrink-0 text-[var(--tc-text-muted)]" />
-        </UnstyledButton>
-        {dateOpen && (
-          <DateRange
-            ariaLabel={dateRangeLabel}
-            value={dateRange}
-            onChange={(next) => onApply(filters, next)}
-            onClose={() => setDateOpen(false)}
-          />
-        )}
-      </div>
+      {showDate && <LogDateRangeTrigger dateRange={dateRange} onChange={(next) => onApply(filters, next)} />}
       <DesktopQuickSelects scope={scope} filters={filters} dateRange={dateRange} onApply={onApply} />
       {filters.length > 0 && (
         <Button
