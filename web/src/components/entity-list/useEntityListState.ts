@@ -14,38 +14,11 @@ import { ENTITY_UI } from "../../lib/entity-ui";
 import { parseJumpPage, totalPages } from "../../lib/pagination";
 import { RANGES, rangeLabel, type ReportRow } from "../../lib/report";
 
-import { sortEntityRowsClient } from "./clientSort";
-import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
+import { buildServerSortableKeys, buildSortableKeys, COLUMN_TO_SERVER_SORT, sortEntityRowsClient } from "./clientSort";
+import { METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
 import { useEntityQueries } from "./useEntityQueries";
 import { useEntityPaginationEffects } from "./useEntitySyncHooks";
 import { useEntitySessionGuards, useEntityUrlControls } from "./useEntityUrlAndGuards";
-
-const COLUMN_TO_SERVER_SORT: Record<string, string> = {
-  source: "default_source_id",
-  group: "group_name",
-};
-
-function buildServerSortableKeys(config: EntityConfig, ui: EntityUiSpec, serverMetricSort: boolean): Set<string> {
-  const fieldKeys = new Set(config.fields.map((field) => field.key));
-  const keys = new Set<string>([...AUDIT_SORT_COLUMNS, ...fieldKeys]);
-  for (const [colKey, serverKey] of Object.entries(COLUMN_TO_SERVER_SORT)) {
-    if (fieldKeys.has(serverKey)) keys.add(colKey);
-  }
-  if (serverMetricSort) {
-    for (const column of ui.columns) {
-      if (column.metric && METRIC_SORT_COLUMNS.has(column.key)) keys.add(column.key);
-    }
-  }
-  return keys;
-}
-
-function buildSortableKeys(config: EntityConfig, ui: EntityUiSpec, scopedTotals: boolean): Set<string> {
-  return new Set<string>([
-    ...AUDIT_SORT_COLUMNS,
-    ...config.fields.map((field) => field.key),
-    ...ui.columns.filter((column) => !column.metric || scopedTotals).map((column) => column.key),
-  ]);
-}
 
 function buildListFilters(deferredSearch: string, urlState: CampaignListState, landing: string | null) {
   return {
