@@ -13,6 +13,7 @@ import {
   updateEntity,
   type EntityConfig,
   type EntityName,
+  type EntityRow,
 } from "../../lib/entities";
 import { readEntityDetail, refreshEntityCache } from "../../lib/entity-cache";
 import { editorSubmitBlocked } from "../../lib/entity-editor-submit";
@@ -149,6 +150,14 @@ function flowImpactPrompt(flowImpactCount: unknown): string | null {
   return null;
 }
 
+function resolvePostCreateTarget(name: EntityName, savedRow: EntityRow | undefined, leaveTo: string): string {
+  const createdId = savedRow && typeof savedRow.id === "string" ? savedRow.id.trim() : "";
+  if (createdId && (name === "campaigns" || name === "networks")) {
+    return `/${name}/${createdId}`;
+  }
+  return leaveTo;
+}
+
 async function runDomainBatchHosts(params: {
   name: EntityName;
   payload: Record<string, unknown>;
@@ -268,15 +277,7 @@ function useEntityCrudMutations(
       }
       if (opts.name === "landings" && !opts.isNew) opts.setLandingMetaCollapsed(true);
       opts.feedback.saved(opts.isNew);
-      if (opts.isNew) {
-        const createdId =
-          savedRow && typeof savedRow.id === "string" && savedRow.id.trim() ? savedRow.id.trim() : null;
-        if (createdId && (opts.name === "campaigns" || opts.name === "networks")) {
-          opts.navigate(`/${opts.name}/${createdId}`);
-        } else {
-          opts.navigate(opts.leaveTo);
-        }
-      }
+      if (opts.isNew) opts.navigate(resolvePostCreateTarget(opts.name, savedRow, opts.leaveTo));
     },
     onError: (e) => opts.feedback.fail(e, `Failed to save ${opts.config.singular}`),
     onSettled: () => {
