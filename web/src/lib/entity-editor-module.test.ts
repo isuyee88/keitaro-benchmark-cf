@@ -48,8 +48,8 @@ describe("#610 实体弹窗短视口布局", () => {
     // #881 Phase2：页面只负责接线——两处浮层都走 EntityModal，不再手写 MantineModal.Root。
     expect(editor.match(/<EntityModal\b/g)).toHaveLength(2);
     expect(editor).not.toContain("MantineModal.Root");
-    expect(editor).toContain('pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"');
-    expect(editor).toContain('className="min-h-0 overflow-y-auto px-6 py-5"');
+    expect(editor).toContain('"flex min-h-0 flex-1 flex-col overflow-hidden"');
+    expect(editor).toContain('"min-h-0 overflow-y-auto px-6 py-5"');
     expect(editor).not.toContain("max-h-[55vh]");
   });
   it("关闭/遮罩/Esc 仍走同一 close 路径；遮罩/内容 testid 契约经 EntityModal 透传", () => {
@@ -301,9 +301,11 @@ describe("#1540 编辑器错误恢复、提交门与路由状态", () => {
   it("F-MODAL-04：整页编辑器操作栏固化（sticky header + page 对象粘底 footer / 流式 form）", () => {
     expect((editor.match(/sticky top-\[44px\] z-10/g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(editor).toContain("sticky bottom-0 z-10");
-    // page 对象：form 改为流式布局让 form 内粘底 footer 相对视口生效；modal 回退保留 flex 填充。
-    expect(editor).toContain('pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"');
-    expect(editor).toContain('{renderFooter(isNew ? ui.submitLabel : "Save")}');
+    // page 对象：form 改为全宽流式表单容器；modal 回退保留 flex 填充。
+    expect(editor).toContain(
+      '"flex flex-col rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm"',
+    );
+    expect(editor).toContain('footer={renderFooter(isNew ? ui.submitLabel : "Save")}');
     expect(editor).toContain("const pageLayout = PAGE_EDITOR_ENTITIES.has(name);");
   });
 

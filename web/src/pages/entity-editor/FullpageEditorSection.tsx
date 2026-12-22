@@ -241,7 +241,7 @@ function FullpageFormBody(props: FullpageEditorSectionProps) {
     >
       <FullpageFormAlerts {...props} />
       <fieldset disabled={disabled} className="min-w-0 border-0 p-0">
-        <div className={name === "flows" && tab === "Schema" ? "w-full" : "max-w-[960px]"}>
+        <div className="w-full">
           {props.renderFormBody(visibleKeys)}
           {name === "flows" && (
             <FlowTabPanels
@@ -308,7 +308,7 @@ export function FullpageEditorSection(props: FullpageEditorSectionProps) {
           <FullpageFormBody {...props} />
         )}
         {name === "flows" && !isNew && !detailBlocked && (
-          <div hidden={tab !== "Monitoring"} className="mt-4 max-w-[960px]">
+          <div hidden={tab !== "Monitoring"} className="mt-4 w-full">
             <FlowMonitoringPanel
               flowId={id!}
               active={tab === "Monitoring"}
