@@ -1208,6 +1208,13 @@ textarea {
   }
 }
 
+/* #1854 A1：带鼠标/触控板的混合桌面（如触屏笔记本）保留列宽拖拽手柄；仅纯触屏或窄屏隐藏。 */
+@media (min-width: 40.0625em) and (hover: hover) {
+  .tc-col-resize {
+    display: block;
+  }
+}
+
 /* —— GPU 合成层微动效与骨架屏（对照 ui-ux-pro-max motion.csv，严格只动 transform/opacity/background-position） —— */
 @keyframes tcPageEnter {
   from {
