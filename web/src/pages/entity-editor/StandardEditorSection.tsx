@@ -177,6 +177,45 @@ function StandardEditorHeader({
   const { t } = useTranslation();
   const help = useHelp();
   const logUrl = !isNew ? entityClicksLogUrl(name, id) : null;
+  const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
+
+  if (pageLayout) {
+    return (
+      <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <Button type="button" variant="default" onClick={onClose}>
+            ← Back
+          </Button>
+          <h2 className="min-w-0 truncate text-lg font-medium text-[var(--tc-text-strong)]">
+            {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
+          </h2>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:gap-3">
+          {logUrl && (
+            <Button
+              type="button"
+              variant="default"
+              title="View raw click logs for this item"
+              onClick={() => onNavigate(logUrl)}
+            >
+              Log
+            </Button>
+          )}
+          <a
+            className="tc-link inline-flex items-center gap-1 text-sm"
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              help.open(entityHelpTopic(name));
+            }}
+          >
+            <Icon name="external" width={14} height={14} />
+            Documentation
+          </a>
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
@@ -285,8 +324,10 @@ function StandardFormContent(props: StandardEditorSectionProps) {
       )}
       {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
       <fieldset disabled={fieldsetDisabled} className="min-w-0 border-0 p-0">
-        {renderFormBody(visibleKeys)}
-        {name === "domains" && isNew && <DomainAddMoreHosts moreHosts={moreHosts} setMoreHosts={setMoreHosts} />}
+        <div className={PAGE_EDITOR_ENTITIES.has(name) ? "max-w-[960px]" : undefined}>
+          {renderFormBody(visibleKeys)}
+          {name === "domains" && isNew && <DomainAddMoreHosts moreHosts={moreHosts} setMoreHosts={setMoreHosts} />}
+        </div>
       </fieldset>
       {name === "domains" && (
         <p className="mt-4 text-xs text-[var(--tc-muted)]">
@@ -301,19 +342,27 @@ function StandardEditorForm(props: StandardEditorSectionProps & { footer: ReactN
   const { name, isNew, formId, saveDisabled, onSubmit, footer } = props;
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   return (
-    <form
-      id={formId}
-      data-testid="entity-form"
-      className={pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"}
-      noValidate={name === "flows" && isNew}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!saveDisabled) onSubmit();
-      }}
+    <div
+      className={
+        pageLayout
+          ? "rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm"
+          : "contents"
+      }
     >
-      <StandardFormContent {...props} />
-      {footer}
-    </form>
+      <form
+        id={formId}
+        data-testid="entity-form"
+        className={pageLayout ? "flex flex-col" : "flex min-h-0 flex-1 flex-col overflow-hidden"}
+        noValidate={name === "flows" && isNew}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!saveDisabled) onSubmit();
+        }}
+      >
+        <StandardFormContent {...props} />
+        {footer}
+      </form>
+    </div>
   );
 }
 
@@ -366,7 +415,7 @@ export function StandardEditorSection(props: StandardEditorSectionProps) {
         <h1 className="sr-only">{singular} 编辑器</h1>
         <DialogDepth value={entityModalLayer.depth}>
           {PAGE_EDITOR_ENTITIES.has(name) ? (
-            <section className="mx-auto w-full max-w-[920px] py-5" data-testid="object-editor">
+            <section className="tc-page-enter w-full space-y-4" data-testid="object-editor">
               <StandardEditorBody {...props} />
             </section>
           ) : (
