@@ -30,6 +30,9 @@ export interface StandardEditorHeaderProps {
   onDelete: () => void;
 }
 
+type ModalEditorKeys = "name" | "id" | "isNew" | "ui" | "entityModalCloseRef" | "onClose" | "onNavigate";
+type ModalEditorHeaderProps = Pick<StandardEditorHeaderProps, ModalEditorKeys> & { logUrl: string | null };
+
 function PageEditorHeader({
   name,
   id,
@@ -119,9 +122,7 @@ function ModalEditorHeader({
   entityModalCloseRef,
   onClose,
   onNavigate,
-}: Pick<StandardEditorHeaderProps, "name" | "id" | "isNew" | "ui" | "entityModalCloseRef" | "onClose" | "onNavigate"> & {
-  logUrl: string | null;
-}) {
+}: ModalEditorHeaderProps) {
   const { t } = useTranslation();
   const help = useHelp();
   return (
