@@ -50,6 +50,17 @@ function useColumnResize(
     const startX = event.clientX;
     const startWidth = columnWidth(key) || th.getBoundingClientRect().width;
     let latest = Math.round(startWidth);
+    const prevUserSelect = typeof document !== "undefined" && document.body ? document.body.style.userSelect : null;
+    const prevCursor = typeof document !== "undefined" && document.body ? document.body.style.cursor : null;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.style.userSelect = "none";
+      document.body.style.cursor = "col-resize";
+    }
+    const restoreBody = () => {
+      if (typeof document === "undefined" || !document.body) return;
+      if (prevUserSelect !== null) document.body.style.userSelect = prevUserSelect;
+      if (prevCursor !== null) document.body.style.cursor = prevCursor;
+    };
     const onMove = (moveEvent: PointerEvent) => {
       latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
       setWidths((current) => ({ ...current, [key]: latest }));
@@ -57,10 +68,24 @@ function useColumnResize(
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      restoreBody();
       setWidths((current) => ({ ...current, [key]: latest }));
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
+  };
+
+  const resetColumnWidth = (key: string) => {
+    setWidths((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
   };
 
   const resizeByKey = (key: string, event: React.KeyboardEvent<HTMLElement>) => {
@@ -72,7 +97,7 @@ function useColumnResize(
     setWidths((current) => ({ ...current, [key]: next }));
   };
 
-  return { columnWidth, startResize, resizeByKey };
+  return { columnWidth, startResize, resetColumnWidth, resizeByKey };
 }
 
 function useColumnsPanelControl() {
@@ -175,6 +200,7 @@ export function useEntityColumns(name: EntityName, narrow: boolean) {
   const visibleColumns = visibleKeys.map((key) => columnByKey.get(key)).filter((c): c is ListColumn => Boolean(c));
 
   return {
+    widths,
     visibleKeys,
     visibleColumns,
     metricColumns: visibleColumns.filter((column) => column.metric),

@@ -34,6 +34,7 @@ export interface BuildEntityColumnsParams {
   reorder: ReturnType<typeof useColumnReorder>;
   columnWidth: (key: string) => number;
   startResize: (key: string, event: React.PointerEvent<HTMLElement>) => void;
+  resetColumnWidth?: (key: string) => void;
   resizeByKey: (key: string, event: React.KeyboardEvent<HTMLElement>) => void;
   sortByColumn: (key: string) => void;
   stats: Map<string, ReportRow>;
@@ -81,6 +82,7 @@ type ColumnHeaderTitleProps = {
   width: number;
   sortByColumn: (key: string) => void;
   startResize: (key: string, event: React.PointerEvent<HTMLElement>) => void;
+  resetColumnWidth?: (key: string) => void;
   resizeByKey: (key: string, event: React.KeyboardEvent<HTMLElement>) => void;
 };
 
@@ -89,8 +91,9 @@ function ColumnHeaderResizeHandle({
   column,
   width,
   startResize,
+  resetColumnWidth,
   resizeByKey,
-}: Pick<ColumnHeaderTitleProps, "name" | "column" | "width" | "startResize" | "resizeByKey">) {
+}: Pick<ColumnHeaderTitleProps, "name" | "column" | "width" | "startResize" | "resetColumnWidth" | "resizeByKey">) {
   return (
     <span
       role="separator"
@@ -106,7 +109,13 @@ function ColumnHeaderResizeHandle({
       aria-valuemax={600}
       className="tc-col-resize"
       data-testid={`${name}-col-resize-${column.key}`}
+      title={i18n.t("common.dragToResize", { defaultValue: "Drag to resize · Double-click to auto-fit" })}
       onPointerDown={(event) => startResize(column.key, event)}
+      onDoubleClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        resetColumnWidth?.(column.key);
+      }}
       onKeyDown={(event) => resizeByKey(column.key, event)}
     />
   );
@@ -124,6 +133,7 @@ function ColumnHeaderTitle({
   width,
   sortByColumn,
   startResize,
+  resetColumnWidth,
   resizeByKey,
 }: ColumnHeaderTitleProps) {
   const tooltip = column.hint
@@ -181,6 +191,7 @@ function ColumnHeaderTitle({
           column={column}
           width={width}
           startResize={startResize}
+          resetColumnWidth={resetColumnWidth}
           resizeByKey={resizeByKey}
         />
       )}
@@ -341,6 +352,7 @@ export function buildEntityColumns(params: BuildEntityColumnsParams): DataTableC
         width={params.columnWidth(column.key)}
         sortByColumn={params.sortByColumn}
         startResize={params.startResize}
+        resetColumnWidth={params.resetColumnWidth}
         resizeByKey={params.resizeByKey}
       />
     ),

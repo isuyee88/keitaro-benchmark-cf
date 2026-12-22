@@ -19,9 +19,12 @@ import {
 import {
   clampReportGridWidth,
   keyboardResizeWidths,
+  loadGridWidths,
+  lockColResizeCursor,
   REPORT_GRID_DEFAULT_COL_WIDTH,
   REPORT_GRID_MAX_COL_WIDTH,
   REPORT_GRID_MIN_COL_WIDTH,
+  saveGridWidths,
   seedFrozenWidths,
 } from "../lib/report-grid-resize";
 import { useColumnReorder } from "../lib/use-column-reorder";
@@ -115,7 +118,7 @@ export default function ReportGrid<T>({
   totalsRow?: TotalsRow;
   /** Optional action rendered in the settled-empty row (e.g. reset filters). */
   emptyAction?: { label: string; onClick: () => void; testId?: string };
-  /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
+  /** #64：宽度持久化回调——默认同步写入 localStorage（按 testId 隔离）。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
   /** Selector-managed keys keep their relative order; structural columns can still move. */
   selectedOrder?: readonly string[];
@@ -145,7 +148,7 @@ export default function ReportGrid<T>({
     saveGridOrder(testId, next);
     onColumnOrderChange?.(next);
   });
-  const [widths, setWidths] = useState<Record<string, number>>({});
+  const [widths, setWidths] = useState<Record<string, number>>(() => loadGridWidths(testId));
   const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
   const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? REPORT_GRID_DEFAULT_COL_WIDTH;
 
@@ -165,6 +168,7 @@ export default function ReportGrid<T>({
 
   const applyWidths = (next: Record<string, number>) => {
     setWidths(next);
+    saveGridWidths(testId, next);
     onWidthsChange?.(next);
   };
 
@@ -186,6 +190,7 @@ export default function ReportGrid<T>({
     const seeded = seedFrozenWidths(shownColumns, measureColumnWidths(e.currentTarget), widths);
     const startX = e.clientX;
     const startW = seeded[key] ?? Math.round(th.getBoundingClientRect().width);
+    const restoreCursor = lockColResizeCursor();
     const onMove = (ev: PointerEvent) => {
       const w = clampReportGridWidth(startW + ev.clientX - startX);
       applyWidths({ ...seeded, [key]: w });
@@ -193,9 +198,14 @@ export default function ReportGrid<T>({
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      restoreCursor();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   return (
@@ -254,7 +264,7 @@ export default function ReportGrid<T>({
                           {c.label}
                         </span>
                         <span aria-hidden className="text-xs opacity-70">
-                          {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
+                          {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "↕"}
                         </span>
                       </UnstyledButton>
                     ) : (

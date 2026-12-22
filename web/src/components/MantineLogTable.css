@@ -11,6 +11,16 @@
   gap: 2px;
   width: 100%;
   min-height: 100%;
+  cursor: grab;
+  border-radius: 2px;
+}
+
+.tc-log-col:active {
+  cursor: grabbing;
+}
+
+.tc-log-col.tc-col-drag-over {
+  box-shadow: inset 3px 0 0 var(--tc-accent);
 }
 
 .tc-log-sort {

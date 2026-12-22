@@ -105,6 +105,7 @@ function useEntityListControllers(name: EntityName, narrow: boolean, onResetCsvI
     reorder: cols.reorder,
     columnWidth: cols.columnWidth,
     startResize: cols.startResize,
+    resetColumnWidth: cols.resetColumnWidth,
     resizeByKey: cols.resizeByKey,
     sortByColumn: state.sortByColumn,
     stats: state.stats,
@@ -330,6 +331,8 @@ function MantineEntityListBody({ name }: { name: EntityName }) {
         visibleColumns={cols.visibleColumns}
         metricColumns={cols.metricColumns}
         columnsWithActions={columnsWithActions}
+        widths={cols.widths}
+        columnWidth={cols.columnWidth}
         reorder={cols.reorder}
         listLoading={state.listQ.isLoading}
         listFetching={state.listQ.isFetching}
