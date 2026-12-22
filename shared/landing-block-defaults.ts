@@ -148,5 +148,13 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
  * @returns Default block instance.
  */
 export function createDefaultBlock(type: ModularBlockType, id = `blk_${type}_1`): ModularBlock {
-  return { id, type, enabled: true, label: "", props: structuredClone(BLOCK_DEFAULTS[type]) };
+  return {
+    id,
+    type,
+    enabled: true,
+    label: "",
+    deviceVisibility: "all",
+    anchorId: "",
+    props: structuredClone(BLOCK_DEFAULTS[type]),
+  };
 }

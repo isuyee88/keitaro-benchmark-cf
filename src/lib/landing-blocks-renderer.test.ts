@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { modularContentSchema } from "../../shared/landing-modular";
 import { BUILTIN_LANDING_PRESETS } from "../../shared/landing-presets";
 import {
+  isSafeDisplayUrl,
   renderFloatingParts,
   renderModularBlocksHtml,
   renderTrackingPixelsHtml,
   resolveTrackingUrl,
 } from "./landing-blocks-renderer";
 import { assembleBuiltInModularLandingHtml } from "./landing-template-assembler";
+import { MODULAR_BASE_CSS } from "./landing-themes-css";
 
 describe("landing-blocks-renderer & inline tracking", () => {
   it("resolves {target}, {click_id}, and {block} macros in CTA URLs", () => {
@@ -18,6 +20,61 @@ describe("landing-blocks-renderer & inline tracking", () => {
       "offer_1",
     );
     expect(out).toBe("https://offer.example.com/deal?click_id=clk_9988&subid=clk_9988&sub1=offer_1");
+  });
+
+  it("preserves {{offer:...}} dynamic placeholders safely without URL encoding", () => {
+    expect(isSafeDisplayUrl("{{offer:42:url}}")).toBe(true);
+    const out = resolveTrackingUrl(
+      "{{offer:42:url}}",
+      "https://offer.example.com/deal?click_id=clk_9988",
+      { subid: "{click_id}" },
+      "hero",
+    );
+    expect(out).toBe("{{offer:42:url}}");
+  });
+
+  it("renders per-block deviceVisibility classes, sanitized anchorId, and dynamic offerBinding", () => {
+    const parsed = modularContentSchema.parse({
+      blocks: [
+        {
+          id: "hero-mobile",
+          type: "hero",
+          enabled: true,
+          deviceVisibility: "mobile",
+          anchorId: "mobile-top",
+          props: {
+            title: "Mobile Deal",
+            ctaText: "Go",
+            ctaUrl: "{target}",
+            offerBinding: { offerId: "77", mode: "dynamic" },
+          },
+        },
+        {
+          id: "offer-desktop",
+          type: "offer_box",
+          enabled: true,
+          deviceVisibility: "desktop",
+          anchorId: 'bad"xss',
+          props: {
+            title: "Desktop Offer",
+            ctaText: "Claim",
+            ctaUrl: "{target}",
+            offerBinding: { offerId: "88", mode: "snapshot" },
+          },
+        },
+      ],
+    });
+
+    const html = renderModularBlocksHtml(parsed.blocks, "https://trk.example.com/?click_id=c9", {
+      subid: "{click_id}",
+    });
+    expect(html).toContain('<div id="mobile-top" class="mod-vis-mobile">');
+    expect(html).toContain('href="{{offer:77:url}}"');
+    expect(html).toContain('<div class="mod-vis-desktop">');
+    expect(html).not.toContain("bad&quot;xss");
+    expect(html).toContain("https://trk.example.com/?click_id=c9&amp;subid=c9");
+    expect(MODULAR_BASE_CSS).toContain(".mod-vis-mobile{display:none!important}");
+    expect(MODULAR_BASE_CSS).toContain(".mod-vis-desktop{display:none!important}");
   });
 
   it("renders all 10 composable blocks from presets safely", () => {

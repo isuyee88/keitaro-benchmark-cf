@@ -4,43 +4,62 @@
  */
 import type { ComponentConfig } from "@puckeditor/core";
 import { Badge, Card, Divider, Group, Paper, Rating, Stack, Table, Text } from "@mantine/core";
-import { BlockShell, defaultsFor, ENABLED_FIELD, labelFor, makeImageField } from "./puck-block-shared";
+import type { BlockDeviceVisibility } from "../../../shared/landing-modular";
+import {
+  ANCHOR_ID_FIELD,
+  BlockShell,
+  DEVICE_VISIBILITY_FIELD,
+  defaultsFor,
+  ENABLED_FIELD,
+  labelFor,
+  makeImageField,
+} from "./puck-block-shared";
 import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 
-/**
- * Builds the Puck component config for the Trust Header section block.
- */
+const COMMON_FIELDS = {
+  enabled: ENABLED_FIELD,
+  deviceVisibility: DEVICE_VISIBILITY_FIELD,
+  anchorId: ANCHOR_ID_FIELD,
+};
+
+function shellProps(props: Record<string, unknown>, accent: string) {
+  return {
+    enabled: props.enabled as boolean,
+    deviceVisibility: props.deviceVisibility as BlockDeviceVisibility,
+    accent,
+  };
+}
+
+/** Builds the Puck component config for the Trust Header section block. */
 export function buildTrustHeaderBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("trust_header"),
     defaultProps: defaultsFor("trust_header"),
     fields: {
-      enabled: ENABLED_FIELD,
+      ...COMMON_FIELDS,
       brandName: { type: "text", label: "品牌 / 站点名" },
       updatedText: { type: "text", label: "更新时间标签" },
       disclosureText: { type: "textarea", label: "顶部广告披露" },
     },
-    render: ({ enabled, brandName, updatedText, disclosureText }: Record<string, unknown>) => (
-      <BlockShell type="trust_header" enabled={enabled as boolean} accent={accent}>
+    render: (props: Record<string, unknown>) => (
+      <BlockShell type="trust_header" {...shellProps(props, accent)}>
         <Group justify="space-between">
           <Text fw={700} size="sm">
-            {String(brandName ?? "")}
+            {String(props.brandName ?? "")}
           </Text>
           <Text size="xs" c="dimmed">
-            {String(updatedText ?? "")}
+            {String(props.updatedText ?? "")}
           </Text>
         </Group>
         <Text size="xs" c="dimmed" mt={4}>
-          {String(disclosureText ?? "")}
+          {String(props.disclosureText ?? "")}
         </Text>
       </BlockShell>
     ),
   };
 }
 
-/**
- * Builds the Puck component config for the Hero section block.
- */
+/** Builds the Puck component config for the Hero section block. */
 export function buildHeroBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -49,7 +68,8 @@ export function buildHeroBlock(
     label: labelFor("hero"),
     defaultProps: defaultsFor("hero"),
     fields: {
-      enabled: ENABLED_FIELD,
+      ...COMMON_FIELDS,
+      offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "角标" },
       title: { type: "text", label: "主标题" },
       subtitle: { type: "textarea", label: "副标题" },
@@ -57,22 +77,22 @@ export function buildHeroBlock(
       ctaText: { type: "text", label: "按钮文案" },
       ctaUrl: { type: "text", label: "按钮链接 ({target})" },
     },
-    render: ({ enabled, badge, title, subtitle, image, ctaText }: Record<string, unknown>) => (
-      <BlockShell type="hero" enabled={enabled as boolean} accent={accent}>
-        {Boolean(badge) && (
+    render: (props: Record<string, unknown>) => (
+      <BlockShell type="hero" {...shellProps(props, accent)}>
+        {Boolean(props.badge) && (
           <Badge size="xs" style={{ backgroundColor: accent, color: "#fff" }} mb={6}>
-            {String(badge)}
+            {String(props.badge)}
           </Badge>
         )}
         <Text fw={700} size="lg" lh={1.25}>
-          {String(title ?? "")}
+          {String(props.title ?? "")}
         </Text>
         <Text size="sm" c="dimmed" mt={4}>
-          {String(subtitle ?? "")}
+          {String(props.subtitle ?? "")}
         </Text>
-        {Boolean(image) && (
+        {Boolean(props.image) && (
           <img
-            src={String(image)}
+            src={String(props.image)}
             alt="Hero preview"
             style={{ marginTop: 8, maxHeight: 160, borderRadius: 6, objectFit: "cover", width: "100%" }}
           />
@@ -89,7 +109,7 @@ export function buildHeroBlock(
               fontWeight: 600,
             }}
           >
-            {String(ctaText ?? "Continue")}
+            {String(props.ctaText ?? "Continue")}
           </span>
         </div>
       </BlockShell>
@@ -190,9 +210,8 @@ function OfferBoxFooter({
 }
 
 function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
-  const { enabled, badge, title, rating, price, oldPrice, discountTag, couponCode, image, summary, ctaText } = props;
   return (
-    <BlockShell type="offer_box" enabled={enabled as boolean} accent={accent}>
+    <BlockShell type="offer_box" {...shellProps(props, accent)}>
       <Card
         withBorder
         padding="sm"
@@ -203,26 +222,26 @@ function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; ac
           color: "var(--tc-text)",
         }}
       >
-        <OfferBoxHeader badge={badge} title={title} rating={rating} />
-        {Boolean(image) && (
+        <OfferBoxHeader badge={props.badge} title={props.title} rating={props.rating} />
+        {Boolean(props.image) && (
           <img
-            src={String(image)}
-            alt={String(title ?? "Offer preview")}
+            src={String(props.image)}
+            alt={String(props.title ?? "Offer preview")}
             style={{ marginTop: 8, maxHeight: 140, borderRadius: 6, objectFit: "cover", width: "100%" }}
           />
         )}
-        {Boolean(summary) && (
+        {Boolean(props.summary) && (
           <Text size="xs" style={{ color: "var(--tc-text-muted)" }} mt={8}>
-            {String(summary)}
+            {String(props.summary)}
           </Text>
         )}
         <Divider my={10} color="var(--tc-divider)" />
         <OfferBoxFooter
-          price={price}
-          oldPrice={oldPrice}
-          discountTag={discountTag}
-          couponCode={couponCode}
-          ctaText={ctaText}
+          price={props.price}
+          oldPrice={props.oldPrice}
+          discountTag={props.discountTag}
+          couponCode={props.couponCode}
+          ctaText={props.ctaText}
           accent={accent}
         />
       </Card>
@@ -230,9 +249,7 @@ function OfferBoxPreview({ props, accent }: { props: Record<string, unknown>; ac
   );
 }
 
-/**
- * Builds the Puck component config for the Offer Box section block.
- */
+/** Builds the Puck component config for the Offer Box section block. */
 export function buildOfferBoxBlock(
   accent: string,
   onPickImage: (applyUrl: (url: string) => void) => void,
@@ -241,7 +258,7 @@ export function buildOfferBoxBlock(
     label: labelFor("offer_box"),
     defaultProps: defaultsFor("offer_box"),
     fields: {
-      enabled: ENABLED_FIELD,
+      ...COMMON_FIELDS,
       offerBinding: OFFER_BINDING_FIELD,
       badge: { type: "text", label: "推荐角标" },
       title: { type: "text", label: "产品名称" },
@@ -259,15 +276,13 @@ export function buildOfferBoxBlock(
   };
 }
 
-/**
- * Builds the Puck component config for the Top List section block.
- */
+/** Builds the Puck component config for the Top List section block. */
 export function buildTopListBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("top_list"),
     defaultProps: defaultsFor("top_list"),
     fields: {
-      enabled: ENABLED_FIELD,
+      ...COMMON_FIELDS,
       heading: { type: "text", label: "榜单标题" },
       items: {
         type: "array",
@@ -285,12 +300,12 @@ export function buildTopListBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, items }: Record<string, unknown>) => {
-      const list = Array.isArray(items) ? (items as Array<Record<string, unknown>>) : [];
+    render: (props: Record<string, unknown>) => {
+      const list = Array.isArray(props.items) ? (props.items as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell type="top_list" enabled={enabled as boolean} accent={accent}>
+        <BlockShell type="top_list" {...shellProps(props, accent)}>
           <Text fw={700} size="md" mb={8}>
-            {String(heading ?? "Top Picks")}
+            {String(props.heading ?? "Top Picks")}
           </Text>
           <Stack gap={6}>
             {list.map((it, idx) => (
@@ -324,15 +339,13 @@ export function buildTopListBlock(accent: string): ComponentConfig {
   };
 }
 
-/**
- * Builds the Puck component config for the Comparison Table section block.
- */
+/** Builds the Puck component config for the Comparison Table section block. */
 export function buildComparisonTableBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("comparison_table"),
     defaultProps: defaultsFor("comparison_table"),
     fields: {
-      enabled: ENABLED_FIELD,
+      ...COMMON_FIELDS,
       heading: { type: "text", label: "对比表标题" },
       rows: {
         type: "array",
@@ -347,12 +360,12 @@ export function buildComparisonTableBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({ enabled, heading, rows }: Record<string, unknown>) => {
-      const list = Array.isArray(rows) ? (rows as Array<Record<string, unknown>>) : [];
+    render: (props: Record<string, unknown>) => {
+      const list = Array.isArray(props.rows) ? (props.rows as Array<Record<string, unknown>>) : [];
       return (
-        <BlockShell type="comparison_table" enabled={enabled as boolean} accent={accent}>
+        <BlockShell type="comparison_table" {...shellProps(props, accent)}>
           <Text fw={700} size="md" mb={8}>
-            {String(heading ?? "Comparison")}
+            {String(props.heading ?? "Comparison")}
           </Text>
           <Table fz={13} style={{ tableLayout: "fixed", wordBreak: "break-word" }}>
             <Table.Thead>
