@@ -31,6 +31,48 @@ function promoteNameColumn(order: string[], hasCustomOrder: boolean): string[] {
   return next;
 }
 
+function attachColumnPointerResize(
+  key: string,
+  startX: number,
+  startWidth: number,
+  setWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>,
+  onCleanup: () => void,
+): () => void {
+  let latest = Math.round(startWidth);
+  const body = typeof document !== "undefined" ? document.body : null;
+  const prevUserSelect = body ? body.style.userSelect : null;
+  const prevCursor = body ? body.style.cursor : null;
+  if (body) {
+    body.style.userSelect = "none";
+    body.style.cursor = "col-resize";
+  }
+  const stop = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("blur", onCancel);
+    if (body) {
+      if (prevUserSelect !== null) body.style.userSelect = prevUserSelect;
+      if (prevCursor !== null) body.style.cursor = prevCursor;
+    }
+    onCleanup();
+  };
+  const onMove = (moveEvent: PointerEvent) => {
+    latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
+    setWidths((current) => ({ ...current, [key]: latest }));
+  };
+  const onUp = () => {
+    stop();
+    setWidths((current) => ({ ...current, [key]: latest }));
+  };
+  const onCancel = () => stop();
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onCancel);
+  window.addEventListener("blur", onCancel);
+  return stop;
+}
+
 function useColumnResize(
   widths: Record<string, number>,
   setWidths: React.Dispatch<React.SetStateAction<Record<string, number>>>,
@@ -59,42 +101,10 @@ function useColumnResize(
     const th = event.currentTarget.closest("th") as HTMLElement | null;
     if (!th) return;
     cleanupRef.current?.();
-    const startX = event.clientX;
     const startWidth = widths[key] ?? (Math.round(th.getBoundingClientRect().width) || columnWidth(key));
-    let latest = Math.round(startWidth);
-    const prevUserSelect = typeof document !== "undefined" && document.body ? document.body.style.userSelect : null;
-    const prevCursor = typeof document !== "undefined" && document.body ? document.body.style.cursor : null;
-    if (typeof document !== "undefined" && document.body) {
-      document.body.style.userSelect = "none";
-      document.body.style.cursor = "col-resize";
-    }
-    const stop = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("blur", onCancel);
-      if (typeof document !== "undefined" && document.body) {
-        if (prevUserSelect !== null) document.body.style.userSelect = prevUserSelect;
-        if (prevCursor !== null) document.body.style.cursor = prevCursor;
-      }
+    cleanupRef.current = attachColumnPointerResize(key, event.clientX, startWidth, setWidths, () => {
       cleanupRef.current = null;
-    };
-    const onMove = (moveEvent: PointerEvent) => {
-      latest = Math.round(Math.min(600, Math.max(60, startWidth + moveEvent.clientX - startX)));
-      setWidths((current) => ({ ...current, [key]: latest }));
-    };
-    const onUp = () => {
-      stop();
-      setWidths((current) => ({ ...current, [key]: latest }));
-    };
-    const onCancel = () => {
-      stop();
-    };
-    cleanupRef.current = stop;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("blur", onCancel);
+    });
   };
 
   const resizeByKey = (key: string, event: React.KeyboardEvent<HTMLElement>) => {
