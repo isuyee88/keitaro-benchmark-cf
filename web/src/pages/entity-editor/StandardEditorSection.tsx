@@ -21,9 +21,7 @@ import { EditorFooter, EditorTabButton, SingleLeaveBlocker } from "./EditorShare
 import { PAGE_EDITOR_ENTITIES, entityClicksLogUrl } from "./constants";
 import type { DomainBatchResult, DomainHostRow, EditorConfirmState } from "./types";
 
-/**
- * Props for {@link StandardEditorSection}.
- */
+/** Props for {@link StandardEditorSection}. */
 export interface StandardEditorSectionProps {
   name: EntityName;
   id: string | undefined;
@@ -114,29 +112,17 @@ function DomainAddMoreHosts({
 }
 
 function StandardEditorAlerts(props: StandardEditorSectionProps) {
-  const {
-    name,
-    tab,
-    err,
-    selectorCatalogBlocked,
-    flowRulesError,
-    inboundError,
-    landingError,
-    schemaError,
-    batchResult,
-  } = props;
-  const rulesError = flowRulesError || inboundError || landingError;
-
+  const rulesError = props.flowRulesError || props.inboundError || props.landingError;
   return (
     <>
-      {selectorCatalogBlocked && (
+      {props.selectorCatalogBlocked && (
         <p role="alert" className="mb-4 text-sm text-[var(--tc-danger)]">
           A selector catalog is still loading or unavailable. Retry it before saving.
         </p>
       )}
-      {Boolean(err) && (
+      {Boolean(props.err) && (
         <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
-          {safeErrorMessage(err)}
+          {safeErrorMessage(props.err)}
         </p>
       )}
       {rulesError && (
@@ -144,17 +130,17 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
           {rulesError} {props.defaultFlowRepairHint}
         </p>
       )}
-      {schemaError && tab !== "Schema" && (
+      {props.schemaError && props.tab !== "Schema" && (
         <p role="alert" className="mb-4 text-sm text-[var(--tc-neg)]">
-          {schemaError} Open the Schema tab to review its targets.
+          {props.schemaError} Open the Schema tab to review its targets.
         </p>
       )}
-      {batchResult && name === "domains" && (
+      {props.batchResult && props.name === "domains" && (
         <div className="mb-4 space-y-1" data-testid="domain-batch-result" role="status">
-          {batchResult.created.length > 0 && (
-            <p className="text-sm text-[var(--tc-pos)]">Created: {batchResult.created.join(", ")}</p>
+          {props.batchResult.created.length > 0 && (
+            <p className="text-sm text-[var(--tc-pos)]">Created: {props.batchResult.created.join(", ")}</p>
           )}
-          {batchResult.failed.map((f) => (
+          {props.batchResult.failed.map((f) => (
             <p key={f.hostname} role="alert" className="text-sm text-[var(--tc-neg)]">
               Failed: {f.hostname} — {f.reason}
             </p>
@@ -165,44 +151,29 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
   );
 }
 
-function StandardEditorHeader({
-  name,
-  id,
-  isNew,
-  ui,
-  entityModalCloseRef,
-  onClose,
-  onNavigate,
-}: StandardEditorSectionProps) {
+function StandardEditorHeader(props: StandardEditorSectionProps) {
+  const { name, id, isNew, ui, entityModalCloseRef, onClose, onNavigate } = props;
   const { t } = useTranslation();
   const help = useHelp();
   const logUrl = !isNew ? entityClicksLogUrl(name, id) : null;
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   const title = isNew ? ui.createTitle : `${ui.editTitle} #${id}`;
+  const headerClass = pageLayout
+    ? "sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3"
+    : "flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5";
+  const titleClass = pageLayout
+    ? "min-w-0 truncate text-lg font-medium text-[var(--tc-text-strong)]"
+    : "min-w-0 truncate text-[18px] font-medium";
 
   return (
-    <header
-      className={
-        pageLayout
-          ? "sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3"
-          : "flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5"
-      }
-    >
+    <header className={headerClass}>
       <div className={pageLayout ? "flex min-w-0 flex-wrap items-center gap-3" : "min-w-0 flex-1"}>
         {pageLayout && (
           <Button type="button" variant="default" onClick={onClose}>
             ← Back
           </Button>
         )}
-        <h2
-          className={
-            pageLayout
-              ? "min-w-0 truncate text-lg font-medium text-[var(--tc-text-strong)]"
-              : "min-w-0 truncate text-[18px] font-medium"
-          }
-        >
-          {title}
-        </h2>
+        <h2 className={titleClass}>{title}</h2>
       </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-4">
         {logUrl && (
@@ -242,15 +213,8 @@ function StandardEditorHeader({
   );
 }
 
-function StandardEditorTabs({
-  name,
-  ui,
-  tab,
-  changeTab,
-  flowType,
-  savedFilterCount,
-  savedMonitoringCount,
-}: StandardEditorSectionProps) {
+function StandardEditorTabs(props: StandardEditorSectionProps) {
+  const { name, ui, tab, changeTab, flowType, savedFilterCount, savedMonitoringCount } = props;
   if (!ui.tabs) return null;
   return (
     <div className="flex shrink-0 flex-wrap gap-x-4 border-b border-[var(--tc-border)] px-4 sm:px-6">
@@ -377,9 +341,7 @@ function StandardEditorBody(props: StandardEditorSectionProps) {
   );
 }
 
-/**
- * Renders the standard full-page object editor or the legacy centered EntityModal fallback.
- */
+/** Renders the standard full-page object editor or the legacy centered EntityModal fallback. */
 export function StandardEditorSection(props: StandardEditorSectionProps) {
   const { name, id, isNew, embedded, singular, ui, entityModalLayer, entityModalDialogRef, editorConfirm } = props;
 
