@@ -31,6 +31,7 @@ async function loadLiveConfigFromD1(
 ): Promise<{ ok: true; live: LiveConfig } | { ok: false; response: Response }> {
   const { env, c, timingOn, cacheBase, defer, observeConfig, configReads } = state;
   if (!env.DB) return { ok: true, live: null };
+  const cfMeta = (c.req.raw as Request & { cf?: { continent?: string; colo?: string } }).cf;
   try {
     const cfgRead = await timed(timingOn, c, "d1-live-config", () =>
       createD1RoutingConfigAdapter(env, {
@@ -41,7 +42,8 @@ async function loadLiveConfigFromD1(
         cacheBase,
         defer,
         observe: observeConfig(configReads),
-        continent: (c.req.raw as Request & { cf?: { continent?: string } }).cf?.continent,
+        continent: cfMeta?.continent,
+        colo: cfMeta?.colo,
       }).load(campaignId),
     );
     if (cfgRead.source === "none" && cfgRead.reason !== "binding_missing") {

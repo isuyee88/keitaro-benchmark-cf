@@ -192,9 +192,10 @@ async function tryTieredSnapshot(
   state: SelectorState,
   observe: ObserveConfigCache | undefined,
   continent?: string,
+  colo?: string,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
-  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
+  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
   if (!isSnapshotUsable(state, snap) || !snap) {
     observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);
     return null;
@@ -212,6 +213,7 @@ async function trySnapshotFastPath(
   state: SelectorState,
   observe: ObserveConfigCache | undefined,
   continent?: string,
+  colo?: string,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
   const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
@@ -222,8 +224,8 @@ async function trySnapshotFastPath(
     observe?.("epoch", "l1", snapshot.token);
     return { snapshot, source: "l1" };
   }
-  const tiered = await tryTieredSnapshot(env, campaignId, state, observe, continent);
-  if (tiered || resolveLiveConfigTieredOrigin(env, continent)) return tiered;
+  const tiered = await tryTieredSnapshot(env, campaignId, state, observe, continent, colo);
+  if (tiered || resolveLiveConfigTieredOrigin(env, continent, colo)) return tiered;
   return tryLatestKvSnapshot(env, campaignId, state, observe);
 }
 
@@ -362,6 +364,8 @@ async function fillFreshConfig(
  * @param cacheBase - Optional zone origin base URL for Cache API.
  * @param defer - Optional `waitUntil` scheduler for async cache writes and SWR refreshes.
  * @param observe - Optional detailed observer callback for telemetry.
+ * @param continent - Optional visitor continent hint.
+ * @param colo - Optional executing Cloudflare PoP IATA code.
  * @returns The campaign's {@link LiveConfig}, or `null` if unavailable.
  */
 export async function readLiveClickConfigCached(
@@ -374,6 +378,7 @@ export async function readLiveClickConfigCached(
   defer?: DeferTask,
   observe?: ObserveConfigCache,
   continent?: string,
+  colo?: string,
 ): Promise<LiveConfig> {
   if (!campaignId) return null;
   const state = captureSelectorState(env, campaignId, defer);
@@ -384,7 +389,7 @@ export async function readLiveClickConfigCached(
   if (memoFast.hit) return memoFast.config;
 
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
-    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent);
+    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo);
     if (snapFast)
       return serveL1Snapshot(
         env,
@@ -395,6 +400,7 @@ export async function readLiveClickConfigCached(
         defer,
         snapFast.source,
         continent,
+        colo,
       );
   }
 

@@ -56,6 +56,8 @@ import {
  * @param cacheBase - Optional zone origin base URL for Cache API.
  * @param snapshot - Served L1 snapshot to validate against authoritative selectors.
  * @param defer - Optional `waitUntil` scheduler.
+ * @param continent - Optional visitor continent hint.
+ * @param colo - Optional executing Cloudflare PoP IATA code.
  * @returns Promise of revalidation outcome if scheduled, or `null` if throttled/unscheduled.
  */
 export function scheduleL1Revalidation(
@@ -65,18 +67,19 @@ export function scheduleL1Revalidation(
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   defer: DeferTask | undefined,
   continent?: string,
+  colo?: string,
 ): Promise<L1RevalidationOutcome> | null {
   if (!defer) return null;
   const existing = l1RevalidationInFlight.get(campaignId);
   if (existing) return existing;
   const now = Date.now();
   const edgeIntervalMs = selectorEdgeCacheTtlSeconds(env) * 1000;
-  const throttleMs = resolveLiveConfigTieredOrigin(env, continent)
+  const throttleMs = resolveLiveConfigTieredOrigin(env, continent, colo)
     ? configSelectorMemoMs(env)
     : Math.max(configSelectorMemoMs(env), edgeIntervalMs);
   if (!l1RevalidationDue(l1RevalidatedAt, campaignId, now, throttleMs)) return null;
   l1RevalidatedAt.set(campaignId, now);
-  const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot, continent)
+  const task = revalidateL1Selector(env, campaignId, cacheBase, snapshot, continent, colo)
     .catch((): L1RevalidationOutcome => "changed")
     .finally(() => {
       if (l1RevalidationInFlight.get(campaignId) === task) l1RevalidationInFlight.delete(campaignId);
@@ -152,9 +155,10 @@ async function readCurrentSelectorsForRevalidation(
   env: Env,
   campaignId: string,
   continent?: string,
+  colo?: string,
 ): Promise<{ version: string; token: string | null; fromTiered: boolean } | null> {
-  if (resolveLiveConfigTieredOrigin(env, continent)) {
-    const manifest = await fetchTieredLiveConfigManifest(env, continent);
+  if (resolveLiveConfigTieredOrigin(env, continent, colo)) {
+    const manifest = await fetchTieredLiveConfigManifest(env, continent, colo);
     if (manifest) {
       return { version: manifest.version, token: manifest.epochs[campaignId] ?? null, fromTiered: true };
     }
@@ -174,9 +178,10 @@ async function refreshRevalidatedConfig(
   token: string | null,
   fromTiered: boolean,
   continent?: string,
+  colo?: string,
 ): Promise<{ config: LiveConfig; tieredFresh: boolean } | null> {
   if (fromTiered) {
-    const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent);
+    const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
     if (snap && snap.version === version && snap.token === token) {
       return { config: snap.config, tieredFresh: true };
     }
@@ -197,9 +202,10 @@ async function revalidateL1Selector(
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
   continent?: string,
+  colo?: string,
 ): Promise<L1RevalidationOutcome> {
   const revisionAtStart = getEpochRevision();
-  const current = await readCurrentSelectorsForRevalidation(env, campaignId, continent);
+  const current = await readCurrentSelectorsForRevalidation(env, campaignId, continent, colo);
   if (!current) return "unavailable";
   const { version, token, fromTiered } = current;
   if (version === snapshot.version && token === snapshot.token) return "unchanged";
@@ -210,7 +216,16 @@ async function revalidateL1Selector(
   epochMemo.set(campaignId, { token, at: changedAt });
   await deleteL1Snapshot(campaignId, cacheBase);
 
-  const refreshed = await refreshRevalidatedConfig(env, campaignId, cacheBase, version, token, fromTiered, continent);
+  const refreshed = await refreshRevalidatedConfig(
+    env,
+    campaignId,
+    cacheBase,
+    version,
+    token,
+    fromTiered,
+    continent,
+    colo,
+  );
   if (!refreshed || getEpochRevision() !== revisionAtStart) return "changed";
 
   const doneAt = Date.now();
@@ -238,6 +253,8 @@ async function revalidateL1Selector(
  * @param onSource - Optional source telemetry callback.
  * @param defer - `waitUntil` task scheduler.
  * @param source - Origin tier of the snapshot (`"l1"` or `"kv"`).
+ * @param continent - Optional visitor continent hint.
+ * @param colo - Optional executing Cloudflare PoP IATA code.
  * @returns The snapshot's {@link LiveConfig} payload.
  */
 export function serveL1Snapshot(
@@ -249,12 +266,13 @@ export function serveL1Snapshot(
   defer: DeferTask,
   source: "l1" | "cache" | "kv" = "l1",
   continent?: string,
+  colo?: string,
 ): LiveConfig {
   const now = Date.now();
   setVersionMemo({ at: now, value: snapshot.version });
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
-  const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer, continent);
+  const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer, continent, colo);
   const commitSnapshot = (): Promise<void> | null =>
     source === "kv" || source === "cache"
       ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config)
