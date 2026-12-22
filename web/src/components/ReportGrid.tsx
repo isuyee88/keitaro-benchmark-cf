@@ -20,6 +20,7 @@ import {
   clampReportGridWidth,
   keyboardResizeWidths,
   loadGridWidths,
+  lockColResizeCursor,
   REPORT_GRID_DEFAULT_COL_WIDTH,
   REPORT_GRID_MAX_COL_WIDTH,
   REPORT_GRID_MIN_COL_WIDTH,
@@ -189,12 +190,7 @@ export default function ReportGrid<T>({
     const seeded = seedFrozenWidths(shownColumns, measureColumnWidths(e.currentTarget), widths);
     const startX = e.clientX;
     const startW = seeded[key] ?? Math.round(th.getBoundingClientRect().width);
-    const prevUserSelect = typeof document !== "undefined" && document.body ? document.body.style.userSelect : null;
-    const prevCursor = typeof document !== "undefined" && document.body ? document.body.style.cursor : null;
-    if (typeof document !== "undefined" && document.body) {
-      document.body.style.userSelect = "none";
-      document.body.style.cursor = "col-resize";
-    }
+    const restoreCursor = lockColResizeCursor();
     const onMove = (ev: PointerEvent) => {
       const w = clampReportGridWidth(startW + ev.clientX - startX);
       applyWidths({ ...seeded, [key]: w });
@@ -204,10 +200,7 @@ export default function ReportGrid<T>({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("blur", onUp);
-      if (typeof document !== "undefined" && document.body) {
-        if (prevUserSelect !== null) document.body.style.userSelect = prevUserSelect;
-        if (prevCursor !== null) document.body.style.cursor = prevCursor;
-      }
+      restoreCursor();
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
