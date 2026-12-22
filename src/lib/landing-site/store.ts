@@ -79,7 +79,8 @@ export async function readSiteFile(
   path: string,
   knownIndex?: SiteIndex | null,
 ): Promise<Uint8Array | null> {
-  const siteIndex = knownIndex !== undefined ? knownIndex : env.LANDING_MEDIA ? await readLandingSiteIndex(env, id) : null;
+  const siteIndex =
+    knownIndex !== undefined ? knownIndex : env.LANDING_MEDIA ? await readLandingSiteIndex(env, id) : null;
   if (siteIndex?.storage === "r2" && siteIndex.version && env.LANDING_MEDIA) {
     const obj = await env.LANDING_MEDIA.get(r2FileKey(id, siteIndex.version, path));
     if (!obj) return null;
