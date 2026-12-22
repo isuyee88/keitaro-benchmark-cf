@@ -55,75 +55,59 @@ export interface EntityListToolbarProps {
   columnsPopoverProps: EntityColumnsPopoverProps;
 }
 
-function EntityHeaderRightTools({
+function EntityDateRangeControl({
   name,
-  config,
-  ui,
-  writable,
-  importBusy,
-  onImportCsvClick,
   dateOpen,
   setDateOpen,
   dateValue,
   rangeLabel,
-  refreshing,
-  onRefresh,
   writeListState,
   clearSelection,
-  columnsPopoverProps,
 }: Pick<
   EntityListToolbarProps,
-  | "name"
-  | "config"
-  | "ui"
-  | "writable"
-  | "importBusy"
-  | "onImportCsvClick"
-  | "dateOpen"
-  | "setDateOpen"
-  | "dateValue"
-  | "rangeLabel"
-  | "refreshing"
-  | "onRefresh"
-  | "writeListState"
-  | "clearSelection"
-  | "columnsPopoverProps"
+  "name" | "dateOpen" | "setDateOpen" | "dateValue" | "rangeLabel" | "writeListState" | "clearSelection"
 >) {
+  return (
+    <div className="relative">
+      <Button
+        size="xs"
+        variant="default"
+        className="tc-entity-date-btn"
+        data-testid={`${name}-date-range`}
+        title={rangeLabel}
+        aria-expanded={dateOpen}
+        onClick={() => setDateOpen((value) => !value)}
+      >
+        <span className="tc-entity-date-label">{rangeLabel}</span>
+      </Button>
+      {dateOpen && (
+        <DateRange
+          ariaLabel={i18n.t("common.timeRange", { defaultValue: "Time range" })}
+          value={dateValue}
+          onChange={(value) => {
+            if (value.kind === "custom") {
+              const custom = customRangeToQueryValues(value.range);
+              writeListState({ since: custom.since, until: custom.until, page: 0 });
+            } else {
+              writeListState({ range: value.key, since: "", until: "", page: 0 });
+            }
+            setDateOpen(false);
+            clearSelection();
+          }}
+          onClose={() => setDateOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function EntityHeaderRightTools(props: EntityListToolbarProps) {
+  const { name, config, ui, writable, importBusy, onImportCsvClick, refreshing, onRefresh, columnsPopoverProps } =
+    props;
   const help = useHelp();
   return (
     <Group gap="xs" align="center" wrap="wrap" justify="flex-end" className="tc-entity-tools">
-      {ui.range && (
-        <div className="relative">
-          <Button
-            size="xs"
-            variant="default"
-            className="tc-entity-date-btn"
-            data-testid={`${name}-date-range`}
-            title={rangeLabel}
-            aria-expanded={dateOpen}
-            onClick={() => setDateOpen((value) => !value)}
-          >
-            <span className="tc-entity-date-label">{rangeLabel}</span>
-          </Button>
-          {dateOpen && (
-            <DateRange
-              ariaLabel={i18n.t("common.timeRange", { defaultValue: "Time range" })}
-              value={dateValue}
-              onChange={(value) => {
-                if (value.kind === "custom") {
-                  const custom = customRangeToQueryValues(value.range);
-                  writeListState({ since: custom.since, until: custom.until, page: 0 });
-                } else {
-                  writeListState({ range: value.key, since: "", until: "", page: 0 });
-                }
-                setDateOpen(false);
-                clearSelection();
-              }}
-              onClose={() => setDateOpen(false)}
-            />
-          )}
-        </div>
-      )}
+      {ui.range && <EntityDateRangeControl {...props} />}
       {name === "offers" && writable && (
         <Button
           size="xs"
