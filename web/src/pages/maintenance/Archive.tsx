@@ -44,6 +44,8 @@ const TABS: Array<{ key: EntityName | "users"; label: string; labelKey: string }
   { key: "users", label: "Users", labelKey: "shell.nav.Users" },
 ];
 
+type SortableArchivedRow = ArchivedRow & { object: string };
+
 function rowLabel(row: ArchivedRow): string {
   for (const key of ["name", "hostname", "id"]) {
     const v = row[key];
@@ -129,7 +131,10 @@ export default function Archive() {
   const hasRetention = tab !== "users" && (q.data !== undefined || cachedMeta !== undefined);
   const total = useMemo(() => Object.values(counts ?? {}).reduce((a, b) => a + b, 0), [counts]);
   const entityTotal = tab === "users" ? 0 : (q.data?.total ?? counts?.[queryEntity] ?? 0);
-  const rows = tab === "users" ? [] : (q.data?.rows ?? []);
+  const rows = useMemo<SortableArchivedRow[]>(
+    () => (tab === "users" ? [] : (q.data?.rows ?? []).map((row) => ({ ...row, object: rowLabel(row) }))),
+    [tab, q.data?.rows],
+  );
   const busy = restore.isPending || purge.isPending || purgeAll.isPending;
   const isUsers = tab === "users";
   const showTableSkeleton = q.isPending && rows.length === 0;
@@ -327,7 +332,7 @@ export default function Archive() {
                       </span>
                     ),
                   },
-                ] satisfies DataTableColumn<ArchivedRow>[]
+                ] satisfies DataTableColumn<SortableArchivedRow>[]
               }
             />
             {entityTotal > 0 && (
