@@ -1,12 +1,39 @@
 /**
  * @module web/src/components/entity-list/clientSort
- * Client-side row sorting fallback for entity columns not sorted by the backend API.
+ * Client-side row sorting fallback and sortable key builders for entity tables.
  */
-import type { EntityRow } from "../../lib/entities";
+import type { EntityConfig, EntityRow } from "../../lib/entities";
 import type { ReportRow } from "../../lib/report";
 import { compareSortValues } from "../../lib/sort-compare";
 
-import { METRIC_SORT_COLUMNS } from "./types";
+import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
+
+export const COLUMN_TO_SERVER_SORT: Record<string, string> = {
+  source: "default_source_id",
+  group: "group_name",
+};
+
+export function buildServerSortableKeys(config: EntityConfig, ui: EntityUiSpec, serverMetricSort: boolean): Set<string> {
+  const fieldKeys = new Set(config.fields.map((field) => field.key));
+  const keys = new Set<string>([...AUDIT_SORT_COLUMNS, ...fieldKeys]);
+  for (const [colKey, serverKey] of Object.entries(COLUMN_TO_SERVER_SORT)) {
+    if (fieldKeys.has(serverKey)) keys.add(colKey);
+  }
+  if (serverMetricSort) {
+    for (const column of ui.columns) {
+      if (column.metric && METRIC_SORT_COLUMNS.has(column.key)) keys.add(column.key);
+    }
+  }
+  return keys;
+}
+
+export function buildSortableKeys(config: EntityConfig, ui: EntityUiSpec, scopedTotals: boolean): Set<string> {
+  return new Set<string>([
+    ...AUDIT_SORT_COLUMNS,
+    ...config.fields.map((field) => field.key),
+    ...ui.columns.filter((column) => !column.metric || scopedTotals).map((column) => column.key),
+  ]);
+}
 
 function resolveMetricSortValue(row: EntityRow, sort: string, stats: Map<string, ReportRow>): unknown {
   const statsRow = stats.get(String(row.id));
