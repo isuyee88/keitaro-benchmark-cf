@@ -310,8 +310,11 @@ function StandardFormContent(props: StandardEditorSectionProps) {
 function StandardEditorForm(props: StandardEditorSectionProps & { footer: ReactNode }) {
   const { name, isNew, formId, saveDisabled, onSubmit, footer } = props;
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
+  const frameClass = pageLayout
+    ? "rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm"
+    : "contents";
   return (
-    <div className={pageLayout ? "rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm" : "contents"}>
+    <div className={frameClass}>
       <form
         id={formId}
         data-testid="entity-form"
