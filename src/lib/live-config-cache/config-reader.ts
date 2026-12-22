@@ -352,22 +352,7 @@ async function fillFreshConfig(
   return loadConfigSingleflight(a, observe, onSource);
 }
 
-/**
- * 读 live-config：L1 快照（冷 isolate 快路径）→ 三区 R2 Smart Tiered Cache → 单键 KV latest（L1 miss）→ 版本/代次选择器 → config memo
- * → Cache API → KV(仅 miss) → D1。版本不可用（null）→ 直接回源 D1 且不写任何缓存（不冒充常量版本）。
- *
- * @param env - Worker environment bindings.
- * @param campaignId - Campaign identifier.
- * @param readMode - D1 hot-path read mode (`"replica"` or `"primary"`).
- * @param loader - Optional custom D1 config loader (for testing).
- * @param onSource - Optional callback receiving the resolved cache tier.
- * @param cacheBase - Optional zone origin base URL for Cache API.
- * @param defer - Optional `waitUntil` scheduler for async cache writes and SWR refreshes.
- * @param observe - Optional detailed observer callback for telemetry.
- * @param continent - Optional visitor continent hint.
- * @param colo - Optional executing Cloudflare PoP IATA code.
- * @returns The campaign's {@link LiveConfig}, or `null` if unavailable.
- */
+/** 读 live-config：L1 快照 → 三区 R2 Smart Tiered Cache → 单键 KV latest → 选择器 → memo/Cache/KV/D1。 */
 export async function readLiveClickConfigCached(
   env: Env,
   campaignId: string,
@@ -390,18 +375,9 @@ export async function readLiveClickConfigCached(
 
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo);
-    if (snapFast)
-      return serveL1Snapshot(
-        env,
-        campaignId,
-        cacheBase,
-        snapFast.snapshot,
-        onSource,
-        defer,
-        snapFast.source,
-        continent,
-        colo,
-      );
+    if (snapFast) {
+      return serveL1Snapshot(env, campaignId, cacheBase, snapFast.snapshot, onSource, defer, snapFast.source, continent, colo);
+    }
   }
 
   const resolved = await resolveAuthoritativeSelectors(env, campaignId, state, defer, observe);
@@ -415,20 +391,7 @@ export async function readLiveClickConfigCached(
   const apiUrl = epochScopedApiUrl(resolved.version, resolved.token, campaignId, cacheBase);
   const fillFresh = (): Promise<LiveConfig> =>
     fillFreshConfig(
-      {
-        env,
-        version: resolved.version,
-        token: resolved.token,
-        campaignId,
-        memoKey,
-        apiUrl,
-        kvKey,
-        cacheBase,
-        revisionAtFill,
-        defer,
-        readMode,
-        loader,
-      },
+      { env, version: resolved.version, token: resolved.token, campaignId, memoKey, apiUrl, kvKey, cacheBase, revisionAtFill, defer, readMode, loader },
       observe,
       onSource,
     );
