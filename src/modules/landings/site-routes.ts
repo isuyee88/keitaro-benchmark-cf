@@ -7,23 +7,31 @@
  *     （`renderLandingForDirectVisit`：Offer 宏 + CTA 指向 Campaign 入口，见 #1194 P0-4）；
  *   - 根路径兜底 index.html；未收录/无索引返回 404。
  *
- * 严格来说 /lp/site/* 是静态站点，但 HTML 里含按请求的 CTA query 与 Offer 宏，
- * 因此 HTML 响应必须是 `private, no-store`；非 HTML 资产仍按扩展名公共缓存。
- *
- * 域名绑定（经既有 delivery 域把裸路径改写为 landingId）不在本切片内，见报告 remaining。
+ * 缓存策略：
+ *   - HTML 含按请求的 CTA query 与 Offer 宏，严格保持 `private, no-store`；
+ *   - 非 HTML 静态资产支持 `ETag` + `If-None-Match` 304 与按站点版本隔离的
+ *     Workers `caches.default` 边缘缓存，减少 R2/KV 读额度消耗，覆盖上传后立即失效。
  */
 
 import { Hono, type Context } from "hono";
 
 import type { Env } from "../../types";
 import { normalizeSitePath } from "../../lib/landing-site/paths";
-import { readLandingSiteIndex, readSiteFile } from "../../lib/landing-site/store";
+import { readLandingSiteIndex, readSiteFile, type SiteFileMeta, type SiteIndex } from "../../lib/landing-site/store";
 import { renderLandingForDirectVisit } from "../../lib/landing-site/direct-render";
 import { resolveLandingDirectTarget } from "../../lib/landing-site/direct-target";
+import {
+  buildEdgeCacheKey,
+  formatQuotedEtag,
+  getEdgeCache,
+  matchesIfNoneMatch,
+  scheduleEdgeCachePut,
+} from "../../lib/landing-site/edge-cache";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
 
 const LANDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const ASSET_CACHE_CONTROL = "public, max-age=3600";
 const decoder = new TextDecoder();
 
 export interface LandingSiteRouterOptions {
@@ -59,23 +67,63 @@ function deriveSitePath(rawUrl: string, id: string): { raw: string } | null {
   }
 }
 
-/** 非 HTML 站点资产：不做宏/CTA 变换，保持既有公共缓存语义。 */
-function assetResponse(meta: { type: string }, bytes: Uint8Array): Response {
-  return new Response(bytes, {
+function computeAssetEtag(id: string, index: SiteIndex, meta: SiteFileMeta): string {
+  const fromR2 = formatQuotedEtag(meta.etag);
+  if (fromR2) return fromR2;
+  const ver = index.version ?? index.uploadedAt;
+  return `W/"${id}-${ver}-${meta.path}-${meta.size}"`;
+}
+
+/** 非 HTML 站点资产：支持 ETag/304 与按站点版本隔离的边缘缓存，不做宏/CTA 变换。 */
+async function serveSiteAsset(
+  c: Context<{ Bindings: Env }>,
+  id: string,
+  index: SiteIndex,
+  meta: SiteFileMeta,
+): Promise<Response> {
+  const etag = computeAssetEtag(id, index, meta);
+  const ifNoneMatch = c.req.header("if-none-match") ?? null;
+  if (matchesIfNoneMatch(ifNoneMatch, etag)) {
+    return new Response(null, {
+      status: 304,
+      headers: {
+        ETag: etag,
+        "Cache-Control": ASSET_CACHE_CONTROL,
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
+  const edgeCache = getEdgeCache();
+  const ver = index.version ?? index.uploadedAt;
+  const cacheKey = buildEdgeCacheKey(
+    c.req.url,
+    `/__edge_cache/lp-site/${encodeURIComponent(id)}/${encodeURIComponent(ver)}/${meta.path}`,
+  );
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey).catch(() => undefined);
+    if (cached) return cached;
+  }
+
+  const bytes = await readSiteFile(c.env, id, meta.path, index);
+  if (!bytes) return notFound();
+
+  const res = new Response(bytes, {
     status: 200,
     headers: {
       "Content-Type": meta.type,
-      "Cache-Control": "public, max-age=3600",
+      "Cache-Control": ASSET_CACHE_CONTROL,
       "X-Content-Type-Options": "nosniff",
+      ETag: etag,
     },
   });
+  scheduleEdgeCachePut(c, edgeCache, cacheKey, res);
+  return res;
 }
 
 /**
  * HTML 站点资源：走与 `/lp/<alias>` 完全相同的直访渲染器。
- * #1194 P0-4：此前只做无 CTA 的纯文本宏替换，发布契约强制的 `<a href="{offer}">`
- * 会以字面量交付给访客；现在 Offer 宏按 Campaign 默认 Offer 展开，
- * CTA 重写为 /c/<campaignId> 并保留入站 query，无归属时给「明确未配置」而不是死链。
+ * #1194 P0-4：Offer 宏按 Campaign 默认 Offer 展开，CTA 重写为 /c/<campaignId> 并保留入站 query。
  */
 async function serveSiteHtml(
   c: Context<{ Bindings: Env }>,
@@ -106,9 +154,10 @@ async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterO
   if (!safe) return badRequest();
   const meta = index.files.find((file) => file.path === safe);
   if (!meta) return notFound();
-  const bytes = await readSiteFile(c.env, id, meta.path);
+  if (!meta.isHtml) return serveSiteAsset(c, id, index, meta);
+  const bytes = await readSiteFile(c.env, id, meta.path, index);
   if (!bytes) return notFound();
-  return meta.isHtml ? serveSiteHtml(c, id, bytes, opts) : assetResponse(meta, bytes);
+  return serveSiteHtml(c, id, bytes, opts);
 }
 
 export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Hono<{ Bindings: Env }> {
