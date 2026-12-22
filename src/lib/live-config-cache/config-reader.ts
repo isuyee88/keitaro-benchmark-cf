@@ -376,7 +376,17 @@ export async function readLiveClickConfigCached(
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo);
     if (snapFast) {
-      return serveL1Snapshot(env, campaignId, cacheBase, snapFast.snapshot, onSource, defer, snapFast.source, continent, colo);
+      return serveL1Snapshot(
+        env,
+        campaignId,
+        cacheBase,
+        snapFast.snapshot,
+        onSource,
+        defer,
+        snapFast.source,
+        continent,
+        colo,
+      );
     }
   }
 
@@ -391,7 +401,20 @@ export async function readLiveClickConfigCached(
   const apiUrl = epochScopedApiUrl(resolved.version, resolved.token, campaignId, cacheBase);
   const fillFresh = (): Promise<LiveConfig> =>
     fillFreshConfig(
-      { env, version: resolved.version, token: resolved.token, campaignId, memoKey, apiUrl, kvKey, cacheBase, revisionAtFill, defer, readMode, loader },
+      {
+        env,
+        version: resolved.version,
+        token: resolved.token,
+        campaignId,
+        memoKey,
+        apiUrl,
+        kvKey,
+        cacheBase,
+        revisionAtFill,
+        defer,
+        readMode,
+        loader,
+      },
       observe,
       onSource,
     );
