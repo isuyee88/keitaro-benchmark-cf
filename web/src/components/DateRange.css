@@ -1,0 +1,21 @@
+/* #1841: @mantine/dates DatePicker WCAG AA contrast (>= 4.5:1 across all 4 themes):
+   weekend days use --tc-neg (6.47:1 vs Mantine red-6 3.29:1), enabled outside days keep
+   opacity: 1 with --tc-text-muted (6.61:1 vs dimmed@0.5 2.25:1), selected/range endpoints
+   use --tc-primary + --tc-on-success (8.95:1 vs white on --tc-accent 3.45:1). */
+.mantine-DatePicker-day[data-weekend]:not(:disabled):not([data-disabled]):not([data-selected]):not([data-outside]) {
+  color: var(--tc-neg);
+}
+.mantine-DatePicker-day[data-outside]:not(:disabled):not([data-disabled]):not([data-selected]) {
+  color: var(--tc-text-muted);
+  opacity: 1;
+}
+.mantine-DatePicker-day[data-selected],
+.mantine-DatePicker-day[data-first-in-range],
+.mantine-DatePicker-day[data-last-in-range] {
+  background-color: var(--tc-primary);
+  color: var(--tc-on-success);
+}
+.mantine-DatePicker-day[data-in-range]:not([data-selected]):not([data-first-in-range]):not([data-last-in-range]) {
+  background-color: var(--tc-row-selected);
+  color: var(--tc-text);
+}
