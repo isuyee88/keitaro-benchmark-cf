@@ -44,7 +44,9 @@ function isZipMagic(bytes: Uint8Array): boolean {
   );
 }
 
-async function parseUploadedZip(c: AppCtx): Promise<{ ok: true; file: File; bytes: Uint8Array } | { ok: false; res: Response }> {
+async function parseUploadedZip(
+  c: AppCtx,
+): Promise<{ ok: true; file: File; bytes: Uint8Array } | { ok: false; res: Response }> {
   let form: Record<string, unknown>;
   try {
     form = await c.req.parseBody();
@@ -59,7 +61,10 @@ async function parseUploadedZip(c: AppCtx): Promise<{ ok: true; file: File; byte
     return { ok: false, res: c.json({ ok: false, status: 400, error: "only .zip archives are accepted" }, 400) };
   }
   if (file.size === 0 || file.size > MAX_ZIP_BYTES) {
-    return { ok: false, res: c.json({ ok: false, status: 400, error: `zip size must be 1..${MAX_ZIP_BYTES} bytes` }, 400) };
+    return {
+      ok: false,
+      res: c.json({ ok: false, status: 400, error: `zip size must be 1..${MAX_ZIP_BYTES} bytes` }, 400),
+    };
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!isZipMagic(bytes)) {
@@ -68,7 +73,13 @@ async function parseUploadedZip(c: AppCtx): Promise<{ ok: true; file: File; byte
   return { ok: true, file, bytes };
 }
 
-async function persistZipArchive(env: Env, id: string, file: File, bytes: Uint8Array, uploadedAt: string): Promise<void> {
+async function persistZipArchive(
+  env: Env,
+  id: string,
+  file: File,
+  bytes: Uint8Array,
+  uploadedAt: string,
+): Promise<void> {
   if (env.LANDING_MEDIA) {
     await env.LANDING_MEDIA.put(r2ZipKey(id), bytes, {
       httpMetadata: { contentType: "application/zip" },
