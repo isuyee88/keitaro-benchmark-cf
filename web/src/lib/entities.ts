@@ -61,7 +61,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
       { key: "payout", label: "Payout", type: "number", defaultValue: 0 },
       { key: "status", label: "Status", type: "select", options: STATUS_OPTIONS, defaultValue: "active" },
       { key: "group_name", label: "Group", type: "group" },
-      { key: "network_id", label: "Affiliate network ID", type: "entityRef", refEntity: "networks" },
+      { key: "network_id", label: "Affiliate network ID", type: "entityRef", refEntity: "networks", required: true },
       {
         key: "offer_type",
         label: "Offer type",
@@ -97,7 +97,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         helpText: "Row key-values consumed by click-side landing metadata; stored as JSON {name,value}.",
       },
       // 0029 对齐 epic（#139 payout 结算口径 + #143 capacity 存储半边 + country 备注）。
-      { key: "country", label: "Countries", type: "textarea" },
+      { key: "country", label: "Countries", type: "textarea", required: true },
       {
         key: "payout_type",
         label: "Payout type",
