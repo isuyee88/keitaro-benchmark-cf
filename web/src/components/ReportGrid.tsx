@@ -131,6 +131,7 @@ export default function ReportGrid<T>({
   columnOrder,
   page,
   pageSize,
+  initialSort,
   onSortChange,
 }: {
   columns: Array<GridColumn<T>>;
@@ -154,6 +155,8 @@ export default function ReportGrid<T>({
   /** 传入全量 rows 时由组件排序后按页切片；不传则直接渲染排序后的 rows。 */
   page?: number;
   pageSize?: number;
+  /** Optional default sort applied on first render (e.g. Trends descending date). */
+  initialSort?: ReportSort;
   /** 通知父组件排序变化（通常用于把页码重置到第一页）。 */
   onSortChange?: (sort: ReportSort | null) => void;
 }) {
@@ -181,7 +184,7 @@ export default function ReportGrid<T>({
   const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? REPORT_GRID_DEFAULT_COL_WIDTH;
 
   // #1148/#1537 排序：有 page/pageSize 时对完整 rows 排序后再切片，避免只排当前页。
-  const [sort, setSort] = useState<ReportSort | null>(null);
+  const [sort, setSort] = useState<ReportSort | null>(() => initialSort ?? null);
   const visibleRows = useMemo(
     () => sortedPageRows(rows, sort, columns, page, pageSize),
     [rows, sort, columns, page, pageSize],
