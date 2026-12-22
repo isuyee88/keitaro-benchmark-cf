@@ -199,7 +199,7 @@ export default function ReportGrid<T>({
   };
 
   return (
-    <div className="tc-report-scroll overflow-x-auto" data-testid={testId} data-table-scroll-container>
+    <div className="tc-report-scroll" data-testid={testId} data-table-scroll-container>
       <Table className={`tc-table tc-report-table ${hasExplicitWidths ? "tc-table-fixed" : ""}`}>
         {hasExplicitWidths && (
           <colgroup>
