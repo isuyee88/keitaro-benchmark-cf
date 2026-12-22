@@ -128,7 +128,7 @@ export default function MainSettings({
             <NativeSelect
               id="settings-money-decimals"
               data-testid="settings-money-decimals"
-              w={112}
+              w={152}
               value={String(draft.moneyDecimals ?? 2)}
               onChange={(e) => set("moneyDecimals", Number(e.currentTarget.value))}
               data={[0, 1, 2, 3, 4, 5, 6].map((n) => ({

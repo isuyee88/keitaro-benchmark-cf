@@ -101,7 +101,7 @@ describe("Issue #1641 Step 2 Trends additive summary", () => {
     expect(formatTrendsSummaryValue("cost", 0)).toBe("$0.0000");
     expect(formatTrendsSummaryValue("revenue", 12.5)).toBe("$12.50");
     expect(formatTrendsSummaryValue("profit", 12.077)).toBe("$12.08");
-    expect(formatTrendsSummaryValue("profit", -2.5)).toBe("$-2.50");
+    expect(formatTrendsSummaryValue("profit", -2.5)).toBe("-$2.50");
     expect(formatTrendsSummaryValue("clicks", null)).toBe("—");
     expect(formatTrendsSummaryValue("cost", Number.NaN)).toBe("—");
   });

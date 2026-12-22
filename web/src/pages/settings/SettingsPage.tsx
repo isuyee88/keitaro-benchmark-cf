@@ -44,22 +44,22 @@ type Section = (typeof VALID)[number];
 const SETTINGS_GROUPS: Array<{ sections: Array<{ key: Section; labelKey: string; defaultLabel: string }> }> = [
   {
     sections: [
-      { key: "main", labelKey: "nav.settingsMain", defaultLabel: "General" },
-      { key: "branding", labelKey: "nav.settingsBranding", defaultLabel: "Branding" },
-      { key: "appearance", labelKey: "nav.settingsAppearance", defaultLabel: "Appearance" },
+      { key: "main", labelKey: "shell.nav.Main", defaultLabel: "General" },
+      { key: "branding", labelKey: "shell.nav.Branding", defaultLabel: "Branding" },
+      { key: "appearance", labelKey: "shell.nav.Appearance", defaultLabel: "Appearance" },
     ],
   },
   {
     sections: [
-      { key: "postback", labelKey: "nav.settingsPostback", defaultLabel: "Postback" },
-      { key: "custom-metrics", labelKey: "nav.settingsCustomMetrics", defaultLabel: "Custom metrics" },
-      { key: "conversion-types", labelKey: "nav.settingsConversionTypes", defaultLabel: "Conversion types" },
+      { key: "postback", labelKey: "shell.nav.Postback URL", defaultLabel: "Postback" },
+      { key: "custom-metrics", labelKey: "shell.nav.Custom metrics", defaultLabel: "Custom metrics" },
+      { key: "conversion-types", labelKey: "shell.nav.Conversion types", defaultLabel: "Conversion types" },
     ],
   },
   {
     sections: [
-      { key: "bots", labelKey: "nav.settingsBots", defaultLabel: "Bots" },
-      { key: "privacy", labelKey: "nav.settingsPrivacy", defaultLabel: "Privacy" },
+      { key: "bots", labelKey: "shell.nav.Bot lists", defaultLabel: "Bots" },
+      { key: "privacy", labelKey: "shell.nav.Privacy", defaultLabel: "Privacy" },
     ],
   },
 ];

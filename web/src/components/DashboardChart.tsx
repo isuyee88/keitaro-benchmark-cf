@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import { useTranslation } from "react-i18next";
 import type { Bucket, TimeSeriesPoint } from "../lib/report";
 import { chartDataSummary, chartSummaryLabel, isChartNavKey, nextChartIndex } from "../lib/chart-a11y";
 import { CHART_CHROME, useChartTheme } from "../lib/chart-palette";
@@ -16,7 +17,9 @@ import { useDisplayTimezone } from "../lib/display-timezone";
 import {
   buildDashboardChartModel,
   buildMonotonePath,
+  CHART_SERIES_DEFS,
   formatChartSeriesValue,
+  WEB_PERF_SERIES_DEFS,
   type ChartDataRow,
   type ChartSeriesDescriptor,
   type ChartSeriesKey,
@@ -70,10 +73,14 @@ function ChartGridAndAxes({
   model,
   bounds,
   chrome,
+  leftAxisLabel,
+  rightAxisLabel,
 }: {
   model: DashboardChartModel;
   bounds: PlotBounds;
   chrome: { grid: string; tick: string; axisLine: string };
+  leftAxisLabel: string;
+  rightAxisLabel: string;
 }) {
   const xIndices = pickXAxisIndices(model.rows.length, bounds.width);
   return (
@@ -107,7 +114,7 @@ function ChartGridAndAxes({
         fill={chrome.tick}
         transform={`rotate(-90 14 ${bounds.top + bounds.height / 2})`}
       >
-        Volume or %
+        {leftAxisLabel}
       </text>
       {model.showRightAxis && (
         <g>
@@ -136,7 +143,7 @@ function ChartGridAndAxes({
             fill={chrome.tick}
             transform={`rotate(-90 ${bounds.right + 34} ${bounds.top + bounds.height / 2})`}
           >
-            CR
+            {rightAxisLabel}
           </text>
         </g>
       )}
@@ -291,6 +298,7 @@ export default function DashboardChart({
   /** 可选单指标过滤（如 Web 性能指标 `ttfbP75` / `lcpP75` 等；默认 `"all"` 展示 7 核心指标）。 */
   selectedMetric?: ChartSeriesKey | "all";
 }) {
+  const { t, i18n } = useTranslation();
   useDisplayCurrency();
   useDisplayTimezone();
   const theme = useChartTheme();
@@ -299,6 +307,17 @@ export default function DashboardChart({
   const svgRef = useRef<SVGSVGElement>(null);
   const [containerWidth, setContainerWidth] = useState(800);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
+  const resolvedSeriesLabels = useMemo(() => {
+    const defaults: Partial<Record<ChartSeriesKey, string>> = {};
+    for (const def of CHART_SERIES_DEFS) {
+      defaults[def.key] = t(`kpi.${def.key}`, { defaultValue: def.label });
+    }
+    for (const def of WEB_PERF_SERIES_DEFS) {
+      defaults[def.key] = t(`trends.metric.${def.key}`, { defaultValue: def.label });
+    }
+    return seriesLabels ? { ...defaults, ...seriesLabels } : defaults;
+  }, [seriesLabels, t, i18n.language]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -323,7 +342,7 @@ export default function DashboardChart({
         untilIso,
         compareSinceIso,
         compareUntilIso,
-        seriesLabels,
+        seriesLabels: resolvedSeriesLabels,
         groupSeries,
         groupMetricKey,
         selectedMetric,
@@ -338,7 +357,7 @@ export default function DashboardChart({
       untilIso,
       compareSinceIso,
       compareUntilIso,
-      seriesLabels,
+      resolvedSeriesLabels,
       groupSeries,
       groupMetricKey,
       selectedMetric,
@@ -435,7 +454,13 @@ export default function DashboardChart({
           onPointerDown={handlePointerDown}
           onPointerLeave={handlePointerLeave}
         >
-          <ChartGridAndAxes model={model} bounds={bounds} chrome={chrome} />
+          <ChartGridAndAxes
+            model={model}
+            bounds={bounds}
+            chrome={chrome}
+            leftAxisLabel={t("dashboard.chart.axisLeft", { defaultValue: "Volume or %" })}
+            rightAxisLabel={t("dashboard.chart.axisRight", { defaultValue: "CR" })}
+          />
           {model.plotSeries.map((s) => {
             const coords = model.rows.map((row, idx) => ({
               x: mapX(idx, model.rows.length, bounds),

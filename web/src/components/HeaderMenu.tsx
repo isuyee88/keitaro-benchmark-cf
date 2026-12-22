@@ -183,6 +183,7 @@ export function HeaderMenu({
         aria-controls={open ? menuId : undefined}
         onClick={toggle}
         onKeyDown={onTriggerKeyDown}
+        style={{ color: "var(--tc-topbar-text)" }}
         className="relative text-[var(--tc-topbar-text)] hover:bg-white/10"
       >
         <Icon name={icon} width={24} height={24} />

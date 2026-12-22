@@ -471,7 +471,7 @@ export default function AppShell() {
         </UnstyledButton>
         <NavLink
           to="/"
-          className="ml-2 flex min-w-0 items-center text-[22px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0"
+          className="ml-1.5 flex min-w-0 items-center text-[17px] font-semibold tracking-tight text-[var(--tc-text-invert)] md:ml-3 md:shrink-0 md:text-[22px]"
         >
           {branding.logo ? (
             <img

@@ -275,6 +275,7 @@ function EntityEditorBody(props: EntityEditorProps) {
         onNavigate={st.navigate}
         onSubmit={st.submit}
         onRequestSave={st.requestSave}
+        onRequestSaveAndOpenFlow={st.requestSaveAndOpenFlow}
         onDelete={() => st.remove.mutate()}
         renderFormBody={renderFormBody}
       />

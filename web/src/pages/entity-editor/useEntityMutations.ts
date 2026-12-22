@@ -237,10 +237,46 @@ function useDomainBatchMutation(
 /**
  * Provides `save`, `remove`, `tracking`, `batchSave`, `createFlow`, `saveDisabled`, `requestSave`, and `submit`.
  */
+function navigateAfterCreate(
+  opts: UseEntityMutationsOptions,
+  created: unknown,
+  pendingFlow: "create" | "attach" | null,
+) {
+  const createdId = (created as { id?: string | number } | undefined)?.id;
+  if (opts.name === "campaigns" && pendingFlow && createdId != null) {
+    opts.navigate(`/campaigns/${encodeURIComponent(String(createdId))}?openFlow=${pendingFlow}`);
+    return;
+  }
+  opts.navigate(opts.leaveTo);
+}
+
+function buildInlineFlowPayload(opts: UseEntityMutationsOptions) {
+  return {
+    campaign_id: opts.id,
+    name: opts.flowForm.name,
+    state: opts.flowForm.state,
+    is_default: opts.flowForm.is_default,
+    position: opts.flowForm.position,
+    collect_clicks: opts.flowForm.collect_clicks,
+    schema_type: opts.flowForm.schema_type,
+    filters: opts.flowForm.filters || null,
+    monitoring: opts.flowForm.monitoring,
+    notes: opts.flowForm.notes || null,
+    ...flowSchemaPayload(
+      { ...opts.flowForm, campaign_id: String(opts.id) },
+      flowRowsToJson(opts.newFlowRows),
+      opts.newFlowMode,
+      { landingPool: opts.newLandingPool, offerPool: opts.newOfferPool },
+    ),
+    monitoring_tasks: opts.monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
+  };
+}
+
 function useEntityCrudMutations(
   opts: UseEntityMutationsOptions,
   qc: ReturnType<typeof useQueryClient>,
   onSaveSettled: () => void,
+  pendingFlowActionRef: MutableRefObject<"create" | "attach" | null>,
 ) {
   const tracking = useMutation({ mutationFn: () => createTrackingLink(opts.id!) });
   const assertOffersWritable = () => {
@@ -255,9 +291,19 @@ function useEntityCrudMutations(
       if (!opts.isNew && (!opts.qIsSuccess || opts.seenQData === null))
         throw new Error("Load the object before saving");
       const payload = buildEntitySubmitBody(opts, qc);
+      if (
+        opts.name === "campaigns" &&
+        opts.isNew &&
+        pendingFlowActionRef.current &&
+        !String(payload.name ?? "").trim()
+      ) {
+        const autoName = `Campaign ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
+        payload.name = autoName;
+        opts.setForm((s) => (String(s.name ?? "").trim() ? s : { ...s, name: autoName }));
+      }
       return opts.isNew ? createEntity(opts.name, payload) : updateEntity(opts.name, opts.id!, payload);
     },
-    onSuccess: () => {
+    onSuccess: (created) => {
       if (opts.name === "offers" && opts.offersIdentity !== sessionIdentity()) return;
       opts.markCleanSnapshot(opts.submittedFormSnapshot.current);
       if (opts.name === "flows") opts.markPayloadClean();
@@ -268,9 +314,14 @@ function useEntityCrudMutations(
       }
       if (opts.name === "landings" && !opts.isNew) opts.setLandingMetaCollapsed(true);
       opts.feedback.saved(opts.isNew);
-      if (opts.isNew) opts.navigate(opts.leaveTo);
+      const pendingFlow = pendingFlowActionRef.current;
+      pendingFlowActionRef.current = null;
+      if (opts.isNew) navigateAfterCreate(opts, created, pendingFlow);
     },
-    onError: (e) => opts.feedback.fail(e, `Failed to save ${opts.config.singular}`),
+    onError: (e) => {
+      pendingFlowActionRef.current = null;
+      opts.feedback.fail(e, `Failed to save ${opts.config.singular}`);
+    },
     onSettled: () => {
       onSaveSettled();
     },
@@ -295,37 +346,20 @@ function useEntityCrudMutations(
 export function useEntityMutations(opts: UseEntityMutationsOptions) {
   const qc = useQueryClient();
   const saveGateRef = useRef(false);
-  const { tracking, save, remove } = useEntityCrudMutations(opts, qc, () => {
+  const pendingFlowActionRef = useRef<"create" | "attach" | null>(null);
+  const clearGate = () => {
     saveGateRef.current = false;
-  });
-  const { batchBusy, batchResult, batchSave } = useDomainBatchMutation(opts, qc, () => {
+  };
+  const { tracking, save, remove } = useEntityCrudMutations(opts, qc, clearGate, pendingFlowActionRef);
+  const triggerSave = () => {
     saveGateRef.current = true;
     save.mutate();
-  });
-
+  };
+  const { batchBusy, batchResult, batchSave } = useDomainBatchMutation(opts, qc, triggerSave);
   const createFlow = () => {
     if (opts.newFlowRulesError || !opts.validateTaskDrafts()) return;
-    void opts.creation.submit(() => ({
-      campaign_id: opts.id,
-      name: opts.flowForm.name,
-      state: opts.flowForm.state,
-      is_default: opts.flowForm.is_default,
-      position: opts.flowForm.position,
-      collect_clicks: opts.flowForm.collect_clicks,
-      schema_type: opts.flowForm.schema_type,
-      filters: opts.flowForm.filters || null,
-      monitoring: opts.flowForm.monitoring,
-      notes: opts.flowForm.notes || null,
-      ...flowSchemaPayload(
-        { ...opts.flowForm, campaign_id: String(opts.id) },
-        flowRowsToJson(opts.newFlowRows),
-        opts.newFlowMode,
-        { landingPool: opts.newLandingPool, offerPool: opts.newOfferPool },
-      ),
-      monitoring_tasks: opts.monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
-    }));
+    void opts.creation.submit(() => buildInlineFlowPayload(opts));
   };
-
   const saveDisabled = editorSubmitBlocked({
     savePending: save.isPending,
     batchBusy,
@@ -342,8 +376,12 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
   });
   const requestSave = () => {
     if (saveDisabled || saveGateRef.current) return;
-    saveGateRef.current = true;
-    save.mutate();
+    triggerSave();
+  };
+  const requestSaveAndOpenFlow = (mode: "create" | "attach") => {
+    if (saveGateRef.current || save.isPending) return;
+    pendingFlowActionRef.current = mode;
+    triggerSave();
   };
   const submit = () => {
     if (saveDisabled) return;
@@ -355,9 +393,13 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
           monitoring_tasks: opts.monitoringDrafts.map((draft) => monitoringTaskPayload(draft.form)),
         }));
       }
-    } else if (opts.name === "domains" && opts.isNew) {
+      return;
+    }
+    if (opts.name === "domains" && opts.isNew) {
       if (!opts.domainsBatchEmpty) void batchSave();
-    } else if (opts.name === "flows") {
+      return;
+    }
+    if (opts.name === "flows") {
       const prompt = flowImpactPrompt(opts.qData?.campaign_count);
       if (prompt === null) requestSave();
       else
@@ -367,8 +409,9 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
           confirmLabel: "Save",
           onConfirm: requestSave,
         });
-    } else requestSave();
+      return;
+    }
+    requestSave();
   };
-
-  return { batchResult, tracking, save, remove, createFlow, saveDisabled, requestSave, submit };
+  return { batchResult, tracking, save, remove, createFlow, saveDisabled, requestSave, requestSaveAndOpenFlow, submit };
 }

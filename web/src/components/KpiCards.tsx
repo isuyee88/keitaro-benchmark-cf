@@ -38,6 +38,13 @@ const KPI_POLARITY: Record<string, MetricTrendPolarity> = {
   roi: "higher-better",
 };
 
+function kpiValueTone(key: string, s: Summary): KpiTone | undefined {
+  if (key !== "profit" && key !== "roi") return undefined;
+  const raw = key === "profit" ? s.profit : s.roi;
+  if (!Number.isFinite(raw) || raw === 0) return undefined;
+  return raw > 0 ? "positive" : "negative";
+}
+
 function kpiDeltaTone(delta: Delta | undefined, polarity: MetricTrendPolarity): KpiTone {
   if (!delta || delta.dir === "flat" || polarity === "neutral") return "neutral";
   const isUp = delta.dir === "up";
@@ -116,6 +123,7 @@ export default function KpiCards({
               accentColor={palette[i]}
               label={t(`kpi.${k.key}`, { defaultValue: k.label })}
               value={k.value(s)}
+              valueTone={kpiValueTone(k.key, s)}
               polarity={polarity}
               deltaText={text || undefined}
               deltaTone={deltaTone}
