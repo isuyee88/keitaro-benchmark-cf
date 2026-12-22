@@ -3,22 +3,19 @@
  * Standard full-page object editor (Sources, Networks, Domains, Groups) and legacy EntityModal fallback.
  */
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from "react";
-import { ActionIcon, Button, TextInput } from "@mantine/core";
-import { useTranslation } from "react-i18next";
+import { Button, TextInput } from "@mantine/core";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EntityModal from "../../components/EntityModal";
 import FlowCreationRecovery from "../../components/FlowCreationRecovery";
-import { useHelp } from "../../components/HelpPanel";
-import { Icon } from "../../components/icons";
 import OfferCapacityStatus from "../../components/OfferCapacityStatus";
 import { DialogDepth } from "../../lib/dialog-layer";
 import type { EntityName } from "../../lib/entities";
 import type { FlowCountState } from "../../lib/flow-display";
-import { entityHelpTopic } from "../../lib/help";
 import { safeErrorMessage } from "../../lib/safe-error";
 import type { useFlowCreation } from "../../lib/use-flow-creation";
 import { EditorFooter, EditorTabButton, SingleLeaveBlocker } from "./EditorSharedUi";
-import { PAGE_EDITOR_ENTITIES, entityClicksLogUrl } from "./constants";
+import { StandardEditorHeader } from "./StandardEditorHeader";
+import { PAGE_EDITOR_ENTITIES } from "./constants";
 import type { DomainBatchResult, DomainHostRow, EditorConfirmState } from "./types";
 
 /**
@@ -165,117 +162,6 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
   );
 }
 
-function StandardEditorHeader(props: StandardEditorSectionProps) {
-  const { name, id, isNew, singular, ui, formId, savePending, saveDisabled, removePending, offersBlocked } = props;
-  const { t } = useTranslation();
-  const help = useHelp();
-  const logUrl = !isNew ? entityClicksLogUrl(name, id) : null;
-  const isPageEditor = PAGE_EDITOR_ENTITIES.has(name);
-
-  if (isPageEditor) {
-    return (
-      <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <Button type="button" variant="default" onClick={props.onClose}>
-            ← Back
-          </Button>
-          <h1 className="text-lg font-medium text-[var(--tc-text-strong)]">
-            {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {logUrl && (
-            <Button
-              type="button"
-              variant="default"
-              title="View raw click logs for this item"
-              onClick={() => props.onNavigate(logUrl)}
-            >
-              Log
-            </Button>
-          )}
-          <a
-            className="tc-link inline-flex items-center gap-1 text-sm"
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              help.open(entityHelpTopic(name));
-            }}
-          >
-            <Icon name="external" width={14} height={14} />
-            Documentation
-          </a>
-          {!isNew && (
-            <Button
-              type="button"
-              variant="light"
-              color="red"
-              disabled={removePending || offersBlocked}
-              onClick={() =>
-                props.setEditorConfirm({
-                  title: `Delete ${singular}`,
-                  message: `Delete this ${singular}?`,
-                  confirmLabel: "Delete",
-                  tone: "danger",
-                  onConfirm: props.onDelete,
-                })
-              }
-            >
-              Delete
-            </Button>
-          )}
-          <Button type="button" variant="default" onClick={props.onClose}>
-            Cancel
-          </Button>
-          <Button variant="action-primary" type="submit" form={formId} disabled={saveDisabled}>
-            {savePending ? "Saving…" : isNew ? ui.submitLabel : "Save"}
-          </Button>
-        </div>
-      </header>
-    );
-  }
-
-  return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
-      <h2 className="min-w-0 flex-1 truncate text-[18px] font-medium">
-        {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-      </h2>
-      <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-        {logUrl && (
-          <Button
-            type="button"
-            variant="default"
-            title="View raw click logs for this item"
-            onClick={() => props.onNavigate(logUrl)}
-          >
-            Log
-          </Button>
-        )}
-        <a
-          className="tc-link inline-flex items-center gap-1 text-sm"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            help.open(entityHelpTopic(name));
-          }}
-        >
-          <Icon name="external" width={14} height={14} />
-          Documentation
-        </a>
-        <ActionIcon
-          ref={props.entityModalCloseRef}
-          variant="subtle"
-          aria-label={t("common.close")}
-          className="h-11 w-11 text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
-          onClick={props.onClose}
-        >
-          <Icon name="close" width={18} height={18} />
-        </ActionIcon>
-      </div>
-    </header>
-  );
-}
-
 function StandardEditorTabs({
   name,
   ui,
@@ -314,27 +200,15 @@ function StandardEditorTabs({
 }
 
 function StandardFormContent(props: StandardEditorSectionProps) {
-  const {
-    name,
-    id,
-    isNew,
-    tab,
-    tabKeys,
-    qData,
-    offersBlocked,
-    offersIdentity,
-    creation,
-    renderFormBody,
-    moreHosts,
-    setMoreHosts,
-  } = props;
+  const { name, id, isNew, tab, tabKeys, qData, offersBlocked, offersIdentity, creation } = props;
   const visibleKeys = name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys;
-  const fieldsetDisabled = offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked));
+  const flowCreateLocked = name === "flows" && isNew && (creation.isPending || creation.locked);
+  const showOfferCapacity = name === "offers" && !isNew && tab === "Main";
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   return (
     <div className={pageLayout ? "p-5" : "min-h-0 overflow-y-auto px-6 py-5"}>
       <StandardEditorAlerts {...props} />
-      {name === "offers" && !isNew && tab === "Main" && (
+      {showOfferCapacity && (
         <OfferCapacityStatus
           offerId={id!}
           enabled={Number(qData?.conversion_cap_enabled) === 1}
@@ -342,9 +216,11 @@ function StandardFormContent(props: StandardEditorSectionProps) {
         />
       )}
       {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
-      <fieldset disabled={fieldsetDisabled} className="min-w-0 border-0 p-0">
-        {renderFormBody(visibleKeys)}
-        {name === "domains" && isNew && <DomainAddMoreHosts moreHosts={moreHosts} setMoreHosts={setMoreHosts} />}
+      <fieldset disabled={offersBlocked || flowCreateLocked} className="min-w-0 border-0 p-0">
+        {props.renderFormBody(visibleKeys)}
+        {name === "domains" && isNew && (
+          <DomainAddMoreHosts moreHosts={props.moreHosts} setMoreHosts={props.setMoreHosts} />
+        )}
       </fieldset>
       {name === "domains" && (
         <p className="mt-4 text-xs text-[var(--tc-muted)]">
@@ -399,7 +275,23 @@ function StandardEditorBody(props: StandardEditorSectionProps) {
 
   return (
     <>
-      <StandardEditorHeader {...props} />
+      <StandardEditorHeader
+        name={props.name}
+        id={props.id}
+        isNew={props.isNew}
+        singular={props.singular}
+        ui={props.ui}
+        formId={props.formId}
+        savePending={props.savePending}
+        saveDisabled={props.saveDisabled}
+        removePending={props.removePending}
+        offersBlocked={props.offersBlocked}
+        entityModalCloseRef={props.entityModalCloseRef}
+        setEditorConfirm={props.setEditorConfirm}
+        onClose={props.onClose}
+        onNavigate={props.onNavigate}
+        onDelete={props.onDelete}
+      />
       <StandardEditorTabs {...props} />
       {!isNew && !qIsError && seenQData === null ? (
         <p className="px-6 py-8 text-sm text-[var(--tc-muted)]">Loading…</p>
