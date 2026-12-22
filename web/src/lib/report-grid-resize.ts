@@ -50,6 +50,20 @@ export function saveGridWidths(name: string | undefined, widths: Readonly<Record
   }
 }
 
+/** Lock body text selection and col-resize cursor during a pointer drag; returns a restore callback. */
+export function lockColResizeCursor(): () => void {
+  if (typeof document === "undefined" || !document.body) return () => {};
+  const { style } = document.body;
+  const prevUserSelect = style.userSelect;
+  const prevCursor = style.cursor;
+  style.userSelect = "none";
+  style.cursor = "col-resize";
+  return () => {
+    style.userSelect = prevUserSelect;
+    style.cursor = prevCursor;
+  };
+}
+
 /**
  * 把全部可见列按当前实际渲染宽度冻结成显式宽度表。
  * 测量不到（0/NaN）的列依次回退：已有显式宽度 → 列声明宽度 → 默认 120px，
