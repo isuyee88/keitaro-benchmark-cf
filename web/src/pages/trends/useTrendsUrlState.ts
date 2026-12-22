@@ -23,7 +23,7 @@ export function useTrendsUrlState() {
   const dateValue: DateRangeValue = useMemo(() => {
     const custom = customRangeFromQueryValues(params.get("since"), params.get("until"));
     if (custom) return { kind: "custom", range: custom };
-    return { kind: "preset", key: presetRange(params.get("range")) ?? "30d" };
+    return { kind: "preset", key: presetRange(params.get("range")) ?? "7d" };
   }, [params]);
 
   const updateQuery = (patch: Partial<TrendsUrlState & { dateValue: DateRangeValue }>) => {
