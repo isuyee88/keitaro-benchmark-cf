@@ -93,10 +93,7 @@ function ColumnHeaderResizeHandle({
   startResize,
   resizeByKey,
   resetColumnWidth,
-}: Pick<
-  ColumnHeaderTitleProps,
-  "name" | "column" | "width" | "startResize" | "resizeByKey" | "resetColumnWidth"
->) {
+}: Pick<ColumnHeaderTitleProps, "name" | "column" | "width" | "startResize" | "resizeByKey" | "resetColumnWidth">) {
   return (
     <span
       role="separator"
