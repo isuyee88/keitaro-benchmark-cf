@@ -21,17 +21,23 @@ function makeR2() {
   const objects = new Map<string, { bytes: Uint8Array; etag: string; contentType?: string }>();
   let seq = 0;
   return {
-    put: vi.fn(async (key: string, value: string | Uint8Array | ArrayBuffer, opts?: { httpMetadata?: { contentType?: string } }) => {
-      const bytes =
-        typeof value === "string"
-          ? new TextEncoder().encode(value)
-          : value instanceof Uint8Array
-            ? new Uint8Array(value)
-            : new Uint8Array(value);
-      const etag = `etag-${++seq}`;
-      objects.set(key, { bytes, etag, contentType: opts?.httpMetadata?.contentType });
-      return { key, etag };
-    }),
+    put: vi.fn(
+      async (
+        key: string,
+        value: string | Uint8Array | ArrayBuffer,
+        opts?: { httpMetadata?: { contentType?: string } },
+      ) => {
+        const bytes =
+          typeof value === "string"
+            ? new TextEncoder().encode(value)
+            : value instanceof Uint8Array
+              ? new Uint8Array(value)
+              : new Uint8Array(value);
+        const etag = `etag-${++seq}`;
+        objects.set(key, { bytes, etag, contentType: opts?.httpMetadata?.contentType });
+        return { key, etag };
+      },
+    ),
     get: vi.fn(async (key: string) => {
       const hit = objects.get(key);
       if (!hit) return null;
