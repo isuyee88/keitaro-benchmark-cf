@@ -190,7 +190,7 @@ export function DashboardToolbar(props: DashboardToolbarProps) {
               name="refresh"
               width={18}
               height={18}
-              className={props.dashFetching ? "animate-spin text-[var(--tc-text-muted)]" : "text-[var(--tc-text-muted)]"}
+              className={`text-[var(--tc-text-muted)]${props.dashFetching ? " animate-spin" : ""}`}
             />
           </ActionIcon>
           <ActionIcon
