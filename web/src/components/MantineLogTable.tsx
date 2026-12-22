@@ -180,10 +180,11 @@ export default function MantineLogTable<T>({
     : rows;
   const firstKey = columns[0]?.key;
   const dataColumns: DataTableColumn<T>[] = columns.map((column, index) => {
+    const colClass = `tc-log-col${reorder.over === column.key ? " tc-col-drag-over" : ""}`;
     return {
       accessor: column.key,
       title: (
-        <span className="tc-log-col" data-col-key={column.key} {...reorder.headerProps(column.key)}>
+        <span className={colClass} data-col-key={column.key} {...reorder.headerProps(column.key)}>
           {column.sortable ? (
             <UnstyledButton
               type="button"
