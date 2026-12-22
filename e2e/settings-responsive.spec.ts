@@ -141,12 +141,16 @@ test.describe("Settings desktop layout", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   for (const section of settings) {
-    test(`${section.path} retains the 211px label and 374px control columns`, async ({ page, baseURL }) => {
+    const expectedControlWidth = section.path === "branding" ? 374 : 560;
+    test(`${section.path} retains the 211px label and ${expectedControlWidth}px control columns`, async ({
+      page,
+      baseURL,
+    }) => {
       const { label } = await openSettings(page, baseURL!, section);
       const labelBounds = await box(label);
       const controlColumn = await box(label.locator("xpath=following-sibling::*[1]"));
       expect(labelBounds.width).toBe(211);
-      expect(controlColumn.width).toBe(374);
+      expect(controlColumn.width).toBe(expectedControlWidth);
       expect(controlColumn.x).toBe(labelBounds.x + 211);
       expect(controlColumn.y).toBe(labelBounds.y);
     });
