@@ -18,7 +18,7 @@ import { METRIC_EXPORT_TEXT, type MetricKey, type TrendRow } from "./constants";
 export type TrendLabels = Record<string, Record<string, string>>;
 
 /**
- * Serializes the selected {@link DateRangeValue} into `target` URLSearchParams, omitting default `30d`.
+ * Serializes the selected {@link DateRangeValue} into `target` URLSearchParams, omitting default `7d`.
  */
 export function applyTrendsDateParams(target: URLSearchParams, value: DateRangeValue): void {
   target.delete("range");
@@ -28,7 +28,7 @@ export function applyTrendsDateParams(target: URLSearchParams, value: DateRangeV
     const values = customRangeToQueryValues(value.range);
     target.set("since", values.since);
     target.set("until", values.until);
-  } else if (value.key !== "30d") {
+  } else if (value.key !== "7d") {
     target.set("range", value.key);
   }
 }
