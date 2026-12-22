@@ -109,23 +109,23 @@ export function isSortableColumn<T>(column: DataTableColumn<T>): boolean {
 }
 
 /**
- * Decorate consumer columns with the primitive's defaults: optional resizable widths and the
- * loading skeleton render. Sorting is handled by the header button we render in `sortableColumns`
- * so `<th>` keeps `columnheader` semantics + `scope`/`aria-sort` instead of mantine-datatable
- * overwriting its role with `button` (see table-header-semantics.ts / #1542).
+ * Inject `resizable: true` BEFORE `useDataTableColumns` so mantine-datatable registers native resize
+ * handles and persisted widths on every data column (#1854 A1).
  */
-function decorateColumns<T>(
-  columns: DataTableColumn<T>[],
-  skeletonActive: boolean,
-  resizableColumns: boolean,
-): DataTableColumn<T>[] {
-  return columns.map((col) => {
-    // #1148：自适应宽度/持久化——开启后每个有 accessor 的列可拖拽调宽，storeColumnsKey 持久化。
-    const withResize = resizableColumns && col.accessor != null ? { ...col, resizable: true } : col;
-    return skeletonActive
-      ? { ...withResize, render: () => <Skeleton height={16} radius="sm" width="70%" /> }
-      : withResize;
-  });
+function withResizableColumns<T>(columns: DataTableColumn<T>[], resizableColumns: boolean): DataTableColumn<T>[] {
+  if (!resizableColumns) return columns;
+  return columns.map((col) =>
+    col.accessor != null && !String(col.accessor).startsWith("__") ? { ...col, resizable: true } : col,
+  );
+}
+
+/**
+ * Decorate consumer columns with the loading skeleton render. Sorting is handled by the header button
+ * we render in `withSortTitles` so `<th>` keeps `columnheader` semantics + `scope`/`aria-sort`.
+ */
+function withSkeletonRender<T>(columns: DataTableColumn<T>[], skeletonActive: boolean): DataTableColumn<T>[] {
+  if (!skeletonActive) return columns;
+  return columns.map((col) => ({ ...col, render: () => <Skeleton height={16} radius="sm" width="70%" /> }));
 }
 
 /** #1148「自定义列」菜单：勾选切换列可见性（经 useDataTableColumns 持久化），独立组件保持 TcDataTable ≤80 行。 */
@@ -394,11 +394,17 @@ export default function TcDataTable<T>({
     initialSort ? { columnAccessor: initialSort.key, direction: initialSort.dir } : null,
   );
 
-  // #1148「自定义列」：勾选即切换列可见性，经 useDataTableColumns 按 columnToggleKey 持久化。
-  // key 未提供时行为与直接使用 columns 一致（hook 无条件调用，遵守钩子规则）。
+  // #1854 A1：先注入 resizable: true 再交给 useDataTableColumns，且与 DataTable 共用同一持久化 key，
+  // 否则 mantine-datatable 不会挂载原生列宽拖拽手柄与宽度状态。
+  const effectiveColumnsKey = storeColumnsKey ?? columnToggleKey;
+  const effectiveResizable = resizableColumns || Boolean(storeColumnsKey);
+  const resizableBaseColumns = useMemo(
+    () => withResizableColumns(columns, effectiveResizable),
+    [columns, effectiveResizable],
+  );
   const { effectiveColumns, columnsToggle, setColumnsToggle, resetColumnsToggle } = useDataTableColumns<T>({
-    key: columnToggleKey,
-    columns,
+    key: effectiveColumnsKey,
+    columns: resizableBaseColumns,
   });
   const columnTitles = useColumnTitles(columns);
 
@@ -414,14 +420,8 @@ export default function TcDataTable<T>({
   }, []);
 
   const sortableColumns = useMemo(
-    () =>
-      withSortTitles(
-        decorateColumns(effectiveColumns, skeletonActive, resizableColumns),
-        sortStatus,
-        testId,
-        sortByAccessor,
-      ),
-    [effectiveColumns, skeletonActive, resizableColumns, sortStatus, testId, sortByAccessor],
+    () => withSortTitles(withSkeletonRender(effectiveColumns, skeletonActive), sortStatus, testId, sortByAccessor),
+    [effectiveColumns, skeletonActive, sortStatus, testId, sortByAccessor],
   );
 
   return (
@@ -454,7 +454,7 @@ export default function TcDataTable<T>({
         pinFirstColumn={pinFirst}
         {...(rowClassName ? { rowClassName } : {})}
         {...(getRowAttributes ? { customRowAttributes: getRowAttributes } : {})}
-        {...(resizableColumns && storeColumnsKey ? { storeColumnsKey } : {})}
+        {...(effectiveResizable && effectiveColumnsKey ? { storeColumnsKey: effectiveColumnsKey } : {})}
       />
     </div>
   );

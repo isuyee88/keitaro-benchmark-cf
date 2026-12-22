@@ -5,6 +5,10 @@
   text-overflow: ellipsis;
 }
 
+.tc-log-table[style*="table-layout: fixed"] tbody td {
+  max-width: none;
+}
+
 .tc-log-col {
   display: flex;
   align-items: center;

@@ -27,6 +27,33 @@ import {
 import { useColumnReorder } from "../lib/use-column-reorder";
 import { compareSortValues } from "../lib/sort-compare";
 
+function loadGridWidths(storageKey?: string): Record<string, number> {
+  if (!storageKey || typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`tc:report-grid-widths:v1:${storageKey}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = clampReportGridWidth(v);
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveGridWidths(storageKey: string | undefined, widths: Record<string, number>): void {
+  if (!storageKey || typeof localStorage === "undefined") return;
+  try {
+    if (Object.keys(widths).length === 0) localStorage.removeItem(`tc:report-grid-widths:v1:${storageKey}`);
+    else localStorage.setItem(`tc:report-grid-widths:v1:${storageKey}`, JSON.stringify(widths));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
 /** 报表网格单列定义。 */
 export interface GridColumn<T> {
   key: string;
@@ -98,6 +125,7 @@ export default function ReportGrid<T>({
   totalsRow,
   emptyAction,
   onWidthsChange,
+  storageKey,
   selectedOrder,
   onColumnOrderChange,
   columnOrder,
@@ -116,8 +144,10 @@ export default function ReportGrid<T>({
   totalsRow?: TotalsRow;
   /** Optional action rendered in the settled-empty row (e.g. reset filters). */
   emptyAction?: { label: string; onClick: () => void; testId?: string };
-  /** #64：宽度持久化回调——不传则宽度仅随组件状态（CreateReport 现有列状态无 localStorage，随状态即可）。 */
+  /** #64：宽度持久化回调——不传则按 storageKey/testId 持久化至 localStorage。 */
   onWidthsChange?: (widths: Record<string, number>) => void;
+  /** Optional explicit localStorage key for persisting column widths (defaults to testId). */
+  storageKey?: string;
   /** Selector-managed keys keep their relative order; structural columns can still move. */
   selectedOrder?: readonly string[];
   onColumnOrderChange?: (keys: string[]) => void;
@@ -131,6 +161,7 @@ export default function ReportGrid<T>({
   onSortChange?: (sort: ReportSort | null) => void;
 }) {
   const { t } = useTranslation();
+  const effectiveWidthKey = storageKey ?? testId;
   const [order, setOrder] = useState<string[]>(() => loadGridOrder(testId));
   const orderedKeys = resolveGridOrder(
     columns.map((column) => column.key),
@@ -148,7 +179,7 @@ export default function ReportGrid<T>({
     saveGridOrder(testId, next);
     onColumnOrderChange?.(next);
   });
-  const [widths, setWidths] = useState<Record<string, number>>({});
+  const [widths, setWidths] = useState<Record<string, number>>(() => loadGridWidths(effectiveWidthKey));
   const hasExplicitWidths = Object.keys(widths).length > 0 || shownColumns.some((c) => typeof c.width === "number");
   const colWidth = (c: GridColumn<T>) => widths[c.key] ?? c.width ?? REPORT_GRID_DEFAULT_COL_WIDTH;
 
@@ -168,6 +199,7 @@ export default function ReportGrid<T>({
 
   const applyWidths = (next: Record<string, number>) => {
     setWidths(next);
+    saveGridWidths(effectiveWidthKey, next);
     onWidthsChange?.(next);
   };
 
@@ -234,9 +266,8 @@ export default function ReportGrid<T>({
                   className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
                 >
                   <span className="flex items-center gap-2">
-                    {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
                     <span
-                      className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
+                      className={`block min-w-0 flex-1 truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
                       title={c.label}
                     >
                       {c.label}
@@ -295,6 +326,10 @@ export default function ReportGrid<T>({
                       className="tc-col-resize"
                       data-testid={`col-resize-${c.key}`}
                       onPointerDown={(e) => startResize(c.key, e)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
                       onDoubleClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
