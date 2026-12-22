@@ -195,7 +195,7 @@ function DateRangeTrigger({
   const { t } = useTranslation();
   const dateText = formatDateRangeText(dateRange);
   return (
-    <div className="relative">
+    <div className="relative ml-auto">
       <Button
         type="button"
         variant="default"

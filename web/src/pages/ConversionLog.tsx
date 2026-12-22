@@ -18,7 +18,7 @@ import ToneValue from "../components/ToneValue";
 import StatusBadge from "../components/StatusBadge";
 import { logEntityForColumn } from "../lib/entity-link";
 import LogRecordDetails from "../components/LogRecordDetails";
-import LogQuickFilterBar from "../components/LogQuickFilterBar";
+import LogQuickFilterBar, { LogDateRangeTrigger } from "../components/LogQuickFilterBar";
 import ConversionStatusHistory from "../components/ConversionStatusHistory";
 import { conversionDetails } from "../lib/log-details";
 import { logCellText, logColumnLabel } from "../lib/log-columns";
@@ -354,13 +354,14 @@ function ConversionLogView({
         title={t("pageTitle.conversionsLog", "Conversions log")}
         className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2"
         titleClassName="!mb-0 mr-2 shrink-0"
-        actionsClassName="ml-auto flex shrink-0 items-center gap-2"
+        actionsClassName="ml-auto flex flex-wrap shrink-0 items-center justify-end gap-2"
         actions={
           <>
+            <LogDateRangeTrigger dateRange={dateRange} onChange={(nextRange) => log.apply(filters, nextRange)} />
             <ActionIcon
               type="button"
               variant="default"
-              size="input-xs"
+              size="input-sm"
               aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
               className="tc-icon-btn"
               disabled={query.isFetching}
@@ -398,7 +399,7 @@ function ConversionLogView({
         <Button
           type="button"
           variant="default"
-          size="xs"
+          size="sm"
           className="shrink-0"
           onClick={() => setFiltersOpen(true)}
           data-testid="filters"
@@ -406,10 +407,16 @@ function ConversionLogView({
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
         </Button>
-        <LogQuickFilterBar scope="conversions" filters={filters} dateRange={dateRange} onApply={log.apply} />
+        <LogQuickFilterBar
+          scope="conversions"
+          filters={filters}
+          dateRange={dateRange}
+          onApply={log.apply}
+          showDate={false}
+        />
         <TextInput
           type="search"
-          size="xs"
+          size="sm"
           aria-label={t("logs.searchConversionsAria", { defaultValue: "Search conversions by ID" })}
           data-testid="conversions-search"
           placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
