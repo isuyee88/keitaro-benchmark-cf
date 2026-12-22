@@ -9,14 +9,14 @@ Use this skill for changes or operations in this repository. Start with the curr
 
 ## Project Shape
 
-This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted together through `@cloudflare/vite-plugin`. Runtime data services include D1, Analytics Engine, SQLite-backed Durable Objects, KV, rate-limit bindings, and one Cron trigger. GitHub Actions is disabled by the user's 2026-11-13 decision. Verify locally against the remote simulated production bindings, merge a normal PR, then use the guarded local Cloudflare release path in `ops/runbook/local-release.md`.
+This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted together through `@cloudflare/vite-plugin`. Runtime data services include D1, Analytics Engine, SQLite-backed Durable Objects, KV, rate-limit bindings, and one Cron trigger. PRs targeting `main` are verified by GitHub Actions (`.github/workflows/ci.yml`); once blocking CI gates pass and the PR is merged into `main`, `.github/workflows/deploy.yml` automatically runs `node ops/run.mjs deploy prod --yes --bypass` and verifies `/api/health` plus `wrangler deployments status` (100% active tag). Manual local deployment via `ops/runbook/local-release.md` is retained only as an emergency or strict-evidence fallback.
 
 ## Plan
 
 - For planned work, read the linked GitHub Issue and milestone; Issues are the work-state source of truth. Follow `docs/github-workflow.md` for labels, PRs, and acceptance evidence.
 - Retrieve only relevant mem0 categories before planning, then treat `AGENTS.md` and the runbooks as authoritative when memory and repository documents conflict.
 - For a complex feature or cross-module change, delegate a plan to `planner` before editing. For a platform or data-model decision, ask `architect`; for unfamiliar Cloudflare/Wrangler behavior, retrieve the current official docs through the Cloudflare Docs MCP and inspect the installed Wrangler schema.
-- Treat `AGENTS.md` and `ops/runbook/local-release.md` as current release contracts; the former Actions runbooks are historical. Do not copy mutable issue lists into planning docs.
+- Treat `AGENTS.md`, `.github/workflows/ci.yml`, `.github/workflows/deploy.yml`, and `ops/runbook/local-release.md` as current release contracts. Do not copy mutable issue lists into planning docs.
 - Apply the user's 2026-11-14 revision: group related gaps by business module across UI, API, persistence and runtime. One Issue is not one release. Reuse implemented behavior and accepted evidence; assign each gap one owner and one shared journey. Follow `docs/module-delivery-plan.md` for stable scope routing.
 
 ## Implement
@@ -37,13 +37,13 @@ This is a TypeScript/Hono Cloudflare Worker with a React 19/Vite SPA, hosted tog
 ## PR And Release
 
 - Use `github-ops` and the authenticated `gh` CLI for Issue/PR/check operations. Confirm `gh auth status` without printing credentials. Do not push directly to `main`; use the repository PR workflow.
-- Publish the real `local/preflight` status after push. Inspect the PR with `readLocalPrEvidence`, confirm its head contains current main, and record independent review before normal merge. Never fabricate or wait for retired Actions checks.
-- Production and shared staging commands use `node ops/run.mjs deploy prod|staging [--yes]`. Only a clean exact remote main with the actual merged PR, archived local receipts, identical PR/merge trees and verified artifact can upload. Preserve drift, expand-only, DO lifecycle, capture, single upload and safe recovery. Each release uses explicit read-only version/health/resource verification; do not repeat the module's business matrix online. Change and review the existing runner to enforce this policy, never bypass gates manually or run bare `wrangler deploy`.
+- **Default Automated Release (GitHub Actions)**: After a PR passes all blocking CI gates (`quality`, `unit`, `ops-gate`, `qa`, `cloudflare`) and merges into `main` (either via `.github/workflows/pr-auto-merge.yml` or manual squash merge), `.github/workflows/deploy.yml` automatically triggers production deployment (`node ops/run.mjs deploy prod --yes --bypass`) and runs post-deploy `/api/health` + `wrangler deployments status` authoritative verification. No separate local deployment step is required.
+- **Local Fallback (`ops/run.mjs`)**: Local `node ops/run.mjs deploy prod|staging [--yes]` is retained only for emergency recovery or when local strict-evidence receipts are explicitly required. Preserve drift, expand-only, DO lifecycle, capture, single upload and safe recovery. Never run bare `wrangler deploy`.
 - The user has authorized local development to read/write simulated production data and phased releases. Reviewed compatible schema expansion may run through `ops/run.mjs d1 migrate prod` before remote stage verification when new code requires it, with real drift/expand-only evidence. Deletion, purge, contraction and irreversible cleanup require separate explicit approval. A Cloudflare MCP tool does not bypass the guarded entrypoints.
 
 ## Verify And Record
 
-- Follow `ops/runbook/local-release.md`: record the actual stage and deployment verification profiles, commit, PR, release UUID and version/deployment. Keep historical strict 8/0/0 records unchanged; a read-only deployment check does not claim clicks or conversions were tested. Accepted scope requires the module's enforced capability profile and verified deployment; scope needing final online or cloud-only behavior remains open.
+- Follow `ops/runbook/local-release.md` when recording release receipts: record the actual stage and deployment verification profiles, commit, PR, release UUID and version/deployment. Keep historical strict 8/0/0 records unchanged; a read-only deployment check does not claim clicks or conversions were tested. Accepted scope requires the module's enforced capability profile and verified deployment; scope needing final online or cloud-only behavior remains open.
 - After the remaining modules are delivered, perform one consolidated online system review against the HTML reference and complete user journeys. During that review include edge routes/WAF/cache headers, real DO/rate limits and cross-module attribution that local remote-data testing cannot establish. Reuse unchanged results and rerun only failed or changed paths; do not restart the whole review for every fix.
 - Report the exact commands, environment, outcome, and exit code for completed checks. Record only durable project knowledge, decisions, workflows, root-cause/fix pairs, or measured results according to the mem0 policy in `AGENTS.md`.
 
