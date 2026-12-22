@@ -112,6 +112,7 @@ function DomainAddMoreHosts({
 }
 
 function StandardEditorAlerts(props: StandardEditorSectionProps) {
+  const { err } = props;
   const rulesError = props.flowRulesError || props.inboundError || props.landingError;
   return (
     <>
@@ -120,9 +121,9 @@ function StandardEditorAlerts(props: StandardEditorSectionProps) {
           A selector catalog is still loading or unavailable. Retry it before saving.
         </p>
       )}
-      {Boolean(props.err) && (
+      {Boolean(err) && (
         <p role="alert" data-testid="entity-form-error" className="mb-4 text-sm text-[var(--tc-neg)]">
-          {safeErrorMessage(props.err)}
+          {safeErrorMessage(err)}
         </p>
       )}
       {rulesError && (
