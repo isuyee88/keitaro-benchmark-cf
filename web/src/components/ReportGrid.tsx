@@ -199,7 +199,7 @@ export default function ReportGrid<T>({
   };
 
   return (
-    <div className="tc-report-scroll overflow-x-auto" data-testid={testId}>
+    <div className="tc-report-scroll" data-testid={testId} data-table-scroll-container>
       <Table className={`tc-table tc-report-table ${hasExplicitWidths ? "tc-table-fixed" : ""}`}>
         {hasExplicitWidths && (
           <colgroup>
@@ -230,18 +230,11 @@ export default function ReportGrid<T>({
                   {...reorder.headerProps(c.key)}
                   className={`relative ${c.align === "right" ? "text-right" : ""} ${reorder.over === c.key ? "tc-th-drop" : ""}`}
                 >
-                  <span className="flex items-center gap-2">
-                    {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
-                    <span
-                      className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
-                      title={c.label}
-                    >
-                      {c.label}
-                    </span>
-                    {c.sortValue && (
+                  <span className={`flex items-center gap-2 ${c.align === "right" ? "justify-end" : ""}`}>
+                    {c.sortValue ? (
                       <UnstyledButton
                         type="button"
-                        className="text-xs opacity-70 hover:opacity-100"
+                        className={`inline-flex min-h-[24px] items-center gap-1.5 text-inherit opacity-90 hover:opacity-100 ${c.align === "right" ? "ml-auto justify-end text-right" : ""}`}
                         aria-label={
                           sortDirOf(c.key) === "asc"
                             ? t("ui.column.sortAsc", { label: c.label, defaultValue: `按 ${c.label} 升序排序` })
@@ -256,10 +249,21 @@ export default function ReportGrid<T>({
                           cycleSort(c.key);
                         }}
                       >
-                        <span aria-hidden>
+                        {/* #463：长表头在 nowrap 下撑宽列，半宽容器因此横溢；限宽截断 + title 保全名。 */}
+                        <span className="block max-w-[110px] truncate" title={c.label}>
+                          {c.label}
+                        </span>
+                        <span aria-hidden className="text-xs opacity-70">
                           {sortDirOf(c.key) === "asc" ? "▲" : sortDirOf(c.key) === "desc" ? "▼" : "⇅"}
                         </span>
                       </UnstyledButton>
+                    ) : (
+                      <span
+                        className={`block max-w-[110px] truncate ${c.align === "right" ? "ml-auto text-right" : ""}`}
+                        title={c.label}
+                      >
+                        {c.label}
+                      </span>
                     )}
                     {handle && (
                       <UnstyledButton
@@ -356,11 +360,14 @@ export default function ReportGrid<T>({
             </tr>
           )}
           {totalsRow && rows.length > 0 && (
-            <tr data-testid="report-totals">
+            <tr
+              data-testid="report-totals"
+              className="bg-[var(--tc-surface-muted)] hover:!bg-[var(--tc-surface-muted)]"
+            >
               {shownColumns.map((column) => (
                 <td
                   key={column.key}
-                  className={column.align === "right" ? "text-right tabular-nums font-medium" : "font-medium"}
+                  className={`!bg-[var(--tc-surface-muted)] font-medium ${column.align === "right" ? "text-right tabular-nums" : ""}`}
                 >
                   {totalsRow.cells[columns.findIndex((candidate) => candidate.key === column.key)]}
                 </td>

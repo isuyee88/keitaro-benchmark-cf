@@ -433,7 +433,7 @@ export default function DateRange({
           </Stack>
           {/* Cancel 必须是弹层内最后一个可聚焦元素：Modal/浮层 Tab 循环从末尾回到首个预设（overlay-contract）。 */}
           <Group justify="space-between">
-            <Text size="xs" c="dimmed">
+            <Text size="xs" style={{ color: "var(--tc-text-muted)" }}>
               {pick[0]
                 ? pick[1] == null
                   ? t("dateRange.selectEnd", { defaultValue: "Select end date" })

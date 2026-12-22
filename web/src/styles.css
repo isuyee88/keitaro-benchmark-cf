@@ -786,7 +786,8 @@ textarea {
   background: var(--tc-hover);
 }
 
-.tc-report-table tbody tr[data-testid="report-totals"] td:first-child {
+.tc-report-table tbody tr[data-testid="report-totals"] td,
+.tc-report-table tbody tr[data-testid="report-totals"]:hover td {
   background: var(--tc-surface-muted);
 }
 
@@ -1069,6 +1070,14 @@ textarea {
   .mantine-Input-input:not(.mantine-Textarea-input) {
     height: 44px;
   }
+  .mantine-Input-input.mantine-NumberInput-input {
+    height: 52px;
+    min-height: 52px;
+  }
+  .mantine-NumberInput-control {
+    min-width: 28px;
+    min-height: 25px;
+  }
   .mantine-Pagination-control {
     height: 44px;
     min-width: 44px;
@@ -1121,16 +1130,29 @@ textarea {
     min-height: 40px;
   }
   .tc-log-table thead th {
-    padding-top: 4px !important;
-    padding-bottom: 4px !important;
+    padding-top: 2px !important;
+    padding-bottom: 2px !important;
   }
   .tc-log-table tbody td {
     height: 44px;
     padding-top: 2px !important;
     padding-bottom: 2px !important;
   }
+  .tc-log-table tbody td .tc-link {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-height: 40px;
+    min-width: 24px;
+    line-height: 40px;
+    vertical-align: middle;
+  }
   .tc-log-table .tc-log-sort {
     min-height: 44px;
+    min-width: 24px;
+    white-space: nowrap;
   }
   .tc-table th,
   .tc-table td {
@@ -1189,6 +1211,12 @@ textarea {
     width: 24px;
     height: 24px;
     flex: 0 0 auto;
+  }
+  .tc-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    min-width: 24px;
   }
   .tc-row-link {
     min-height: 44px;
