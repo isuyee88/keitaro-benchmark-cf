@@ -114,17 +114,8 @@ function DomainAddMoreHosts({
 }
 
 function StandardEditorAlerts(props: StandardEditorSectionProps) {
-  const {
-    name,
-    tab,
-    err,
-    selectorCatalogBlocked,
-    flowRulesError,
-    inboundError,
-    landingError,
-    schemaError,
-    batchResult,
-  } = props;
+  const { name, tab, err, selectorCatalogBlocked, flowRulesError, inboundError, landingError, schemaError, batchResult } =
+    props;
   const rulesError = flowRulesError || inboundError || landingError;
 
   return (
@@ -178,50 +169,32 @@ function StandardEditorHeader({
   const help = useHelp();
   const logUrl = !isNew ? entityClicksLogUrl(name, id) : null;
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
+  const title = isNew ? ui.createTitle : `${ui.editTitle} #${id}`;
 
-  if (pageLayout) {
-    return (
-      <header className="sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
+  return (
+    <header
+      className={
+        pageLayout
+          ? "sticky top-[44px] z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--tc-border)] bg-[var(--tc-bg)] px-4 pb-3"
+          : "flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5"
+      }
+    >
+      <div className={pageLayout ? "flex min-w-0 flex-wrap items-center gap-3" : "min-w-0 flex-1"}>
+        {pageLayout && (
           <Button type="button" variant="default" onClick={onClose}>
             ← Back
           </Button>
-          <h2 className="min-w-0 truncate text-lg font-medium text-[var(--tc-text-strong)]">
-            {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-          </h2>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:gap-3">
-          {logUrl && (
-            <Button
-              type="button"
-              variant="default"
-              title="View raw click logs for this item"
-              onClick={() => onNavigate(logUrl)}
-            >
-              Log
-            </Button>
-          )}
-          <a
-            className="tc-link inline-flex items-center gap-1 text-sm"
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              help.open(entityHelpTopic(name));
-            }}
-          >
-            <Icon name="external" width={14} height={14} />
-            Documentation
-          </a>
-        </div>
-      </header>
-    );
-  }
-
-  return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pb-2 pt-4 sm:px-6 sm:pt-5">
-      <h2 className="min-w-0 flex-1 truncate text-[18px] font-medium">
-        {isNew ? ui.createTitle : `${ui.editTitle} #${id}`}
-      </h2>
+        )}
+        <h2
+          className={
+            pageLayout
+              ? "min-w-0 truncate text-lg font-medium text-[var(--tc-text-strong)]"
+              : "min-w-0 truncate text-[18px] font-medium"
+          }
+        >
+          {title}
+        </h2>
+      </div>
       <div className="flex shrink-0 items-center gap-2 sm:gap-4">
         {logUrl && (
           <Button
@@ -244,15 +217,17 @@ function StandardEditorHeader({
           <Icon name="external" width={14} height={14} />
           Documentation
         </a>
-        <ActionIcon
-          ref={entityModalCloseRef}
-          variant="subtle"
-          aria-label={t("common.close")}
-          className="h-11 w-11 text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
-          onClick={onClose}
-        >
-          <Icon name="close" width={18} height={18} />
-        </ActionIcon>
+        {!pageLayout && (
+          <ActionIcon
+            ref={entityModalCloseRef}
+            variant="subtle"
+            aria-label={t("common.close")}
+            className="h-11 w-11 text-[var(--tc-muted)] hover:bg-[var(--tc-active)] hover:text-[var(--tc-text)] sm:h-8 sm:w-8"
+            onClick={onClose}
+          >
+            <Icon name="close" width={18} height={18} />
+          </ActionIcon>
+        )}
       </div>
     </header>
   );
@@ -295,27 +270,21 @@ function StandardEditorTabs({
   );
 }
 
+function isStandardFieldsetDisabled(props: StandardEditorSectionProps): boolean {
+  if (props.offersBlocked) return true;
+  return props.name === "flows" && props.isNew && (props.creation.isPending || props.creation.locked);
+}
+
 function StandardFormContent(props: StandardEditorSectionProps) {
-  const {
-    name,
-    id,
-    isNew,
-    tab,
-    tabKeys,
-    qData,
-    offersBlocked,
-    offersIdentity,
-    creation,
-    renderFormBody,
-    moreHosts,
-    setMoreHosts,
-  } = props;
+  const { name, id, isNew, tab, tabKeys, qData, offersIdentity, creation, renderFormBody, moreHosts, setMoreHosts } =
+    props;
   const visibleKeys = name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys;
-  const fieldsetDisabled = offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked));
+  const showOfferCapacity = name === "offers" && !isNew && tab === "Main";
+  const bodyClass = PAGE_EDITOR_ENTITIES.has(name) ? "max-w-[960px]" : undefined;
   return (
     <div className="min-h-0 overflow-y-auto px-6 py-5">
       <StandardEditorAlerts {...props} />
-      {name === "offers" && !isNew && tab === "Main" && (
+      {showOfferCapacity && (
         <OfferCapacityStatus
           offerId={id!}
           enabled={Number(qData?.conversion_cap_enabled) === 1}
@@ -323,8 +292,8 @@ function StandardFormContent(props: StandardEditorSectionProps) {
         />
       )}
       {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
-      <fieldset disabled={fieldsetDisabled} className="min-w-0 border-0 p-0">
-        <div className={PAGE_EDITOR_ENTITIES.has(name) ? "max-w-[960px]" : undefined}>
+      <fieldset disabled={isStandardFieldsetDisabled(props)} className="min-w-0 border-0 p-0">
+        <div className={bodyClass}>
           {renderFormBody(visibleKeys)}
           {name === "domains" && isNew && <DomainAddMoreHosts moreHosts={moreHosts} setMoreHosts={setMoreHosts} />}
         </div>
@@ -342,13 +311,7 @@ function StandardEditorForm(props: StandardEditorSectionProps & { footer: ReactN
   const { name, isNew, formId, saveDisabled, onSubmit, footer } = props;
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   return (
-    <div
-      className={
-        pageLayout
-          ? "rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm"
-          : "contents"
-      }
-    >
+    <div className={pageLayout ? "rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] shadow-sm" : "contents"}>
       <form
         id={formId}
         data-testid="entity-form"
