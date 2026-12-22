@@ -100,11 +100,11 @@ describe("DashboardChart business-value tooltips", () => {
 
     expect(result.display(0, "cost")).toBe("$0.0035");
     expect(result.display(0, "revenue")).toBe("$12.50");
-    expect(result.display(0, "profit")).toBe("$-3.50");
+    expect(result.display(0, "profit")).toBe("-$3.50");
     expect(result.display(0, "roi")).toBe("-25.00%");
     expect(result.display(0, "cr")).toBe("66.67%");
     expect(result.display(0, "prev_revenue")).toBe("$99.50");
-    expect(result.display(0, "prev_profit")).toBe("$-1.25");
+    expect(result.display(0, "prev_profit")).toBe("-$1.25");
     expect(result.display(0, "prev_roi")).toBe("-50.00%");
   });
 
@@ -199,7 +199,7 @@ describe("DashboardChart business-value tooltips", () => {
   it("#498/A07：共用成本精度常量，tooltip 保留非零小额（0.0042 不再显示为 $0.00）", () => {
     expect(REPORT_COST_PRECISION).toBe(4);
     expect(formatChartTooltipValue("cost", { cost: 0.0042 })).toBe("$0.0042");
-    expect(formatChartTooltipValue("cost", { cost: -0.0042 })).toBe("$-0.0042");
+    expect(formatChartTooltipValue("cost", { cost: -0.0042 })).toBe("-$0.0042");
     expect(formatChartTooltipValue("cost", { cost: 123.45 })).toBe("$123.4500");
     expect(formatChartTooltipValue("cost", { cost: 0 })).toBe("$0.0000");
   });

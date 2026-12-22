@@ -11,6 +11,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import TcDataTable from "./TcDataTable";
 import { listEntitiesPage, type EntityRow } from "../lib/entities";
 import { attachFlowToCampaigns } from "../lib/flow-associations";
+import { cloneFlow } from "../lib/flow-clone";
 import { flowCampaignIds } from "../lib/flow-membership";
 import { refreshEntityCache } from "../lib/entity-cache";
 import { closeIntent } from "../lib/dialog-layer";
@@ -42,7 +43,7 @@ export default function FlowAttachDialog({
   const [favouritesOnly, setFavouritesOnly] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
-  const [result, setResult] = useState<{ attached: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{ attached: number; skipped: number; mode: "attach" | "copy" } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const flowsQ = useQuery({
@@ -71,35 +72,39 @@ export default function FlowAttachDialog({
   const chosen = rows.filter((row) => selected.includes(String(row.id)) && !attached.has(String(row.id)));
 
   const attach = useMutation({
-    mutationFn: async (flows: EntityRow[]) => {
+    mutationFn: async ({ flows, mode }: { flows: EntityRow[]; mode: "attach" | "copy" }) => {
       let progress = { attached: 0, skipped: 0, flowIds: [] as string[] };
       for (const flow of flows) {
-        // One request per Flow: the endpoint links this Flow to a Campaign list, so a multi-select
-        // of Flows cannot collapse into a single call without inventing a second API.
         try {
-          const outcome = await attachFlowToCampaigns(String(flow.id), [campaignId]);
-          progress = {
-            attached: progress.attached + outcome.attached,
-            skipped: progress.skipped + outcome.skipped,
-            flowIds: [...progress.flowIds, String(flow.id)],
-          };
+          if (mode === "copy") {
+            await cloneFlow(String(flow.id), campaignId);
+            progress = {
+              attached: progress.attached + 1,
+              skipped: progress.skipped,
+              flowIds: [...progress.flowIds, String(flow.id)],
+            };
+          } else {
+            const outcome = await attachFlowToCampaigns(String(flow.id), [campaignId]);
+            progress = {
+              attached: progress.attached + outcome.attached,
+              skipped: progress.skipped + outcome.skipped,
+              flowIds: [...progress.flowIds, String(flow.id)],
+            };
+          }
         } catch (error) {
-          // Earlier requests are already committed. Retain their results and leave the failed
-          // and unattempted selections available instead of reporting the whole batch as failed.
           return {
             ...progress,
-            failure: `Could not attach "${String(flow.name ?? flow.id)}": ${safeErrorMessage(error)}`,
+            mode,
+            failure: `Could not ${mode === "copy" ? "import" : "attach"} "${String(flow.name ?? flow.id)}": ${safeErrorMessage(error)}`,
           };
         }
       }
-      return { ...progress, failure: null };
+      return { ...progress, mode, failure: null };
     },
     onSuccess: async (outcome) => {
       setFailure(outcome.failure);
       setSelected((current) => current.filter((id) => !outcome.flowIds.includes(id)));
       setResult(outcome.flowIds.length ? outcome : null);
-      // Membership and revisions are also cached in previously opened Flow details.
-      // Refresh completed writes even when a later Flow failed to attach.
       await refreshEntityCache(client, "flows", outcome.flowIds);
       onAttached();
     },
@@ -129,12 +134,25 @@ export default function FlowAttachDialog({
           </Button>
           <Button
             type="button"
+            variant="default"
+            data-testid="flow-import-copy-submit"
+            disabled={chosen.length === 0 || attach.isPending}
+            onClick={() => {
+              setResult(null);
+              setFailure(null);
+              attach.mutate({ flows: chosen, mode: "copy" });
+            }}
+          >
+            {attach.isPending ? "Importing…" : "Import as copy"}
+          </Button>
+          <Button
+            type="button"
             data-testid="flow-attach-submit"
             disabled={chosen.length === 0 || attach.isPending}
             onClick={() => {
               setResult(null);
               setFailure(null);
-              attach.mutate(chosen);
+              attach.mutate({ flows: chosen, mode: "attach" });
             }}
           >
             {attach.isPending ? "Attaching…" : "Attach selected"}

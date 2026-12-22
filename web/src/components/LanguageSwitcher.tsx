@@ -25,6 +25,7 @@ export function LanguageSwitcher({ variant = "topbar" }: { variant?: "topbar" | 
       size={40}
       onClick={() => void i18n.changeLanguage(next)}
       data-testid="language-switcher"
+      style={variant === "topbar" ? { color: "var(--tc-topbar-text)" } : undefined}
       className={`transition-colors ${tone}`}
       aria-label={label}
       title={label}

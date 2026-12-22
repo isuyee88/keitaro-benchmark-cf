@@ -69,9 +69,13 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
 export function fmtMoney(v: number, digits = getDisplayMoneyDecimals(), currency = getDisplayCurrency()): string {
   const code = (currency || "USD").toUpperCase();
   const symbol = CURRENCY_SYMBOLS[code];
-  const d = nonZeroDigits(v, digits);
-  const amount = roundsToZero(v, d) ? v.toExponential(2) : (v || 0).toFixed(d);
-  return symbol ? `${symbol}${amount}` : `${code} ${amount}`;
+  const n = Number.isFinite(v) ? v : 0;
+  const neg = n < 0;
+  const abs = Math.abs(n);
+  const d = nonZeroDigits(abs, digits);
+  const amount = roundsToZero(abs, d) ? abs.toExponential(2) : abs.toFixed(d);
+  const sign = neg ? "-" : "";
+  return symbol ? `${sign}${symbol}${amount}` : `${sign}${code} ${amount}`;
 }
 
 /**

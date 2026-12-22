@@ -129,6 +129,7 @@ export interface CampaignEditorSectionProps {
   onNavigate: (to: string) => void;
   onSubmit: () => void;
   onRequestSave: () => void;
+  onRequestSaveAndOpenFlow?: (mode: "create" | "attach") => void;
   onDelete: () => void;
   renderFormBody: (keys: string[]) => ReactNode;
 }
@@ -245,6 +246,7 @@ export function CampaignEditorSection(props: CampaignEditorSectionProps) {
           <CampaignFlowsPanel
             id={props.id}
             isNew={props.isNew}
+            savePending={props.savePending}
             campaignFlows={props.campaignFlows}
             flowsLoading={props.flowsLoading}
             flowsError={props.flowsError}
@@ -269,8 +271,16 @@ export function CampaignEditorSection(props: CampaignEditorSectionProps) {
             onCloneFlow={props.onCloneFlow}
             onDetachFlow={props.onDetachFlow}
             onArchiveFlow={props.onArchiveFlow}
-            onOpenCreateFlow={() => resetAndOpenCreateFlow(props)}
-            onOpenAttachFlow={() => props.setAttachOpen(true)}
+            onOpenCreateFlow={() =>
+              props.isNew && props.onRequestSaveAndOpenFlow
+                ? props.onRequestSaveAndOpenFlow("create")
+                : resetAndOpenCreateFlow(props)
+            }
+            onOpenAttachFlow={() =>
+              props.isNew && props.onRequestSaveAndOpenFlow
+                ? props.onRequestSaveAndOpenFlow("attach")
+                : props.setAttachOpen(true)
+            }
             onOpenFlowEditor={props.openFlowEditor}
             setEditorConfirm={props.setEditorConfirm}
           />

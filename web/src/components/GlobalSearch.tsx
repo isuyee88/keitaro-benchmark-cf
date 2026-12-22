@@ -112,6 +112,7 @@ export default function GlobalSearch({ actions, onMobileOpen }: { actions: Searc
             onMobileOpen();
             searchController.open();
           }}
+          style={{ color: "var(--tc-topbar-text)" }}
           className="h-10 w-10 shrink-0 rounded text-[var(--tc-topbar-text)] hover:bg-white/10 md:h-9 md:w-9"
         >
           <Icon name="search" width={20} height={20} />
