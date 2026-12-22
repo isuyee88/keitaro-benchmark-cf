@@ -13,7 +13,7 @@ import {
   type CampaignListState,
 } from "../../lib/campaign-list-state";
 import type { EntityConfig, EntityName } from "../../lib/entities";
-import { totalsText } from "../../lib/entity-metrics";
+import { metricTone, totalsText } from "../../lib/entity-metrics";
 import type { ListColumn } from "../../lib/entity-ui";
 import i18n from "../../lib/i18n";
 import { createPrefetchHandlers } from "../../lib/prefetch";
@@ -235,6 +235,14 @@ export interface EntityTableFooterSummaryProps {
   clearSelection: () => void;
 }
 
+function totalsToneClass(metric: ListColumn["metric"], totals: ReportRow[]): string {
+  if (metric !== "profit" && metric !== "roi") return "";
+  const sumProfit = totals.reduce((acc, row) => acc + (row.profit ?? 0), 0);
+  if (metric === "profit") return metricTone("profit", sumProfit);
+  const sumCost = totals.reduce((acc, row) => acc + (row.cost ?? 0), 0);
+  return sumCost > 0 ? metricTone("roi", sumProfit / sumCost) : "";
+}
+
 /**
  * Renders the totals summary row and selected-count clear action below the table.
  */
@@ -253,12 +261,18 @@ export function EntityTableFooterSummary({
         <Text size="xs" fw={700}>
           Σ
         </Text>
-        {metricColumns.map((column) => (
-          <Text size="xs" key={column.key}>
-            <Text span>{L(column.label)}: </Text>
-            {column.metric && totalsReady ? (totalsText(column.metric, totals) ?? "—") : "—"}
-          </Text>
-        ))}
+        {metricColumns.map((column) => {
+          const text = column.metric && totalsReady ? (totalsText(column.metric, totals) ?? "—") : "—";
+          const tone = totalsReady ? totalsToneClass(column.metric, totals) : "";
+          return (
+            <Text size="xs" key={column.key}>
+              <Text span>{L(column.label)}: </Text>
+              <Text span className={tone || undefined}>
+                {text}
+              </Text>
+            </Text>
+          );
+        })}
       </Group>
 
       <Group justify="space-between">

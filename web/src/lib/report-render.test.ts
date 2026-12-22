@@ -172,7 +172,7 @@ describe("groupSeries mode", () => {
     expect(model.rows[1].values.us).toBe(1);
     expect(model.rows[0].values.de).toBeCloseTo(0.5);
     expect(formatChartSeriesValue("us", model.rows[0].tooltipValues, model.groupMode, model.groupMetricKey)).toBe(
-      "$-4.00",
+      "-$4.00",
     );
   });
 });

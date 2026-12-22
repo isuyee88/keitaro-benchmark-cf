@@ -4,7 +4,9 @@
  */
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { Button, Combobox, ScrollArea, TextInput, UnstyledButton, useCombobox } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { Icon } from "./icons";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -58,6 +60,7 @@ export default function RelationSelect({
   testId?: string;
   emptyLabel?: string;
 }) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const id = useId();
   const depth = useContext(DialogDepth);
@@ -331,29 +334,36 @@ export default function RelationSelect({
       </Combobox>
       {allowEntityLinks && (value || !creatable.has(entity)) && (
         <div
-          className="mt-1 flex flex-wrap items-center gap-3 text-xs"
+          className="mt-1.5 flex flex-wrap items-center gap-2 text-xs"
           data-testid={testId ? `${testId}-entity-links` : undefined}
         >
           {value && valueKey === "id" && (
             <Link
-              className="tc-link tc-entity-ref"
+              className="tc-link tc-entity-ref inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-[var(--tc-active)]"
               to={`${ENTITY_CONFIGS[entity].path}/${value}`}
               target="_blank"
               rel="noreferrer"
-              title={`Open this ${singular.toLowerCase()} in a new tab`}
+              title={t("relation.openTitle", {
+                entity: singular.toLowerCase(),
+                defaultValue: `Open this ${singular.toLowerCase()} in a new tab`,
+              })}
             >
-              Open {singular}
+              <Icon name="external" width={12} height={12} />
+              {t("relation.open", { entity: singular, defaultValue: `Open ${singular}` })}
             </Link>
           )}
           {!creatable.has(entity) && (
             <Link
-              className="tc-link"
+              className="tc-link inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-[var(--tc-active)]"
               to={`${ENTITY_CONFIGS[entity].path}/new`}
               target="_blank"
               rel="noreferrer"
-              title={`Create a new ${singular.toLowerCase()} in a new tab`}
+              title={t("relation.newTitle", {
+                entity: singular.toLowerCase(),
+                defaultValue: `Create a new ${singular.toLowerCase()} in a new tab`,
+              })}
             >
-              New {singular}
+              {t("relation.new", { entity: singular, defaultValue: `New ${singular}` })}
             </Link>
           )}
         </div>

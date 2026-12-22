@@ -857,9 +857,9 @@ textarea {
   max-width: 160px;
 }
 .tc-quick-select-sm {
-  flex-basis: 100px;
-  min-width: 84px;
-  max-width: 130px;
+  flex-basis: 136px;
+  min-width: 118px;
+  max-width: 164px;
 }
 .tc-row-link {
   display: inline-flex;

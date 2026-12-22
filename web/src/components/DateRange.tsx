@@ -23,6 +23,7 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button, Group, Popover, SimpleGrid, Stack, Text, TextInput } from "@mantine/core";
 import { DatePicker } from "@mantine/dates";
+import "dayjs/locale/zh-cn";
 import { useTranslation } from "react-i18next";
 
 import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
@@ -135,7 +136,10 @@ export default function DateRange({
   /** 可选的真实触发按钮引用；缺省时按结构兄弟节点解析（调用方无需改接口）。 */
   triggerRef?: RefObject<HTMLElement | null>;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const calendarLocale = (i18n.resolvedLanguage || i18n.language || "en").toLowerCase().startsWith("zh")
+    ? "zh-cn"
+    : "en";
   const resolvedAriaLabel = ariaLabel ?? t("common.dateRange", { defaultValue: "Date range" });
   const depth = useContext(DialogDepth);
   // 页面级用 --z-popover；位于 Modal 内时用 --z-modal-popover 叠加所在深度，始终高于该 Modal。
@@ -355,6 +359,7 @@ export default function DateRange({
           {/* 按天区间（UTC+8 日界）：Mantine 键盘可达日历；<sm 单列避免窄屏溢出。 */}
           <DatePicker
             type="range"
+            locale={calendarLocale}
             allowSingleDateInRange
             size={isNarrow ? "md" : "sm"}
             styles={
@@ -420,11 +425,6 @@ export default function DateRange({
                 }}
               />
             </SimpleGrid>
-            <Group justify="flex-end">
-              <Button size="sm" variant="default" onClick={applyCustom}>
-                {t("common.applyCustomRange", { defaultValue: "Apply custom range" })}
-              </Button>
-            </Group>
             {customError ? (
               <Text size="xs" role="alert" style={{ color: "var(--tc-neg)" }}>
                 {customError}
@@ -432,17 +432,22 @@ export default function DateRange({
             ) : null}
           </Stack>
           {/* Cancel 必须是弹层内最后一个可聚焦元素：Modal/浮层 Tab 循环从末尾回到首个预设（overlay-contract）。 */}
-          <Group justify="space-between">
-            <Text size="xs" c="dimmed">
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <Text size="xs" style={{ color: "var(--tc-text-muted)" }}>
               {pick[0]
                 ? pick[1] == null
                   ? t("dateRange.selectEnd", { defaultValue: "Select end date" })
                   : t("dateRange.rangeSelected", { defaultValue: "Range selected" })
                 : t("dateRange.pickDates", { defaultValue: "Pick dates for a custom range" })}
             </Text>
-            <Button size="sm" variant="default" onClick={onClose}>
-              {t("common.cancel", { defaultValue: "Cancel" })}
-            </Button>
+            <Group gap="xs">
+              <Button size="sm" variant="action-primary" onClick={applyCustom}>
+                {t("common.applyCustomRange", { defaultValue: "Apply custom range" })}
+              </Button>
+              <Button size="sm" variant="default" onClick={onClose}>
+                {t("common.cancel", { defaultValue: "Cancel" })}
+              </Button>
+            </Group>
           </Group>
         </Stack>
       </Popover.Dropdown>

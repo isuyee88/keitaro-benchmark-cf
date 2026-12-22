@@ -12,7 +12,7 @@ import type { CampaignListState } from "../../lib/campaign-list-state";
 import { entityConfig, type EntityConfig, type EntityName, type EntityRow } from "../../lib/entities";
 import { ENTITY_UI } from "../../lib/entity-ui";
 import { parseJumpPage, totalPages } from "../../lib/pagination";
-import { RANGES, type ReportRow } from "../../lib/report";
+import { RANGES, rangeLabel, type ReportRow } from "../../lib/report";
 import { compareSortValues } from "../../lib/sort-compare";
 
 import { AUDIT_SORT_COLUMNS, METRIC_SORT_COLUMNS, type EntityUiSpec } from "./types";
@@ -65,7 +65,8 @@ function formatRangeLabel(dateValue: DateRangeValue): string {
   if (dateValue.kind === "custom") {
     return `${isoToDateTimeLocal(dateValue.range.sinceIso).replace("T", " ")} → ${isoToDateTimeLocal(dateValue.range.untilIso).replace("T", " ")}`;
   }
-  return RANGES.find((entry) => entry.key === dateValue.key)?.label ?? "Today";
+  const fallback = RANGES.find((entry) => entry.key === dateValue.key)?.label ?? "Today";
+  return rangeLabel(dateValue.key, fallback);
 }
 
 function useSelectionScopeState(scopeSignature: string, onClearBulkResult: () => void) {

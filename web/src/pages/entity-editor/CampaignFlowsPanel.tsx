@@ -4,6 +4,7 @@
  */
 import type { Dispatch, SetStateAction } from "react";
 import { ActionIcon, Button, NativeSelect } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import CampaignFlowsTable from "../../components/CampaignFlowsTable";
 import FlowFavouriteFilter from "../../components/FlowFavouriteFilter";
 import FlowFavouriteInsert from "../../components/FlowFavouriteInsert";
@@ -20,6 +21,7 @@ import type { EditorConfirmState, FlowStatsRange } from "./types";
 export interface CampaignFlowsPanelProps {
   id: string | undefined;
   isNew: boolean;
+  savePending?: boolean;
   campaignFlows: Array<Record<string, unknown>>;
   flowsLoading: boolean;
   flowsError: Error | null;
@@ -50,9 +52,47 @@ export interface CampaignFlowsPanelProps {
   setEditorConfirm: (next: EditorConfirmState | null) => void;
 }
 
+function CampaignFlowsRangeTools({
+  statsRange,
+  setStatsRange,
+  setProgressionMoment,
+  onRefresh,
+}: Pick<CampaignFlowsPanelProps, "statsRange" | "setStatsRange" | "setProgressionMoment"> & {
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <NativeSelect
+        aria-label={t("common.timeRange", { defaultValue: "Time range" })}
+        style={{ width: 170 }}
+        data={[
+          { value: "24h", label: t("campaign.flows.rangeToday", { defaultValue: "Today" }) },
+          { value: "7d", label: t("campaign.flows.range7d", { defaultValue: "Last 7 days" }) },
+          { value: "30d", label: t("campaign.flows.range30d", { defaultValue: "Last 30 days" }) },
+        ]}
+        value={statsRange}
+        onChange={(e) => {
+          setStatsRange(e.currentTarget.value as FlowStatsRange);
+          setProgressionMoment(nowMs());
+        }}
+      />
+      <ActionIcon
+        variant="default"
+        size="input-sm"
+        aria-label={t("common.refresh", { defaultValue: "Refresh" })}
+        onClick={onRefresh}
+      >
+        <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
+      </ActionIcon>
+    </div>
+  );
+}
+
 function CampaignFlowsToolbar({
   id,
   isNew,
+  savePending,
   favouriteFlowsOnly,
   setFavouriteFlowsOnly,
   statsRange,
@@ -65,6 +105,7 @@ function CampaignFlowsToolbar({
   CampaignFlowsPanelProps,
   | "id"
   | "isNew"
+  | "savePending"
   | "favouriteFlowsOnly"
   | "setFavouriteFlowsOnly"
   | "statsRange"
@@ -73,27 +114,30 @@ function CampaignFlowsToolbar({
   | "onOpenCreateFlow"
   | "onOpenAttachFlow"
 > & { onRefresh: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="action-primary"
         type="button"
-        disabled={isNew}
-        title={isNew ? "Save the campaign first" : undefined}
+        disabled={Boolean(savePending)}
+        loading={Boolean(isNew && savePending)}
         onClick={onOpenCreateFlow}
       >
-        Create Flow
+        {t("campaign.flows.create", { defaultValue: "Create Flow" })}
       </Button>
       <FlowFavouriteFilter value={favouriteFlowsOnly} onChange={setFavouriteFlowsOnly} />
       <Button
         type="button"
         variant="default"
         data-testid="campaign-flow-attach"
-        disabled={isNew}
-        title={isNew ? "Save the campaign first" : "Attach an existing shared Flow to this Campaign"}
+        disabled={Boolean(savePending)}
+        title={t("campaign.flows.attachOrImportTitle", {
+          defaultValue: "Attach a shared Flow or import an existing Flow as an independent copy",
+        })}
         onClick={onOpenAttachFlow}
       >
-        Attach Flow
+        {t("campaign.flows.attachOrImport", { defaultValue: "Attach / Import Flow" })}
       </Button>
       <FlowFavouriteInsert
         key={id ?? "new"}
@@ -101,25 +145,12 @@ function CampaignFlowsToolbar({
         disabled={isNew}
         onShowAllFlows={() => setFavouriteFlowsOnly(false)}
       />
-      <div className="ml-auto flex items-center gap-2">
-        <NativeSelect
-          aria-label="Flows 时间范围"
-          style={{ width: 170 }}
-          data={[
-            { value: "24h", label: "Today" },
-            { value: "7d", label: "Last 7 days" },
-            { value: "30d", label: "Last 30 days" },
-          ]}
-          value={statsRange}
-          onChange={(e) => {
-            setStatsRange(e.currentTarget.value as FlowStatsRange);
-            setProgressionMoment(nowMs());
-          }}
-        />
-        <ActionIcon variant="default" size="input-sm" aria-label="刷新 Flows" onClick={onRefresh}>
-          <Icon name="refresh" width={18} height={18} className="text-[var(--tc-text-muted)]" />
-        </ActionIcon>
-      </div>
+      <CampaignFlowsRangeTools
+        statsRange={statsRange}
+        setStatsRange={setStatsRange}
+        setProgressionMoment={setProgressionMoment}
+        onRefresh={onRefresh}
+      />
     </div>
   );
 }
@@ -258,6 +289,7 @@ export function CampaignFlowsPanel(props: CampaignFlowsPanelProps) {
       <CampaignFlowsToolbar
         id={props.id}
         isNew={props.isNew}
+        savePending={props.savePending}
         favouriteFlowsOnly={props.favouriteFlowsOnly}
         setFavouriteFlowsOnly={props.setFavouriteFlowsOnly}
         statsRange={props.statsRange}

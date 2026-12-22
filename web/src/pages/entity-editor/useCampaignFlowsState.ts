@@ -2,7 +2,7 @@
  * @module web/src/pages/entity-editor/useCampaignFlowsState
  * Hook managing Campaign Flows table queries, row mutations, stats range, and inline Create Flow draft state.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MonitoringDraft } from "../../components/FlowMonitoringDrafts";
 import type { FlowSchemaMode } from "../../../../shared/flow-schema";
@@ -162,9 +162,24 @@ function useCampaignFlowQueries(
   return { flowsQ, flowStatsQ, campaignFlows, flowStats, progressionRange };
 }
 
+function readInitialOpenFlow(name: EntityName, isNew: boolean, id: string | undefined): "create" | "attach" | null {
+  if (name !== "campaigns" || isNew || !id || typeof window === "undefined") return null;
+  const openFlow = new URLSearchParams(window.location.search).get("openFlow");
+  return openFlow === "create" || openFlow === "attach" ? openFlow : null;
+}
+
 export function useCampaignFlowsState({ name, id, isNew, feedback, monitoringDrafts }: UseCampaignFlowsStateOptions) {
-  const [flowOpen, setFlowOpen] = useState(false);
-  const [attachOpen, setAttachOpen] = useState(false);
+  const [flowOpen, setFlowOpen] = useState(() => readInitialOpenFlow(name, isNew, id) === "create");
+  const [attachOpen, setAttachOpen] = useState(() => readInitialOpenFlow(name, isNew, id) === "attach");
+
+  useEffect(() => {
+    if (!readInitialOpenFlow(name, isNew, id) || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.delete("openFlow");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(window.history.state, "", nextUrl);
+  }, [name, isNew, id]);
   const [mabOpen, setMabOpen] = useState(false);
   const [favouriteFlowsOnly, setFavouriteFlowsOnly] = useState(false);
   const [flowForm, setFlowForm] = useState<FlowForm>(EMPTY_FLOW);

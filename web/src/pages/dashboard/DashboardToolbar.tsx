@@ -156,7 +156,7 @@ export function DashboardToolbar(props: DashboardToolbarProps) {
       <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto">
         <NativeSelect
           aria-label={t("dashboard.campaigns", { defaultValue: "Campaigns" })}
-          className="min-w-0 flex-1 sm:w-[220px] sm:flex-none"
+          className="w-full sm:w-[220px]"
           value={props.campaignId}
           onChange={(e) => props.onUpdateQuery({ campaignId: e.target.value })}
           data={campaignData}
