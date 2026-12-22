@@ -100,7 +100,7 @@ async function persistZipArchive(
 }
 
 async function handleGetLandingZip(c: AppCtx): Promise<Response> {
-  const id = c.req.param("id");
+  const id = c.req.param("id") ?? "";
   const raw = await readKvText(c.env.LANDING_PAGE_CACHE, zipKey(id));
   if (raw) {
     try {
@@ -128,7 +128,7 @@ async function handleGetLandingZip(c: AppCtx): Promise<Response> {
 }
 
 async function handlePostLandingZip(c: AppCtx): Promise<Response> {
-  const id = c.req.param("id");
+  const id = c.req.param("id") ?? "";
   const exists = await queryOne(c.env.DB, "SELECT id FROM landings WHERE id = ? AND archived_at IS NULL", [id]);
   if (!exists) return c.json({ ok: false, status: 404, error: "not found" }, 404);
 
