@@ -13,7 +13,7 @@ import ColumnPicker from "../components/ColumnPicker";
 import PageHeader from "../components/PageHeader";
 import QueryErrorNotice from "../components/QueryErrorNotice";
 import LogRecordDetails from "../components/LogRecordDetails";
-import LogQuickFilterBar from "../components/LogQuickFilterBar";
+import LogQuickFilterBar, { LogDateRangeTrigger } from "../components/LogQuickFilterBar";
 import { clickDetails } from "../lib/log-details";
 import { logCellText, logColumnLabel } from "../lib/log-columns";
 import { useLogDetails } from "../lib/use-log-details";
@@ -337,13 +337,14 @@ function ClickLogView({
         title={t("pageTitle.clicksLog", "Clicks log")}
         className="tc-log-toolbar mb-3 flex flex-wrap items-center gap-2"
         titleClassName="!mb-0 mr-2 shrink-0"
-        actionsClassName="ml-auto flex shrink-0 items-center gap-2"
+        actionsClassName="ml-auto flex flex-wrap shrink-0 items-center justify-end gap-2"
         actions={
           <>
+            <LogDateRangeTrigger dateRange={dateRange} onChange={(nextRange) => log.apply(filters, nextRange)} />
             <ActionIcon
               type="button"
               variant="default"
-              size="input-xs"
+              size="input-sm"
               aria-label={t("logs.refresh", { defaultValue: "Refresh" })}
               className="tc-icon-btn"
               disabled={query.isFetching}
@@ -381,7 +382,7 @@ function ClickLogView({
         <Button
           type="button"
           variant="default"
-          size="xs"
+          size="sm"
           className="shrink-0"
           onClick={() => setFiltersOpen(true)}
           data-testid="filters"
@@ -389,10 +390,10 @@ function ClickLogView({
           {t("logs.filters", { defaultValue: "Filters" })}
           {filters.length > 0 ? ` (${filters.length})` : ""}
         </Button>
-        <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} />
+        <LogQuickFilterBar scope="clicks" filters={filters} dateRange={dateRange} onApply={log.apply} showDate={false} />
         <TextInput
           type="search"
-          size="xs"
+          size="sm"
           aria-label={t("logs.searchClicksAria", { defaultValue: "Search clicks by ID" })}
           data-testid="clicks-search"
           placeholder={t("logs.searchPlaceholder", { defaultValue: "Search ID…" })}
