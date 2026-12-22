@@ -1,8 +1,12 @@
 .tc-log-table tbody td {
   white-space: nowrap;
-  max-width: none;
+  max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.tc-log-table[style*="table-layout: fixed"] tbody td {
+  max-width: none;
 }
 
 .tc-log-col {
