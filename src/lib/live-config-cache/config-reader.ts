@@ -267,37 +267,29 @@ async function resolveAuthoritativeSelectors(
 }
 
 async function readFromCacheApiOrKv(
-  env: Env,
-  campaignId: string,
-  version: string,
-  token: string | null,
-  memoKey: string,
-  apiUrl: string,
-  kvKey: string,
-  cacheBase: string | undefined,
-  defer: DeferTask | undefined,
+  a: Omit<FillConfigArgs, "config">,
   observe: ObserveConfigCache | undefined,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
 ): Promise<{ hit: true; config: LiveConfig } | { hit: false }> {
   const apiStarted = observe ? performance.now() : 0;
-  const api = await readApiJson(apiUrl, isLiveConfig);
+  const api = await readApiJson(a.apiUrl, isLiveConfig);
   observe?.("cache_api", api ? "hit" : "miss", undefined, performance.now() - apiStarted);
   if (api) {
-    memoSet(memoKey, api);
-    seedL1Snapshot(env, campaignId, cacheBase, version, token, api, defer);
+    memoSet(a.memoKey, api);
+    seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, api, a.defer);
     onSource?.("cache");
     recordCacheOutcome("live-config", "hit", "cache");
     return { hit: true, config: api };
   }
-  const cache = kv(env);
+  const cache = kv(a.env);
   if (!cache || typeof cache.get !== "function") return { hit: false };
   const kvStarted = observe ? performance.now() : 0;
   try {
-    const hit = parseConfig(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
+    const hit = parseConfig(await cache.get(a.kvKey, { cacheTtl: contentKvCacheTtlSeconds(a.env) }));
     observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
     if (hit) {
-      memoSet(memoKey, hit);
-      seedL1Snapshot(env, campaignId, cacheBase, version, token, hit, defer, true);
+      memoSet(a.memoKey, hit);
+      seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, hit, a.defer, true);
       onSource?.("kv");
       recordCacheOutcome("live-config", "hit", "kv");
       return { hit: true, config: hit };
@@ -335,19 +327,7 @@ async function fillFreshConfig(
   observe: ObserveConfigCache | undefined,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
 ): Promise<LiveConfig> {
-  const tierHit = await readFromCacheApiOrKv(
-    a.env,
-    a.campaignId,
-    a.version,
-    a.token,
-    a.memoKey,
-    a.apiUrl,
-    a.kvKey,
-    a.cacheBase,
-    a.defer,
-    observe,
-    onSource,
-  );
+  const tierHit = await readFromCacheApiOrKv(a, observe, onSource);
   if (tierHit.hit) return tierHit.config;
   return loadConfigSingleflight(a, observe, onSource);
 }
@@ -375,7 +355,7 @@ export async function readLiveClickConfigCached(
 
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
     const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo);
-    if (snapFast) {
+    if (snapFast)
       return serveL1Snapshot(
         env,
         campaignId,
@@ -387,7 +367,6 @@ export async function readLiveClickConfigCached(
         continent,
         colo,
       );
-    }
   }
 
   const resolved = await resolveAuthoritativeSelectors(env, campaignId, state, defer, observe);
