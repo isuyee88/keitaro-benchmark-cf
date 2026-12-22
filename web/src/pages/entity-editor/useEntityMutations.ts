@@ -375,7 +375,8 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
       (opts.name === "campaigns" || opts.name === "landings") && !String(opts.form.name ?? "").trim(),
   });
   const requestSave = () => {
-    if (!saveDisabled && !saveGateRef.current) triggerSave();
+    if (saveDisabled || saveGateRef.current) return;
+    triggerSave();
   };
   const requestSaveAndOpenFlow = (mode: "create" | "attach") => {
     if (saveGateRef.current || save.isPending) return;
