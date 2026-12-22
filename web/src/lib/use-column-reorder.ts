@@ -38,6 +38,37 @@ export function canStartColumnDrag(
   return true;
 }
 
+/**
+ * Bounding-box fallback when pointer drifts slightly out of inner header spans (e.g. into th padding or tbody).
+ */
+function findTargetKeyByRect<K extends string>(
+  group: Element,
+  keys: readonly K[],
+  clientX: number,
+  clientY: number,
+): K | undefined {
+  const nodes = Array.from(group.querySelectorAll<HTMLElement>("[data-column-key]")).filter(
+    (node) => node.closest("[data-column-order-group]") === group && keys.includes(node.dataset.columnKey as K),
+  );
+  if (nodes.length === 0) return undefined;
+  const rects = nodes.map((node) => ({
+    key: node.dataset.columnKey as K,
+    rect: (node.closest("th") ?? node).getBoundingClientRect(),
+  }));
+  const first = rects[0]!.rect;
+  const last = rects[rects.length - 1]!.rect;
+  const horizontal = Math.abs(last.left - first.left) >= Math.abs(last.top - first.top);
+  const groupRect = group.getBoundingClientRect();
+  if (horizontal) {
+    if (clientY < groupRect.top - 48 || clientY > groupRect.bottom + 48) return undefined;
+    const exact = rects.find(({ rect }) => clientX >= rect.left && clientX <= rect.right);
+    return exact?.key;
+  }
+  if (clientX < groupRect.left - 48 || clientX > groupRect.right + 48) return undefined;
+  const exact = rects.find(({ rect }) => clientY >= rect.top && clientY <= rect.bottom);
+  return exact?.key;
+}
+
 /** Pointer behavior shared by full table headers and selector rows. Each group is isolated. */
 export function useColumnReorder<K extends string>(keys: readonly K[], onChange: (keys: K[]) => void) {
   const [over, setOver] = useState<K | null>(null);
@@ -109,12 +140,14 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       prevCursor = null;
     };
     const targetAt = (pointer: PointerEvent): K | undefined => {
-      const target = document
+      const hit = document
         .elementFromPoint(pointer.clientX, pointer.clientY)
         ?.closest<HTMLElement>("[data-column-key]");
-      if (!target || target.closest("[data-column-order-group]") !== group) return;
-      const targetKey = target.dataset.columnKey as K;
-      return keys.includes(targetKey) ? targetKey : undefined;
+      if (hit && hit.closest("[data-column-order-group]") === group) {
+        const targetKey = hit.dataset.columnKey as K;
+        if (keys.includes(targetKey)) return targetKey;
+      }
+      return findTargetKeyByRect(group, keys, pointer.clientX, pointer.clientY);
     };
     const stop = () => {
       if (rafId) {
@@ -201,8 +234,8 @@ export function useColumnReorder<K extends string>(keys: readonly K[], onChange:
       if (!moved) return;
       // A drag starting on a sortable label must not also change the row sort.
       suppressReleaseClick();
-      const target = targetAt(pointer);
-      if (target) onChange(moveColumn(keys, key, target));
+      const hitKey = targetAt(pointer);
+      if (hitKey) onChange(moveColumn(keys, key, hitKey));
     };
     cleanup.current = () => {
       stop();
