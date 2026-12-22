@@ -185,7 +185,7 @@ test("entity column panel is a portal dialog with search, select-all and focus r
   // 外点关闭。
   await trigger.click();
   await expect(panel).toBeVisible();
-  await page.getByTestId("object-list-campaigns").locator("h2").click();
+  await page.getByTestId("object-list-campaigns").locator("h1").click();
   await expect(panel).toHaveCount(0);
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
 });

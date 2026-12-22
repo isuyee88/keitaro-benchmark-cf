@@ -10,7 +10,7 @@ import { mockEditorApi } from "./entity-editor-helpers";
 // setViewportSize 短布局复验（与旧文件相同口径）。
 
 const OBJECTS = [
-  { kind: "offer", path: "/offers/new", editor: "fullpage-entity-editor", submit: "Create" },
+  { kind: "offer", path: "/offers/o1", editor: "fullpage-entity-editor", submit: "Save" },
   { kind: "landing", path: "/landings/l1", editor: "landing-page-editor", submit: "Save" },
   { kind: "source", path: "/sources/new", editor: "object-editor", submit: "Create" },
 ] as const;
@@ -24,7 +24,17 @@ const VIEWPORTS = [
 
 const SEED = {
   landings: [{ id: "l1", name: "Landing One", type: "local", state: "active", html: "<h1>One</h1>" }],
-  offers: [{ id: "o1", name: "Offer One", url: "https://example.com/o1", status: "active" }],
+  networks: [{ id: "n1", name: "Network One", status: "active" }],
+  offers: [
+    {
+      id: "o1",
+      name: "Offer One",
+      url: "https://example.com/o1",
+      network_id: "n1",
+      country: '["US"]',
+      status: "active",
+    },
+  ],
   sources: [{ id: "s1", name: "Source One", type: "other", status: "active" }],
   campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "", default_source_id: "" }],
 };
@@ -80,8 +90,8 @@ test.describe("#610/#1540 整页编辑器短视口操作栏可达", () => {
   test("offer @等效 640×360 短布局（真实 setViewportSize）：操作栏完整可见", async ({ page }) => {
     await mockEditorApi(page, SEED);
     await page.setViewportSize({ width: 640, height: 360 });
-    await page.goto("/offers/new");
-    await verifyStickyActions(page, "fullpage-entity-editor", "Create");
+    await page.goto("/offers/o1");
+    await verifyStickyActions(page, "fullpage-entity-editor", "Save");
   });
 
   test("offer @390×420：表单内 Enter 提交与唯一 Save 按钮（无重复提交）", async ({ page }) => {
@@ -91,6 +101,9 @@ test.describe("#610/#1540 整页编辑器短视口操作栏可达", () => {
     const editor = page.getByTestId("fullpage-entity-editor");
     await expect(editor).toBeVisible();
     await page.getByTestId("field-offers-name").fill("Tabbed Offer");
+    await page.getByTestId("field-offers-network_id").click();
+    await page.getByRole("option", { name: /Network One/ }).click();
+    await page.locator('select[aria-label="Countries"]').selectOption("US");
     await page.getByTestId("field-offers-url").fill("https://example.com/tab");
     // 主操作按钮全页唯一（header 固定栏），不存在第二个同名 Save/Create。
     await expect(page.getByRole("button", { name: "Create", exact: true })).toHaveCount(1);
