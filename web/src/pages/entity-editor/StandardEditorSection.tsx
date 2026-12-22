@@ -114,8 +114,17 @@ function DomainAddMoreHosts({
 }
 
 function StandardEditorAlerts(props: StandardEditorSectionProps) {
-  const { name, tab, err, selectorCatalogBlocked, flowRulesError, inboundError, landingError, schemaError, batchResult } =
-    props;
+  const {
+    name,
+    tab,
+    err,
+    selectorCatalogBlocked,
+    flowRulesError,
+    inboundError,
+    landingError,
+    schemaError,
+    batchResult,
+  } = props;
   const rulesError = flowRulesError || inboundError || landingError;
 
   return (
