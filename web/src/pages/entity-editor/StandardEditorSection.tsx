@@ -199,24 +199,31 @@ function StandardEditorTabs({
   );
 }
 
+function StandardFormBanners(props: StandardEditorSectionProps) {
+  const { name, id, isNew, tab, qData, offersIdentity, creation } = props;
+  if (name === "offers" && !isNew && tab === "Main") {
+    return (
+      <OfferCapacityStatus
+        offerId={id!}
+        enabled={Number(qData?.conversion_cap_enabled) === 1}
+        identity={offersIdentity!}
+      />
+    );
+  }
+  if (name === "flows" && isNew) return <FlowCreationRecovery creation={creation} />;
+  return null;
+}
+
 function StandardFormContent(props: StandardEditorSectionProps) {
-  const { name, id, isNew, tab, tabKeys, qData, offersBlocked, offersIdentity, creation } = props;
+  const { name, isNew, tabKeys, offersBlocked, creation } = props;
   const visibleKeys = name === "flows" ? tabKeys.filter((key) => key !== "filters") : tabKeys;
-  const flowCreateLocked = name === "flows" && isNew && (creation.isPending || creation.locked);
-  const showOfferCapacity = name === "offers" && !isNew && tab === "Main";
+  const fieldsetDisabled = offersBlocked || (name === "flows" && isNew && (creation.isPending || creation.locked));
   const pageLayout = PAGE_EDITOR_ENTITIES.has(name);
   return (
     <div className={pageLayout ? "p-5" : "min-h-0 overflow-y-auto px-6 py-5"}>
       <StandardEditorAlerts {...props} />
-      {showOfferCapacity && (
-        <OfferCapacityStatus
-          offerId={id!}
-          enabled={Number(qData?.conversion_cap_enabled) === 1}
-          identity={offersIdentity!}
-        />
-      )}
-      {name === "flows" && isNew && <FlowCreationRecovery creation={creation} />}
-      <fieldset disabled={offersBlocked || flowCreateLocked} className="min-w-0 border-0 p-0">
+      <StandardFormBanners {...props} />
+      <fieldset disabled={fieldsetDisabled} className="min-w-0 border-0 p-0">
         {props.renderFormBody(visibleKeys)}
         {name === "domains" && isNew && (
           <DomainAddMoreHosts moreHosts={props.moreHosts} setMoreHosts={props.setMoreHosts} />
