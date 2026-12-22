@@ -4,6 +4,17 @@ export interface InteractiveSnapFn {
   (slug: string, title: string, opts?: { runAxe?: boolean; extraWarnings?: string[] }): Promise<void>;
 }
 
+const TABLE_MODULES = new Set([
+  "campaigns",
+  "offers",
+  "networks",
+  "sources",
+  "click-log",
+  "conversion-log",
+  "trends",
+  "create-report",
+]);
+
 /**
  * Verify cross-page toolbar slot consistency: DateRange trigger sits on the right half on 1440px desktop.
  */
@@ -69,7 +80,8 @@ async function probeTableHeaderInteractions(page: Page, snap: InteractiveSnapFn,
       await page.waitForTimeout(250);
       const thAfter = await parentTh.boundingBox();
       if (thAfter && thAfter.width <= thBefore.width + 8) {
-        warnings.push(`表头列宽拖拽未生效（拖拽 +48px 前后宽度 ${Math.round(thBefore.width)}→${Math.round(thAfter.width)}px）`);
+        const msg = `表头列宽拖拽未生效（拖拽 +48px 前后宽度 ${Math.round(thBefore.width)}→${Math.round(thAfter.width)}px）`;
+        warnings.push(msg);
       }
     }
   }
@@ -84,7 +96,8 @@ async function probeTableHeaderInteractions(page: Page, snap: InteractiveSnapFn,
  */
 async function probeEntityCreateFlow(page: Page, snap: InteractiveSnapFn, moduleName: string): Promise<void> {
   if (!["campaigns", "networks", "sources"].includes(moduleName)) return;
-  const createBtn = page.locator(`a[href="/${moduleName}/new"], button:has-text("Create"), button:has-text("新建")`).first();
+  const createSel = `a[href="/${moduleName}/new"], button:has-text("Create"), button:has-text("新建")`;
+  const createBtn = page.locator(createSel).first();
   if ((await createBtn.count()) === 0) return;
 
   await createBtn.click();
@@ -94,7 +107,9 @@ async function probeEntityCreateFlow(page: Page, snap: InteractiveSnapFn, module
   const l2Warnings = await page.evaluate(() => {
     const out: string[] = [];
     const main = document.querySelector("main");
-    const editor = document.querySelector<HTMLElement>('[data-testid="object-editor"], [data-testid="campaign-editor"]');
+    const editor = document.querySelector<HTMLElement>(
+      '[data-testid="object-editor"], [data-testid="campaign-editor"]',
+    );
     const backdrop = document.querySelector('[data-testid="entity-modal-backdrop"]');
     if (backdrop) {
       out.push("新建页仍以局部居中弹窗渲染，而非统一全宽独立页面");
@@ -123,7 +138,7 @@ export async function runInteractiveModuleFlows(
   moduleName: string,
 ): Promise<void> {
   await probeToolbarSlotAlignment(page, snap, moduleName);
-  if (["campaigns", "offers", "networks", "sources", "click-log", "conversion-log", "trends", "create-report"].includes(moduleName)) {
+  if (TABLE_MODULES.has(moduleName)) {
     await probeTableHeaderInteractions(page, snap, moduleName);
   }
   await probeEntityCreateFlow(page, snap, moduleName);
