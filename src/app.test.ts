@@ -107,6 +107,9 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(isLikelyProbeNotFoundPath("/.git-credentials")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/_profiler/phpinfo")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/_profiler")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/debug/vars")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/debug/pprof/cmdline")).toBe(true);
+    expect(isLikelyProbeNotFoundPath("/_debugbar/open")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/phpinfo")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/actuator/env")).toBe(true);
     expect(isLikelyProbeNotFoundPath("/server-status")).toBe(true);
@@ -144,6 +147,8 @@ describe("Probe fast-404 & SPA CSP cache", () => {
     expect(npmrcProbe.status).toBe(404);
     const profilerProbe = await app.request("/_profiler/phpinfo", {}, env);
     expect(profilerProbe.status).toBe(404);
+    const debugVarsProbe = await app.request("/debug/vars", {}, env);
+    expect(debugVarsProbe.status).toBe(404);
     expect(assetsFetch).not.toHaveBeenCalled();
     expect(dbPrepare).not.toHaveBeenCalled();
 
