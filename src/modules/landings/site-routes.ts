@@ -29,6 +29,7 @@ import {
 } from "../../lib/landing-site/edge-cache";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
+import { renderSmartOfferDemoLanding } from "./smart-demo";
 
 const LANDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ASSET_CACHE_CONTROL = "public, max-age=3600";
@@ -162,6 +163,7 @@ async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterO
 
 export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Hono<{ Bindings: Env }> {
   const router = new Hono<{ Bindings: Env }>();
+  router.get("/smart-offer-demo", (c) => renderSmartOfferDemoLanding(c.req.url));
   router.get("/site/:landingId", (c) => serveSite(c, opts));
   router.get("/site/:landingId/*", (c) => serveSite(c, opts));
   router.get("/:alias", async (c) => {

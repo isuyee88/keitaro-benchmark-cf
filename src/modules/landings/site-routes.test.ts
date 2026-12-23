@@ -205,4 +205,20 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     const reload = await readSiteFile(env(kv), a.id, "index.html");
     expect(reload && decoder.decode(reload)).toBe("v2");
   });
+
+  it("serves /smart-offer-demo with smart affiliate Sub ID injection right after Offer ID", async () => {
+    const kv = makeKv();
+    const router = createLandingSiteRouter();
+    const res = await request(router, kv, "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const html = await res.text();
+    expect(html).toContain('data-tc-smart-tracker="1"');
+    expect(html).toContain("offer_id=88421&amp;aff_sub=demo_sub_2026&amp;aff_id=4012");
+    expect(html).toContain("offer_id=55210&amp;subId1=demo_sub_2026");
+    expect(html).toContain("oid=33912&amp;sub1=demo_sub_2026&amp;affid=778");
+    expect(html).toContain("offer_id=10492&amp;sid=demo_sub_2026");
+    expect(html).toContain("awinmid=6610&amp;clickref=demo_sub_2026&amp;awinaffid=99102");
+  });
 });
