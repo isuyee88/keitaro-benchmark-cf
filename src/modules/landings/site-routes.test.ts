@@ -206,7 +206,7 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(reload && decoder.decode(reload)).toBe("v2");
   });
 
-  it("serves /smart-offer-demo with smart affiliate Sub ID injection right after Offer ID", async () => {
+  it("serves ad-compliant /smart-offer-demo with rich affiliate blocks and smart Sub ID injection", async () => {
     const kv = makeKv();
     const router = createLandingSiteRouter();
     const res = await request(router, kv, "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026");
@@ -214,11 +214,26 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(res.headers.get("cache-control")).toBe("private, no-store");
     const html = await res.text();
+    // Ad-policy compliance: editorial methodology, FAQPage JSON-LD, policy drawers, no debug panel by default
+    expect(html).toContain("mod-methodology");
+    expect(html).toContain("mod-faq");
+    expect(html).toContain('"@type":"FAQPage"');
+    expect(html).toContain("mod-policy-grid");
+    expect(html).toContain("mod-sticky-toc");
+    expect(html).toContain("mod-vs-grid");
+    expect(html).toContain('data-quiz="1"');
+    expect(html).not.toContain("smart-subid-inspector");
+    // Smart Sub ID injection across all 5 affiliate networks right after Offer ID
     expect(html).toContain('data-tc-smart-tracker="1"');
     expect(html).toContain("offer_id=88421&amp;aff_sub=demo_sub_2026&amp;aff_id=4012");
     expect(html).toContain("offer_id=55210&amp;subId1=demo_sub_2026");
     expect(html).toContain("oid=33912&amp;sub1=demo_sub_2026&amp;affid=778");
     expect(html).toContain("offer_id=10492&amp;sid=demo_sub_2026");
     expect(html).toContain("awinmid=6610&amp;clickref=demo_sub_2026&amp;awinaffid=99102");
+
+    // Debug inspector only appears when explicitly requested with ?debug=1
+    const debugRes = await request(router, kv, "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026&debug=1");
+    expect(debugRes.status).toBe(200);
+    expect(await debugRes.text()).toContain("smart-subid-inspector");
   });
 });
