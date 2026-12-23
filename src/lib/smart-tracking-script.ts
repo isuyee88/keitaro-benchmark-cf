@@ -33,7 +33,10 @@ function sanitizeCustomParam(raw: string | undefined): string {
 }
 
 function safeJsonForInlineScript(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 function buildCompactRules() {
@@ -51,10 +54,7 @@ export interface SmartTrackingScriptOptions {
   defaultClickId?: string;
 }
 
-function buildSmartTrackerConfig(
-  tracking: Partial<TrackingConfig> | undefined,
-  options: SmartTrackingScriptOptions,
-) {
+function buildSmartTrackerConfig(tracking: Partial<TrackingConfig> | undefined, options: SmartTrackingScriptOptions) {
   return {
     network: (tracking?.affiliateNetwork ?? "auto").trim() || "auto",
     customParam: sanitizeCustomParam(tracking?.customSubIdParam),
