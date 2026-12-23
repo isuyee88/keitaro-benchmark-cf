@@ -232,7 +232,11 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(html).toContain("awinmid=6610&amp;clickref=demo_sub_2026&amp;awinaffid=99102");
 
     // Debug inspector only appears when explicitly requested with ?debug=1
-    const debugRes = await request(router, kv, "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026&debug=1");
+    const debugRes = await request(
+      router,
+      kv,
+      "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026&debug=1",
+    );
     expect(debugRes.status).toBe(200);
     expect(await debugRes.text()).toContain("smart-subid-inspector");
   });
