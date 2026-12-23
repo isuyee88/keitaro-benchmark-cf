@@ -1,20 +1,39 @@
 /**
  * @module shared/landing-block-defaults
- * Factory defaults for modular landing page blocks.
+ * Ad-policy-compliant factory defaults for modular landing page blocks.
  */
 import type { ModularBlock, ModularBlockType } from "./landing-modular";
 import { DEFAULT_SMART_FORM_CONFIG } from "./smart-form-schema";
 
+export const DEFAULT_COMPLIANCE_POLICIES = [
+  {
+    id: "policy-privacy",
+    title: "Privacy & Cookie Policy",
+    body: "We minimize data collection and do not sell personally identifiable information. Clicking an outbound partner link may attach an anonymous session identifier strictly for affiliate referral attribution in compliance with GDPR and CCPA.",
+  },
+  {
+    id: "policy-terms",
+    title: "Terms of Use & Editorial Policy",
+    body: "All product benchmarks, pricing, and promotional terms are verified periodically for informational purposes only. Always confirm final checkout totals, applicable taxes, and renewal rates directly on the provider's official website.",
+  },
+  {
+    id: "policy-contact",
+    title: "About Us & Editorial Contact",
+    body: "This site is operated by an independent editorial review team and is not an official brand website. To request a correction or report an outdated price or coupon, contact our editorial desk via the publisher contact address listed below.",
+  },
+] as const;
+
 const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   trust_header: {
     brandName: "Independent Review Hub",
-    updatedText: "Updated Dec 2026",
-    disclosureText: "Advertiser Disclosure: We may earn a commission when you buy through our links.",
+    updatedText: "Verified Dec 2026 · Independent Editorial Site",
+    disclosureText:
+      "Advertiser Disclosure: Independent review publication, not an official brand website. We may earn a commission when you purchase through partner links at no extra cost to you.",
   },
   hero: {
     badge: "Editor's Choice 2026",
     title: "Top Rated Solutions Compared",
-    subtitle: "Verified benchmarks, real pricing, and exclusive reader discounts.",
+    subtitle: "Verified benchmarks, transparent intro vs. renewal pricing, and exclusive reader discounts.",
     image: "",
     ctaText: "See #1 Top Pick",
     ctaUrl: "{target}",
@@ -53,15 +72,16 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     badge: "BEST DEAL",
     title: "Featured Top Pick",
     rating: "9.8",
-    oldPrice: "$99/mo",
-    price: "$49/mo",
-    discountTag: "SAVE 50%",
+    oldPrice: "$99/mo standard",
+    price: "$49/mo (intro)",
+    discountTag: "VERIFIED OFFER · SAVE 50%",
     couponCode: "VIP50",
     image: "",
-    summary: "Fast setup, verified reliability, and 30-day money-back guarantee.",
-    pros: ["Instant activation", "24/7 priority support", "Best value in class"],
-    cons: ["Promo valid for new users"],
-    ctaText: "Claim 50% Discount",
+    summary:
+      "Fast setup, verified reliability, and 30-day money-back guarantee. Standard retail renewal applies after the introductory billing cycle.",
+    pros: ["Instant activation", "24/7 priority support", "Transparent 30-day refund policy"],
+    cons: ["Introductory promo valid for new subscribers only", "Renews at standard $99/mo rate unless canceled"],
+    ctaText: "View Verified Offer",
     ctaUrl: "{target}",
   },
   top_list: {
@@ -72,12 +92,12 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
         title: "Alpha Pro Plan",
         badge: "Editor's Choice",
         rating: "9.8",
-        price: "$49/mo",
+        price: "$49/mo (annual intro)",
         couponCode: "ALPHA50",
-        summary: "Best overall performance and lowest cost per conversion.",
-        pros: ["Fastest speed", "30-day guarantee"],
-        cons: ["Introductory pricing requires annual billing"],
-        ctaText: "Visit Site",
+        summary: "Best overall performance and transparent 2-year cost structure.",
+        pros: ["Fastest benchmark speed", "30-day money-back guarantee"],
+        cons: ["Introductory pricing requires annual billing", "Renews at standard retail rate after year 1"],
+        ctaText: "Visit Official Site",
         ctaUrl: "{target}",
       },
       {
@@ -85,23 +105,23 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
         title: "Beta Cloud Suite",
         badge: "Runner Up",
         rating: "9.3",
-        price: "$59/mo",
-        summary: "Great for growing teams with built-in automation.",
-        pros: ["Easy onboarding", "Flexible tiers"],
+        price: "$59/mo (annual intro)",
+        summary: "Strong fit for growing teams needing built-in workflow automation.",
+        pros: ["Guided onboarding", "Flexible team tiers"],
         cons: ["Higher renewal rate after year 1"],
-        ctaText: "Check Price",
+        ctaText: "Check Pricing",
         ctaUrl: "{target}",
       },
     ],
   },
   comparison_table: {
     heading: "Side-by-Side Comparison",
-    columns: ["Product", "Rating", "Key Benefit", "Price", "Action"],
+    columns: ["Product", "Rating", "Key Benefit", "Intro Price", "Action"],
     rows: [
       {
         name: "Alpha Pro",
         rating: "9.8/10",
-        highlight: "Fastest & Best Value",
+        highlight: "Fastest & Best Value · 30-day refund",
         price: "$49/mo",
         ctaText: "Get Deal",
         ctaUrl: "{target}",
@@ -109,7 +129,7 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
       {
         name: "Beta Suite",
         rating: "9.3/10",
-        highlight: "Team Workflows",
+        highlight: "Team Workflows · 14-day refund",
         price: "$59/mo",
         ctaText: "Visit",
         ctaUrl: "{target}",
@@ -128,20 +148,21 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     rightCtaUrl: "{target}",
     specs: [
       { label: "Speed & Uptime", leftValue: "99.99%", rightValue: "99.9%" },
-      { label: "Starting Price", leftValue: "$49/mo", rightValue: "$59/mo" },
-      { label: "Money-Back", leftValue: "30 Days", rightValue: "14 Days" },
+      { label: "Introductory Rate", leftValue: "$49/mo (annual)", rightValue: "$59/mo (annual)" },
+      { label: "Standard Renewal", leftValue: "$89/mo", rightValue: "$79/mo" },
+      { label: "Money-Back Window", leftValue: "30 Days", rightValue: "14 Days" },
     ],
   },
   rich_media: {
-    html: "<h2>Why This Matters</h2><p>Our testing methodology evaluates speed, real-world pricing, and support responsiveness before ranking any offer.</p>",
+    html: "<h2>How to Evaluate Real-World Value</h2><p>Our testing methodology evaluates sustained speed, transparent intro vs. renewal pricing, and verified support response times before ranking any provider.</p>",
   },
   quiz: {
     heading: "Find Your Best Match in 15 Seconds",
     question: "What is your #1 priority right now?",
-    options: ["Lowest Monthly Price", "Fastest Performance", "Best Beginner Setup"],
+    options: ["Lowest Introductory Price", "Fastest Performance", "Best Beginner Setup"],
     resultTitle: "Recommended Match: #1 Top Pick",
-    resultSubtitle: "Based on your selection, you qualify for our exclusive reader discount.",
-    ctaText: "Unlock Matched Offer",
+    resultSubtitle: "Based on your priority, here is our highest-rated match with verified pricing and refund terms.",
+    ctaText: "View Matched Plan",
     ctaUrl: "{target}",
   },
   smart_form: {
@@ -156,8 +177,8 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   social_proof: {
     heading: "Verified Reader Feedback",
     reviews: [
-      { author: "Alex M.", rating: "5.0", quote: "Switched last month and cut our costs by nearly 40%." },
-      { author: "Sarah K.", rating: "4.9", quote: "Clear comparison and the discount code worked immediately." },
+      { author: "Alex M.", rating: "4.9", quote: "Appreciated the side-by-side renewal pricing breakdown before signing up." },
+      { author: "Sarah K.", rating: "4.8", quote: "Clear comparison and the verified promo code worked at checkout." },
     ],
   },
   faq_accordion: {
@@ -165,24 +186,26 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     includeSchema: true,
     items: [
       {
-        question: "Does clicking an affiliate link change the price I pay?",
-        answer: "No. You pay the exact same price—or receive an exclusive partner discount—at zero extra cost to you.",
+        question: "Are you an official brand website, and does clicking an affiliate link change my price?",
+        answer:
+          "No. We are an independent review publication. Clicking a partner link never increases your price and often unlocks verified promotional rates, while helping fund our independent testing.",
       },
       {
         question: "What happens when the introductory promotional period ends?",
         answer:
-          "All plans renew at standard retail pricing unless you cancel or switch tiers before your billing date. We list both intro and renewal rates clearly.",
+          "Plans renew at standard retail pricing unless you cancel or switch tiers before your renewal date. We disclose both introductory and standard renewal rates clearly.",
       },
     ],
   },
   compliance_footer: {
     presetRegion: "us_ftc",
     disclaimer:
-      "Affiliate Disclosure: This page contains affiliate links. If you purchase through these links, we may earn a commission at no extra cost to you.",
-    copyright: "© 2026 Independent Review Hub. All rights reserved.",
+      "FTC & GDPR Material Connection Disclosure: Independent Review Hub is an independent comparison publication and is not an official website of any brand listed above. Trademarks belong to their respective owners. We may earn a commission when you purchase through partner links at no extra cost to you.",
+    copyright: "© 2026 Independent Review Hub. All rights reserved. Contact: editorial@reviewhub.example",
+    policies: DEFAULT_COMPLIANCE_POLICIES.map((p) => ({ ...p })),
     links: [
       { label: "Privacy Policy", url: "#policy-privacy" },
-      { label: "Terms of Service", url: "#policy-terms" },
+      { label: "Terms of Use", url: "#policy-terms" },
       { label: "Contact", url: "#policy-contact" },
     ],
   },

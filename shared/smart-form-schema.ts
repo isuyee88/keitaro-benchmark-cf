@@ -74,7 +74,7 @@ export type SmartFormConditionRule = z.infer<typeof smartFormConditionRuleSchema
 
 export const smartFormConfigSchema = z.object({
   title: z.string().trim().max(160).default("Smart Quote & Qualification Form"),
-  subtitle: z.string().trim().max(300).optional().default("Answer a few quick questions to see your instant estimate."),
+  subtitle: z.string().trim().max(300).optional().default("Answer a few quick questions to see your illustrative estimate."),
   submitLabel: z.string().trim().min(1).max(60).default("Get My Estimate"),
   submitActionUrl: z.string().trim().max(1000).optional().default("{target}"),
   showProgressBar: z.boolean().optional().default(true),
@@ -84,9 +84,9 @@ export const smartFormConfigSchema = z.object({
 export type SmartFormConfig = z.infer<typeof smartFormConfigSchema>;
 
 export const DEFAULT_SMART_FORM_CONFIG: SmartFormConfig = {
-  title: "Instant Campaign ROI Estimator",
-  subtitle: "Complete 2 quick steps to calculate your estimated monthly return.",
-  submitLabel: "Unlock Custom Plan",
+  title: "Interactive Budget & ROI Estimator",
+  subtitle: "Complete 2 quick steps to model an illustrative monthly scenario (estimates are not guaranteed outcomes).",
+  submitLabel: "Request Custom Plan",
   submitActionUrl: "{target}",
   showProgressBar: true,
   steps: [
@@ -143,13 +143,13 @@ export const DEFAULT_SMART_FORM_CONFIG: SmartFormConfig = {
     },
     {
       id: "step_estimate",
-      title: "Estimated Return & Contact",
-      description: "Your real-time estimate updates automatically from your inputs.",
+      title: "Illustrative Estimate & Contact",
+      description: "Illustrative figures based on benchmark assumptions only; actual results vary by market and creative.",
       fields: [
         {
           id: "fld_est_rev",
           name: "estimated_revenue",
-          label: "Estimated Monthly Revenue",
+          label: "Illustrative Monthly Revenue",
           type: "calculated",
           required: false,
           placeholder: "",
@@ -163,7 +163,7 @@ export const DEFAULT_SMART_FORM_CONFIG: SmartFormConfig = {
         {
           id: "fld_est_profit",
           name: "estimated_profit",
-          label: "Projected Net Profit",
+          label: "Illustrative Net Margin",
           type: "calculated",
           required: false,
           placeholder: "",
@@ -181,6 +181,21 @@ export const DEFAULT_SMART_FORM_CONFIG: SmartFormConfig = {
           type: "email",
           required: true,
           placeholder: "you@company.com",
+          options: [],
+          formula: "",
+          format: "number",
+          prefix: "",
+          suffix: "",
+          decimals: 0,
+        },
+        {
+          id: "fld_privacy_consent",
+          name: "privacy_consent",
+          label: "I agree to the Privacy Policy and consent to receive my custom plan by email.",
+          type: "checkbox",
+          required: true,
+          placeholder: "",
+          defaultValue: false,
           options: [],
           formula: "",
           format: "number",
