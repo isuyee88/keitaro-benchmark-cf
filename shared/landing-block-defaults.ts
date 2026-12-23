@@ -19,6 +19,20 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     ctaText: "See #1 Top Pick",
     ctaUrl: "{target}",
   },
+  methodology_author: {
+    heading: "How We Test & Verify Every Provider",
+    authorName: "Daniel Chen, Senior Infrastructure Reviewer",
+    authorCredentials: "8+ years benchmarking cloud networks, privacy audits, and SaaS TCO.",
+    reviewedDate: "Last independently re-tested: December 2026 (30-day review cadence)",
+    independenceNote:
+      "We purchase retail subscriptions under anonymous test accounts. Affiliate commissions never influence test scores or rankings.",
+    metrics: [
+      { label: "Measured Performance & Uptime", weight: "30%", detail: "14-day multi-region latency and throughput telemetry" },
+      { label: "Independent Security & Privacy Audit", weight: "25%", detail: "Third-party penetration tests, encryption, and logging policy" },
+      { label: "Total 2-Year Cost & Renewal Clarity", weight: "25%", detail: "Introductory rate vs. standard renewal pricing transparency" },
+      { label: "Refund Policy & Support SLA", weight: "20%", detail: "Verified live-chat response time and money-back execution" },
+    ],
+  },
   offer_box: {
     badge: "BEST DEAL",
     title: "Featured Top Pick",
@@ -46,6 +60,7 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
         couponCode: "ALPHA50",
         summary: "Best overall performance and lowest cost per conversion.",
         pros: ["Fastest speed", "30-day guarantee"],
+        cons: ["Introductory pricing requires annual billing"],
         ctaText: "Visit Site",
         ctaUrl: "{target}",
       },
@@ -57,6 +72,7 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
         price: "$59/mo",
         summary: "Great for growing teams with built-in automation.",
         pros: ["Easy onboarding", "Flexible tiers"],
+        cons: ["Higher renewal rate after year 1"],
         ctaText: "Check Price",
         ctaUrl: "{target}",
       },
@@ -128,15 +144,31 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
       { author: "Sarah K.", rating: "4.9", quote: "Clear comparison and the discount code worked immediately." },
     ],
   },
+  faq_accordion: {
+    heading: "Frequently Asked Questions",
+    includeSchema: true,
+    items: [
+      {
+        question: "Does clicking an affiliate link change the price I pay?",
+        answer:
+          "No. You pay the exact same price—or receive an exclusive partner discount—at zero extra cost to you.",
+      },
+      {
+        question: "What happens when the introductory promotional period ends?",
+        answer:
+          "All plans renew at standard retail pricing unless you cancel or switch tiers before your billing date. We list both intro and renewal rates clearly.",
+      },
+    ],
+  },
   compliance_footer: {
     presetRegion: "us_ftc",
     disclaimer:
       "Affiliate Disclosure: This page contains affiliate links. If you purchase through these links, we may earn a commission at no extra cost to you.",
     copyright: "© 2026 Independent Review Hub. All rights reserved.",
     links: [
-      { label: "Privacy Policy", url: "#privacy" },
-      { label: "Terms of Service", url: "#terms" },
-      { label: "Contact", url: "#contact" },
+      { label: "Privacy Policy", url: "#policy-privacy" },
+      { label: "Terms of Service", url: "#policy-terms" },
+      { label: "Contact", url: "#policy-contact" },
     ],
   },
 };
