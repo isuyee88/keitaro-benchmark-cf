@@ -146,7 +146,8 @@ export const BUILTIN_LANDING_PRESETS: readonly BuiltinPreset[] = [
                 highlight: "Awin (auto: clickref)",
                 price: "$5.95/mo",
                 ctaText: "Get Awin Deal",
-                ctaUrl: "https://www.awin1.com/cread.php?awinmid=6610&awinaffid=99102&ued=https%3A%2F%2Feurohost.example",
+                ctaUrl:
+                  "https://www.awin1.com/cread.php?awinmid=6610&awinaffid=99102&ued=https%3A%2F%2Feurohost.example",
               },
             ],
           },
