@@ -100,7 +100,7 @@ export const floatingConfigSchema = z.object({
   stickyTocEnabled: z.boolean().default(false),
 });
 
-/** Zod schema for client-side tracking pixels and click-id propagation settings. */
+/** Zod schema for client-side tracking pixels and smart Sub ID click-injection settings. */
 export const trackingConfigSchema = z.object({
   subIdParams: z.record(z.string().trim().min(1).max(32), z.string().trim().max(120)).default({}),
   metaPixelId: z.string().trim().max(64).optional().default(""),
@@ -109,6 +109,18 @@ export const trackingConfigSchema = z.object({
   tiktokPixelId: z.string().trim().max(64).optional().default(""),
   customHeadHtml: z.string().max(8192).optional().default(""),
   trackCtaClicks: z.boolean().default(true),
+  autoSubIdEnabled: z.boolean().optional().default(true),
+  affiliateNetwork: z.string().trim().max(48).optional().default("auto"),
+  customSubIdParam: z.string().trim().max(32).optional().default(""),
+  subIdPlacement: z.enum(["after_offer_id", "append"]).optional().default("after_offer_id"),
+  clickIdSource: z.enum(["auto", "url_or_uuid", "uuid"]).optional().default("auto"),
+  offerLinkSelector: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .default("a[data-lp-cta], a[data-tc-direct], a[data-offer-link]"),
+  beaconEndpoint: z.string().trim().max(240).optional().default("/cta/beacon"),
 });
 
 /** Zod schema for the complete modular landing content payload. */

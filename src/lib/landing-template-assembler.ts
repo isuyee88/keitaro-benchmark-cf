@@ -11,6 +11,7 @@ import {
 import { buildEdgeCacheKey, getEdgeCache } from "./landing-site/edge-cache";
 import { buildBuiltInThemeSkeleton } from "./landing-themes-css";
 import { injectTargetIntoMiddlewareHtml } from "./redirection-middleware";
+import { renderSmartTrackingScriptHtml } from "./smart-tracking-script";
 
 const SKELETON_EDGE_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=3600";
 
@@ -125,15 +126,26 @@ function buildSlotValueMap(
 }
 
 function injectTrackingPixels(html: string, content: ModularContent): string {
+  let out = html;
   const pixelHtml = renderTrackingPixelsHtml(content.tracking);
-  if (!pixelHtml) return html;
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${pixelHtml}</head>`);
+  if (pixelHtml) {
+    if (/<\/head>/i.test(out)) {
+      out = out.replace(/<\/head>/i, `${pixelHtml}</head>`);
+    } else if (/<\/body>/i.test(out)) {
+      out = out.replace(/<\/body>/i, `${pixelHtml}</body>`);
+    } else {
+      out = `${out}${pixelHtml}`;
+    }
   }
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${pixelHtml}</body>`);
+  const smartScript = renderSmartTrackingScriptHtml(content.tracking);
+  if (smartScript) {
+    if (/<\/body>/i.test(out)) {
+      out = out.replace(/<\/body>/i, `${smartScript}</body>`);
+    } else {
+      out = `${out}${smartScript}`;
+    }
   }
-  return `${html}${pixelHtml}`;
+  return out;
 }
 
 export async function assembleBuiltInModularLandingHtml(

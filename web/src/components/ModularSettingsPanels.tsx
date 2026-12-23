@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { FloatingConfig, LandingThemeId, TrackingConfig, TrafficChannelId } from "../../../shared/landing-modular";
 import { apiFetch } from "../lib/api";
 import Modal from "./Modal";
+import { SmartTrackingConfigCard } from "./SmartTrackingConfigCard";
 import StackedSelect from "./StackedSelect";
 
 export interface SavedTemplateRecord {
@@ -127,6 +128,7 @@ export function TrackingSettingsSection({
   };
   return (
     <Stack gap="xs">
+      <SmartTrackingConfigCard tracking={tracking} onChange={onChange} />
       <div className="grid gap-2 sm:grid-cols-2">
         <TextInput
           size="xs"

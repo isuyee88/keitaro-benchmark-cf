@@ -3,6 +3,7 @@
 // - offer URL 含 {subid} / {click_id} 占位符 → 原地替换（占位符按原样替换，token 字符集 URL-safe）
 // - 否则追加/覆盖查询参数 `subid`，保留既有 query 与 hash
 // 安全：只接受 http(s) offer URL（offers 表已校验）；不把用户输入拼进目标，token 只含引用。
+import { injectSubIdAfterOfferId, type SubIdPlacement } from "../../shared/smart-subid";
 import { underscoreCt3Token } from "./ct3";
 
 const PLACEHOLDER_RE = /\{(subid|click_id)(:_)?\}/gi;
@@ -69,5 +70,44 @@ export function buildOfferRedirectUrl(
     return u.toString();
   } catch {
     return replaced.url;
+  }
+}
+
+/**
+ * Smart variant of `buildOfferRedirectUrl`: detects the affiliate network Sub ID parameter
+ * and inserts `clickToken` immediately after the Offer ID parameter when no explicit placeholder exists.
+ */
+export function buildSmartOfferRedirectUrl(
+  offerUrl: string,
+  clickToken: string,
+  options: {
+    networkHint?: string;
+    customSubIdParam?: string;
+    placement?: SubIdPlacement;
+    outboundParams?: Record<string, string>;
+    networkParams?: Record<string, string>;
+  } = {},
+): string {
+  const replaced = replaceOfferPlaceholders(offerUrl, clickToken);
+  const injected = replaced.hasPlaceholder
+    ? { url: replaced.url, match: { subIdParam: "subid" } }
+    : injectSubIdAfterOfferId(replaced.url, clickToken, {
+        networkHint: options.networkHint,
+        customSubIdParam: options.customSubIdParam,
+        placement: options.placement ?? "after_offer_id",
+      });
+  try {
+    const u = new URL(injected.url);
+    mergeOutboundRedirectParams(
+      u,
+      clickToken,
+      injected.match.subIdParam,
+      replaced.protectedParams,
+      options.outboundParams ?? {},
+      options.networkParams ?? {},
+    );
+    return u.toString();
+  } catch {
+    return injected.url;
   }
 }
