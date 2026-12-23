@@ -1,6 +1,7 @@
 import { lazy, Suspense, useContext } from "react";
 import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import type { ModularBlock } from "../../../shared/landing-modular";
+import { FaqAccordionEditor, MethodologyAuthorEditor } from "./BlockAffiliateEditors";
 import { ComparisonTableEditor, SocialProofEditor, TopListEditor, VersusBoxEditor } from "./BlockListEditors";
 import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 
@@ -346,6 +347,8 @@ export default function BlockPropEditor({
       return <TrustHeaderEditor props={block.props} onChange={onChange} />;
     case "hero":
       return <HeroBlockEditor props={block.props} onChange={onChange} onPickImage={onPickImage} />;
+    case "methodology_author":
+      return <MethodologyAuthorEditor props={block.props} onChange={onChange} />;
     case "offer_box":
       return <OfferBoxEditor props={block.props} onChange={onChange} />;
     case "top_list":
@@ -373,6 +376,8 @@ export default function BlockPropEditor({
       return <QuizBlockEditor props={block.props} onChange={onChange} />;
     case "social_proof":
       return <SocialProofEditor props={block.props} onChange={onChange} />;
+    case "faq_accordion":
+      return <FaqAccordionEditor props={block.props} onChange={onChange} />;
     case "compliance_footer":
       return <ComplianceFooterEditor props={block.props} onChange={onChange} />;
   }
