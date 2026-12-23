@@ -5,8 +5,9 @@
  * - Accessible FAQ accordion + FAQPage JSON-LD (`faq_accordion`)
  * - On-page legal/privacy policy drawers for `compliance_footer`
  * - Dynamic Sticky Jump TOC built from enabled block anchors
+ * - Top-list item price/coupon meta & pros/cons helper
  */
-import type { ModularBlock } from "../../shared/landing-modular";
+import type { ModularBlock, ModularListItem } from "../../shared/landing-modular";
 
 function esc(value: string): string {
   return value
@@ -23,6 +24,22 @@ function propStr(props: Record<string, unknown>, key: string, fallback = ""): st
 }
 
 const SAFE_ANCHOR_ID_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
+
+export function renderTopListItemExtras(item: ModularListItem): { metaRow: string; prosCons: string } {
+  const priceHtml = item.price ? `<span class="mod-list-price">${esc(item.price)}</span>` : "";
+  const couponHtml = item.couponCode
+    ? `<button type="button" class="mod-coupon" data-copy-code="${esc(item.couponCode)}">Code: ${esc(item.couponCode)} (Copy)</button>`
+    : "";
+  const metaRow = priceHtml || couponHtml ? `<div class="mod-list-meta">${priceHtml}${couponHtml}</div>` : "";
+  const pros = item.pros?.length
+    ? `<ul class="mod-pros">${item.pros.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`
+    : "";
+  const cons = item.cons?.length
+    ? `<ul class="mod-cons">${item.cons.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>`
+    : "";
+  const prosCons = pros || cons ? `<div class="mod-pros-cons">${pros}${cons}</div>` : "";
+  return { metaRow, prosCons };
+}
 
 export function renderMethodologyAuthorBlock(props: Record<string, unknown>): string {
   const heading = esc(propStr(props, "heading", "Testing Methodology & Editorial Team"));
