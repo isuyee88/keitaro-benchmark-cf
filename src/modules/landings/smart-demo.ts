@@ -11,11 +11,7 @@ const DEMO_PRESET_ID = "preset-smart-offer-showcase";
 const SAFE_CLICK_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 function extractInboundClickId(url: URL): string | null {
-  const raw =
-    url.searchParams.get("click_id") ||
-    url.searchParams.get("subid") ||
-    url.searchParams.get("cid") ||
-    "";
+  const raw = url.searchParams.get("click_id") || url.searchParams.get("subid") || url.searchParams.get("cid") || "";
   const trimmed = raw.trim();
   return SAFE_CLICK_ID_RE.test(trimmed) ? trimmed : null;
 }
