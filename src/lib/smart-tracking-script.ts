@@ -51,19 +51,11 @@ export interface SmartTrackingScriptOptions {
   defaultClickId?: string;
 }
 
-/**
- * Renders the configurable client-side smart Offer-link Sub ID tracking script.
- * Returns empty string when CTA tracking or auto Sub ID injection is disabled.
- */
-export function renderSmartTrackingScriptHtml(
+function buildSmartTrackerConfig(
   tracking: Partial<TrackingConfig> | undefined,
-  options: SmartTrackingScriptOptions = {},
-): string {
-  if (tracking && (tracking.trackCtaClicks === false || tracking.autoSubIdEnabled === false)) {
-    return "";
-  }
-
-  const config = {
+  options: SmartTrackingScriptOptions,
+) {
+  return {
     network: (tracking?.affiliateNetwork ?? "auto").trim() || "auto",
     customParam: sanitizeCustomParam(tracking?.customSubIdParam),
     placement: tracking?.subIdPlacement === "append" ? "append" : "after_offer_id",
@@ -74,8 +66,23 @@ export function renderSmartTrackingScriptHtml(
     offerIdKeys: OFFER_ID_PARAM_KEYS,
     rules: buildCompactRules(),
   };
+}
 
-  const payload = safeJsonForInlineScript(config);
+function isSmartTrackingDisabled(tracking: Partial<TrackingConfig> | undefined): boolean {
+  return Boolean(tracking && (tracking.trackCtaClicks === false || tracking.autoSubIdEnabled === false));
+}
+
+/**
+ * Renders the configurable client-side smart Offer-link Sub ID tracking script.
+ * Returns empty string when CTA tracking or auto Sub ID injection is disabled.
+ */
+export function renderSmartTrackingScriptHtml(
+  tracking: Partial<TrackingConfig> | undefined,
+  options: SmartTrackingScriptOptions = {},
+): string {
+  if (isSmartTrackingDisabled(tracking)) return "";
+
+  const payload = safeJsonForInlineScript(buildSmartTrackerConfig(tracking, options));
 
   const scriptBody = [
     "(function(){try{",
