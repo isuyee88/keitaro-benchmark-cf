@@ -168,12 +168,7 @@ export function SmartTrackingConfigCard({
 
         {autoEnabled && (
           <>
-            <SmartTrackingFieldsGrid
-              tracking={tracking}
-              network={network}
-              placement={placement}
-              onChange={onChange}
-            />
+            <SmartTrackingFieldsGrid tracking={tracking} network={network} placement={placement} onChange={onChange} />
             <SmartTrackingPreviewBox
               sampleUrl={sampleUrl}
               onSampleUrlChange={setSampleUrl}
