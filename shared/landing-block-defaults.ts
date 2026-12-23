@@ -166,8 +166,7 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     items: [
       {
         question: "Does clicking an affiliate link change the price I pay?",
-        answer:
-          "No. You pay the exact same price—or receive an exclusive partner discount—at zero extra cost to you.",
+        answer: "No. You pay the exact same price—or receive an exclusive partner discount—at zero extra cost to you.",
       },
       {
         question: "What happens when the introductory promotional period ends?",
