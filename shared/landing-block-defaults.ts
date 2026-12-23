@@ -27,10 +27,26 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     independenceNote:
       "We purchase retail subscriptions under anonymous test accounts. Affiliate commissions never influence test scores or rankings.",
     metrics: [
-      { label: "Measured Performance & Uptime", weight: "30%", detail: "14-day multi-region latency and throughput telemetry" },
-      { label: "Independent Security & Privacy Audit", weight: "25%", detail: "Third-party penetration tests, encryption, and logging policy" },
-      { label: "Total 2-Year Cost & Renewal Clarity", weight: "25%", detail: "Introductory rate vs. standard renewal pricing transparency" },
-      { label: "Refund Policy & Support SLA", weight: "20%", detail: "Verified live-chat response time and money-back execution" },
+      {
+        label: "Measured Performance & Uptime",
+        weight: "30%",
+        detail: "14-day multi-region latency and throughput telemetry",
+      },
+      {
+        label: "Independent Security & Privacy Audit",
+        weight: "25%",
+        detail: "Third-party penetration tests, encryption, and logging policy",
+      },
+      {
+        label: "Total 2-Year Cost & Renewal Clarity",
+        weight: "25%",
+        detail: "Introductory rate vs. standard renewal pricing transparency",
+      },
+      {
+        label: "Refund Policy & Support SLA",
+        weight: "20%",
+        detail: "Verified live-chat response time and money-back execution",
+      },
     ],
   },
   offer_box: {
