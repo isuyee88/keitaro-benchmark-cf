@@ -11,6 +11,7 @@ import {
   renderCompliancePoliciesHtml,
   renderFaqAccordionBlock,
   renderMethodologyAuthorBlock,
+  renderTopListItemExtras,
 } from "./landing-blocks-affiliate";
 
 export function escapeHtmlText(value: string): string {
@@ -183,19 +184,8 @@ function renderSingleTopListItem(
     item.image && isSafeDisplayUrl(item.image)
       ? `<img class="tc-slot-img" src="${escapeHtmlText(item.image)}" alt="${title}" loading="lazy" />`
       : "";
-  const priceHtml = item.price ? `<span class="mod-list-price">${escapeHtmlText(item.price)}</span>` : "";
-  const couponHtml = item.couponCode
-    ? `<button type="button" class="mod-coupon" data-copy-code="${escapeHtmlText(item.couponCode)}">Code: ${escapeHtmlText(item.couponCode)} (Copy)</button>`
-    : "";
-  const metaRow = priceHtml || couponHtml ? `<div class="mod-list-meta">${priceHtml}${couponHtml}</div>` : "";
+  const { metaRow, prosCons } = renderTopListItemExtras(item);
   const summary = item.summary ? `<p>${escapeHtmlText(item.summary)}</p>` : "";
-  const pros = item.pros?.length
-    ? `<ul class="mod-pros">${item.pros.map((p) => `<li>${escapeHtmlText(p)}</li>`).join("")}</ul>`
-    : "";
-  const cons = item.cons?.length
-    ? `<ul class="mod-cons">${item.cons.map((c) => `<li>${escapeHtmlText(c)}</li>`).join("")}</ul>`
-    : "";
-  const prosCons = pros || cons ? `<div class="mod-pros-cons">${pros}${cons}</div>` : "";
   const href = escapeHtmlText(resolveTrackingUrl(item.ctaUrl, target, subIds, `list_${rank}_${idx}`));
   const ctaText = escapeHtmlText(item.ctaText || "Learn More");
   return `<article class="mod-list-card" id="rank-${rank}" data-rank="${rank}"><div class="mod-list-head"><span class="mod-rank">#${rank}</span><h3>${title}</h3>${badge}${rating}</div>${metaRow}${img}${summary}${prosCons}<a class="mod-cta" data-lp-cta="list_${rank}" href="${href}" rel="noreferrer noopener">${ctaText}</a></article>`;
