@@ -37,14 +37,7 @@ export function buildMethodologyAuthorBlock(accent: string): ComponentConfig {
         },
       },
     },
-    render: ({
-      enabled,
-      deviceVisibility,
-      heading,
-      authorName,
-      reviewedDate,
-      metrics,
-    }: Record<string, unknown>) => {
+    render: ({ enabled, deviceVisibility, heading, authorName, reviewedDate, metrics }: Record<string, unknown>) => {
       const list = Array.isArray(metrics) ? (metrics as Array<Record<string, unknown>>) : [];
       return (
         <BlockShell
