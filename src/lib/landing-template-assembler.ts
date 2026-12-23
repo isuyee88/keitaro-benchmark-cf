@@ -98,7 +98,7 @@ function buildSlotValueMap(
 ): Record<string, { html: string; textOnly?: boolean; attrUrl?: string }> {
   const subIds = content.tracking?.subIdParams ?? {};
   const safeHeroCta = resolveTrackingUrl(content.ctaUrl, checkedTargetUrl, subIds, "hero");
-  const floating = renderFloatingParts(content.floating, checkedTargetUrl, subIds);
+  const floating = renderFloatingParts(content.floating, checkedTargetUrl, subIds, content.blocks);
   const blocksHtml =
     content.blocks && content.blocks.length > 0
       ? renderModularBlocksHtml(content.blocks, checkedTargetUrl, subIds)

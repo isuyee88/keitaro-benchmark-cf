@@ -31,6 +31,7 @@ export type TrafficChannelId = (typeof TRAFFIC_CHANNELS)[number];
 export const BLOCK_TYPES = [
   "trust_header",
   "hero",
+  "methodology_author",
   "offer_box",
   "top_list",
   "comparison_table",
@@ -39,6 +40,7 @@ export const BLOCK_TYPES = [
   "quiz",
   "smart_form",
   "social_proof",
+  "faq_accordion",
   "compliance_footer",
 ] as const;
 

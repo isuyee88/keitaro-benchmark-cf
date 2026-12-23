@@ -4,6 +4,7 @@ import "@puckeditor/core/no-external.css";
 import type { LandingThemeId } from "../../../shared/landing-modular";
 import { THEME_CATALOG } from "../../../shared/landing-presets";
 import { useResolvedTheme } from "../lib/theme";
+import { buildFaqAccordionBlock, buildMethodologyAuthorBlock } from "./puck-block-affiliate";
 import {
   buildComparisonTableBlock,
   buildHeroBlock,
@@ -31,14 +32,15 @@ interface PuckEditorProps {
 function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) => void) => void): Config {
   return {
     categories: {
-      首屏与信任: { components: ["trust_header", "hero", "offer_box"] },
+      首屏与信任: { components: ["trust_header", "hero", "methodology_author", "offer_box"] },
       榜单与对比: { components: ["top_list", "comparison_table", "versus_box"] },
-      内容与互动: { components: ["rich_media", "quiz", "smart_form", "social_proof"] },
+      内容与互动: { components: ["rich_media", "quiz", "smart_form", "social_proof", "faq_accordion"] },
       合规与页脚: { components: ["compliance_footer"] },
     },
     components: {
       trust_header: buildTrustHeaderBlock(accent),
       hero: buildHeroBlock(accent, onPickImage),
+      methodology_author: buildMethodologyAuthorBlock(accent),
       offer_box: buildOfferBoxBlock(accent, onPickImage),
       top_list: buildTopListBlock(accent),
       comparison_table: buildComparisonTableBlock(accent),
@@ -47,6 +49,7 @@ function createPuckConfig(accent: string, onPickImage: (applyUrl: (url: string) 
       quiz: buildQuizBlock(accent),
       smart_form: buildSmartFormBlock(accent),
       social_proof: buildSocialProofBlock(accent),
+      faq_accordion: buildFaqAccordionBlock(accent),
       compliance_footer: buildComplianceFooterBlock(accent),
     },
   };
