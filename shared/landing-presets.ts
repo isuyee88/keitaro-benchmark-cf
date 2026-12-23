@@ -2,7 +2,7 @@
  * @module shared/landing-presets
  * Theme catalog, block catalog, and re-exported preset helpers for modular landings.
  */
-import type { LandingThemeId, ModularBlock, ModularBlockType, TrafficChannelId } from "./landing-modular";
+import type { LandingThemeId, ModularBlockType, TrafficChannelId } from "./landing-modular";
 
 /** Display metadata and palette preview for a modular landing theme. */
 export interface ThemeMeta {
@@ -106,7 +106,11 @@ export const BLOCK_CATALOG: readonly BlockCatalogMeta[] = [
     label: "FAQ 手风琴 (+JSON-LD)",
     description: "零依赖可折叠常见问题与 FAQPage 结构化数据，解答续费与退款顾虑",
   },
-  { type: "compliance_footer", label: "合规页脚 Footer", description: "FTC 披露、风险免责与可展开 Privacy/Terms/Contact 合规说明" },
+  {
+    type: "compliance_footer",
+    label: "合规页脚 Footer",
+    description: "FTC 披露、风险免责与可展开 Privacy/Terms/Contact 合规说明",
+  },
 ];
 
 export { createDefaultBlock } from "./landing-block-defaults";
