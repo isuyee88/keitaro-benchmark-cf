@@ -203,10 +203,7 @@ function matchRuleByUrl(parsed: URL): { rule: AffiliateSubIdRule; matchedBy: "ur
     }
   }
   for (const rule of AFFILIATE_SUBID_RULES) {
-    if (
-      rule.queryHints &&
-      rule.queryHints.some((h) => h.length >= 4 && paramNames.has(h))
-    ) {
+    if (rule.queryHints && rule.queryHints.some((h) => h.length >= 4 && paramNames.has(h))) {
       return { rule, matchedBy: "url_query" };
     }
   }
