@@ -6,6 +6,12 @@ import {
   type TrackingConfig,
 } from "../../shared/landing-modular";
 import { normalizeSmartFormProps } from "../../shared/smart-form-schema";
+import {
+  buildDynamicStickyTocHtml,
+  renderCompliancePoliciesHtml,
+  renderFaqAccordionBlock,
+  renderMethodologyAuthorBlock,
+} from "./landing-blocks-affiliate";
 
 export function escapeHtmlText(value: string): string {
   return value
@@ -163,30 +169,44 @@ function renderOfferBoxBlock(
   return `<section class="mod-block mod-offer" id="offer-${idx}">${corner}<div class="mod-offer-head"><h2>${title}</h2>${rating}</div><div class="mod-price-row">${oldP}${nowP}${couponBtn}</div>${summary}${prosCons}<a class="mod-cta" data-lp-cta="offer_${idx}" href="${href}" rel="noreferrer noopener">${ctaText}</a></section>`;
 }
 
+function renderSingleTopListItem(
+  item: ModularListItem,
+  idx: number,
+  target: string,
+  subIds: Record<string, string>,
+): string {
+  const rank = Math.max(1, Math.min(100, item.rank));
+  const title = escapeHtmlText(item.title);
+  const badge = item.badge ? `<span class="mod-badge">${escapeHtmlText(item.badge)}</span>` : "";
+  const rating = item.rating ? `<span class="mod-score">${escapeHtmlText(item.rating)}</span>` : "";
+  const img =
+    item.image && isSafeDisplayUrl(item.image)
+      ? `<img class="tc-slot-img" src="${escapeHtmlText(item.image)}" alt="${title}" loading="lazy" />`
+      : "";
+  const priceHtml = item.price ? `<span class="mod-list-price">${escapeHtmlText(item.price)}</span>` : "";
+  const couponHtml = item.couponCode
+    ? `<button type="button" class="mod-coupon" data-copy-code="${escapeHtmlText(item.couponCode)}">Code: ${escapeHtmlText(item.couponCode)} (Copy)</button>`
+    : "";
+  const metaRow = priceHtml || couponHtml ? `<div class="mod-list-meta">${priceHtml}${couponHtml}</div>` : "";
+  const summary = item.summary ? `<p>${escapeHtmlText(item.summary)}</p>` : "";
+  const pros = item.pros?.length
+    ? `<ul class="mod-pros">${item.pros.map((p) => `<li>${escapeHtmlText(p)}</li>`).join("")}</ul>`
+    : "";
+  const cons = item.cons?.length
+    ? `<ul class="mod-cons">${item.cons.map((c) => `<li>${escapeHtmlText(c)}</li>`).join("")}</ul>`
+    : "";
+  const prosCons = pros || cons ? `<div class="mod-pros-cons">${pros}${cons}</div>` : "";
+  const href = escapeHtmlText(resolveTrackingUrl(item.ctaUrl, target, subIds, `list_${rank}_${idx}`));
+  const ctaText = escapeHtmlText(item.ctaText || "Learn More");
+  return `<article class="mod-list-card" id="rank-${rank}" data-rank="${rank}"><div class="mod-list-head"><span class="mod-rank">#${rank}</span><h3>${title}</h3>${badge}${rating}</div>${metaRow}${img}${summary}${prosCons}<a class="mod-cta" data-lp-cta="list_${rank}" href="${href}" rel="noreferrer noopener">${ctaText}</a></article>`;
+}
+
 export function renderTopListItems(
   items: readonly ModularListItem[],
   target: string,
   subIds: Record<string, string> = {},
 ): string {
-  return items
-    .map((item, idx) => {
-      const rank = Math.max(1, Math.min(100, item.rank));
-      const title = escapeHtmlText(item.title);
-      const badge = item.badge ? `<span class="mod-badge">${escapeHtmlText(item.badge)}</span>` : "";
-      const rating = item.rating ? `<span class="mod-score">${escapeHtmlText(item.rating)}</span>` : "";
-      const img =
-        item.image && isSafeDisplayUrl(item.image)
-          ? `<img class="tc-slot-img" src="${escapeHtmlText(item.image)}" alt="${title}" loading="lazy" />`
-          : "";
-      const summary = item.summary ? `<p>${escapeHtmlText(item.summary)}</p>` : "";
-      const pros = item.pros?.length
-        ? `<ul class="mod-pros">${item.pros.map((p) => `<li>${escapeHtmlText(p)}</li>`).join("")}</ul>`
-        : "";
-      const href = escapeHtmlText(resolveTrackingUrl(item.ctaUrl, target, subIds, `list_${rank}_${idx}`));
-      const ctaText = escapeHtmlText(item.ctaText || "Learn More");
-      return `<article class="mod-list-card" id="rank-${rank}" data-rank="${rank}"><div class="mod-list-head"><span class="mod-rank">#${rank}</span><h3>${title}</h3>${badge}${rating}</div>${img}${summary}${pros}<a class="mod-cta" data-lp-cta="list_${rank}" href="${href}" rel="noreferrer noopener">${ctaText}</a></article>`;
-    })
-    .join("");
+  return items.map((item, idx) => renderSingleTopListItem(item, idx, target, subIds)).join("");
 }
 
 function renderTopListBlock(props: Record<string, unknown>, target: string, subIds: Record<string, string>): string {
@@ -253,12 +273,13 @@ function renderSocialProofBlock(props: Record<string, unknown>): string {
 function renderComplianceFooter(props: Record<string, unknown>): string {
   const disclaimer = escapeHtmlText(str(props, "disclaimer"));
   const copyright = escapeHtmlText(str(props, "copyright"));
+  const policiesHtml = renderCompliancePoliciesHtml(props);
   const links = Array.isArray(props.links) ? (props.links as Array<Record<string, unknown>>) : [];
   const linksHtml = links
     .filter((l) => str(l, "label") && isSafeDisplayUrl(str(l, "url")))
     .map((l) => `<a href="${escapeHtmlText(str(l, "url"))}">${escapeHtmlText(str(l, "label"))}</a>`)
     .join("");
-  return `<footer class="mod-block mod-footer"><p>${disclaimer}</p><p>${copyright}</p><div class="mod-footer-links">${linksHtml}</div></footer>`;
+  return `<footer class="mod-block mod-footer">${policiesHtml}<p>${disclaimer}</p><p>${copyright}</p><div class="mod-footer-links">${linksHtml}</div></footer>`;
 }
 
 function renderSmartFormBlock(
@@ -298,6 +319,8 @@ function renderSingleBlock(
       return renderTrustHeader(block.props);
     case "hero":
       return renderHeroBlock(block.props, checkedTargetUrl, subIdParams);
+    case "methodology_author":
+      return renderMethodologyAuthorBlock(block.props);
     case "offer_box":
       return renderOfferBoxBlock(block.props, checkedTargetUrl, subIdParams, idx);
     case "top_list":
@@ -314,6 +337,8 @@ function renderSingleBlock(
       return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
     case "social_proof":
       return renderSocialProofBlock(block.props);
+    case "faq_accordion":
+      return renderFaqAccordionBlock(block.props);
     case "compliance_footer":
       return renderComplianceFooter(block.props);
   }
@@ -334,6 +359,7 @@ export function renderFloatingParts(
   floating: FloatingConfig | undefined,
   checkedTargetUrl: string,
   subIdParams: Record<string, string> = {},
+  blocks?: readonly ModularBlock[],
 ): { topHtml: string; bottomHtml: string } {
   if (!floating) return { topHtml: "", bottomHtml: "" };
   const topParts: string[] = [];
@@ -344,9 +370,7 @@ export function renderFloatingParts(
     );
   }
   if (floating.stickyTocEnabled) {
-    topParts.push(
-      `<nav class="mod-sticky-toc"><a href="#top-list">Top Picks</a><a href="#comparison">Compare</a><a href="#offer-1">Best Deal</a></nav>`,
-    );
+    topParts.push(buildDynamicStickyTocHtml(blocks));
   }
 
   let bottomHtml = "";
