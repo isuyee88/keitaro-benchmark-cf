@@ -368,7 +368,7 @@ export function renderFloatingParts(
 
 const SAFE_PIXEL_ID = /^[A-Za-z0-9_-]{4,40}$/;
 
-export function renderTrackingPixelsHtml(tracking: TrackingConfig | undefined): string {
+export function renderTrackingPixelsHtml(tracking: Partial<TrackingConfig> | undefined): string {
   if (!tracking) return "";
   const snippets: string[] = [];
   if (tracking.metaPixelId && SAFE_PIXEL_ID.test(tracking.metaPixelId)) {
