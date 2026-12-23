@@ -1,7 +1,8 @@
 /**
  * @module src/modules/landings/smart-demo
- * Serves the live modular landing page showcase (`/lp/smart-offer-demo`) demonstrating
- * smart affiliate Sub ID detection and Offer-ID-anchored click injection.
+ * Serves the ad-policy-compliant modular review landing page (`/lp/smart-offer-demo`)
+ * with smart affiliate Sub ID detection and Offer-ID-anchored click injection.
+ * Technical Sub ID inspector is hidden by default and only rendered when `?debug=1`.
  */
 import { BUILTIN_LANDING_PRESETS } from "../../../shared/landing-presets";
 import { injectSubIdAfterOfferId } from "../../../shared/smart-subid";
@@ -28,7 +29,7 @@ function prehydrateOfferLinksWithSubId(html: string, clickId: string): string {
 function buildInteractiveInspectorSnippet(): string {
   return [
     '<section class="mod-block" id="smart-subid-inspector" style="border:2px dashed #009755;background:#f0fdf4;padding:16px;border-radius:12px;margin-top:20px">',
-    '<h2 style="margin:0 0 8px;font-size:18px;color:#065f46">Smart Offer Link &amp; Sub ID 实时检测器</h2>',
+    '<h2 style="margin:0 0 8px;font-size:18px;color:#065f46">Smart Offer Link &amp; Sub ID 实时检测器 (Debug Mode)</h2>',
     '<p style="margin:0 0 12px;font-size:13px;color:#047857">当前会话 Sub ID：<code id="tc-live-cid" style="background:#dcfce7;padding:2px 6px;border-radius:4px">loading...</code>（支持 URL 传入 <code>?click_id=你的SubID</code>）</p>',
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">',
     '<input id="tc-test-url" type="url" value="https://track.hasoffers.com/aff_c?offer_id=88421&amp;aff_id=4012&amp;source=demo" style="flex:1;min-width:240px;padding:8px 10px;border:1px solid #86efac;border-radius:6px;font-family:monospace;font-size:12px" />',
@@ -41,7 +42,8 @@ function buildInteractiveInspectorSnippet(): string {
 }
 
 /**
- * Renders the live modular landing page showcase with smart affiliate Sub ID injection.
+ * Renders the live modular review landing page with smart affiliate Sub ID injection.
+ * Only appends the interactive Sub ID debug panel when `?debug=1` is requested.
  */
 export async function renderSmartOfferDemoLanding(requestUrl: string): Promise<Response> {
   const preset = BUILTIN_LANDING_PRESETS.find((p) => p.id === DEMO_PRESET_ID);
@@ -50,14 +52,17 @@ export async function renderSmartOfferDemoLanding(requestUrl: string): Promise<R
   }
   const parsedUrl = new URL(requestUrl);
   const inboundClickId = extractInboundClickId(parsedUrl);
+  const showDebugInspector = parsedUrl.searchParams.get("debug") === "1";
   const defaultTarget = "https://track.hasoffers.com/aff_c?offer_id=88421&aff_id=4012&source=demo";
   const assembled = await assembleBuiltInModularLandingHtml(preset.content, defaultTarget);
   if (!assembled) {
     return new Response("failed to assemble demo landing", { status: 500 });
   }
   let html = inboundClickId ? prehydrateOfferLinksWithSubId(assembled, inboundClickId) : assembled;
-  const inspector = buildInteractiveInspectorSnippet();
-  html = /<\/main>/i.test(html) ? html.replace(/<\/main>/i, `${inspector}</main>`) : `${html}${inspector}`;
+  if (showDebugInspector) {
+    const inspector = buildInteractiveInspectorSnippet();
+    html = /<\/main>/i.test(html) ? html.replace(/<\/main>/i, `${inspector}</main>`) : `${html}${inspector}`;
+  }
   return new Response(html, {
     status: 200,
     headers: {
