@@ -29,7 +29,7 @@ describe("src/lib/smart-tracking-script", () => {
       autoSubIdEnabled: true,
       customSubIdParam: "bad<script>",
       beaconEndpoint: "javascript:alert(1)",
-      offerLinkSelector: 'a[data-lp-cta]</script><script>alert(1)</script>',
+      offerLinkSelector: "a[data-lp-cta]</script><script>alert(1)</script>",
     });
     expect(html).not.toContain("javascript:alert(1)");
     expect(html).not.toContain("<script>alert(1)</script>");
@@ -68,9 +68,7 @@ describe("src/lib/smart-tracking-script", () => {
     expect(hasOffers.after).toBe("offer_id");
 
     const impact = api.rewriteOfferUrl("https://brand.sjv.io/c/123/456/789?offer_id=55210&utm_source=lp");
-    expect(impact.url).toBe(
-      "https://brand.sjv.io/c/123/456/789?offer_id=55210&subId1=live_sub_7788&utm_source=lp",
-    );
+    expect(impact.url).toBe("https://brand.sjv.io/c/123/456/789?offer_id=55210&subId1=live_sub_7788&utm_source=lp");
     expect(impact.match.id).toBe("impact");
   });
 });
