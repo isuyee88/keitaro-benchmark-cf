@@ -10,7 +10,8 @@ export const SMART_OFFER_SHOWCASE_PRESET: BuiltinPreset = {
   name: "CPS · 广告合规深度评测与智能 Sub ID 着陆页",
   channel: "cps",
   theme: "rehub-green",
-  description: "符合 Google/Meta 政策：E-E-A-T 方法论 + Top 3 榜单 + 横向对比 + VS PK + 选型指南 + Quiz + FAQ + 合规抽屉 + 多联盟智能 Sub ID",
+  description:
+    "符合 Google/Meta 政策：E-E-A-T 方法论 + Top 3 榜单 + 横向对比 + VS PK + 选型指南 + Quiz + FAQ + 合规抽屉 + 多联盟智能 Sub ID",
   content: {
     theme: "rehub-green",
     title: "2026 Independent Cloud Privacy & Security Suite Benchmarks",
@@ -139,7 +140,11 @@ export const SMART_OFFER_SHOWCASE_PRESET: BuiltinPreset = {
               couponCode: "VAULT40",
               summary:
                 "Swiss-jurisdiction provider with fully open-source clients and strong compliance documentation for regulated workflows.",
-              pros: ["100% open-source apps & reproducible builds", "Swiss privacy jurisdiction", "Strong multi-hop routing"],
+              pros: [
+                "100% open-source apps & reproducible builds",
+                "Swiss privacy jurisdiction",
+                "Strong multi-hop routing",
+              ],
               cons: ["Slightly slower peak speeds on APAC relays", "Higher renewal price on annual tier"],
               ctaText: "Check ProtonVault Deal",
               ctaUrl: "https://track.hasoffers.com/aff_c?offer_id=88421&aff_id=4012&src=toplist",
@@ -208,8 +213,7 @@ export const SMART_OFFER_SHOWCASE_PRESET: BuiltinPreset = {
               highlight: "EU GDPR isolated relays · ISO 27001 · 30-day refund",
               price: "$5.95/mo",
               ctaText: "Visit EuroHost",
-              ctaUrl:
-                "https://www.awin1.com/cread.php?awinmid=6610&awinaffid=99102&ued=https%3A%2F%2Feurohost.example",
+              ctaUrl: "https://www.awin1.com/cread.php?awinmid=6610&awinaffid=99102&ued=https%3A%2F%2Feurohost.example",
             },
           ],
         },
@@ -235,7 +239,11 @@ export const SMART_OFFER_SHOWCASE_PRESET: BuiltinPreset = {
             { label: "Client Source Code", leftValue: "Audited proprietary", rightValue: "100% Open Source" },
             { label: "Introductory 2-Year Rate", leftValue: "$3.99/mo ($95.76)", rightValue: "$4.49/mo ($107.76)" },
             { label: "Standard Renewal Rate", leftValue: "$11.99/mo", rightValue: "$9.99/mo" },
-            { label: "Verified Refund Window", leftValue: "30 Days (tested: 48h)", rightValue: "30 Days (tested: 72h)" },
+            {
+              label: "Verified Refund Window",
+              leftValue: "30 Days (tested: 48h)",
+              rightValue: "30 Days (tested: 72h)",
+            },
           ],
         },
       },
