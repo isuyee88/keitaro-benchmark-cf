@@ -3,6 +3,11 @@
  */
 import type { Env } from "../../../types";
 import { executeBatch, prepareStmt, queryAll } from "../../../infra/db";
+import {
+  hasZeroOfferCircuitTrip,
+  parseOfferLockedFields,
+  resolveSyncedOfferFields,
+} from "../../../lib/network-sync/offer-lock-policy";
 import { invalidateNetworkOfferSyncCaches } from "../../../lib/network-sync/post-sync-invalidate";
 import { isAllowedOutboundPostbackDestination } from "../../../lib/outbound-url";
 import { validOfferUrl } from "../../../lib/offer-url";
@@ -18,6 +23,7 @@ interface OfferRow {
   url: string;
   status: string;
   status_source?: string | null;
+  sync_locked_fields?: string | null;
   payout?: number | null;
   currency?: string | null;
 }
@@ -25,6 +31,7 @@ interface OfferRow {
 interface ExistingOfferWithId extends ExistingOffer {
   id: string;
   statusSource: "synced" | "manual";
+  lockedFields: Set<string>;
 }
 
 /** 统一 fetch：带超时 + 自动注入 D1 解密后的 Bearer / Basic 认证头（绝不落日志）。 */
@@ -55,7 +62,7 @@ export function timedNetworkFetch(
 async function loadExistingOffers(db: D1Database, networkId: string): Promise<ExistingOfferWithId[]> {
   const rows = await queryAll<OfferRow & { id: number | string }>(
     db,
-    "SELECT id, name, url, status, status_source, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
+    "SELECT id, name, url, status, status_source, sync_locked_fields, payout, currency FROM offers WHERE network_id = ? AND archived_at IS NULL",
     [networkId],
   );
   return rows.map((r) => ({
@@ -64,6 +71,7 @@ async function loadExistingOffers(db: D1Database, networkId: string): Promise<Ex
     url: r.url,
     status: r.status,
     statusSource: r.status_source === "manual" ? "manual" : "synced",
+    lockedFields: parseOfferLockedFields(r.sync_locked_fields, r.status_source),
     payout: r.payout ?? null,
     currency: r.currency ?? null,
   }));
@@ -78,14 +86,13 @@ function buildUpsertOfferStmt(
   const payout = offer.payout ?? null;
   const currency = offer.currency ?? null;
   if (match) {
-    const statusSkippedLocal = match.statusSource === "manual";
-    const sameNonStatusFields =
-      match.url === offer.url &&
-      (offer.payout === undefined || match.payout === offer.payout) &&
-      (offer.currency === undefined || match.currency === offer.currency);
-    // P1-o: status_source='manual' 且除 status 外 url/payout/currency 均未变化时，
-    // 跳过无效空写，只计入 statusSkippedLocal。
-    if (statusSkippedLocal && sameNonStatusFields) {
+    const resolved = resolveSyncedOfferFields(
+      { url: match.url, status: match.status, payout: match.payout ?? null, currency: match.currency ?? null },
+      offer,
+      match.lockedFields,
+    );
+    // #1871 SSOT: 若解锁字段全无变化（含 status_source='manual' 与 sync_locked_fields 锁字段），跳过无效空写。
+    if (!resolved.hasWriteChanges) {
       return null;
     }
     const stmt = prepareStmt(
@@ -97,9 +104,9 @@ function buildUpsertOfferStmt(
               currency = COALESCE(?, currency),
               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         WHERE id = ? AND archived_at IS NULL`,
-      [offer.url, offer.status, payout, currency, match.id],
+      [resolved.url, resolved.status, resolved.payout, resolved.currency, match.id],
     );
-    return { op: "updated", id: match.id, statusSkippedLocal, stmt };
+    return { op: "updated", id: match.id, statusSkippedLocal: resolved.statusLocked, stmt };
   }
   const stmt = prepareStmt(
     db,
@@ -198,9 +205,10 @@ async function applyOfferPlan(
       state.failed.push({ name: offer.name, reason: "invalid offer url" });
       continue;
     }
-    const prepared = buildUpsertOfferStmt(env.DB, networkId, offer, existingByName.get(offer.name.toLowerCase()));
+    const existingMatch = existingByName.get(offer.name.toLowerCase());
+    const prepared = buildUpsertOfferStmt(env.DB, networkId, offer, existingMatch);
     if (!prepared) {
-      state.statusSkippedLocal += 1;
+      if (existingMatch?.lockedFields.has("status")) state.statusSkippedLocal += 1;
       continue;
     }
     pending.push({ offer, ...prepared });
@@ -255,6 +263,51 @@ function toDryRunRow(
   };
 }
 
+async function tripZeroOfferCircuitIfNeeded(
+  env: Env,
+  networkId: string,
+  cfg: NonNullable<Awaited<ReturnType<typeof readConnectorConfig>>>,
+  incomingCount: number,
+  existing: ExistingOfferWithId[],
+  shouldApply: boolean,
+): Promise<{ ok: false; status: 502; error: string } | null> {
+  if (
+    !shouldApply ||
+    !hasZeroOfferCircuitTrip(
+      incomingCount,
+      existing.some((e) => e.status === "active"),
+    )
+  ) {
+    return null;
+  }
+  const reason = "Upstream returned 0 offers while active offers exist; circuit breaker aborted sync";
+  await writeConnectorConfig(env.DOMAIN_CONFIG_CACHE, networkId, {
+    ...cfg,
+    lastSyncedAt: new Date().toISOString(),
+    lastSyncStatus: "error",
+    lastSyncSummary: reason.slice(0, 120),
+  }).catch(() => {});
+  return { ok: false, status: 502, error: reason };
+}
+
+function buildEffectiveOfferPlan(
+  incoming: Parameters<typeof planOfferSync>[0],
+  pageIncoming: Parameters<typeof planOfferSync>[0],
+  existing: ExistingOfferWithId[],
+  updatePolicy?: string,
+) {
+  const rawPlan = planOfferSync(pageIncoming, existing);
+  // P1-p: 分页模式下 pageIncoming 只是切片，staleLocalOnly 必须基于全量 incoming 计算。
+  const isPaginated = pageIncoming.length !== incoming.length;
+  const incomingNames = isPaginated ? new Set(incoming.map((o) => o.name)) : null;
+  const staleLocalOnly = incomingNames
+    ? existing.filter((e) => !incomingNames.has(e.name)).length
+    : rawPlan.staleLocalOnly;
+  return updatePolicy === "create_only"
+    ? { ...rawPlan, staleLocalOnly, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
+    : { ...rawPlan, staleLocalOnly };
+}
+
 export async function runNetworkOfferSync(
   env: Env,
   networkId: string,
@@ -292,19 +345,12 @@ export async function runNetworkOfferSync(
   }
   const { page: pageIncoming, nextCursor } = sliceOffersPage(incoming, opts.cursor, opts.pageSize);
   const existing = await loadExistingOffers(env.DB, networkId);
-  const rawPlan = planOfferSync(pageIncoming, existing);
-  // P1-p: 分页模式下 pageIncoming 只是切片，staleLocalOnly 必须基于全量 incoming 计算，
-  // 避免把其他页的本地 Offer 误计为 staleLocalOnly。
-  const isPaginated = pageIncoming.length !== incoming.length;
-  const incomingNames = isPaginated ? new Set(incoming.map((o) => o.name)) : null;
-  const staleLocalOnly = incomingNames
-    ? existing.filter((e) => !incomingNames.has(e.name)).length
-    : rawPlan.staleLocalOnly;
-  const plan =
-    cfg.updatePolicy === "create_only"
-      ? { ...rawPlan, staleLocalOnly, update: [], unchanged: [...rawPlan.unchanged, ...rawPlan.update] }
-      : { ...rawPlan, staleLocalOnly };
-  if (opts.apply === true && cfg.updatePolicy !== "preview_only") {
+  const shouldApply = opts.apply === true && cfg.updatePolicy !== "preview_only";
+  const circuitErr = await tripZeroOfferCircuitIfNeeded(env, networkId, cfg, incoming.length, existing, shouldApply);
+  if (circuitErr) return circuitErr;
+
+  const plan = buildEffectiveOfferPlan(incoming, pageIncoming, existing, cfg.updatePolicy);
+  if (shouldApply) {
     const applied = await applyOfferPlan(env, networkId, plan, existing);
     const skippedNote = applied.statusSkippedLocal > 0 ? ` (${applied.statusSkippedLocal} local status kept)` : "";
     await writeConnectorConfig(env.DOMAIN_CONFIG_CACHE, networkId, {

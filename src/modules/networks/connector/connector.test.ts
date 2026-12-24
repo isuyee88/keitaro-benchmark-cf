@@ -655,4 +655,54 @@ describe("connector/offer-sync D1 integration (P1-o & P1-q)", () => {
       DB.close();
     }
   });
+
+  it("honors sync_locked_fields and trips 0-offer circuit breaker on apply (#1871 Phase 2)", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net Lock', 'active')").run();
+      await DB.prepare(
+        `INSERT INTO offers (id, name, url, status, status_source, sync_locked_fields, payout, currency, network_id)
+         VALUES (30, 'LockedOffer', 'https://locked.example/', 'paused', 'synced', '["url","payout","status"]', 9.5, 'USD', '1')`,
+      ).run();
+      await writeConnectorConfig(kv as never, "1", {
+        kind: "generic_csv",
+        offersUrl: "https://net.example/offers.csv",
+      });
+
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async () =>
+        new Response("name,url,status,payout,currency\nLockedOffer,https://remote.example/,active,1.0,EUR\n", {
+          status: 200,
+        })) as typeof fetch;
+      try {
+        const res = await runNetworkOfferSync({ DB, DOMAIN_CONFIG_CACHE: kv } as never, "1", { apply: true });
+        expect(res.ok).toBe(true);
+        const row = (await DB.prepare(
+          "SELECT url, status, payout, currency FROM offers WHERE id = 30",
+        ).first()) as Record<string, unknown>;
+        // url/status/payout are locked; only unlocked currency updates to EUR
+        expect(row).toEqual({
+          url: "https://locked.example/",
+          status: "paused",
+          payout: 9.5,
+          currency: "EUR",
+        });
+
+        // Activate offer and return empty CSV → 0-offer circuit breaker aborts with 502
+        await DB.prepare("UPDATE offers SET status = 'active' WHERE id = 30").run();
+        globalThis.fetch = (async () => new Response("name,url,status,payout\n", { status: 200 })) as typeof fetch;
+        const tripped = await runNetworkOfferSync({ DB, DOMAIN_CONFIG_CACHE: kv } as never, "1", { apply: true });
+        expect(tripped.ok).toBe(false);
+        if (!tripped.ok) {
+          expect(tripped.status).toBe(502);
+          expect(tripped.error).toContain("circuit breaker");
+        }
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    } finally {
+      DB.close();
+    }
+  });
 });

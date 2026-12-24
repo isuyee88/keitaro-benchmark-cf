@@ -2,8 +2,10 @@ import type { Env } from "../../types";
 import { executeSql, queryAll, queryOne, type DbLike } from "../../infra/db";
 import { decryptCredential } from "../credential-vault";
 import { isAllowedOutboundPostbackDestination } from "../outbound-url";
+import { validOfferUrl } from "../offer-url";
 import { sendFeishuAlarmCard, type FeishuAlarmCard } from "../feishu-alarm";
 import { fetchImpactOffers } from "./impact";
+import { hasZeroOfferCircuitTrip, parseOfferLockedFields, resolveSyncedOfferFields } from "./offer-lock-policy";
 import { fetchPartnerBoostOffers } from "./partnerboost";
 import type { ExternalOfferRecord, NetworkSyncAdapter, NetworkSyncResult } from "./types";
 
@@ -23,6 +25,7 @@ interface ExistingOfferRow {
   payout: number;
   currency: string;
   status: string;
+  status_source?: string | null;
   country?: string | null;
   values_json?: string | null;
   metadata_json?: string | null;
@@ -49,16 +52,6 @@ function emptySyncResult(
     message,
     affectedOfferIds: [],
   };
-}
-
-function parseLockedFields(raw: string | null | undefined): Set<string> {
-  if (!raw) return new Set();
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.map((x) => String(x))) : new Set();
-  } catch {
-    return new Set();
-  }
 }
 
 function parseJsonRecord(raw: string | null | undefined): Record<string, unknown> {
@@ -155,10 +148,13 @@ async function upsertSyncedOffer(
   networkId: string,
   rec: ExternalOfferRecord,
   nowIso: string,
-): Promise<{ outcome: "inserted" | "updated" | "locked_partial"; offerId: string | null }> {
+): Promise<{ outcome: "inserted" | "updated" | "locked_partial" | "skipped_invalid"; offerId: string | null }> {
+  if (!validOfferUrl(rec.url)) {
+    return { outcome: "skipped_invalid", offerId: null };
+  }
   const existing = await queryOne<ExistingOfferRow>(
     db,
-    `SELECT id, name, url, payout, currency, status, country, values_json, metadata_json, sync_locked_fields
+    `SELECT id, name, url, payout, currency, status, status_source, country, values_json, metadata_json, sync_locked_fields
        FROM offers
       WHERE CAST(network_id AS TEXT) = ? AND external_offer_id = ? AND archived_at IS NULL
       LIMIT 1`,
@@ -168,8 +164,8 @@ async function upsertSyncedOffer(
     const valuesJson = mergeOfferValuesJson(null, rec, new Set());
     const insertRes = await executeSql(
       db,
-      `INSERT INTO offers (name, url, payout, currency, status, country, network_id, offer_type, redirect_type, values_json, external_offer_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'affiliate', '302', ?, ?, ?, ?)`,
+      `INSERT INTO offers (name, url, payout, currency, status, status_source, country, network_id, offer_type, redirect_type, values_json, external_offer_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'synced', ?, ?, 'affiliate', '302', ?, ?, ?, ?)`,
       [
         rec.name,
         rec.url,
@@ -188,12 +184,13 @@ async function upsertSyncedOffer(
     return { outcome: "inserted", offerId };
   }
 
-  const locked = parseLockedFields(existing.sync_locked_fields);
+  const locked = parseOfferLockedFields(existing.sync_locked_fields, existing.status_source);
+  const resolved = resolveSyncedOfferFields(
+    { url: existing.url, status: existing.status, payout: existing.payout, currency: existing.currency },
+    { url: rec.url, status: rec.status, payout: rec.payout, currency: rec.currency },
+    locked,
+  );
   const nextName = locked.has("name") ? existing.name : rec.name;
-  const nextUrl = locked.has("url") ? existing.url : rec.url;
-  const nextPayout = locked.has("payout") ? existing.payout : rec.payout;
-  const nextCurrency = locked.has("currency") ? existing.currency : rec.currency;
-  const nextStatus = locked.has("status") ? existing.status : rec.status;
   const nextCountry = locked.has("country") ? (existing.country ?? null) : (rec.country ?? existing.country ?? null);
   const nextValues = mergeOfferValuesJson(existing.values_json, rec, locked);
   await executeSql(
@@ -202,7 +199,17 @@ async function upsertSyncedOffer(
         SET name = ?, url = ?, payout = ?, currency = ?, status = ?, country = ?,
             values_json = ?, updated_at = ?
       WHERE id = ?`,
-    [nextName, nextUrl, nextPayout, nextCurrency, nextStatus, nextCountry, nextValues, nowIso, existing.id],
+    [
+      nextName,
+      resolved.url,
+      resolved.payout ?? existing.payout,
+      resolved.currency ?? existing.currency,
+      resolved.status,
+      nextCountry,
+      nextValues,
+      nowIso,
+      existing.id,
+    ],
   );
   return { outcome: locked.size > 0 ? "locked_partial" : "updated", offerId: String(existing.id) };
 }
@@ -232,7 +239,7 @@ async function fetchOffersWithBreaker(
     "SELECT id FROM offers WHERE CAST(network_id AS TEXT) = ? AND status = 'active' AND archived_at IS NULL LIMIT 1",
     [networkId],
   );
-  if (records.length === 0 && activeRows.length > 0) {
+  if (hasZeroOfferCircuitTrip(records.length, activeRows.length > 0)) {
     const reason = "Upstream returned 0 offers while active offers exist; circuit breaker aborted sync";
     await recordSyncLog(db, networkId, "circuit_open", reason, nowIso);
     await notifyCircuitBreaker(env, network.name, networkId, reason, fetchImpl);
@@ -254,6 +261,7 @@ async function applySyncedOffersBatch(
   const affectedOfferIds = new Set<string>();
   for (const rec of records) {
     const { outcome, offerId } = await upsertSyncedOffer(db, networkId, rec, nowIso);
+    if (outcome === "skipped_invalid") continue;
     if (offerId) affectedOfferIds.add(offerId);
     if (outcome === "inserted") inserted++;
     else {
