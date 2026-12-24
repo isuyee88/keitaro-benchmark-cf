@@ -21,6 +21,8 @@ dashboard.use("*", requireAdmin);
 const MAX_RECENT_LIMIT = 50;
 const DEFAULT_RECENT_LIMIT = 10;
 const MAX_CAMPAIGNS_OPTIONS = 2000;
+/** Per-section safety timeout so one stalled AE/D1 query never blocks the entire bootstrap response (#1872). */
+export const DASHBOARD_SECTION_TIMEOUT_MS = 12_000;
 
 type SectionResult<T> = { ok: true; data: T } | { ok: false; error: string };
 type CampaignsSectionData = { rows: Array<{ id: string; name: string }>; truncated: boolean };
@@ -161,10 +163,19 @@ function parseBootstrapParams(
 }
 
 async function runSection<T>(c: Context<{ Bindings: Env }>, fn: () => Promise<T>): Promise<SectionResult<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return { ok: true, data: await fn() };
+    const data = await Promise.race([
+      fn(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("dashboard section timed out")), DASHBOARD_SECTION_TIMEOUT_MS);
+      }),
+    ]);
+    return { ok: true, data };
   } catch {
     return { ok: false, error: safeQueryError(c).error };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
