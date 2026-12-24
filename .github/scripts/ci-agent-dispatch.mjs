@@ -46,10 +46,11 @@ export function parseAgentOrigin({ prBody = "", commitMessage = "", prTitle = ""
 }
 
 /**
- * Resolve logical agent session key from PR body or commit message markers.
- * Supports `<!-- agent-session: <key> -->` and `Agent-Session: <key>` trailer.
+ * Resolve logical agent session key from workflow_dispatch inputs, PR body, or commit message markers.
  */
-export function parseAgentSession({ prBody = "", commitMessage = "" } = {}) {
+export function parseAgentSession({ inputSession = "", prBody = "", commitMessage = "" } = {}) {
+  const trimmedInput = String(inputSession || "").trim();
+  if (/^[a-z0-9._:-]{1,64}$/i.test(trimmedInput)) return trimmedInput.toLowerCase();
   const sources = [prBody, commitMessage];
   for (const src of sources) {
     if (!src) continue;
@@ -62,11 +63,12 @@ export function parseAgentSession({ prBody = "", commitMessage = "" } = {}) {
 }
 
 /**
- * Resolve reply-to agent email from PR body or commit message markers (reply-to-sender, no whitelist).
- * Supports `<!-- agent-email: user@example.com -->` and `Agent-Email: user@example.com`.
+ * Resolve reply-to agent email from workflow_dispatch inputs, PR body, or commit message markers.
  */
-export function parseAgentEmail({ prBody = "", commitMessage = "" } = {}) {
+export function parseAgentEmail({ inputEmail = "", prBody = "", commitMessage = "" } = {}) {
   const emailRe = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  const trimmedInput = String(inputEmail || "").trim();
+  if (emailRe.test(trimmedInput)) return trimmedInput.toLowerCase();
   const sources = [prBody, commitMessage];
   for (const src of sources) {
     if (!src) continue;
@@ -79,9 +81,11 @@ export function parseAgentEmail({ prBody = "", commitMessage = "" } = {}) {
 }
 
 /**
- * Resolve report ID from PR body / commit message markers, or synthesize `rep_<runId>_<runAttempt>`.
+ * Resolve report ID from workflow_dispatch inputs, PR body / commit message markers, or synthesize `rep_<runId>_<runAttempt>`.
  */
-export function parseReportId({ prBody = "", commitMessage = "", runId = "", runAttempt = "1" } = {}) {
+export function parseReportId({ inputReportId = "", prBody = "", commitMessage = "", runId = "", runAttempt = "1" } = {}) {
+  const trimmedInput = String(inputReportId || "").trim();
+  if (/^[a-z0-9._:-]{1,64}$/i.test(trimmedInput)) return trimmedInput;
   const sources = [prBody, commitMessage];
   for (const src of sources) {
     if (!src) continue;
@@ -247,10 +251,12 @@ async function collectRunJobSummary({ repo, token, runId }) {
     if (!res.ok) return { fetched: false, totalJobs: 0, failedJobs: [] };
     const data = await res.json();
     const allJobs = Array.isArray(data.jobs) ? data.jobs : [];
-    const failed = allJobs.filter((j) => j.conclusion === "failure").slice(0, 5);
+    const failed = allJobs.filter((j) => j.conclusion === "failure" || j.conclusion === "cancelled").slice(0, 5);
     const failedJobs = [];
     for (const job of failed) {
-      const failedSteps = (job.steps || []).filter((s) => s.conclusion === "failure").map((s) => s.name);
+      const failedSteps = (job.steps || [])
+        .filter((s) => s.conclusion === "failure" || s.conclusion === "cancelled")
+        .map((s) => s.name);
       let excerpt = "";
       try {
         const logRes = await ghFetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, token);
@@ -297,6 +303,7 @@ async function notifyWebhook({
   runAttempt,
   workflowName,
   conclusion,
+  triggerEvent = "",
   headBranch,
   headSha,
   runUrl,
@@ -321,6 +328,7 @@ async function notifyWebhook({
   const payload = JSON.stringify({
     action: "completed",
     agent_origin: agentOrigin,
+    ...(triggerEvent ? { trigger_event: triggerEvent } : {}),
     ...(agentEmail ? { agent_email: agentEmail } : {}),
     ...(agentSession ? { agent_session: agentSession, session_key: agentSession } : {}),
     ...(reportId ? { report_id: reportId } : {}),
@@ -329,6 +337,7 @@ async function notifyWebhook({
       id: Number(runId || Date.now()),
       run_attempt: Number(runAttempt || 1),
       name: workflowName || "CI",
+      ...(triggerEvent ? { event: triggerEvent } : {}),
       conclusion,
       head_branch: headBranch,
       head_sha: headSha,
@@ -367,14 +376,21 @@ async function notifyWebhook({
 }
 
 async function main() {
+  if (String(process.env.SKIP_NOTIFY || "").toLowerCase() === "true") {
+    console.log("SKIP_NOTIFY=true; skipping dispatch.");
+    return;
+  }
   const repo = process.env.GITHUB_REPOSITORY || "";
   const token = process.env.GITHUB_TOKEN || "";
   const runId = process.env.GITHUB_RUN_ID || "";
   const runAttempt = process.env.GITHUB_RUN_ATTEMPT || "1";
   const workflowName = process.env.WORKFLOW_NAME || process.env.GITHUB_WORKFLOW || "CI";
+  const triggerEvent = process.env.TRIGGER_EVENT || process.env.GITHUB_EVENT_NAME || "";
   const serverUrl = process.env.GITHUB_SERVER_URL || "https://github.com";
   const runUrl = `${serverUrl}/${repo}/actions/runs/${runId}`;
-  const conclusion = process.env.CONCLUSION === "success" ? "success" : "failure";
+  const rawConclusion = String(process.env.CONCLUSION || "").trim().toLowerCase();
+  const allowedConclusions = new Set(["success", "failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
+  const conclusion = allowedConclusions.has(rawConclusion) ? rawConclusion : "failure";
   const headBranch = process.env.HEAD_BRANCH || process.env.GITHUB_REF_NAME || "";
   const headSha = process.env.HEAD_SHA || process.env.GITHUB_SHA || "";
 
@@ -386,12 +402,17 @@ async function main() {
   });
 
   const { prBody, prTitle, commitMessage } = await fetchOriginContext({ repo, token, prNum, headSha });
-  const agentOrigin = parseAgentOrigin({ prBody, prTitle, commitMessage, headBranch });
-  const agentEmail = parseAgentEmail({ prBody, commitMessage });
-  const agentSession = parseAgentSession({ prBody, commitMessage });
-  const reportId = parseReportId({ prBody, commitMessage, runId, runAttempt });
+  const inputEmail = process.env.INPUT_AGENT_EMAIL || "";
+  const inputSession = process.env.INPUT_AGENT_SESSION || "";
+  const inputReportId = process.env.INPUT_REPORT_ID || "";
+
+  const agentOrigin =
+    inputEmail || inputSession ? "gemini" : parseAgentOrigin({ prBody, prTitle, commitMessage, headBranch });
+  const agentEmail = parseAgentEmail({ inputEmail, prBody, commitMessage });
+  const agentSession = parseAgentSession({ inputSession, prBody, commitMessage });
+  const reportId = parseReportId({ inputReportId, prBody, commitMessage, runId, runAttempt });
   console.log(
-    `Detected agent_origin=${agentOrigin}, agent_email=${agentEmail || "none"}, agent_session=${agentSession || "none"}, report_id=${reportId || "none"}, prNum=${prNum}, conclusion=${conclusion}`,
+    `Detected agent_origin=${agentOrigin}, agent_email=${agentEmail || "none"}, agent_session=${agentSession || "none"}, report_id=${reportId || "none"}, trigger=${triggerEvent || "unknown"}, prNum=${prNum}, conclusion=${conclusion}`,
   );
 
   const jobSummary =
@@ -406,8 +427,6 @@ async function main() {
   }
   const failedJobs = jobSummary.failedJobs;
 
-  // If origin is Gemini and CI failed on a PR, post the extracted error log directly as a new PR comment
-  // so Gemini can read it via public/PR comments after receiving the email notification.
   if (conclusion !== "success" && agentOrigin === "gemini" && prNum > 0 && failedJobs.length > 0) {
     const body = buildErrorCommentBody({
       workflowName,
@@ -432,6 +451,7 @@ async function main() {
     runAttempt,
     workflowName,
     conclusion,
+    triggerEvent,
     headBranch,
     headSha,
     runUrl,

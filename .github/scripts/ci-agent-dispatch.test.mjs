@@ -21,7 +21,11 @@ test("parseAgentOrigin detects HTML marker, trailer, and fallback hints", () => 
   assert.equal(parseAgentOrigin({ prBody: "normal PR" }), "unknown");
 });
 
-test("parseAgentSession detects HTML marker and trailer and ignores absent values", () => {
+test("parseAgentSession detects workflow_dispatch input, HTML marker, and trailer", () => {
+  assert.equal(
+    parseAgentSession({ inputSession: "C_Session_01", prBody: "<!-- agent-session: other -->" }),
+    "c_session_01",
+  );
   assert.equal(
     parseAgentSession({ prBody: "hello\n<!-- agent-session: Track-P0-Perf-1891 -->" }),
     "track-p0-perf-1891",
@@ -30,13 +34,21 @@ test("parseAgentSession detects HTML marker and trailer and ignores absent value
   assert.equal(parseAgentSession({ prBody: "normal PR" }), "");
 });
 
-test("parseAgentEmail extracts valid reply-to email from HTML marker or trailer", () => {
+test("parseAgentEmail prefers workflow_dispatch input over PR body or commit trailer", () => {
+  assert.equal(
+    parseAgentEmail({ inputEmail: "Family2@Gmail.com", prBody: "<!-- agent-email: fallback@gmail.com -->" }),
+    "family2@gmail.com",
+  );
   assert.equal(parseAgentEmail({ prBody: "<!-- agent-email: UserA@Gmail.com -->" }), "usera@gmail.com");
   assert.equal(parseAgentEmail({ commitMessage: "fix: x\n\nAgent-Email: userb@example.com" }), "userb@example.com");
   assert.equal(parseAgentEmail({ prBody: "<!-- agent-email: not-an-email -->" }), "");
 });
 
-test("parseReportId extracts explicit report id or synthesizes from runId/attempt", () => {
+test("parseReportId prefers workflow_dispatch input, then markers, then synthesizes", () => {
+  assert.equal(
+    parseReportId({ inputReportId: "rep-dispatch-1", prBody: "<!-- agent-report-id: rep-pr -->" }),
+    "rep-dispatch-1",
+  );
   assert.equal(parseReportId({ prBody: "<!-- agent-report-id: rep-20261224-01 -->" }), "rep-20261224-01");
   assert.equal(parseReportId({ commitMessage: "Report-Id: rep-custom-9" }), "rep-custom-9");
   assert.equal(parseReportId({ runId: "51566116884", runAttempt: "2" }), "rep_51566116884_2");

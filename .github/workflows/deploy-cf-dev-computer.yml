@@ -17,9 +17,13 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: read
+
 jobs:
   check-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: cf-dev-computer
