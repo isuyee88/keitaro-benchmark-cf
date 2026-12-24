@@ -28,6 +28,15 @@ export {
 } from "./flags";
 
 export {
+  selectFirstDefaultFlow,
+  selectFirstForcedFlow,
+  selectFlowByPriority,
+  selectRegularFlowByRotation,
+  type FlowPriorityCandidate,
+  type FlowRotationMode,
+} from "./flow-priority";
+
+export {
   compareShadowDecision,
   evaluateClickKernel,
   type ClickKernelDecision,

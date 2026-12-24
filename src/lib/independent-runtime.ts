@@ -9,16 +9,15 @@ import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponseAsync } from "./click-response";
 import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
-import { writeProgressionEvent } from "./progression-ae";
-import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../shared/progression-contract";
-import { validateDeliveryMacros } from "./landing-delivery/helpers";
+import type { ProgressionEvent } from "../../shared/progression-contract";
+import { emitRuntimeProgressionEvent, primary, unavailable, validateDeliveryMacros } from "./landing-delivery/helpers";
 import { campaignSignedOutboundParams } from "./runtime-outbound";
 import { networkOfferOutboundParams } from "./network-offer-parameters";
 import type { CampaignConfig } from "./campaign-config";
 import { safeIndependentOfferUrl as safeOfferUrl } from "./independent-offer-url";
 import type { VisitorPairedRow } from "./visitor-binding";
 import { pickWeightedItem } from "./click-flow-select";
-import { hotPathSession, prepareStmt, queryOne } from "../infra/db";
+import { prepareStmt, queryOne } from "../infra/db";
 import { emitOutboundSubId, type DeferTask } from "./outbound-subid";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
@@ -70,7 +69,6 @@ export type IndependentRuntimeResult =
       selectionStage: "before" | "after";
     }
   | { ok: false; reason: "unavailable" | "storage_unavailable" };
-const unavailable = (): IndependentRuntimeResult => ({ ok: false, reason: "unavailable" });
 export class RuntimeStorageError extends Error {}
 async function storageRead<T>(read: () => Promise<T>): Promise<T> {
   try {
@@ -80,7 +78,6 @@ async function storageRead<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 const ct3 = createCt3();
-const primary = (db: D1Database) => (typeof db.withSession === "function" ? hotPathSession(db) : db);
 type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
 export type RuntimeOfferVersion = Pick<
   FlowRuntimeVersion,
@@ -181,40 +178,22 @@ function observe(
   enabled: boolean,
   nowMs: number,
 ): void {
-  // #530 ordinal11：dry-run 不写 progression 观察（即使 caller 提供了 generation）。
-  if (context.dryRun) return;
-  const generation = context.captureGeneration;
-  if (
-    !enabled ||
-    !generation ||
-    !/^[A-Za-z0-9:_-]{1,128}$/.test(generation) ||
-    generation.startsWith("probe:") ||
-    typeof env.PROGRESSION_AE?.writeDataPoint !== "function"
-  )
-    return;
-  const kind = actualOfferId ? "offer_visit" : "landing_view";
-  try {
-    writeProgressionEvent(env.PROGRESSION_AE, {
-      schema: PROGRESSION_SCHEMA,
-      kind,
-      eventId: crypto.randomUUID(),
-      clickId: rootClickId,
-      campaignId: version.campaignId,
-      flowId: version.flowId,
-      landingId,
-      actualOfferId,
-      sourceId,
-      occurredAt: new Date(nowMs).toISOString(),
-      flowSchemaRevision: version.schemaRevision,
-      selectionStage: version.offerSelection === "before_click" ? "before" : "after",
-      captureGeneration: generation,
-      responseKind,
-      ...context.dimensions,
-      fromLanding: kind === "offer_visit" && landingId !== "",
-    });
-  } catch {
-    /* An observation failure never causes a duplicate navigation or automatic retry. */
-  }
+  emitRuntimeProgressionEvent(env, {
+    dryRun: context.dryRun,
+    enabled,
+    captureGeneration: context.captureGeneration,
+    clickId: rootClickId,
+    campaignId: version.campaignId,
+    flowId: version.flowId,
+    schemaRevision: version.schemaRevision,
+    offerSelection: version.offerSelection,
+    sourceId,
+    landingId,
+    actualOfferId,
+    responseKind,
+    dimensions: context.dimensions,
+    nowMs,
+  });
 }
 
 export async function prepareRuntimeOfferResponse(
