@@ -16,11 +16,17 @@ type RemoteDevConfigInput = {
   analytics?: object;
 };
 
+type PreservedVars<T extends RemoteDevConfigInput> = (NonNullable<T["vars"]> extends Record<string, infer V>
+  ? Record<string, V | string>
+  : Record<string, string>) & {
+  ENVIRONMENT: "prod";
+};
+
 type RemoteDevConfigOutput<T extends RemoteDevConfigInput> = Omit<
   T,
   "vars" | "d1_databases" | "kv_namespaces" | "analytics_engine_datasets" | "analytics"
 > & {
-  vars: Record<string, unknown> & { ENVIRONMENT: "prod" };
+  vars: PreservedVars<T>;
   d1_databases?: Array<object & { remote: true }>;
   kv_namespaces?: Array<object & { remote: true }>;
   analytics_engine_datasets?: Array<object & { remote: true }>;
@@ -31,7 +37,7 @@ export function remoteDevConfig<T extends RemoteDevConfigInput>(config: T): Remo
   // Plugin config() merges arrays by concatenation, so supply one complete config file instead.
   return {
     ...config,
-    vars: { ...config.vars, ENVIRONMENT: "prod" },
+    vars: { ...config.vars, ENVIRONMENT: "prod" } as PreservedVars<T>,
     d1_databases: config.d1_databases?.map((binding) => ({ ...binding, remote: true })),
     kv_namespaces: config.kv_namespaces?.map((binding) => ({ ...binding, remote: true })),
     analytics_engine_datasets: config.analytics_engine_datasets?.map((binding) => ({ ...binding, remote: true })),

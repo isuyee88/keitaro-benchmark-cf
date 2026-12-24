@@ -90,6 +90,7 @@ export const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   rollup: "reports",
   cost: "reports",
   proposals: "reports",
+  rum: "reports",
   settings: "settings",
   users: "settings",
   branding: "settings",
@@ -97,12 +98,14 @@ export const OBJECT_BY_SEGMENT: Record<string, AuthObject | undefined> = {
   "tracking-links": "campaigns",
   simulate: "campaigns",
   placements: "campaigns",
+  "flow-capabilities": "flows",
   integrations: "integrations",
   archive: "maintenance",
   maintenance: "maintenance",
   system: "maintenance",
   metrics: "maintenance",
   logs: "maintenance",
+  slo: "maintenance",
   "ip-dbs": "maintenance",
 };
 
