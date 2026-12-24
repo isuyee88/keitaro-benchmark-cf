@@ -165,7 +165,9 @@ async function runRuntimeDependentWaves(
         try {
           const backfill = await backfillConversionDimensions(env, { limit: 20 });
           if (backfill.attempted)
-            console.log(JSON.stringify({ event: "conversion-dimensions-backfill", cron: controller.cron, ...backfill }));
+            console.log(
+              JSON.stringify({ event: "conversion-dimensions-backfill", cron: controller.cron, ...backfill }),
+            );
         } catch (error) {
           console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
         }
@@ -182,9 +184,7 @@ async function runMonitoringWave(controller: ScheduledController, env: Env, nowM
   try {
     const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
     if (monitoring.attempted > 0) {
-      console.log(
-        JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }),
-      );
+      console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }));
     }
   } catch {
     console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
