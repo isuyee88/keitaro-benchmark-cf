@@ -7,9 +7,8 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { executeSql, isUniqueError, queryAll, queryOne } from "../infra/db";
 import { apiKeysTableAvailable, registerUserApiKeyRoutes } from "./user-api-keys";
-import { adminClaimsOf, bearerToken } from "../lib/auth";
+import { auditActorOf } from "../lib/auth";
 import { writeAuditLogs, type AdminLogEntry } from "../lib/admin-logs";
-import { verifyJwt } from "../lib/jwt";
 import {
   AUTH_OBJECTS,
   ROLES,
@@ -91,10 +90,8 @@ async function currentUsername(c: {
   env: Env;
   get?: (key: string) => unknown;
 }): Promise<string | null> {
-  const fromCtx = adminClaimsOf(c as Parameters<typeof adminClaimsOf>[0])?.sub;
-  if (fromCtx) return fromCtx;
-  const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
-  return claims?.sub ?? null;
+  const actor = await auditActorOf(c, "");
+  return actor || null;
 }
 
 users.get("/", async (c) => {

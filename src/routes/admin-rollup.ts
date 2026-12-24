@@ -8,6 +8,7 @@ import { queryAll, queryOne } from "../infra/db";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
 import { parseLogSearch } from "../lib/log-search";
 import { rollupFreshnessSloHours } from "../lib/env-tuning";
+import { safeQueryError } from "../lib/query-error";
 
 export const adminRollup = new Hono<{ Bindings: Env }>();
 
@@ -70,8 +71,8 @@ adminRollup.post("/", async (c) => {
     const results = await runRollup(c.env, list);
     const failed = results.filter((r) => !r.ok).length;
     return c.json({ ok: failed === 0, hours: list, rows: results.reduce((n, r) => n + r.rows, 0), failed, results });
-  } catch (e: any) {
-    return c.json({ ok: false, error: e?.message || "rollup failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 

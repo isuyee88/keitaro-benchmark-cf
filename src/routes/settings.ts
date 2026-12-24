@@ -19,13 +19,13 @@ import {
 import { importUaRules } from "../../shared/bot-ua";
 import { refreshRuntimeSettings } from "../lib/runtime-settings";
 import { listSettingsAudit, writeSettingsAudit, AUDIT_VIEW_LIMIT, toAuditView } from "../lib/settings-audit";
-import { adminClaimsOf, bearerToken, isAdministratorClaims } from "../lib/auth";
-import { verifyJwt } from "../lib/jwt";
+import { adminClaimsOf, auditActorOf, isAdministratorClaims } from "../lib/auth";
 import { canAccess, parsePermissions, type Role } from "../lib/users";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
 import { bumpLiveConfigVersion } from "../lib/live-config-cache";
 import { normalizeBotIpLists } from "./bot-ua-settings";
 import { loadFxRates, upsertFxRates } from "../lib/fx-rates";
+import { safeQueryError } from "../lib/query-error";
 import { z } from "zod";
 
 export const settings = new Hono<{ Bindings: Env }>();
@@ -95,8 +95,8 @@ settings.get("/", async (c) => {
       // #1192 F2：仅当 administrator 或持有 settings:write 时返回明文 key；只读账号返回掩码。
       postback: postbackSection(canRevealKey, rawKey, hasKey),
     });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "settings query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -120,8 +120,8 @@ settings.get("/audit", async (c) => {
     }
     const rows = await listSettingsAudit(c.env, c.req.query("limit"));
     return c.json({ ok: true, rows });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "audit query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -147,8 +147,8 @@ settings.get("/fx-rates", async (c) => {
   try {
     const { rows, rates } = await loadFxRates(c.env);
     return c.json({ ok: true, rows, rates });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "fx-rates query failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -181,8 +181,8 @@ settings.put("/fx-rates", async (c) => {
     );
     const { rates } = await loadFxRates(c.env);
     return c.json({ ok: true, rows, rates });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "fx-rates write failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -308,8 +308,8 @@ async function recordSettingAudit(
   prevValue: string | null,
   value: Record<string, unknown>,
 ): Promise<void> {
-  const claims = await verifyJwt(bearerToken(c.req.header("authorization")) ?? "", c.env.ADMIN_JWT_SECRET);
-  await writeSettingsAudit(c.env, key, claims?.sub || "unknown", prevValue, value);
+  const actor = await auditActorOf(c, "unknown");
+  await writeSettingsAudit(c.env, key, actor, prevValue, value);
 }
 
 settings.put("/:key", async (c) => {
@@ -342,7 +342,7 @@ settings.put("/:key", async (c) => {
     // 操作者来自 requireAdmin 已验过的同一枚 JWT；解不出 sub 时记 "unknown"（不伪造身份）。
     await recordSettingAudit(c, key, prev?.value ?? null, finalValue);
     return c.json({ ok: true, key, value: finalValue });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "settings write failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });

@@ -14,6 +14,7 @@ import { parseLogFilters, readPostbackLogs } from "../lib/postback-log";
 import { parseLogSearch } from "../lib/log-search";
 import { retryPostbackOutboxItem } from "../lib/postback-outbox";
 import { batchInsertAdminLogs } from "../lib/admin-logs";
+import { safeQueryError } from "../lib/query-error";
 
 const escapeSqlLike = (value: string) => value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 
@@ -276,7 +277,7 @@ adminLogs.post("/clean", async (c) => {
   try {
     const res = await executeSql(c.env.DB, `DELETE FROM ${scope.table} WHERE updated_at < ?`, [before]);
     return c.json({ ok: true, scope: body.scope, deleted: res.changes, before });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "clean failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });

@@ -623,4 +623,57 @@ describe("syncCfRumVitals", () => {
       { request_path: "/c/promo", campaign_id: "11", landing_id: "" },
     ]);
   });
+
+  it("queries one UTC hour per GraphQL window and prunes stale cf_rum rows on clean re-sync (#1746 C1-5)", async () => {
+    const HOUR_2 = "2026-12-16T02:00:00.000Z";
+    const env = { DB: db, CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct" } as unknown as Env;
+    const multiHourFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        makeGraphQlResponse([
+          {
+            count: 10,
+            dimensions: { datetimeHour: HOUR, requestHost: "h.example", requestPath: "/keep" },
+            quantiles: { timeToFirstByteP75: 150_000 },
+          },
+          {
+            count: 5,
+            dimensions: { datetimeHour: HOUR, requestHost: "h.example", requestPath: "/stale" },
+            quantiles: { timeToFirstByteP75: 250_000 },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        makeGraphQlResponse([
+          {
+            count: 8,
+            dimensions: { datetimeHour: HOUR_2, requestHost: "h.example", requestPath: "/h2" },
+            quantiles: { timeToFirstByteP75: 180_000 },
+          },
+        ]),
+      );
+
+    const first = await syncCfRumVitals(env, [HOUR, HOUR_2], { fetchFn: multiHourFetch });
+    expect(multiHourFetch).toHaveBeenCalledTimes(2);
+    expect(first).toEqual({ attempted: true, fetchedRows: 3, upsertedRows: 3 });
+
+    // Re-sync HOUR without /stale: /stale should be pruned while HOUR_2 stays untouched
+    const resyncFetch = vi.fn().mockResolvedValueOnce(
+      makeGraphQlResponse([
+        {
+          count: 12,
+          dimensions: { datetimeHour: HOUR, requestHost: "h.example", requestPath: "/keep" },
+          quantiles: { timeToFirstByteP75: 140_000 },
+        },
+      ]),
+    );
+    await syncCfRumVitals(env, [HOUR], { fetchFn: resyncFetch });
+    const remaining = db.raw
+      .prepare("SELECT hour_utc, request_path, samples FROM rum_vitals_hourly ORDER BY hour_utc, request_path")
+      .all();
+    expect(remaining).toEqual([
+      { hour_utc: HOUR, request_path: "/keep", samples: 12 },
+      { hour_utc: HOUR_2, request_path: "/h2", samples: 8 },
+    ]);
+  });
 });

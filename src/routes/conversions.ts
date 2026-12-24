@@ -183,8 +183,8 @@ conversions.post("/import", async (c) => {
       }
     }
     return c.json({ ok: true, ...result });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "import failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
