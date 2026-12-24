@@ -44,15 +44,18 @@ interface ScheduleOptions {
 function createBatchSerializedDb(db: ScheduleEnv["DB"]): ScheduleEnv["DB"] {
   if (!db || typeof db.batch !== "function") return db;
   let queue: Promise<unknown> = Promise.resolve();
-  const serialized = {
-    prepare: (...args: Parameters<typeof db.prepare>) => db.prepare(...args),
-    batch: <T = unknown>(statements: Parameters<typeof db.batch>[0]) => {
-      const next = queue.then(() => db.batch<T>(statements));
-      queue = next.catch(() => undefined);
-      return next;
-    },
+  const serializedBatch = <T = unknown>(statements: Parameters<typeof db.batch>[0]) => {
+    const next = queue.then(() => db.batch<T>(statements));
+    queue = next.catch(() => undefined);
+    return next;
   };
-  return serialized as ScheduleEnv["DB"];
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop === "batch") return serializedBatch;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
 }
 
 function resolveScheduleOptions(
