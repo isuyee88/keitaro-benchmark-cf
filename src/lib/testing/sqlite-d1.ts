@@ -128,6 +128,8 @@ const MIGRATIONS = [
   "0098_flow_cap_leases.sql",
   // #1746 C1-6：cost_writeback 原子幂等运行记录表（expand-only）。
   "0099_cost_writeback_runs.sql",
+  // #1746 C2-5：postback_outbox 扩展多渠道出站列（s2s / fb_capi / tiktok_events / ga4_mp），expand-only。
+  "0100_postback_outbox_channel.sql",
 ];
 
 interface SqliteStatement {

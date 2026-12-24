@@ -9,6 +9,13 @@ import { sendPostbackRequests, type PostbackRequest, type PostbackResult } from 
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import type { OutboxRow } from "./postback-outbox";
 import { resolveMacroTarget, type MacroContextFallback } from "./postback-outbox-macros";
+import type { CapiSecretEnv } from "./capi/types";
+import { deliverCapiOutboxRow } from "./postback-outbox-capi";
+import {
+  checkOutboundHostBreaker,
+  recordOutboundHostFailure,
+  recordOutboundHostSuccess,
+} from "./outbound-host-breaker";
 
 export const DEFAULT_TIMEOUT_MS = 5000;
 const MAX_ATTEMPTS = 8;
@@ -25,6 +32,12 @@ export interface OutboxDeliveryDeps {
   macroContextFallback?: MacroContextFallback;
   /** 可选覆盖重试基础退避（ms，默认 15000ms）。 */
   baseRetryDelayMs?: number;
+  /** CAPI 渠道出站密钥上下文（#1746 C2-5）。 */
+  capiEnv?: CapiSecretEnv;
+  /** 可选自定义 fetch（CAPI 单测注入）。 */
+  fetchImpl?: typeof fetch;
+  /** 确定性时钟下是否启用按 host 熔断器（默认生产启用、deterministic 测试关闭除非显式开启）。 */
+  useHostBreaker?: boolean;
 }
 
 /** 延迟宏无法立即解析：尝试次数内延后（等上下文），超过则终态失败并留审计原因。 */
@@ -264,6 +277,46 @@ async function settleFailure(
   };
 }
 
+/** 目标 host 熔断中：释放租约回 pending 并延后至熔断窗口结束，避免空转消耗 subrequest（#1746 C2-10）。 */
+async function deferHostCircuitOpen(
+  db: D1Database,
+  row: OutboxRow,
+  openUntilMs: number,
+  deps: OutboxDeliveryDeps,
+): Promise<PostbackResult> {
+  const nowMs = deps.now();
+  const delaySec = Math.max(1, Math.ceil((openUntilMs - nowMs) / 1000));
+  const availableAt = new Date(openUntilMs).toISOString();
+  const nowIso = new Date(nowMs).toISOString();
+  const update = await executeSql(
+    db,
+    `UPDATE postback_outbox
+      SET state = 'pending', lease_token = NULL, lease_expires_at = NULL, attempts = attempts - 1,
+          available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
+          last_error = 'host_circuit_open',
+          updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
+    [
+      deps.deterministic ? availableAt : null,
+      `+${delaySec} seconds`,
+      deps.deterministic ? nowIso : null,
+      row.id,
+      row.lease_token,
+    ],
+  );
+  return {
+    url: row.url,
+    method: row.method,
+    latency: 0,
+    attempts: row.attempts - 1,
+    error: "host_circuit_open",
+    queueState: update.changes === 1 ? "deferred" : "lease_lost",
+    retryable: update.changes === 1,
+    terminal: false,
+    ...(update.changes === 1 ? { nextAttemptAt: availableAt } : {}),
+  };
+}
+
 /** 发送并落地终态：2xx → delivered；其余转 settleFailure 写 pending(backoff) 或 failed。 */
 async function finishSend(
   db: D1Database,
@@ -272,10 +325,17 @@ async function finishSend(
   remainingMs: number,
   deps: OutboxDeliveryDeps,
 ): Promise<PostbackResult> {
+  const breakerActive = deps.useHostBreaker ?? !deps.deterministic;
   const [result] = await sendPostbackRequests([request], remainingMs, 0);
   const finishedAtMs = deps.now();
   const finishedAt = new Date(finishedAtMs).toISOString();
   const delivered = result.status !== undefined && result.status >= 200 && result.status < 300;
+  if (breakerActive) {
+    const isTransientHostFault =
+      result.error !== "invalid_outbound_url" && (result.status === undefined || result.status >= 500);
+    if (isTransientHostFault) recordOutboundHostFailure(request.url, finishedAtMs);
+    else recordOutboundHostSuccess(request.url);
+  }
 
   if (delivered) {
     const update = await executeSql(
@@ -308,12 +368,15 @@ async function finishSend(
   return settleFailure(db, row, result, finishedAtMs, deps);
 }
 
-/** 投递单条已领取 outbox 任务（claimOne 与投递解耦；scope/conversionIds 校验在入口层）。 */
+/** 投递单条已领取 outbox 任务（按 channel 分派 s2s / CAPI；scope 校验在入口层）。 */
 export async function deliverOutboxRow(
   db: D1Database,
   row: OutboxRow,
   deps: OutboxDeliveryDeps,
 ): Promise<PostbackResult> {
+  if (row.channel && row.channel !== "s2s") {
+    return deliverCapiOutboxRow(db, row, deps);
+  }
   // Older versions persisted an inbound callback reference as an outbound target.
   if (row.entity_type === "network_id") return failNetworkReference(db, row);
   const remainingMs = Math.min(deps.timeoutMs, deps.deadline - deps.now());
@@ -325,6 +388,11 @@ export async function deliverOutboxRow(
 
   const macro = await resolveMacroTarget(db, row, deps.macroContextFallback);
   if (macro.kind === "defer") return deferMacroUnresolved(db, row, macro.reason, guardAtMs, deps.deterministic);
+  const breakerActive = deps.useHostBreaker ?? !deps.deterministic;
+  if (breakerActive) {
+    const breaker = checkOutboundHostBreaker(macro.sendUrl, guardAtMs);
+    if (breaker.open && breaker.openUntilMs) return deferHostCircuitOpen(db, row, breaker.openUntilMs, deps);
+  }
   const request: PostbackRequest = {
     url: macro.sendUrl,
     method: row.method,

@@ -19,6 +19,7 @@ import {
 import { buildPlatformPayload, providerEndpoint } from "./payloads";
 import { createD1CapiStore } from "./store";
 import { isCapiPlatformPaused, readCapiCircuitBreakerState, recordCapiDispatchOutcome } from "../postback-anomaly";
+import { isUnifiedCapiOutboxEnabled } from "../postback-outbox-capi";
 import {
   CAPI_PLATFORMS,
   type CapiAttempt,
@@ -250,6 +251,7 @@ export async function sendTestEvent(
  * Cron auto-dispatch entry point: reads CAPI config and runs `runCapiDispatch` for every enabled platform.
  */
 export async function runCapiAutoDispatch(env: Env, options: CapiAutoDispatchOptions = {}): Promise<DispatchSummary[]> {
+  if (isUnifiedCapiOutboxEnabled(env)) return [];
   const config = await readCapiConfig(env.DB);
   const enabledPlatforms = CAPI_PLATFORMS.filter((platform) => config[platform].enabled);
   if (enabledPlatforms.length === 0) return [];
