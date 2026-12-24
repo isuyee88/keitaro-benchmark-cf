@@ -15,9 +15,10 @@ import {
   type FlowClickSource,
 } from "./flow-click-ledger-query";
 import { executeBatch, prepareStmt } from "../infra/db";
+import { chunkItems, d1ResultRows, d1StatementChanged, SQLITE_NOW_UTC } from "./hourly-snapshot-pipeline";
 
 type LedgerDb = Pick<D1Database, "prepare" | "batch">;
-const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const NOW = SQLITE_NOW_UTC;
 const CHUNK_SIZE = 40; // 84 bindings per statement; at most 29 publication statements.
 const SAFE = Number.MAX_SAFE_INTEGER;
 interface FlowClickHourLease {
@@ -51,11 +52,7 @@ export interface FlowClickHistory {
   };
   tail: { sinceIso: string; untilIso: string };
 }
-function resultRows(result: D1Result | undefined): Record<string, unknown>[] | null {
-  return result?.success === true && Array.isArray(result.results)
-    ? (result.results as Record<string, unknown>[])
-    : null;
-}
+const resultRows = d1ResultRows;
 
 /** Allocate the fence BEFORE reading AE. An older delayed query cannot replace a newer attempt. */
 export async function acquireFlowClickHour(
@@ -84,8 +81,7 @@ export async function acquireFlowClickHour(
     ]);
     const row = resultRows(result[2])?.[0];
     if (
-      result[1]?.success !== true ||
-      result[1].meta?.changes !== 1 ||
+      !d1StatementChanged(result[1]) ||
       !row ||
       row.latest_attempt_id !== attemptId ||
       !Number.isSafeInteger(row.fence) ||
@@ -146,23 +142,18 @@ function buildCountInserts(
   source: FlowClickSource,
   snapshotId: string,
 ): D1PreparedStatement[] {
-  const statements: D1PreparedStatement[] = [];
-  for (let start = 0; start < source.groups.length; start += CHUNK_SIZE) {
-    const chunk = source.groups.slice(start, start + CHUNK_SIZE);
+  return chunkItems(source.groups, CHUNK_SIZE).map((chunk) => {
     const supplied = chunk
       .map((_, i) => (i === 0 ? "SELECT ? AS flow_id, ? AS clicks" : "SELECT ?, ?"))
       .join(" UNION ALL ");
-    statements.push(
-      prepareStmt(
-        db,
-        `INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
+    return prepareStmt(
+      db,
+      `INSERT INTO flow_click_ledger_counts (snapshot_id,flow_id,clicks)
       SELECT ?,v.flow_id,v.clicks FROM (${supplied}) v
       WHERE EXISTS (SELECT 1 FROM flow_click_ledger_snapshots WHERE id=? AND hour_key=? AND fence=?)`,
-        [snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence],
-      ),
+      [snapshotId, ...chunk.flatMap((row) => [row.flowId, row.clicks]), snapshotId, lease.hourKey, lease.fence],
     );
-  }
-  return statements;
+  });
 }
 
 function verifyPublicationOutcome(
@@ -172,12 +163,7 @@ function verifyPublicationOutcome(
   source: FlowClickSource,
   snapshotId: string,
 ): FlowClickLedgerFailure | null {
-  if (
-    pointerResult?.success !== true ||
-    pointerResult.meta?.changes !== 1 ||
-    row?.published_snapshot_id !== snapshotId ||
-    row.fence !== lease.fence
-  )
+  if (!d1StatementChanged(pointerResult) || row?.published_snapshot_id !== snapshotId || row.fence !== lease.fence)
     return ledgerFailure(row && row.fence !== lease.fence ? "superseded" : "write_failed");
   if (
     row.group_count !== source.groups.length ||

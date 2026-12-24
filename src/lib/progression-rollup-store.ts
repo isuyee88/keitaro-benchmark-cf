@@ -10,6 +10,15 @@ import {
 } from "./progression-rollup-contract";
 import { decodeRollupGroups } from "./progression-rollup-query";
 import { executeBatch, executeSql, prepareStmt, queryAll, queryOne } from "../infra/db";
+import {
+  d1ResultRows,
+  d1StatementChanged,
+  executeChunkedD1Batch,
+  isCanonicalUtcIso,
+  isPipelineDeadlineExceeded,
+  SQLITE_LEASE_EXPIRES_30S,
+  SQLITE_NOW_UTC,
+} from "./hourly-snapshot-pipeline";
 
 export interface RollupLease {
   hourId: string;
@@ -19,8 +28,8 @@ export interface RollupLease {
 }
 type Result = { ok: true } | { ok: false; code: RollupFailure };
 type Acquisition = { ok: true; lease: RollupLease } | { ok: false; code: RollupFailure };
-const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
-const EXPIRES = "strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 seconds')";
+const NOW = SQLITE_NOW_UTC;
+const EXPIRES = SQLITE_LEASE_EXPIRES_30S;
 const IDENTITY =
   "namespace=? AND resource_role=? AND event_schema=? AND time_axis=? AND campaign_id=? AND capture_generation=? AND hour_start_utc=?";
 const CHUNK_SIZE = 50;
@@ -44,11 +53,7 @@ const failure = (code: RollupFailure): { ok: false; code: RollupFailure } => ({ 
 const id = (value: unknown) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 const numeric = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
-const canonicalTime = (value: unknown): value is string => {
-  if (typeof value !== "string") return false;
-  const date = Date.parse(value);
-  return Number.isFinite(date) && new Date(date).toISOString() === value;
-};
+const canonicalTime = isCanonicalUtcIso;
 function identityValues(scope: RollupIdentity): string[] {
   return [
     scope.namespace,
@@ -69,11 +74,9 @@ function validLease(lease: RollupLease): boolean {
     lease.fence > 0
   );
 }
-function changed(result: D1Result | undefined): boolean {
-  return result?.success === true && result.meta?.changes === 1;
-}
+const changed = d1StatementChanged;
 function rows(result: D1Result | undefined): Record<string, unknown>[] {
-  return result?.success === true && Array.isArray(result.results) ? (result.results as Record<string, unknown>[]) : [];
+  return d1ResultRows(result) ?? [];
 }
 
 function consistentCounts(events: number, lpViews: number, lpClicks: number, offerVisits: number): boolean {
@@ -212,53 +215,45 @@ export async function writeRollupGroups(
   if (!validLease(lease)) return failure("lease_lost");
   if (!Array.isArray(groups) || groups.length > MAX_ROLLUP_GROUPS) return failure("group_overflow");
   if (!validGroups(groups)) return failure("source_invalid_response");
-  for (let start = 0; start < groups.length; start += CHUNK_SIZE) {
-    if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
-    try {
-      const result = await executeBatch(
+  const written = await executeChunkedD1Batch(
+    db,
+    groups,
+    (group) =>
+      prepareStmt(
         db,
-        groups.slice(start, start + CHUNK_SIZE).map((group) =>
-          prepareStmt(
-            db,
-            `INSERT INTO progression_stats_hourly
+        `INSERT INTO progression_stats_hourly
         (snapshot_id,group_key,flow_id,landing_id,actual_offer_id,source_id,flow_schema_revision,selection_stage,from_landing,events,lp_views,lp_clicks,offer_visits)
         SELECT s.id,?,?,?,?,?,?,?,?,?,?,?,? FROM progression_rollup_snapshots s JOIN progression_rollup_hours h ON h.id=s.hour_id
         WHERE s.id=? AND s.hour_id=? AND s.fence=? AND s.state='building' AND s.expected_group_count IS NOT NULL
           AND h.fence=s.fence AND h.lease_owner=? AND h.latest_attempt_id=s.id AND h.lease_expires_at>${NOW}`,
-            [
-              group.groupKey,
-              group.flowId,
-              group.landingId,
-              group.actualOfferId,
-              group.sourceId,
-              group.flowSchemaRevision,
-              group.selectionStage,
-              group.fromLanding ? 1 : 0,
-              group.events,
-              group.lpViews,
-              group.lpClicks,
-              group.offerVisits,
-              lease.snapshotId,
-              lease.hourId,
-              lease.fence,
-              lease.owner,
-            ],
-          ),
-        ),
-      );
-      if (result.length !== Math.min(CHUNK_SIZE, groups.length - start) || !result.every(changed))
-        return failure("lease_lost");
-    } catch {
-      return failure("write_failed");
-    }
-  }
-  return { ok: true };
+        [
+          group.groupKey,
+          group.flowId,
+          group.landingId,
+          group.actualOfferId,
+          group.sourceId,
+          group.flowSchemaRevision,
+          group.selectionStage,
+          group.fromLanding ? 1 : 0,
+          group.events,
+          group.lpViews,
+          group.lpClicks,
+          group.offerVisits,
+          lease.snapshotId,
+          lease.hourId,
+          lease.fence,
+          lease.owner,
+        ],
+      ),
+    { chunkSize: CHUNK_SIZE, deadlineAt, requireAllChanged: true },
+  );
+  return written.ok ? { ok: true } : failure(written.code);
 }
 
 /** CAS pointer, seal header, and inspect the result in one rollback-capable transaction. */
 export async function publishRollup(db: D1Database, lease: RollupLease, deadlineAt?: number): Promise<Result> {
   if (!validLease(lease)) return failure("lease_lost");
-  if (deadlineAt !== undefined && Date.now() >= deadlineAt) return failure("deadline_exceeded");
+  if (isPipelineDeadlineExceeded(deadlineAt)) return failure("deadline_exceeded");
   // Inspect the bounded actual immutable candidate before attempting any CAS.
   // Validation of the caller's array alone does not prove persisted rows agree.
   try {
