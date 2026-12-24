@@ -5,26 +5,12 @@ import { writeProgressionEvent } from "../lib/progression-ae";
 import { emptyProgressionProbeBody } from "../lib/progression-probe-body";
 import { inspectProgression, progressionDataset } from "../lib/progression-query";
 import type { Env } from "../types";
+import { checkAdminRateLimit, readWorkerVersionMetadata } from "./progression-helpers";
 import { progressionRollupDiagnostic } from "./progression-rollup-diagnostic";
 
 export const analyticsProgression = new Hono<{ Bindings: Env }>();
 analyticsProgression.use("*", requireAdmin);
 analyticsProgression.route("/rollup-diagnostic", progressionRollupDiagnostic);
-
-async function limited(env: Env, key: string): Promise<"allowed" | "limited" | "unavailable"> {
-  try {
-    // Dedicated per-admin key shares the existing 10/minute binding, never the login bucket.
-    const outcome = await env.ADMIN_RATE_LIMITER.limit({ key });
-    return outcome.success === true ? "allowed" : "limited";
-  } catch {
-    return "unavailable";
-  }
-}
-
-function workerVersion(env: Env) {
-  const version = env.CF_VERSION_METADATA;
-  return version ? { id: version.id, tag: version.tag, timestamp: version.timestamp } : null;
-}
 
 analyticsProgression.get("/status", async (c) => {
   const params = new URL(c.req.url).searchParams;
@@ -36,22 +22,22 @@ analyticsProgression.get("/status", async (c) => {
   ) {
     return c.json({ ok: false, reason: "invalid_query", captureState: "not_enabled" }, 400);
   }
-  const limit = await limited(c.env, adminRateLimitKey(c, "analytics-progression"));
+  const limit = await checkAdminRateLimit(c.env, adminRateLimitKey(c, "analytics-progression"));
   if (limit !== "allowed") {
-    if (limit === "limited") c.header("Retry-After", "60");
+    if (limit === "rate_limited") c.header("Retry-After", "60");
     return c.json(
       {
         ok: false,
         queryState: "unavailable",
         captureState: "not_enabled",
-        reason: limit === "limited" ? "rate_limited" : "limiter_unavailable",
+        reason: limit,
       },
-      limit === "limited" ? 429 : 503,
+      limit === "rate_limited" ? 429 : 503,
     );
   }
   const status = await inspectProgression(c.env, probeIds[0]);
   const ready = status.queryState === "ready";
-  return c.json({ ok: ready, ...status, workerVersion: workerVersion(c.env) }, ready ? 200 : 503);
+  return c.json({ ok: ready, ...status, workerVersion: readWorkerVersionMetadata(c.env) }, ready ? 200 : 503);
 });
 
 analyticsProgression.post("/probe", async (c) => {
@@ -60,13 +46,10 @@ analyticsProgression.post("/probe", async (c) => {
     return c.json({ ok: false, status: 404 }, 404);
   if (new URL(c.req.url).search !== "" || !(await emptyProgressionProbeBody(c.req.raw)))
     return c.json({ ok: false, reason: "invalid_probe_request" }, 400);
-  const limit = await limited(c.env, adminRateLimitKey(c, "analytics-progression"));
+  const limit = await checkAdminRateLimit(c.env, adminRateLimitKey(c, "analytics-progression"));
   if (limit !== "allowed") {
-    if (limit === "limited") c.header("Retry-After", "60");
-    return c.json(
-      { ok: false, captureState: "not_enabled", reason: limit === "limited" ? "rate_limited" : "limiter_unavailable" },
-      limit === "limited" ? 429 : 503,
-    );
+    if (limit === "rate_limited") c.header("Retry-After", "60");
+    return c.json({ ok: false, captureState: "not_enabled", reason: limit }, limit === "rate_limited" ? 429 : 503);
   }
   if (typeof c.env.PROGRESSION_AE?.writeDataPoint !== "function")
     return c.json({ ok: false, captureState: "not_enabled", reason: "binding_missing" }, 503);
@@ -116,7 +99,7 @@ analyticsProgression.post("/probe", async (c) => {
       pointsSubmitted: 2,
       ingestion: "unconfirmed",
       captureState: "not_enabled",
-      workerVersion: workerVersion(c.env),
+      workerVersion: readWorkerVersionMetadata(c.env),
     },
     202,
   );

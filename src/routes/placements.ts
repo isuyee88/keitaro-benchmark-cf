@@ -9,10 +9,10 @@ import {
   DEFAULT_PLACEMENT_RULE,
   computeCampaignLpCtrBaseline,
   evaluatePlacementRule,
-  getEffectivePlacementRule,
   listPlacementAuditLogs,
   listPlacementRules,
   listPlacementStats,
+  loadEffectivePlacementRuleResolver,
   runPlacementStopLossCron,
   unblockPlacement,
   upsertPlacementRule,
@@ -89,15 +89,10 @@ placements.post("/evaluate", async (c) => {
     limit: 500,
   });
   const baselines = computeCampaignLpCtrBaseline(stats);
-  const ruleCache = new Map<string, Awaited<ReturnType<typeof getEffectivePlacementRule>>>();
+  const resolveRule = await loadEffectivePlacementRuleResolver(c.env.DB);
   const matches = [];
   for (const s of stats) {
-    let rule = ruleCache.get(s.campaignId);
-    if (!rule) {
-      rule = await getEffectivePlacementRule(c.env.DB, s.campaignId);
-      ruleCache.set(s.campaignId, rule);
-    }
-    const m = evaluatePlacementRule(s, baselines.get(s.campaignId) ?? 0, rule);
+    const m = evaluatePlacementRule(s, baselines.get(s.campaignId) ?? 0, resolveRule(s.campaignId));
     if (m) matches.push(m);
   }
   return c.json({ ok: true, dryRunMode: true, evaluated: stats.length, matches });

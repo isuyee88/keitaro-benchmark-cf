@@ -195,14 +195,21 @@ export function notificationsCacheTtlSeconds(env?: Partial<Pick<Env, "NOTIFICATI
   return parseEnvInt(env?.NOTIFICATIONS_CACHE_TTL, 30, 5, 600);
 }
 
+/** Rollup 新鲜度 SLO 默认阈值（小时，SSOT）。 */
+export const DEFAULT_ROLLUP_FRESHNESS_SLO_HOURS = 3;
+/** Rollup 每次回看重算默认小时数（SSOT）。 */
+export const DEFAULT_ROLLUP_LOOKBACK_HOURS = 3;
+/** Cron 单子任务超时隔离默认上限（ms，SSOT）。 */
+export const DEFAULT_CRON_TASK_TIMEOUT_MS = 20_000;
+
 /** 8. Rollup 新鲜度 SLO 阈值（小时），默认 3h，允许 1..72h。 */
 export function rollupFreshnessSloHours(env?: Partial<Pick<Env, "ROLLUP_FRESHNESS_SLO_HOURS">>): number {
-  return parseEnvInt(env?.ROLLUP_FRESHNESS_SLO_HOURS, 3, 1, 72);
+  return parseEnvInt(env?.ROLLUP_FRESHNESS_SLO_HOURS, DEFAULT_ROLLUP_FRESHNESS_SLO_HOURS, 1, 72);
 }
 
 /** 9. Rollup 每次回看重算的完整小时数，默认 3h，允许 1..24h。 */
 export function rollupLookbackHours(env?: Partial<Pick<Env, "ROLLUP_LOOKBACK_HOURS">>): number {
-  return parseEnvInt(env?.ROLLUP_LOOKBACK_HOURS, 3, 1, 24);
+  return parseEnvInt(env?.ROLLUP_LOOKBACK_HOURS, DEFAULT_ROLLUP_LOOKBACK_HOURS, 1, 24);
 }
 
 /** #1191 D5：高增长 D1 表保留天数环境变量覆盖（默认 30/90/180/365 天，允许 1..3650 天）。 */
@@ -229,7 +236,7 @@ export function retentionDaysFromEnv(
 
 /** 10. Cron 单子任务超时隔离上限（ms），默认 20000ms，允许 3000..60000ms。 */
 export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS">>): number {
-  return parseEnvInt(env?.CRON_TASK_TIMEOUT_MS, 20_000, 3_000, 60_000);
+  return parseEnvInt(env?.CRON_TASK_TIMEOUT_MS, DEFAULT_CRON_TASK_TIMEOUT_MS, 3_000, 60_000);
 }
 
 /** 11. Offer 容量高水位（用量 ≥90%）动态收窄缓存 TTL（ms），默认 15000ms（15s），允许 3..300s。 */

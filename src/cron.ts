@@ -3,7 +3,11 @@
 // 重算前几小时以吸收 AE 迟到数据（UPSERT 幂等，不会重复计数）。见 docs/m5-rollup-plan.md。
 import type { Env } from "./types";
 import { executeBatch, prepareStmt, queryOne } from "./infra/db";
-import { backfillConversionIntervalMinutes } from "./lib/env-tuning";
+import {
+  DEFAULT_CRON_TASK_TIMEOUT_MS,
+  DEFAULT_ROLLUP_LOOKBACK_HOURS,
+  backfillConversionIntervalMinutes,
+} from "./lib/env-tuning";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
@@ -16,10 +20,10 @@ import { runPeriodicCronTasks } from "./cron/five-minute-tasks";
 import { runHourlyCronTasks } from "./cron/hourly-tasks";
 
 /** 每次重算的完整小时数：当前小时不计；越大越能吸收迟到数据，但 AE 查询/ D1 写也越多。 */
-export const ROLLUP_LOOKBACK_HOURS = 3;
+export const ROLLUP_LOOKBACK_HOURS = DEFAULT_ROLLUP_LOOKBACK_HOURS;
 
 /** #975 单子任务超时隔离上限（ms），防止任一慢任务拖垮整条 Cron 链路。 */
-export const CRON_TASK_TIMEOUT_MS = 20_000;
+export const CRON_TASK_TIMEOUT_MS = DEFAULT_CRON_TASK_TIMEOUT_MS;
 
 export async function runWithTimeout<T>(
   task: Promise<T> | ((signal: AbortSignal) => Promise<T>),

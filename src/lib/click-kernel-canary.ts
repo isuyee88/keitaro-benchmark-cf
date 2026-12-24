@@ -300,6 +300,15 @@ export function compileBundleFromLiveConfig(
   });
 }
 
+function shouldFallbackFromCanaryDecision(decision: ClickKernelDecision): boolean {
+  if (decision.outcome !== "not_found") return false;
+  // Capped offers (absent from `live.uncappedOffers`) and v2/independent flows (pools stored in
+  // `flow_runtime_versions`, `offerId: null`) cannot be resolved inside the uncapped-only bundle;
+  // fall back to Legacy rather than serving a false 404, while keeping kill-switch (`offer_blocked`)
+  // and explicit inactive/capped decisions fail-closed (#1746 C3-1).
+  return decision.reason === "offer_missing" || (decision.flowId !== null && decision.reason === "no_offer_target");
+}
+
 export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): CanaryKernelSelection | null {
   const flags = opts.resolvedFlags;
   const enabled = flags
@@ -321,6 +330,8 @@ export function trySelectFlowWithClickKernel(opts: TrySelectCanaryInput): Canary
     filterDeps: opts.filterDeps,
     blockedOfferIds,
   });
+
+  if (shouldFallbackFromCanaryDecision(decision)) return null;
 
   const selectedFlow =
     decision.outcome === "not_found" || !decision.flowId
