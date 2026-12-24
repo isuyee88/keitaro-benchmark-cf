@@ -29,14 +29,21 @@ export function parseEnvNumber(raw: string | number | undefined, fallback: numbe
   return n;
 }
 
+/** #1746 E-1：跨 env-tuning 与 v1-runtime-config 共享的权威默认阈值常量（SSOT）。 */
+export const DEFAULT_SLO_CLICK_P95_MS = 200;
+export const DEFAULT_SLO_CACHE_HIT_PCT = 99.5;
+export const DEFAULT_CONFIG_SELECTOR_MEMO_MS = 5_000;
+export const DEFAULT_REPORT_CACHE_TTL_SEC = 120;
+export const DEFAULT_CAPACITY_HIGH_WATERMARK_TTL_SEC = 15;
+
 /** #1196 SLO：302 首跳 P95 阈值（ms，默认 200，允许 50..5000）。 */
 export function sloClickP95Ms(env?: Partial<Pick<Env, "SLO_CLICK_P95_MS">>): number {
-  return parseEnvInt(env?.SLO_CLICK_P95_MS, 200, 50, 5_000);
+  return parseEnvInt(env?.SLO_CLICK_P95_MS, DEFAULT_SLO_CLICK_P95_MS, 50, 5_000);
 }
 
 /** #1196 SLO：缓存命中率目标（%，默认 99.5，允许 0..100）。 */
 export function sloCacheHitPct(env?: Partial<Pick<Env, "SLO_CACHE_HIT_PCT">>): number {
-  return parseEnvNumber(env?.SLO_CACHE_HIT_PCT, 99.5, 0, 100);
+  return parseEnvNumber(env?.SLO_CACHE_HIT_PCT, DEFAULT_SLO_CACHE_HIT_PCT, 0, 100);
 }
 
 /** #1196 SLO：Rollup 新鲜度阈值（ms，默认 3h=10_800_000，允许 60_000..90 天）。 */
@@ -88,7 +95,7 @@ export function configSelectorMemoMs(env?: Partial<Pick<Env, "CONFIG_SELECTOR_ME
   // 运行时调参（Flagship）优先：与 env 同名变量，改值即验证、无需重部署。
   const tuned = getRuntimeTunablesSync()?.configSelectorMemoMs;
   if (tuned !== undefined) return tuned;
-  return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, 5_000, 500, 60_000);
+  return parseEnvInt(env?.CONFIG_SELECTOR_MEMO_MS, DEFAULT_CONFIG_SELECTOR_MEMO_MS, 500, 60_000);
 }
 
 /**
@@ -155,9 +162,9 @@ export function backfillConversionIntervalMinutes(
 /** 2. 报表即时缓存 TTL（s），默认 120s，允许 10..3600s。 */
 export function reportCacheTtlSeconds(env?: Partial<Pick<Env, "REPORT_CACHE_TTL">>, overrideSeconds?: number): number {
   if (typeof overrideSeconds === "number" && Number.isFinite(overrideSeconds)) {
-    return parseEnvInt(overrideSeconds, 120, 10, 3_600);
+    return parseEnvInt(overrideSeconds, DEFAULT_REPORT_CACHE_TTL_SEC, 10, 3_600);
   }
-  return parseEnvInt(env?.REPORT_CACHE_TTL, 120, 10, 3_600);
+  return parseEnvInt(env?.REPORT_CACHE_TTL, DEFAULT_REPORT_CACHE_TTL_SEC, 10, 3_600);
 }
 
 /** 3. 统计概览缓存 TTL（s），默认 60s，允许 10..1800s。 */
@@ -229,7 +236,7 @@ export function cronTaskTimeoutMs(env?: Partial<Pick<Env, "CRON_TASK_TIMEOUT_MS"
 export function capacityHighWatermarkTtlMs(env?: Partial<Pick<Env, "CAPACITY_HIGH_WATERMARK_TTL_SEC">>): number {
   const tuned = getRuntimeTunablesSync()?.capacityHighWatermarkTtlSeconds;
   if (tuned !== undefined) return tuned * 1000;
-  return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, 15, 3, 300) * 1000;
+  return parseEnvInt(env?.CAPACITY_HIGH_WATERMARK_TTL_SEC, DEFAULT_CAPACITY_HIGH_WATERMARK_TTL_SEC, 3, 300) * 1000;
 }
 // #1187 D1 F3：容量「独立 cap 短 TTL」判定为**不新增** CAPACITY_SLOT_TTL_SEC（等价已有机制，避免重复造死开关）：
 // 1) 近满（用量 ≥90%、未触顶）场景已被上方 capacityHighWatermarkTtlMs（默认 15s）覆盖——打满前的最后一段

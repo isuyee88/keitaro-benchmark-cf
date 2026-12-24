@@ -113,6 +113,57 @@ describe("click-kernel-shadow (Phase 3 zero-side-effect shadow adapter)", () => 
     expect(events[1].mismatchedFields).toEqual(["flowId", "offerId"]);
   });
 
+  it("evaluates uniqueness flow rules accurately when filterDeps.unique is supplied (#1746 C3-7)", () => {
+    const events: ClickKernelShadowEvent[] = [];
+    const cfg = makeLiveConfig()!;
+    cfg.flows[0].filters = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "uniqueness", mode: "IS", values: ["true"] }],
+    });
+    const input = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/camp-shadow-1"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+
+    const withoutDeps = runClickKernelShadowCompare({
+      campaignId: "camp-shadow-1",
+      clickId: "clk-uniq-1",
+      liveConfig: cfg,
+      input,
+      legacy: {
+        outcome: "offer",
+        flowId: "flow-us",
+        offerId: "offer-us",
+        landingId: null,
+        directUrl: null,
+        actionType: null,
+      },
+      emit: (ev) => events.push(ev),
+    });
+    expect(withoutDeps?.matched).toBe(false);
+
+    const withDeps = runClickKernelShadowCompare({
+      campaignId: "camp-shadow-1",
+      clickId: "clk-uniq-2",
+      liveConfig: cfg,
+      input,
+      filterDeps: { unique: true },
+      legacy: {
+        outcome: "offer",
+        flowId: "flow-us",
+        offerId: "offer-us",
+        landingId: null,
+        directUrl: null,
+        actionType: null,
+      },
+      emit: (ev) => events.push(ev),
+    });
+    expect(withDeps?.matched).toBe(true);
+    expect(events[1].mismatchedFields).toEqual([]);
+  });
+
   it("never throws when liveConfig is missing or emitter throws (strict zero side-effect)", () => {
     const emit = vi.fn(() => {
       throw new Error("logger down");

@@ -22,6 +22,7 @@ import {
   buildCookieRecentVisits,
   historyAuthorized,
   resolveHistoryAllowed,
+  selectOrderedDefaultFlow,
   tryKernelCanarySelection,
 } from "./flow-selection-guards";
 export { buildCookieRecentVisits, historyAuthorized };
@@ -269,7 +270,7 @@ async function selectTerminalFlowCandidate(
     )
     .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
   const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
-  const defaultFlow = flows.find((f) => f.isDefault === 1 && f.state === "active");
+  const defaultFlow = selectOrderedDefaultFlow(flows);
   const regulars = activeMatching.filter((f) => f.isDefault === 0);
   const rotation = campaignCfg?.flowRotation ?? "weighted";
   const { hasV2, controls: sideEffectControls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);

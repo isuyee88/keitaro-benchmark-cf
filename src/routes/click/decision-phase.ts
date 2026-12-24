@@ -61,6 +61,10 @@ function createShadowDecisionReporter(
             clickId,
             liveConfig: live,
             input: normalizedInput,
+            filterDeps: {
+              unique: evaluated ? uniqueness.unique : null,
+              env: state.env,
+            },
             legacy: {
               outcome: legacyOutcome,
               flowId: value.flowId || null,

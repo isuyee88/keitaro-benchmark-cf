@@ -60,11 +60,21 @@ describe("V1 L3b Runtime Config Governance (/api/v1/runtime-config)", () => {
     expect(res.headers.get("cache-control")).toContain("no-store");
     const body = (await res.json()) as {
       ok: boolean;
-      data: { version: number; values: { SLO_CLICK_P95_MS: number; AUTO_DAILY_BUDGET_CAP_USD: number } };
+      data: {
+        version: number;
+        values: {
+          SLO_CLICK_P95_MS: number;
+          REPORT_CACHE_TTL_SEC: number;
+          SNAPSHOT_MEMO_TTL_MS: number;
+          AUTO_DAILY_BUDGET_CAP_USD: number;
+        };
+      };
     };
     expect(body.ok).toBe(true);
     expect(body.data.version).toBe(0);
-    expect(body.data.values.SLO_CLICK_P95_MS).toBe(120);
+    expect(body.data.values.SLO_CLICK_P95_MS).toBe(200);
+    expect(body.data.values.REPORT_CACHE_TTL_SEC).toBe(120);
+    expect(body.data.values.SNAPSHOT_MEMO_TTL_MS).toBe(5_000);
     expect(body.data.values.AUTO_DAILY_BUDGET_CAP_USD).toBe(500);
   });
 

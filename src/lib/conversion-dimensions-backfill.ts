@@ -13,21 +13,10 @@
  */
 import type { Env } from "../types";
 import { fetchClickSnapshotRowsFromAe, safeJsonObject } from "./click-snapshot-ae";
-import { chunkedInQuery, executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
+import { chunkedInQuery, executeBatch, prepareStmt, queryAll } from "../infra/db";
+import { syncConversionDimsByConversionClick, type ConversionDimensionPatch } from "./conversion-dimensions-write";
 
-export interface ClickDimensionSnapshot {
-  country: string | null;
-  device: string | null;
-  os: string | null;
-  browser: string | null;
-  subId1: string | null;
-  subId2: string | null;
-  subId3: string | null;
-  subId4: string | null;
-  subId5: string | null;
-  site: string | null;
-  mobileOperator: string | null;
-}
+export type ClickDimensionSnapshot = ConversionDimensionPatch;
 
 export function parseClickDimensions(row: Record<string, unknown>): ClickDimensionSnapshot {
   const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -160,41 +149,12 @@ export async function backfillConversionDimensions(
   return { attempted: rows.length, updated, missingClickIds: [...missingClickIds], retired };
 }
 
-const WRITE_DIMS_SQL = `UPDATE conversions SET
-  country = COALESCE(NULLIF(country, ''), ?),
-  device = COALESCE(NULLIF(device, ''), ?),
-  os = COALESCE(NULLIF(os, ''), ?),
-  browser = COALESCE(NULLIF(browser, ''), ?),
-  sub_id_1 = COALESCE(NULLIF(sub_id_1, ''), ?),
-  sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
-  sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
-  sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
-  sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?),
-  site = COALESCE(NULLIF(site, ''), ?),
-  mobile_operator = COALESCE(NULLIF(mobile_operator, ''), ?)
-WHERE conversion_id = ? AND click_id = ?`;
-
 async function writeRowDimensions(
   env: Env,
   row: { conversion_id: string; click_id: string },
   d: ClickDimensionSnapshot,
 ): Promise<boolean> {
-  const res = await executeSql(env.DB!, WRITE_DIMS_SQL, [
-    d.country,
-    d.device,
-    d.os,
-    d.browser,
-    d.subId1,
-    d.subId2,
-    d.subId3,
-    d.subId4,
-    d.subId5,
-    d.site,
-    d.mobileOperator,
-    row.conversion_id,
-    row.click_id,
-  ]);
-  return Number(res?.changes ?? 0) > 0;
+  return syncConversionDimsByConversionClick(env.DB!, d, row.conversion_id, row.click_id);
 }
 
 const RETIRE_CLICK_SQL = `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')

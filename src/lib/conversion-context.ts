@@ -3,6 +3,7 @@ import type { Env } from "../types";
 import { readClickContext } from "./click-context-store";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
+import { prepareSyncConversionDimsByCampaignClick, type ConversionDimensionPatch } from "./conversion-dimensions-write";
 
 /** Added to the same conversion batch, after S2S changes() is consumed. */
 export function conversionContextJobStatement(db: D1Database, conversionId: string): D1PreparedStatement {
@@ -85,19 +86,7 @@ function dimensionRowValues(value: CapturedContext): Array<string | null> {
   ];
 }
 
-export interface ExtractedConversionDimensions {
-  country: string | null;
-  device: string | null;
-  os: string | null;
-  browser: string | null;
-  subId1: string | null;
-  subId2: string | null;
-  subId3: string | null;
-  subId4: string | null;
-  subId5: string | null;
-  mobileOperator: string | null;
-  site: string | null;
-}
+export type ExtractedConversionDimensions = ConversionDimensionPatch;
 
 /** 把 ClickContext 的维度字段展开为 conversions 冗余列对象（供 postback 同步直写与异步 job 复用）。 */
 export function extractConversionDimensions(value: CapturedContext): ExtractedConversionDimensions {
@@ -136,24 +125,12 @@ async function submitCapturedContext(
       token,
     ],
   );
-  // 同步把 ClickContext 里的设备/国家/SubID1..5/运营商回写到 conversions 冗余维度列，
-  // 供报表/趋势直接按任意维度聚合转化（仅补空值，不覆盖已显式写入的值）。
-  const syncConvDims = prepareStmt(
+  // 同步把 ClickContext 里的设备/国家/SubID1..5/运营商/站点回写到 conversions 冗余维度列（SSOT）。
+  const syncConvDims = prepareSyncConversionDimsByCampaignClick(
     env.DB,
-    `UPDATE conversions
-       SET country = COALESCE(NULLIF(country, ''), ?),
-           device = COALESCE(NULLIF(device, ''), ?),
-           os = COALESCE(NULLIF(os, ''), ?),
-           browser = COALESCE(NULLIF(browser, ''), ?),
-           sub_id_1 = COALESCE(NULLIF(sub_id_1, ''), ?),
-           sub_id_2 = COALESCE(NULLIF(sub_id_2, ''), ?),
-           sub_id_3 = COALESCE(NULLIF(sub_id_3, ''), ?),
-           sub_id_4 = COALESCE(NULLIF(sub_id_4, ''), ?),
-           sub_id_5 = COALESCE(NULLIF(sub_id_5, ''), ?),
-           mobile_operator = COALESCE(NULLIF(mobile_operator, ''), ?),
-           site = COALESCE(NULLIF(site, ''), ?)
-     WHERE campaign_id = ? AND click_id = ?`,
-    [...dimensionRowValues(value), job.campaign_id, job.click_id],
+    extractConversionDimensions(value),
+    job.campaign_id,
+    job.click_id,
   );
   const update = prepareStmt(
     env.DB,
