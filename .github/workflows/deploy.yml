@@ -213,6 +213,16 @@ jobs:
             echo "- CI 门禁：${{ steps.gate.outcome }}"
             echo "- 发布：${{ steps.deploy.outcome }}"
             echo "- 发布后核验：${{ steps.verify_active.outcome }}"
+            echo "- 计划发布身份：evidenceMode=bypass（不能作为 strict reader floor）"
+            echo ""
+            if [ "${{ steps.deploy.outcome }}" = "failure" ]; then
+              echo "发布器返回失败。先检查发布日志及已有收据中的 failedStep、uploadAttempted、recovery。"
+              echo "若已尝试上传或上传结果未知，先按原收据核对 Cloudflare 权威活跃版本和恢复结果；目标已激活时禁止重传，其余情况按原收据恢复，不得盲目重发。"
+            elif [ "${{ steps.verify_active.outcome }}" = "failure" ]; then
+              echo "发布命令已执行，发布后核验失败。只读核对 Cloudflare 权威活跃版本和健康接口；目标已激活时禁止重传，结果未知时按原收据恢复，不得盲目重发。"
+            else
+              echo "部署前置步骤失败。查看 CI 门禁、目标 SHA、凭据和 setup-workspace 的日志。"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Notify Cloudflare CI Origin Router & Agent Diagnostics
