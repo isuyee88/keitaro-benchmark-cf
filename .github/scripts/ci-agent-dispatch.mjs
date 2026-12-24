@@ -62,6 +62,38 @@ export function parseAgentSession({ prBody = "", commitMessage = "" } = {}) {
 }
 
 /**
+ * Resolve reply-to agent email from PR body or commit message markers (reply-to-sender, no whitelist).
+ * Supports `<!-- agent-email: user@example.com -->` and `Agent-Email: user@example.com`.
+ */
+export function parseAgentEmail({ prBody = "", commitMessage = "" } = {}) {
+  const emailRe = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  const sources = [prBody, commitMessage];
+  for (const src of sources) {
+    if (!src) continue;
+    const htmlMatch = src.match(/<!--\s*agent-email:\s*([^\s>]+)\s*-->/i);
+    if (htmlMatch && emailRe.test(htmlMatch[1])) return htmlMatch[1].toLowerCase();
+    const trailerMatch = src.match(/^\s*Agent-Email:\s*([^\s]+)/im);
+    if (trailerMatch && emailRe.test(trailerMatch[1])) return trailerMatch[1].toLowerCase();
+  }
+  return "";
+}
+
+/**
+ * Resolve report ID from PR body / commit message markers, or synthesize `rep_<runId>_<runAttempt>`.
+ */
+export function parseReportId({ prBody = "", commitMessage = "", runId = "", runAttempt = "1" } = {}) {
+  const sources = [prBody, commitMessage];
+  for (const src of sources) {
+    if (!src) continue;
+    const htmlMatch = src.match(/<!--\s*agent-report-id:\s*([a-z0-9._:-]{1,64})\s*-->/i);
+    if (htmlMatch) return htmlMatch[1];
+    const trailerMatch = src.match(/^\s*(?:Agent-Report-Id|Report-Id):\s*([a-z0-9._:-]{1,64})/im);
+    if (trailerMatch) return trailerMatch[1];
+  }
+  return runId ? `rep_${runId}_${runAttempt || "1"}` : "";
+}
+
+/**
  * Extract high-signal error lines (Playwright, Vitest, TypeScript, ESLint, etc.) from raw job logs.
  */
 export function extractFailureExcerpt(rawLog, maxChars = MAX_EXCERPT_PER_JOB) {
@@ -104,17 +136,22 @@ export function buildErrorCommentBody({
   headBranch,
   headSha,
   agentOrigin,
+  agentEmail = "",
   agentSession = "",
+  reportId = "",
   failedJobs,
 }) {
   const shortSha = (headSha || "").slice(0, 8);
   const sessionSuffix = agentSession ? ` | **Session**: \`${agentSession}\`` : "";
+  const reportSuffix = reportId ? ` | **Report**: \`${reportId}\`` : "";
   const lines = [
     "<!-- agent-ci-error-log -->",
+    ...(agentEmail ? [`<!-- agent-email: ${agentEmail} -->`] : []),
     ...(agentSession ? [`<!-- agent-session: ${agentSession} -->`] : []),
+    ...(reportId ? [`<!-- agent-report-id: ${reportId} -->`] : []),
     `### CI 失败诊断日志（Origin: \`${agentOrigin}\`${agentSession ? `, Session: \`${agentSession}\`` : ""}）`,
     "",
-    `- **Workflow**: \`${workflowName}\` | **Branch**: \`${headBranch}\` | **SHA**: \`${shortSha}\`${sessionSuffix}`,
+    `- **Workflow**: \`${workflowName}\` | **Branch**: \`${headBranch}\` | **SHA**: \`${shortSha}\`${sessionSuffix}${reportSuffix}`,
     `- **Run**: [#${runId}](${runUrl})`,
     "",
   ];
@@ -265,7 +302,9 @@ async function notifyWebhook({
   runUrl,
   prNum,
   agentOrigin,
+  agentEmail = "",
   agentSession = "",
+  reportId = "",
   failedJobs,
 }) {
   const secret = (webhookSecret || "").trim();
@@ -282,7 +321,9 @@ async function notifyWebhook({
   const payload = JSON.stringify({
     action: "completed",
     agent_origin: agentOrigin,
+    ...(agentEmail ? { agent_email: agentEmail } : {}),
     ...(agentSession ? { agent_session: agentSession, session_key: agentSession } : {}),
+    ...(reportId ? { report_id: reportId } : {}),
     repository: { full_name: repo },
     workflow_run: {
       id: Number(runId || Date.now()),
@@ -346,9 +387,11 @@ async function main() {
 
   const { prBody, prTitle, commitMessage } = await fetchOriginContext({ repo, token, prNum, headSha });
   const agentOrigin = parseAgentOrigin({ prBody, prTitle, commitMessage, headBranch });
+  const agentEmail = parseAgentEmail({ prBody, commitMessage });
   const agentSession = parseAgentSession({ prBody, commitMessage });
+  const reportId = parseReportId({ prBody, commitMessage, runId, runAttempt });
   console.log(
-    `Detected agent_origin=${agentOrigin}, agent_session=${agentSession || "none"}, prNum=${prNum}, conclusion=${conclusion}`,
+    `Detected agent_origin=${agentOrigin}, agent_email=${agentEmail || "none"}, agent_session=${agentSession || "none"}, report_id=${reportId || "none"}, prNum=${prNum}, conclusion=${conclusion}`,
   );
 
   const jobSummary =
@@ -373,7 +416,9 @@ async function main() {
       headBranch,
       headSha,
       agentOrigin,
+      agentEmail,
       agentSession,
+      reportId,
       failedJobs,
     });
     await postPrComment({ repo, token, prNum, body });
@@ -392,7 +437,9 @@ async function main() {
     runUrl,
     prNum,
     agentOrigin,
+    agentEmail,
     agentSession,
+    reportId,
     failedJobs,
   });
 }

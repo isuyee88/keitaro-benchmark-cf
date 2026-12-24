@@ -1,8 +1,8 @@
-name: Agent CI Router (Conditional + Async E2E + Multi-Target)
+name: Agent CI Router (Manual / Dispatch Only)
 
+# CI 精简：日常 PR 门禁与诊断通知已统一收口至 ci.yml -> ci-agent-dispatch.mjs，
+# 不再在 pull_request 上重复跑全套 lint/typecheck/vitest/ops/e2e，保留手动与 repository_dispatch 入口。
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       target_agent:
@@ -39,10 +39,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 阶段 1：统一解析参数、PR 标签与 dispatch 载荷（使用 .node-version = 24）
-  # CI-B3：labeled 事件仅在添加 agent:* / ci:* 控制标签时触发，避免无关标签重复跑完整 CI 路由。
+  # 阶段 1：统一解析参数与 dispatch 载荷（使用 .node-version = 24）
   resolve:
-    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || startsWith(github.event.label.name, 'agent:') || startsWith(github.event.label.name, 'ci:')
     runs-on: ubuntu-latest
     outputs:
       target_agent: ${{ steps.policy.outputs.target_agent }}
@@ -88,16 +86,6 @@ jobs:
               skipUnit = Boolean(p.skip_unit);
               prNumber = String(p.pr_number || "");
               commitSha = p.commit_sha || commitSha;
-            } else if (eventName === "pull_request") {
-              const pr = payload.pull_request || {};
-              prNumber = String(pr.number || "");
-              commitSha = (pr.head && pr.head.sha) || commitSha;
-              const labels = (pr.labels || []).map((l) => String(l.name || "").toLowerCase());
-              if (labels.includes("agent:deepseek")) targetAgent = "deepseek";
-              if (labels.includes("agent:both")) targetAgent = "both";
-              if (labels.includes("ci:webhook-only")) runMode = "webhook_only";
-              if (labels.includes("ci:skip-e2e")) skipE2e = true;
-              if (labels.includes("ci:skip-unit")) skipUnit = true;
             }
 
             const lines = [
@@ -160,7 +148,7 @@ jobs:
             });
           '
 
-  # 阶段 2B：同步快门禁（1~2 分钟出结果，立刻汇报，绝不等 E2E）
+  # 阶段 2B：同步快门禁（手动/dispatch 触发时执行）
   fast-gate:
     needs: resolve
     if: needs.resolve.outputs.run_mode != 'webhook_only'
@@ -258,7 +246,7 @@ jobs:
           fi
           node ops/scripts/ci/pr-test-report.mjs "${ARGS[@]}"
 
-  # 阶段 3：后台异步 E2E（非阻塞；仅在 fast-gate 通过后启动；只在重试后仍失败时追报）
+  # 阶段 3：后台异步 E2E（非阻塞）
   async-e2e:
     needs: [resolve, fast-gate]
     if: needs.resolve.outputs.run_mode != 'webhook_only' && needs.resolve.outputs.skip_e2e != 'true'
