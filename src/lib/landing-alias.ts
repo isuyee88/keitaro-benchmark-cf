@@ -94,8 +94,11 @@ export async function invalidateLandingAliasIndex(env: Env, host?: string | null
   }
   const key = aliasIndexKey(host);
   cache?.invalidate(key);
-  if (typeof kv.delete === "function") {
-    await kv.delete(key).catch(() => undefined);
+  if (typeof kv.delete !== "function") return;
+  try {
+    await kv.delete(key);
+  } catch {
+    /* 缓存失效异常不阻断主写路径 */
   }
 }
 
