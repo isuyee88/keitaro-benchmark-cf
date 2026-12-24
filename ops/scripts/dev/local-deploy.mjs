@@ -179,7 +179,7 @@ export async function executeLocalDeploy({ identity, proof }, io) {
       recovery: recovery ?? null,
     });
     throw new Error(
-      `Local release failed${recovery ? `; recovery=${recovery.action}${recovery.rollback ? ", rollback confirmed" : ""}` : " before upload"}. ${error instanceof Error ? error.message : "Operation failed"}`,
+      `Local release failed${failedStep ? ` at ${failedStep}` : ""}${recovery ? `; recovery=${recovery.action}${recovery.rollback ? ", rollback confirmed" : ""}` : " before upload"}. ${error instanceof Error ? error.message : "Operation failed"}`,
       { cause: error },
     );
   } finally {

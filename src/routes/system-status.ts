@@ -176,8 +176,16 @@ function buildStatusComponents(
       status: aeOk ? `OK · ${n(aeClicks24h)} clicks / 24h` : "UNREACHABLE",
     },
     { name: "Durable Objects", detail: "UniqueShard", status: "BOUND" },
-    { name: "Cron", detail: "7 * * * * (hourly rollup)", status: agg.rollup ? "OK" : "UNKNOWN" },
+    { name: "Cron", detail: "5 * * * * (hourly rollup)", status: agg.rollup ? "OK" : "UNKNOWN" },
   ];
+}
+
+function runtimeVersionOf(env: Env): string {
+  const tag = env.CF_VERSION_METADATA?.tag?.trim();
+  if (tag) return tag;
+  const id = env.CF_VERSION_METADATA?.id?.trim();
+  if (id) return id;
+  return "0.1.0";
 }
 
 systemStatus.get("/", async (c) => {
@@ -198,7 +206,7 @@ systemStatus.get("/", async (c) => {
     ok: true,
     runtime: {
       environment: env.ENVIRONMENT || "unknown",
-      version: "0.1.0",
+      version: runtimeVersionOf(env),
       now: nowISO,
       schema: meta?.value ?? "unknown",
     },

@@ -27,6 +27,16 @@ interface ExportRow {
   format: string;
   size_bytes: number;
   content: string;
+  created_by: string | null;
+}
+
+/** #1746 E-7：非管理员 member 仅可访问本人创建的导出记录；administrator 与单管理员会话保持全量访问。 */
+function canAccessExport(claims: ReturnType<typeof adminClaimsOf>, createdBy: string | null | undefined): boolean {
+  if (!claims) return false;
+  if (claims.role !== "member") return true;
+  const actor = claims.sub?.trim() || "";
+  const owner = createdBy?.trim() || "";
+  return actor.length > 0 && owner.length > 0 && actor === owner;
 }
 
 const MAX_FILE_NAME = 255;
@@ -91,7 +101,9 @@ exports.get("/", async (c) => {
   c.header("Cache-Control", "no-store");
   const q = parseExportListQuery((key) => c.req.query(key));
   if (!q.ok) return c.json({ ok: false, status: 400, error: q.error }, 400);
-  const { limit, offset, requestedSnapshot, search, createdBy } = q;
+  const claims = adminClaimsOf(c);
+  const { limit, offset, requestedSnapshot, search } = q;
+  const createdBy = claims?.role === "member" ? claims.sub?.trim() || "__none__" : q.createdBy;
   const snapshotId =
     requestedSnapshot ??
     Number(
@@ -167,8 +179,15 @@ exports.post("/", async (c) => {
 exports.get("/:id/download", async (c) => {
   c.header("Cache-Control", "no-store");
   const id = c.req.param("id");
-  const row = await queryOne<ExportRow>(c.env.DB, "SELECT * FROM exported_reports WHERE id = ?", [id]);
+  const row = await queryOne<ExportRow>(
+    c.env.DB,
+    "SELECT id, file_name, format, size_bytes, content, created_by FROM exported_reports WHERE id = ?",
+    [id],
+  );
   if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  if (!canAccessExport(adminClaimsOf(c), row.created_by)) {
+    return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
+  }
 
   const enc = new TextEncoder();
   const bytes = enc.encode(row.content);
@@ -193,6 +212,15 @@ exports.get("/:id/download", async (c) => {
 exports.delete("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
   const id = c.req.param("id");
+  const row = await queryOne<{ id: string; created_by: string | null }>(
+    c.env.DB,
+    "SELECT id, created_by FROM exported_reports WHERE id = ?",
+    [id],
+  );
+  if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  if (!canAccessExport(adminClaimsOf(c), row.created_by)) {
+    return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
+  }
   const res = await executeSql(c.env.DB, "DELETE FROM exported_reports WHERE id = ?", [id]);
   if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
   const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
