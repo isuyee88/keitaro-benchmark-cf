@@ -115,7 +115,7 @@ describe("fetchDashboardBootstrap", () => {
     expect(res.supported).toBe(true);
     if (!res.supported) return;
     expect(res.summary).toEqual({ ok: true, data: expect.objectContaining({ clicks: 10, profit: 4 }) });
-    expect(res.series.ok).toBe(true);
+    expect(res.series?.ok).toBe(true);
     expect(res.panels.country).toEqual({
       ok: true,
       data: [expect.objectContaining({ name: "US", clicks: 10, uniques: 8 })],
@@ -131,5 +131,35 @@ describe("fetchDashboardBootstrap", () => {
     });
     expect(res.compareSummary).toEqual({ ok: false, error: "compare failed" });
     expect(res.compareSeries?.ok).toBe(true);
+  });
+
+  it("omits series when includeSeries is false (#1872)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          since: "2026-11-01T00:00:00Z",
+          bucket: "hour",
+          panels: {},
+        }),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchDashboardBootstrap({
+      sinceIso: "2026-11-01T00:00:00Z",
+      bucket: "hour",
+      dims: [],
+      includeSummary: false,
+      includeSeries: false,
+      includeRecent: false,
+      includeCampaigns: false,
+    });
+    const reqUrl = new URL(String(fetchMock.mock.calls[0][0]), "https://example.com");
+    expect(reqUrl.searchParams.get("include_series")).toBe("0");
+    expect(res.supported).toBe(true);
+    if (!res.supported) return;
+    expect(res.series).toBeUndefined();
   });
 });

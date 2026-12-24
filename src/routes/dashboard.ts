@@ -34,6 +34,7 @@ interface ParsedBootstrapParams {
   bucket: Bucket;
   dims: Dim[];
   includeSummary: boolean;
+  includeSeries: boolean;
   includeRecent: boolean;
   recentLimit: number;
   includeCampaigns: boolean;
@@ -94,6 +95,7 @@ function parseBootstrapFlags(c: Context<{ Bindings: Env }>):
   | {
       ok: true;
       includeSummary: boolean;
+      includeSeries: boolean;
       includeRecent: boolean;
       recentLimit: number;
       includeCampaigns: boolean;
@@ -102,6 +104,9 @@ function parseBootstrapFlags(c: Context<{ Bindings: Env }>):
   | { ok: false; error: string } {
   const includeSummary = parseBoolFlag(c.req.query("include_summary"), true);
   if (includeSummary === null) return { ok: false, error: "bad ?include_summary=, 0|1" };
+
+  const includeSeries = parseBoolFlag(c.req.query("include_series"), true);
+  if (includeSeries === null) return { ok: false, error: "bad ?include_series=, 0|1" };
 
   const includeRecent = parseBoolFlag(c.req.query("include_recent"), true);
   if (includeRecent === null) return { ok: false, error: "bad ?include_recent=, 0|1" };
@@ -122,6 +127,7 @@ function parseBootstrapFlags(c: Context<{ Bindings: Env }>):
   return {
     ok: true,
     includeSummary,
+    includeSeries,
     includeRecent,
     recentLimit,
     includeCampaigns,
@@ -154,6 +160,7 @@ function parseBootstrapParams(
       bucket: rawBucket as Bucket,
       dims,
       includeSummary: flags.includeSummary,
+      includeSeries: flags.includeSeries,
       includeRecent: flags.includeRecent,
       recentLimit: flags.recentLimit,
       includeCampaigns: flags.includeCampaigns,
@@ -245,12 +252,18 @@ dashboard.get("/bootstrap", async (c) => {
     bucket,
     dims,
     includeSummary,
+    includeSeries,
     includeRecent,
     recentLimit,
     includeCampaigns,
     timeBasis,
   } = parsed.data;
   const kv = observeEdgeCache(edgeCache(), serverTimingRecorder(c));
+  // #1872: Kick off runtime-independent queries (recent clicks + campaign options) before awaiting KV runtime settings.
+  const recentPromise = includeRecent
+    ? runSection(c, () => loadClicksPage(c.env, { since, until, campaignId, limit: recentLimit }))
+    : undefined;
+  const campaignsPromise = includeCampaigns ? loadCampaignOptionsSection(c) : undefined;
   const runtimeContext = await readRuntimeContextOnce(c.env);
   const { conversionTypes, accountCurrency, statsCacheTtlSeconds, reportTimezone } = runtimeContext;
   const seriesFilters = campaignId ? { campaignId } : {};
@@ -265,13 +278,15 @@ dashboard.get("/bootstrap", async (c) => {
           ),
         )
       : undefined,
-    runSection(c, () =>
-      loadTimeSeriesOverReport(
-        c.env,
-        { bucket, since, until, metrics: true, timeBasis, filters: seriesFilters, reportTimezone },
-        { kv, conversionTypes },
-      ),
-    ),
+    includeSeries
+      ? runSection(c, () =>
+          loadTimeSeriesOverReport(
+            c.env,
+            { bucket, since, until, metrics: true, timeBasis, filters: seriesFilters, reportTimezone },
+            { kv, conversionTypes },
+          ),
+        )
+      : undefined,
     Promise.all(
       dims.map(
         async (dim) =>
@@ -287,10 +302,8 @@ dashboard.get("/bootstrap", async (c) => {
           ] as const,
       ),
     ),
-    includeRecent
-      ? runSection(c, () => loadClicksPage(c.env, { since, until, campaignId, limit: recentLimit }))
-      : undefined,
-    includeCampaigns ? loadCampaignOptionsSection(c) : undefined,
+    recentPromise,
+    campaignsPromise,
     loadCompareSections(c, parsed.data, kv, runtimeContext),
   ]);
 
@@ -302,7 +315,7 @@ dashboard.get("/bootstrap", async (c) => {
     ...(campaignId ? { campaignId } : {}),
     bucket,
     ...(summary ? { summary } : {}),
-    series,
+    ...(series ? { series } : {}),
     panels: Object.fromEntries(panelEntries),
     ...(recent ? { recent } : {}),
     ...(campaigns ? { campaigns } : {}),
@@ -317,7 +330,7 @@ async function loadCompareSections(
   kv: ReturnType<typeof observeEdgeCache>,
   runtimeContext: DashboardRuntimeContext,
 ) {
-  const { compareSince, since, campaignId, bucket, timeBasis, includeSummary } = params;
+  const { compareSince, since, campaignId, bucket, timeBasis, includeSummary, includeSeries } = params;
   if (!compareSince) return { compareSummary: undefined, compareSeries: undefined };
   const { conversionTypes, accountCurrency, statsCacheTtlSeconds } = runtimeContext;
   const filters = campaignId ? { campaignId } : {};
@@ -331,21 +344,23 @@ async function loadCompareSections(
           ),
         )
       : undefined,
-    runSection(c, () =>
-      loadTimeSeriesOverReport(
-        c.env,
-        {
-          bucket,
-          since: compareSince,
-          until: since,
-          metrics: true,
-          timeBasis,
-          filters,
-          reportTimezone: runtimeContext.reportTimezone,
-        },
-        { kv, conversionTypes },
-      ),
-    ),
+    includeSeries
+      ? runSection(c, () =>
+          loadTimeSeriesOverReport(
+            c.env,
+            {
+              bucket,
+              since: compareSince,
+              until: since,
+              metrics: true,
+              timeBasis,
+              filters,
+              reportTimezone: runtimeContext.reportTimezone,
+            },
+            { kv, conversionTypes },
+          ),
+        )
+      : undefined,
   ]);
   return { compareSummary, compareSeries };
 }
