@@ -17,6 +17,7 @@ import {
   saveConnectorCredential,
   type StoredCredentialPayload,
 } from "../../../lib/credential-vault";
+import { isAllowedOutboundPostbackDestination } from "../../../lib/outbound-url";
 import { upsertSyncJob } from "../../../lib/sync-jobs";
 import { parseConnectorTargetFields } from "./config-fields";
 import { persistSyncedCosts, resolveCampaignMapPatch, type SourceCostSyncLedgerResult } from "./cost-sync";
@@ -32,11 +33,41 @@ import type { CostSyncRange, SourceCostRecord, SourceFetchContext, TrafficSource
 
 const FETCH_TIMEOUT_MS = 10_000;
 const SAFE_SECRET_REF = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+const ALLOWED_SOURCE_SECRET_ENV_PREFIXES = [
+  "SOURCE_COST_SECRET_",
+  "TRILLION_",
+  "SSP_API_",
+  "PROPELLERADS_",
+  "ACTIVEREVENUE_",
+  "MGID_",
+  "META_",
+  "TABOOLA_",
+  "TIKTOK_",
+  "OUTBRAIN_",
+] as const;
+
+function isAllowedSourceSecretEnvRef(ref: string): boolean {
+  if (!SAFE_SECRET_REF.test(ref)) return false;
+  const upper = ref.toUpperCase();
+  return ALLOWED_SOURCE_SECRET_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
+}
+
+function originOfUrl(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
 type SourceConnectorCtx = Context<{ Bindings: Env }>;
 
 function timedFetch(): SourceFetchContext["fetch"] {
   return async (url, init) => {
+    if (!isAllowedOutboundPostbackDestination(url)) {
+      throw new Error("blocked outbound connector url");
+    }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -84,8 +115,8 @@ function makeFetchContext(env: Env, stored?: StoredCredentialPayload | null): So
       // 1. 优先读取 D1 加密存储的平台凭证（单源独立 Token / 用户名密码）
       const fromStored = stored ? resolveStoredSecret(stored, ref) : undefined;
       if (fromStored) return fromStored;
-      // 2. 兜底回退 Worker 环境变量/Secret（兼容历史配置）
-      if (!SAFE_SECRET_REF.test(ref)) return undefined;
+      // 2. 兜底回退 Worker 环境变量/Secret（仅限白名单前缀，阻断读取 ADMIN_JWT_SECRET / CREDENTIAL_VAULT_KEY 等核心密钥）
+      if (!isAllowedSourceSecretEnvRef(ref)) return undefined;
       const value = envMap[ref];
       return typeof value === "string" && value.trim() ? value.trim() : undefined;
     },
@@ -136,7 +167,9 @@ function summarizeCosts(rows: SourceCostRecord[]) {
 function parseOptionalBaseUrl(raw: unknown): { ok: true; value?: string } | { ok: false; error: string } {
   if (typeof raw !== "string" || !raw.trim()) return { ok: true };
   const url = raw.trim();
-  if (!/^https:\/\/[^/\s]+/i.test(url) || url.length > 512) return { ok: false, error: "baseUrl must be https://" };
+  if (!/^https:\/\/[^/\s]+/i.test(url) || url.length > 512 || !isAllowedOutboundPostbackDestination(url)) {
+    return { ok: false, error: "baseUrl must be a public https:// URL" };
+  }
   return { ok: true, value: url };
 }
 
@@ -147,7 +180,10 @@ function parseOptionalCurrency(raw: unknown): string | undefined {
 function parseOptionalRef(raw: unknown, field: string): { ok: true; value?: string } | { ok: false; error: string } {
   if (raw === undefined) return { ok: true };
   const value = safeRef(raw);
-  return value ? { ok: true, value } : { ok: false, error: `invalid ${field} (must be env var name)` };
+  if (!value || !isAllowedSourceSecretEnvRef(value)) {
+    return { ok: false, error: `invalid ${field} (must match allowed connector env prefix)` };
+  }
+  return { ok: true, value };
 }
 
 function parseSyncPolicy(body: Record<string, unknown>) {
@@ -298,14 +334,13 @@ export function registerSourceConnectorRoutes(r: Hono<{ Bindings: Env }>): void 
       ? await readConnectorCredentialMeta(c.env.DB, "source", id)
       : { hasStoredCredential: false, hint: "", updatedAt: null };
     if (c.env.DB) {
-      if (body.clearCredential === true) {
+      const inline = extractInlineCredentials(body);
+      const baseUrlOriginChanged = Boolean(prev) && originOfUrl(prev?.baseUrl) !== originOfUrl(parsed.cfg.baseUrl);
+      if (body.clearCredential === true || (baseUrlOriginChanged && !inline)) {
         await deleteConnectorCredential(c.env.DB, "source", id);
         credMeta = { hasStoredCredential: false, hint: "", updatedAt: null };
-      } else {
-        const inline = extractInlineCredentials(body);
-        if (inline) {
-          credMeta = await saveConnectorCredential(c.env.DB, c.env, "source", id, parsed.cfg.kind, inline);
-        }
+      } else if (inline) {
+        credMeta = await saveConnectorCredential(c.env.DB, c.env, "source", id, parsed.cfg.kind, inline);
       }
       await upsertSyncJob(c.env.DB, {
         id: `source_cost:${id}`,

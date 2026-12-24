@@ -5,6 +5,7 @@ import type { Env } from "../../../types";
 import { executeBatch, prepareStmt, queryAll } from "../../../infra/db";
 import { invalidateConfigForEntity } from "../../../lib/live-config-cache";
 import { syncOfferConfig } from "../../../lib/offer-config";
+import { isAllowedOutboundPostbackDestination } from "../../../lib/outbound-url";
 import { validOfferUrl } from "../../../lib/offer-url";
 import { readConnectorCredentialSecret, type StoredCredentialPayload } from "../../../lib/credential-vault";
 import { CONNECTOR_MAX_ROWS, readConnectorConfig, resolveConnector, writeConnectorConfig } from "./registry";
@@ -32,6 +33,9 @@ export function timedNetworkFetch(
   cred?: StoredCredentialPayload | null,
 ): (url: string) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }> {
   return async (url) => {
+    if (!isAllowedOutboundPostbackDestination(url)) {
+      throw new Error("blocked outbound connector url");
+    }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {

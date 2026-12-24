@@ -99,11 +99,7 @@ describe("landing-compliance-audit: built-in presets & ad-platform guardrails", 
     const report = auditModularLandingCompliance(
       {
         theme: "minimal-bridge",
-        blocks: [
-          createDefaultBlock("trust_header", "b1"),
-          sf,
-          createDefaultBlock("compliance_footer", "b3"),
-        ],
+        blocks: [createDefaultBlock("trust_header", "b1"), sf, createDefaultBlock("compliance_footer", "b3")],
         floating: {
           stickyBarEnabled: true,
           stickyBarText: "Your Spot Is Reserved — 100% Guaranteed Profit",

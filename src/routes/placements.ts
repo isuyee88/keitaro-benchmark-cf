@@ -79,12 +79,13 @@ placements.put("/rules/:campaignId", async (c) => {
 placements.post("/evaluate", async (c) => {
   c.header("Cache-Control", "no-store");
   const body = (await c.req.json().catch(() => ({}))) as { campaignId?: string; persist?: boolean };
+  const scopedCampaignId = typeof body.campaignId === "string" ? body.campaignId.trim() || undefined : undefined;
   if (body.persist === true) {
-    const summary = await runPlacementStopLossCron(c.env);
+    const summary = await runPlacementStopLossCron(c.env, Date.now(), fetch, { campaignId: scopedCampaignId });
     return c.json({ ok: true, dryRunMode: false, ...summary });
   }
   const stats = await listPlacementStats(c.env.DB, {
-    campaignId: body.campaignId || undefined,
+    campaignId: scopedCampaignId,
     limit: 500,
   });
   const baselines = computeCampaignLpCtrBaseline(stats);

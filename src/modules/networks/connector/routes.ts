@@ -20,6 +20,7 @@ import {
   readConnectorCredentialSecret,
   saveConnectorCredential,
 } from "../../../lib/credential-vault";
+import { isAllowedOutboundPostbackDestination } from "../../../lib/outbound-url";
 import { upsertSyncJob } from "../../../lib/sync-jobs";
 import type { ConnectorConfig, ConnectorConversion, ConnectorKind, TimeRange } from "./types";
 import {
@@ -180,21 +181,54 @@ async function readBalance(c: ConnectorCtx) {
   }
 }
 
+function originOfUrl(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function hasNewConnectorOrigin(
+  prev: ConnectorConfig | null | undefined,
+  next: { baseUrl?: string; offersUrl?: string; conversionsUrl?: string; balanceUrl?: string },
+): boolean {
+  if (!prev) return false;
+  const prevOrigins = new Set(
+    [
+      originOfUrl(prev.baseUrl),
+      originOfUrl(prev.offersUrl),
+      originOfUrl(prev.conversionsUrl),
+      originOfUrl(prev.balanceUrl),
+    ].filter(Boolean),
+  );
+  const nextOrigins = [
+    originOfUrl(next.baseUrl),
+    originOfUrl(next.offersUrl),
+    originOfUrl(next.conversionsUrl),
+    originOfUrl(next.balanceUrl),
+  ].filter(Boolean);
+  return nextOrigins.some((origin) => !prevOrigins.has(origin));
+}
+
 async function applyNetworkCredentialUpdate(
   c: ConnectorCtx,
   id: string,
   kind: ConnectorKind,
   body: Record<string, unknown>,
+  originChanged: boolean,
 ) {
   if (!c.env.DB) return EMPTY_CRED_META;
-  if (body.clearCredential === true) {
-    await deleteConnectorCredential(c.env.DB, "network", id);
-    return EMPTY_CRED_META;
-  }
   const apiToken = typeof body.apiToken === "string" ? body.apiToken.trim() : "";
   const username = typeof body.username === "string" ? body.username.trim() : "";
   const password = typeof body.password === "string" ? body.password.trim() : "";
-  if (apiToken || username || password) {
+  const hasInline = Boolean(apiToken || username || password);
+  if (body.clearCredential === true || (originChanged && !hasInline)) {
+    await deleteConnectorCredential(c.env.DB, "network", id);
+    return EMPTY_CRED_META;
+  }
+  if (hasInline) {
     return saveConnectorCredential(c.env.DB, c.env, "network", id, kind, {
       ...(apiToken ? { apiToken } : {}),
       ...(username ? { username } : {}),
@@ -237,8 +271,15 @@ async function putNetworkConnector(c: ConnectorCtx) {
   if (!Object.values(urls).some(Boolean)) {
     return c.json({ ok: false, status: 400, error: "baseUrl, offersUrl, conversionsUrl or balanceUrl required" }, 400);
   }
+  const urlCandidates = [urls.baseUrl, urls.offersUrl, urls.conversionsUrl, urls.balanceUrl].filter((v): v is string =>
+    Boolean(v),
+  );
+  if (urlCandidates.some((u) => !isAllowedOutboundPostbackDestination(u))) {
+    return c.json({ ok: false, status: 400, error: "connector url must be a public http(s) URL" }, 400);
+  }
   const prev = await readConnectorConfig(c.env.DOMAIN_CONFIG_CACHE, id);
-  const credMeta = await applyNetworkCredentialUpdate(c, id, body.kind, body);
+  const originChanged = hasNewConnectorOrigin(prev, urls);
+  const credMeta = await applyNetworkCredentialUpdate(c, id, body.kind, body, originChanged);
   const nextCfg: ConnectorConfig = {
     kind: body.kind,
     headerRow: body.headerRow !== false,

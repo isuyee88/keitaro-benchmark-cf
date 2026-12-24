@@ -4,12 +4,7 @@
  * Enforces Google Ads, Microsoft Ads, Meta Ads, Native (Taboola/Outbrain/MGID),
  * Push/Pop, and FTC/GDPR/CCPA guardrails across modular landing templates.
  */
-import {
-  parseModularContent,
-  type ModularBlock,
-  type ModularContent,
-  type TrafficChannelId,
-} from "./landing-modular";
+import { parseModularContent, type ModularBlock, type ModularContent, type TrafficChannelId } from "./landing-modular";
 import { normalizeSmartFormProps } from "./smart-form-schema";
 
 export type ComplianceSeverity = "blocker" | "warning";
@@ -40,9 +35,15 @@ const FINTECH_RISK_RE =
   /\b(not financial|not investment|capital is at risk|informational purposes|fees|risk|does not constitute)\b/i;
 const PROHIBITED_CLAIM_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
   { label: "fake reservation scarcity", re: /\b(your spot is reserved|reservation expires|only \d+ spots? left)\b/i },
-  { label: "guaranteed profit or zero risk", re: /\b(guaranteed profit|risk[- ]free profit|100% guaranteed|zero risk)\b/i },
+  {
+    label: "guaranteed profit or zero risk",
+    re: /\b(guaranteed profit|risk[- ]free profit|100% guaranteed|zero risk)\b/i,
+  },
   { label: "unqualified zero-fee financial promise", re: /\b(start with zero platform fees|completely free money)\b/i },
-  { label: "deceptive medical or approval claim", re: /\b(miracle cure|instant approval guaranteed|doctors hate this)\b/i },
+  {
+    label: "deceptive medical or approval claim",
+    re: /\b(miracle cure|instant approval guaranteed|doctors hate this)\b/i,
+  },
 ];
 const CONSENT_WORDING_RE = /\b(privacy|consent|agree|terms|gdpr|ccpa|policy)\b/i;
 const SAFE_ANCHOR_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/;
@@ -133,6 +134,29 @@ function checkHeaderAndDisclosure(
   }
 }
 
+function collectFooterPolicyIds(props: Record<string, unknown>): Set<string> {
+  const raw = Array.isArray(props.policies) ? (props.policies as Array<Record<string, unknown>>) : [];
+  return new Set(
+    raw.filter((p) => propStr(p, "id") && propStr(p, "title") && propStr(p, "body")).map((p) => propStr(p, "id")),
+  );
+}
+
+function auditFooterLinks(rawLinks: Array<Record<string, unknown>>, policyIds: Set<string>) {
+  const deadAnchors: string[] = [];
+  let hasPrivacy = false;
+  let hasTerms = false;
+  let hasContact = false;
+  for (const link of rawLinks) {
+    const label = propStr(link, "label");
+    const url = propStr(link, "url");
+    if (/privacy/i.test(label)) hasPrivacy = true;
+    if (/terms/i.test(label)) hasTerms = true;
+    if (/contact|about/i.test(label)) hasContact = true;
+    if (url.startsWith("#policy-") && !policyIds.has(url.slice(1))) deadAnchors.push(url);
+  }
+  return { deadAnchors, hasPrivacy, hasTerms, hasContact };
+}
+
 function checkComplianceFooter(blocks: readonly ModularBlock[], findings: ComplianceFinding[]): void {
   const footer = blocks.find((b) => b.type === "compliance_footer");
   if (!footer) {
@@ -156,34 +180,9 @@ function checkComplianceFooter(blocks: readonly ModularBlock[], findings: Compli
     });
   }
 
-  const rawPolicies = Array.isArray(footer.props.policies)
-    ? (footer.props.policies as Array<Record<string, unknown>>)
-    : [];
-  const policyIds = new Set<string>();
-  for (const p of rawPolicies) {
-    const id = propStr(p, "id");
-    const title = propStr(p, "title");
-    const body = propStr(p, "body");
-    if (id && title && body) policyIds.add(id);
-  }
-
+  const policyIds = collectFooterPolicyIds(footer.props);
   const rawLinks = Array.isArray(footer.props.links) ? (footer.props.links as Array<Record<string, unknown>>) : [];
-  const deadAnchors: string[] = [];
-  let hasPrivacy = false;
-  let hasTerms = false;
-  let hasContact = false;
-
-  for (const link of rawLinks) {
-    const label = propStr(link, "label");
-    const url = propStr(link, "url");
-    if (/privacy/i.test(label)) hasPrivacy = true;
-    if (/terms/i.test(label)) hasTerms = true;
-    if (/contact|about/i.test(label)) hasContact = true;
-    if (url.startsWith("#policy-")) {
-      const targetId = url.slice(1);
-      if (!policyIds.has(targetId)) deadAnchors.push(url);
-    }
-  }
+  const { deadAnchors, hasPrivacy, hasTerms, hasContact } = auditFooterLinks(rawLinks, policyIds);
 
   if (deadAnchors.length > 0) {
     findings.push({
@@ -256,7 +255,8 @@ function checkEditorialDepthAndVerticalRules(
       code: "THIN_BRIDGE_PAGE_RISK",
       severity: "blocker",
       message: "Page has fewer than 2 substantive value-add blocks (high Thin Affiliate / Bridge Page risk).",
-      suggestion: "Add editorial value blocks such as methodology_author, comparison_table, top_list, or faq_accordion.",
+      suggestion:
+        "Add editorial value blocks such as methodology_author, comparison_table, top_list, or faq_accordion.",
     });
   }
   const hasMethodology = blocks.some((b) => b.type === "methodology_author");
@@ -289,7 +289,60 @@ function checkEditorialDepthAndVerticalRules(
         severity: "blocker",
         blockId: footer?.id,
         message: "Financial/fintech landing page lacks a non-advice & risk disclosure in compliance_footer.",
-        suggestion: "State clearly in compliance_footer.disclaimer that content is informational, not financial advice, and fees/risks apply.",
+        suggestion:
+          "State clearly in compliance_footer.disclaimer that content is informational, not financial advice, and fees/risks apply.",
+      });
+    }
+  }
+}
+
+function checkBlockConversionQuality(block: ModularBlock, findings: ComplianceFinding[]): void {
+  if (block.type === "smart_form") {
+    const cfg = normalizeSmartFormProps(block.props);
+    const allFields = cfg.steps.flatMap((s) => s.fields);
+    const collectsPii = allFields.some((f) => f.type === "email" || /email|phone|mobile|name/i.test(f.name));
+    const hasConsent = allFields.some((f) => f.type === "checkbox" && CONSENT_WORDING_RE.test(`${f.name} ${f.label}`));
+    if (collectsPii && !hasConsent) {
+      findings.push({
+        code: "SMART_FORM_MISSING_CONSENT",
+        severity: "blocker",
+        blockId: block.id,
+        message: "smart_form collects personal contact info without an explicit privacy consent checkbox.",
+        suggestion: "Add a required checkbox field referencing the Privacy Policy and user consent.",
+      });
+    }
+    return;
+  }
+
+  if (block.type === "offer_box") {
+    const pros = Array.isArray(block.props.pros) ? block.props.pros : [];
+    const cons = Array.isArray(block.props.cons) ? block.props.cons : [];
+    if (pros.length > 0 && cons.length === 0) {
+      findings.push({
+        code: "UNBALANCED_PROS_CONS",
+        severity: "warning",
+        blockId: block.id,
+        message: "offer_box lists pros without any transparent cons/trade-offs.",
+        suggestion: "Add at least 1 honest limitation or renewal note in cons to boost trust and review compliance.",
+      });
+    }
+    return;
+  }
+
+  if (block.type === "top_list") {
+    const items = Array.isArray(block.props.items) ? (block.props.items as Array<Record<string, unknown>>) : [];
+    const missingCons = items.some((it) => {
+      const pros = Array.isArray(it.pros) ? it.pros : [];
+      const cons = Array.isArray(it.cons) ? it.cons : [];
+      return pros.length > 0 && cons.length === 0;
+    });
+    if (missingCons) {
+      findings.push({
+        code: "UNBALANCED_PROS_CONS",
+        severity: "warning",
+        blockId: block.id,
+        message: "One or more top_list items list pros without transparent cons/trade-offs.",
+        suggestion: "Include at least 1 honest con (e.g., billing term or renewal rate) per reviewed item.",
       });
     }
   }
@@ -301,55 +354,7 @@ function checkSmartFormAndConversionQuality(
   findings: ComplianceFinding[],
 ): void {
   for (const block of blocks) {
-    if (block.type === "smart_form") {
-      const cfg = normalizeSmartFormProps(block.props);
-      const allFields = cfg.steps.flatMap((s) => s.fields);
-      const collectsPii = allFields.some((f) => f.type === "email" || /email|phone|mobile|name/i.test(f.name));
-      const hasConsent = allFields.some(
-        (f) => f.type === "checkbox" && CONSENT_WORDING_RE.test(`${f.name} ${f.label}`),
-      );
-      if (collectsPii && !hasConsent) {
-        findings.push({
-          code: "SMART_FORM_MISSING_CONSENT",
-          severity: "blocker",
-          blockId: block.id,
-          message: "smart_form collects personal contact info without an explicit privacy consent checkbox.",
-          suggestion: "Add a required checkbox field referencing the Privacy Policy and user consent.",
-        });
-      }
-    }
-
-    if (block.type === "offer_box") {
-      const pros = Array.isArray(block.props.pros) ? block.props.pros : [];
-      const cons = Array.isArray(block.props.cons) ? block.props.cons : [];
-      if (pros.length > 0 && cons.length === 0) {
-        findings.push({
-          code: "UNBALANCED_PROS_CONS",
-          severity: "warning",
-          blockId: block.id,
-          message: "offer_box lists pros without any transparent cons/trade-offs.",
-          suggestion: "Add at least 1 honest limitation or renewal note in cons to boost trust and review compliance.",
-        });
-      }
-    }
-
-    if (block.type === "top_list") {
-      const items = Array.isArray(block.props.items) ? (block.props.items as Array<Record<string, unknown>>) : [];
-      const missingCons = items.some((it) => {
-        const pros = Array.isArray(it.pros) ? it.pros : [];
-        const cons = Array.isArray(it.cons) ? it.cons : [];
-        return pros.length > 0 && cons.length === 0;
-      });
-      if (missingCons) {
-        findings.push({
-          code: "UNBALANCED_PROS_CONS",
-          severity: "warning",
-          blockId: block.id,
-          message: "One or more top_list items list pros without transparent cons/trade-offs.",
-          suggestion: "Include at least 1 honest con (e.g., billing term or renewal rate) per reviewed item.",
-        });
-      }
-    }
+    checkBlockConversionQuality(block, findings);
   }
 
   const hasFaq = blocks.some((b) => b.type === "faq_accordion");

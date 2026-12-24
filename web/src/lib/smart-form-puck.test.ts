@@ -57,7 +57,7 @@ describe("Issue #1686 Smart Form Puck block & Worker renderer", () => {
 
     const html = renderModularBlocksHtml([block], "https://offer.example/go");
     expect(html).toContain("mod-smart-form");
-    expect(html).toContain("Instant Campaign ROI Estimator");
+    expect(html).toContain("Interactive Budget &amp; ROI Estimator");
     expect(html).toContain("data-smart-form=");
   });
 });

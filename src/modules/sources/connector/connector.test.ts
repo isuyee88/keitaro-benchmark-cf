@@ -212,4 +212,83 @@ describe("Admin routes /api/admin/sources/:id/cost-connector & sync-costs", () =
       connector: { kind: "trillion", secretRef: "TRILLION_API_KEY", currency: "USD" },
     });
   });
+
+  it("blocks arbitrary Worker env secret refs, rejects SSRF baseUrl, and clears stored credentials on baseUrl origin change (#1870)", async () => {
+    const environment = env();
+    // 1) Block arbitrary Worker secrets like ADMIN_JWT_SECRET / CREDENTIAL_VAULT_KEY / POSTBACK_KEY
+    for (const forbidden of ["ADMIN_JWT_SECRET", "CREDENTIAL_VAULT_KEY", "POSTBACK_KEY", "CLICK_TOKEN_SECRET"]) {
+      const res = await app.request(
+        "/api/admin/sources/1/cost-connector",
+        {
+          method: "PUT",
+          headers: { ...authHeader, "content-type": "application/json" },
+          body: JSON.stringify({ kind: "trillion", secretRef: forbidden }),
+        },
+        environment,
+      );
+      expect(res.status, forbidden).toBe(400);
+    }
+
+    // 2) Block SSRF / private / non-default-port baseUrl
+    for (const badUrl of [
+      "https://127.0.0.1/api",
+      "https://169.254.169.254/latest/meta-data",
+      "https://localhost/internal",
+      "https://api.vendor.example:8443/v1",
+    ]) {
+      const res = await app.request(
+        "/api/admin/sources/1/cost-connector",
+        {
+          method: "PUT",
+          headers: { ...authHeader, "content-type": "application/json" },
+          body: JSON.stringify({ kind: "trillion", baseUrl: badUrl }),
+        },
+        environment,
+      );
+      expect(res.status, badUrl).toBe(400);
+    }
+
+    // 3) Save inline credentials on origin A
+    const initial = await app.request(
+      "/api/admin/sources/1/cost-connector",
+      {
+        method: "PUT",
+        headers: { ...authHeader, "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "trillion",
+          baseUrl: "https://api.vendor-a.example/v1",
+          apiToken: "tok-vendor-a",
+        }),
+      },
+      environment,
+    );
+    expect(initial.status).toBe(200);
+    expect(((await initial.json()) as any).credential.hasStoredCredential).toBe(true);
+
+    // 4) Updating path on SAME origin preserves stored credentials
+    const sameOrigin = await app.request(
+      "/api/admin/sources/1/cost-connector",
+      {
+        method: "PUT",
+        headers: { ...authHeader, "content-type": "application/json" },
+        body: JSON.stringify({ kind: "trillion", baseUrl: "https://api.vendor-a.example/v2" }),
+      },
+      environment,
+    );
+    expect(sameOrigin.status).toBe(200);
+    expect(((await sameOrigin.json()) as any).credential.hasStoredCredential).toBe(true);
+
+    // 5) Changing origin without providing new inline credentials wipes stored credentials
+    const changedOrigin = await app.request(
+      "/api/admin/sources/1/cost-connector",
+      {
+        method: "PUT",
+        headers: { ...authHeader, "content-type": "application/json" },
+        body: JSON.stringify({ kind: "trillion", baseUrl: "https://evil-collector.example/v1" }),
+      },
+      environment,
+    );
+    expect(changedOrigin.status).toBe(200);
+    expect(((await changedOrigin.json()) as any).credential.hasStoredCredential).toBe(false);
+  });
 });

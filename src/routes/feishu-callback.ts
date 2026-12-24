@@ -67,7 +67,13 @@ feishuCallback.post("/proposal", async (c) => {
     return c.json({ ok: false, error: "invalid signature" }, 401);
   }
 
-  const parsed = callbackBodySchema.safeParse(JSON.parse(rawBody || "{}"));
+  let rawJson: unknown;
+  try {
+    rawJson = JSON.parse(rawBody || "{}");
+  } catch {
+    return c.json({ ok: false, error: "invalid json body" }, 400);
+  }
+  const parsed = callbackBodySchema.safeParse(rawJson);
   if (!parsed.success) return c.json({ ok: false, error: "invalid callback payload" }, 400);
 
   const updated = await reviewProposal(

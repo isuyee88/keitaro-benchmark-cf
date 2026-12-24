@@ -93,4 +93,33 @@ describe("createFlowCapLeaseGuard (#1780 DO-RM-3 Slice 4e)", () => {
     });
     expect(res).toEqual({ admitted: false, source: "conflict" });
   });
+
+  it("refunds a click via releaseClick even when capLimit=1 emptied the pool entry (#1780)", async () => {
+    const { store, readLease } = createFakeStore(0, 1);
+    const guard = createFlowCapLeaseGuard({ ttlMs: 10_000 });
+    const key = "cmp-1:flow-1:hourly:2026-12-21T05";
+    const nowMs = 1_799_999_000_000;
+
+    const first = await guard.tryAdmitClick(store, {
+      bucketKey: key,
+      capLimit: 1,
+      windowEndMs: 1_800_000_000_000,
+      nowMs,
+    });
+    expect(first).toEqual({ admitted: true, source: "refill", granted: 1 });
+    expect(readLease).toHaveBeenCalledTimes(1);
+
+    // Refund click back to isolate pool
+    expect(guard.releaseClick(key, nowMs + 10)).toBe(true);
+
+    // Re-admission must succeed from pool without touching D1 again
+    const second = await guard.tryAdmitClick(store, {
+      bucketKey: key,
+      capLimit: 1,
+      windowEndMs: 1_800_000_000_000,
+      nowMs: nowMs + 20,
+    });
+    expect(second).toEqual({ admitted: true, source: "pool" });
+    expect(readLease).toHaveBeenCalledTimes(1);
+  });
 });

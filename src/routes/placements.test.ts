@@ -224,4 +224,111 @@ describe("/api/admin/placements routes", () => {
     );
     expect(res.status).toBe(404);
   });
+
+  it("scopes persist=true evaluation strictly to the requested campaignId (#1791 A5.1)", async () => {
+    const evaluatedCampaignIds: string[] = [];
+    const persistedCampaignIds: string[] = [];
+    const mockRows = [
+      {
+        campaign_id: "c1",
+        site_id: "s-c1",
+        source_id: "taboola",
+        clicks: 80,
+        unique_clicks: 80,
+        interactive_visitors: 5,
+        total_active_dwell_ms: 80_000,
+        scroll_to_offer1_count: 2,
+        lp_clicks: 0,
+        conversions: 0,
+        spend: 18,
+        revenue: 0,
+        avg_payout: 30,
+        status: "active",
+        last_rule_tier: null,
+        last_triggered_at: null,
+        updated_at: "2026-12-18T00:00:00Z",
+      },
+      {
+        campaign_id: "c2",
+        site_id: "s-c2",
+        source_id: "taboola",
+        clicks: 80,
+        unique_clicks: 80,
+        interactive_visitors: 5,
+        total_active_dwell_ms: 80_000,
+        scroll_to_offer1_count: 2,
+        lp_clicks: 0,
+        conversions: 0,
+        spend: 18,
+        revenue: 0,
+        avg_payout: 30,
+        status: "active",
+        last_rule_tier: null,
+        last_triggered_at: null,
+        updated_at: "2026-12-18T00:00:00Z",
+      },
+    ];
+    const db = {
+      prepare(sql: string) {
+        let bound: unknown[] = [];
+        const stmt = {
+          bind(...args: unknown[]) {
+            bound = args;
+            return stmt;
+          },
+          async all() {
+            if (sql.includes("FROM placement_stats")) {
+              if (sql.includes("campaign_id = ?")) {
+                const cid = String(bound[0]);
+                evaluatedCampaignIds.push(cid);
+                return { results: mockRows.filter((r) => r.campaign_id === cid) };
+              }
+              return { results: mockRows };
+            }
+            if (sql.includes("FROM placement_stop_loss_rules")) {
+              return { results: [] };
+            }
+            return { results: [] };
+          },
+          async first() {
+            return null;
+          },
+          async run() {
+            if (sql.includes("UPDATE placement_stats")) {
+              persistedCampaignIds.push(String(bound[3] ?? bound[bound.length - 2] ?? ""));
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+      async batch(stmts: Array<{ run: () => Promise<unknown> }>) {
+        for (const s of stmts) await s.run();
+        return [];
+      },
+    };
+    const env = { DB: db } as unknown as Env;
+    const res = await placements.request(
+      "/evaluate",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ campaignId: "c1", persist: true }),
+      },
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      dryRunMode: boolean;
+      evaluated: number;
+      matched: number;
+    };
+    expect(body.ok).toBe(true);
+    expect(body.dryRunMode).toBe(false);
+    expect(evaluatedCampaignIds).toEqual(["c1"]);
+    expect(body.evaluated).toBe(1);
+    expect(body.matched).toBe(1);
+    expect(persistedCampaignIds.every((id) => id !== "c2")).toBe(true);
+  });
 });
