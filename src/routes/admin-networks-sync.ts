@@ -5,8 +5,7 @@ import { executeSql, queryOne } from "../infra/db";
 import { encryptCredential } from "../lib/credential-vault";
 import { isAllowedOutboundPostbackDestination } from "../lib/outbound-url";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
-import { syncNetworkOffers } from "../lib/offer-config";
-import { invalidateCompiledLandingsForOffer } from "../lib/landing-offer-inline";
+import { invalidateNetworkOfferSyncCaches } from "../lib/network-sync/post-sync-invalidate";
 
 const networkSyncPutSchema = z.object({
   syncAdapter: z.enum(["none", "partnerboost", "impact"]).default("none"),
@@ -131,16 +130,7 @@ adminNetworksSync.post("/:id/sync/run", async (c) => {
   const id = c.req.param("id");
   const result = await syncNetworkOffersFromAdapter(c.env, c.env.DB, id);
   if (result.ok) {
-    await Promise.all([
-      c.env.DOMAIN_CONFIG_CACHE
-        ? syncNetworkOffers(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id).catch(() => {})
-        : Promise.resolve(),
-      ...(c.env.LANDING_PAGE_CACHE && result.affectedOfferIds.length > 0
-        ? result.affectedOfferIds.map((offerId) =>
-            invalidateCompiledLandingsForOffer(c.env.LANDING_PAGE_CACHE, c.env.DB, offerId).catch(() => {}),
-          )
-        : []),
-    ]);
+    await invalidateNetworkOfferSyncCaches(c.env, id, result.affectedOfferIds, { kvSyncMode: "network" });
   }
   return c.json(result, result.ok ? 200 : result.status === "circuit_open" ? 502 : 400);
 });

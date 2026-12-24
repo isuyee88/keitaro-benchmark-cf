@@ -7,7 +7,7 @@ import { NativeSelect, TextInput, Textarea, UnstyledButton } from "@mantine/core
 import { useQueryClient } from "@tanstack/react-query";
 import InboundParametersEditor from "../../components/InboundParametersEditor";
 import LandingDomainUrlPreview from "../../components/LandingDomainUrlPreview";
-import NetworkConnectorPanel from "../../components/NetworkConnectorPanel";
+import NetworkSyncHub from "../../components/NetworkSyncHub";
 import NetworkPostbackKey from "../../components/NetworkPostbackKey";
 import RowsEditor from "../../components/RowFieldEditor";
 import S2sPostbacksEditor from "../../components/S2sPostbacksEditor";
@@ -274,7 +274,7 @@ export function renderSpecialEntityField(params: SpecialEntityFieldParams): Reac
             await qc.refetchQueries({ queryKey: ["entity", "networks", id], exact: true, type: "active" });
           }}
         />
-        <NetworkConnectorPanel networkId={id} />
+        <NetworkSyncHub networkId={id} />
       </div>
     );
   }

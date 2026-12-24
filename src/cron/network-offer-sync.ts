@@ -1,8 +1,7 @@
 import type { Env } from "../types";
 import { queryAll } from "../infra/db";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
-import { syncNetworkOffers } from "../lib/offer-config";
-import { invalidateCompiledLandingsForOffer } from "../lib/landing-offer-inline";
+import { invalidateNetworkOfferSyncCaches } from "../lib/network-sync/post-sync-invalidate";
 
 export async function runDueNetworkOfferSyncs(
   env: Env,
@@ -20,16 +19,7 @@ export async function runDueNetworkOfferSyncs(
     const res = await syncNetworkOffersFromAdapter(env, env.DB, String(row.id));
     if (res.ok) {
       succeeded++;
-      await Promise.all([
-        env.DOMAIN_CONFIG_CACHE
-          ? syncNetworkOffers(env.DOMAIN_CONFIG_CACHE, env.DB, String(row.id)).catch(() => {})
-          : Promise.resolve(),
-        ...(env.LANDING_PAGE_CACHE && res.affectedOfferIds.length > 0
-          ? res.affectedOfferIds.map((offerId) =>
-              invalidateCompiledLandingsForOffer(env.LANDING_PAGE_CACHE, env.DB, offerId).catch(() => {}),
-            )
-          : []),
-      ]);
+      await invalidateNetworkOfferSyncCaches(env, String(row.id), res.affectedOfferIds, { kvSyncMode: "network" });
     } else if (res.circuitOpened) {
       circuitOpened++;
     }

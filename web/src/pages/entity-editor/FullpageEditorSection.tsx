@@ -11,7 +11,6 @@ import FlowFiltersEditor from "../../components/FlowFiltersEditor";
 import FlowMonitoringDrafts, { type MonitoringDraft } from "../../components/FlowMonitoringDrafts";
 import FlowMonitoringPanel from "../../components/FlowMonitoringPanel";
 import { Icon } from "../../components/icons";
-import NetworkSyncPanel from "../../components/NetworkSyncPanel";
 import OfferCapacityStatus from "../../components/OfferCapacityStatus";
 import { useHelp } from "../../components/HelpPanel";
 import type { EntityName } from "../../lib/entities";
@@ -219,7 +218,6 @@ function FullpageFormAlerts({
           identity={offersIdentity!}
         />
       )}
-      {name === "networks" && !isNew && id && <NetworkSyncPanel networkId={id} />}
     </>
   );
 }
