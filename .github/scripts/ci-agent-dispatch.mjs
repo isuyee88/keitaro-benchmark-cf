@@ -46,6 +46,22 @@ export function parseAgentOrigin({ prBody = "", commitMessage = "", prTitle = ""
 }
 
 /**
+ * Resolve logical agent session key from PR body or commit message markers.
+ * Supports `<!-- agent-session: <key> -->` and `Agent-Session: <key>` trailer.
+ */
+export function parseAgentSession({ prBody = "", commitMessage = "" } = {}) {
+  const sources = [prBody, commitMessage];
+  for (const src of sources) {
+    if (!src) continue;
+    const htmlMatch = src.match(/<!--\s*agent-session:\s*([a-z0-9._:-]{1,64})\s*-->/i);
+    if (htmlMatch) return htmlMatch[1].toLowerCase();
+    const trailerMatch = src.match(/^\s*Agent-Session:\s*([a-z0-9._:-]{1,64})/im);
+    if (trailerMatch) return trailerMatch[1].toLowerCase();
+  }
+  return "";
+}
+
+/**
  * Extract high-signal error lines (Playwright, Vitest, TypeScript, ESLint, etc.) from raw job logs.
  */
 export function extractFailureExcerpt(rawLog, maxChars = MAX_EXCERPT_PER_JOB) {
@@ -88,14 +104,17 @@ export function buildErrorCommentBody({
   headBranch,
   headSha,
   agentOrigin,
+  agentSession = "",
   failedJobs,
 }) {
   const shortSha = (headSha || "").slice(0, 8);
+  const sessionSuffix = agentSession ? ` | **Session**: \`${agentSession}\`` : "";
   const lines = [
     "<!-- agent-ci-error-log -->",
-    `### CI 失败诊断日志（Origin: \`${agentOrigin}\`）`,
+    ...(agentSession ? [`<!-- agent-session: ${agentSession} -->`] : []),
+    `### CI 失败诊断日志（Origin: \`${agentOrigin}\`${agentSession ? `, Session: \`${agentSession}\`` : ""}）`,
     "",
-    `- **Workflow**: \`${workflowName}\` | **Branch**: \`${headBranch}\` | **SHA**: \`${shortSha}\``,
+    `- **Workflow**: \`${workflowName}\` | **Branch**: \`${headBranch}\` | **SHA**: \`${shortSha}\`${sessionSuffix}`,
     `- **Run**: [#${runId}](${runUrl})`,
     "",
   ];
@@ -246,6 +265,7 @@ async function notifyWebhook({
   runUrl,
   prNum,
   agentOrigin,
+  agentSession = "",
   failedJobs,
 }) {
   const secret = (webhookSecret || "").trim();
@@ -262,6 +282,7 @@ async function notifyWebhook({
   const payload = JSON.stringify({
     action: "completed",
     agent_origin: agentOrigin,
+    ...(agentSession ? { agent_session: agentSession, session_key: agentSession } : {}),
     repository: { full_name: repo },
     workflow_run: {
       id: Number(runId || Date.now()),
@@ -325,7 +346,10 @@ async function main() {
 
   const { prBody, prTitle, commitMessage } = await fetchOriginContext({ repo, token, prNum, headSha });
   const agentOrigin = parseAgentOrigin({ prBody, prTitle, commitMessage, headBranch });
-  console.log(`Detected agent_origin=${agentOrigin}, prNum=${prNum}, conclusion=${conclusion}`);
+  const agentSession = parseAgentSession({ prBody, commitMessage });
+  console.log(
+    `Detected agent_origin=${agentOrigin}, agent_session=${agentSession || "none"}, prNum=${prNum}, conclusion=${conclusion}`,
+  );
 
   const jobSummary =
     conclusion !== "success"
@@ -349,6 +373,7 @@ async function main() {
       headBranch,
       headSha,
       agentOrigin,
+      agentSession,
       failedJobs,
     });
     await postPrComment({ repo, token, prNum, body });
@@ -367,6 +392,7 @@ async function main() {
     runUrl,
     prNum,
     agentOrigin,
+    agentSession,
     failedJobs,
   });
 }

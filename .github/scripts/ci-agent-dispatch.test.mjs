@@ -7,6 +7,7 @@ import {
   extractFailureExcerpt,
   isGhostEmptyFailure,
   parseAgentOrigin,
+  parseAgentSession,
   redactSecrets,
 } from "./ci-agent-dispatch.mjs";
 
@@ -16,6 +17,15 @@ test("parseAgentOrigin detects HTML marker, trailer, and fallback hints", () => 
   assert.equal(parseAgentOrigin({ prBody: "Co-authored-by: Gemini <g@example.com>" }), "gemini");
   assert.equal(parseAgentOrigin({ prTitle: "[DSH] update worker" }), "dsh");
   assert.equal(parseAgentOrigin({ prBody: "normal PR" }), "unknown");
+});
+
+test("parseAgentSession detects HTML marker and trailer and ignores absent values", () => {
+  assert.equal(
+    parseAgentSession({ prBody: "hello\n<!-- agent-session: Track-P0-Perf-1891 -->" }),
+    "track-p0-perf-1891",
+  );
+  assert.equal(parseAgentSession({ commitMessage: "feat: x\n\nAgent-Session: vox:sre_01" }), "vox:sre_01");
+  assert.equal(parseAgentSession({ prBody: "normal PR" }), "");
 });
 
 test("cleanLogLine strips ANSI escapes and GitHub timestamps", () => {
@@ -46,7 +56,7 @@ test("extractFailureExcerpt captures failure context before cleanup", () => {
   assert.ok(!excerpt.includes("Cleaning up..."));
 });
 
-test("buildErrorCommentBody formats markdown with marker and failed job", () => {
+test("buildErrorCommentBody formats markdown with marker, optional session, and failed job", () => {
   const body = buildErrorCommentBody({
     workflowName: "e2e-report",
     runId: "49783766029",
@@ -54,6 +64,7 @@ test("buildErrorCommentBody formats markdown with marker and failed job", () => 
     headBranch: "fix/1549-i18n-3",
     headSha: "347cf3c4b9b28e7f",
     agentOrigin: "gemini",
+    agentSession: "track-p0-perf-1891",
     failedJobs: [
       {
         name: "e2e (playwright, shard 1/4)",
@@ -64,6 +75,8 @@ test("buildErrorCommentBody formats markdown with marker and failed job", () => 
     ],
   });
   assert.ok(body.includes("<!-- agent-ci-error-log -->"));
+  assert.ok(body.includes("<!-- agent-session: track-p0-perf-1891 -->"));
+  assert.ok(body.includes("track-p0-perf-1891"));
   assert.ok(body.includes("e2e (playwright, shard 1/4)"));
   assert.ok(body.includes("Error: timeout"));
 });
