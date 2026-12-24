@@ -419,4 +419,51 @@ describe("Phase 4: network-sync engine & admin route", () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it("preserves status_source='manual' offers and skips invalid offer URLs (#1871 Phase 2)", async () => {
+    const { db, networks, offers } = createMockNetworkDb();
+    const { ciphertext } = await encryptCredential(VAULT_ENV, { apiToken: "pb-secret-9988" });
+    networks[0].api_key_encrypted = ciphertext;
+    offers.push({
+      id: 105,
+      name: "Manual Offer",
+      url: "https://pb.go/manual",
+      payout: 10,
+      currency: "USD",
+      status: "paused",
+      status_source: "manual",
+      network_id: 7,
+      external_offer_id: "PB-MAN",
+      sync_locked_fields: null,
+      archived_at: null,
+    });
+
+    const res = await syncNetworkOffersFromAdapter(VAULT_ENV, db, "7", {
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                offer_id: "PB-MAN",
+                name: "Manual Offer",
+                url: "https://pb.go/manual-v2",
+                payout: 12,
+                status: "active",
+              },
+              { offer_id: "PB-BAD", name: "XSS Offer", url: "javascript:alert(1)", payout: 5, status: "active" },
+            ],
+            has_more: false,
+          }),
+          { status: 200 },
+        )) as typeof fetch,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.inserted).toBe(0);
+    expect(res.updated).toBe(1);
+    expect(res.skippedLocked).toBe(1);
+    expect(offers).toHaveLength(1);
+    expect(offers[0].status).toBe("paused");
+    expect(offers[0].url).toBe("https://pb.go/manual-v2");
+    expect(offers[0].payout).toBe(12);
+  });
 });
