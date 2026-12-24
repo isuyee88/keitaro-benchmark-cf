@@ -74,6 +74,28 @@ function makeDeadlineBounded(deadlineMs: number): Bounded {
   };
 }
 
+/**
+ * 串行化同轮并发小时汇总中的 `db.batch()` 事务写，避免单连接 SQLite / D1 并发开启事务冲突，
+ * 同时保持耗时大头 `ANALYTICS_SQL.query()` 以并发度 4 平行执行。
+ */
+function serializeLedgerDb(db: ScheduleEnv["DB"]): ScheduleEnv["DB"] {
+  if (!db || typeof db.batch !== "function") return db;
+  let queue: Promise<unknown> = Promise.resolve();
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "batch") {
+        return <T = unknown>(statements: Parameters<D1Database["batch"]>[0]) => {
+          const run = queue.then(() => target.batch<T>(statements));
+          queue = run.catch(() => undefined);
+          return run;
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 async function loadCampaignPage(
   env: ScheduleEnv,
   bounded: Bounded,
@@ -151,6 +173,7 @@ async function rollCampaignHours(
   );
   if (since >= cutoff) return outcome;
   const hours = await loadMissingHours(env, bounded, role, campaign.campaignId, since, cutoff, maxHours);
+  const serializedEnv: ScheduleEnv = { ...env, DB: serializeLedgerDb(env.DB) };
   let cursor = 0;
   const worker = async () => {
     while (cursor < hours.length) {
@@ -158,10 +181,12 @@ async function rollCampaignHours(
       if (remaining < 1) break;
       const hour = hours[cursor++];
       outcome.attempted++;
-      const result = await rollupFlowClickHour(env, { resourceRole: role, campaignId: campaign.campaignId }, hour, {
-        nowMs,
-        timeoutMs: Math.min(4000, remaining),
-      });
+      const result = await rollupFlowClickHour(
+        serializedEnv,
+        { resourceRole: role, campaignId: campaign.campaignId },
+        hour,
+        { nowMs, timeoutMs: Math.min(4000, remaining) },
+      );
       if (result.ok) outcome.published++;
       else outcome.failed++;
     }
