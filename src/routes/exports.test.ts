@@ -160,4 +160,43 @@ describe("DELETE /:id", () => {
     expect((await call("DELETE", `/api/admin/exports/${id}`)).status).toBe(404);
     expect(((await (await call("GET", "/api/admin/exports")).json()) as any).rows).toHaveLength(0);
   });
+
+  it("enforces member ownership on list, download, and delete while allowing administrators (#1746 E-7)", async () => {
+    const memberPerms = { reports: ["read", "write"] };
+    const alice = (await signJwt("alice", SECRET, Date.now(), { role: "member", permissions: memberPerms })).token;
+    const bob = (await signJwt("bob", SECRET, Date.now(), { role: "member", permissions: memberPerms })).token;
+    const admin = (await signJwt("root", SECRET, Date.now(), { role: "administrator" })).token;
+    const req = (token: string, method: string, path: string, body?: unknown) =>
+      app.request(
+        path,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        env(),
+      );
+
+    const created = await req(alice, "POST", "/api/admin/exports", {
+      fileName: "alice.csv",
+      format: "csv",
+      content: "a\n1\n",
+    });
+    expect(created.status).toBe(201);
+    const { id } = ((await created.json()) as any).row;
+
+    // Bob cannot see, download, or delete Alice's export
+    const bobList = (await (await req(bob, "GET", "/api/admin/exports")).json()) as any;
+    expect(bobList.rows).toEqual([]);
+    expect((await req(bob, "GET", `/api/admin/exports/${id}/download`)).status).toBe(403);
+    expect((await req(bob, "DELETE", `/api/admin/exports/${id}`)).status).toBe(403);
+
+    // Alice can download her own export; administrator can download & delete it
+    expect((await req(alice, "GET", `/api/admin/exports/${id}/download`)).status).toBe(200);
+    expect((await req(admin, "GET", `/api/admin/exports/${id}/download`)).status).toBe(200);
+    expect((await req(admin, "DELETE", `/api/admin/exports/${id}`)).status).toBe(200);
+  });
 });

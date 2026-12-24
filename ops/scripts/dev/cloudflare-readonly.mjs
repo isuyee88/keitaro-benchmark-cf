@@ -26,14 +26,31 @@ export function transientSnapshotTimeout(error) {
 
 export function snapshotCommandError(result) {
   const stderr = String(result?.stderr ?? "");
+  const stdout = String(result?.stdout ?? "");
+  const combined = `${stderr}\n${stdout}`;
   const timeout =
     !/\b(?:401|403|404)\b/.test(stderr) &&
     (result?.error?.code === "ETIMEDOUT" ||
       /(?:UND_ERR_CONNECT_TIMEOUT|\bETIMEDOUT\b|\brequest timed out\b|The request to Cloudflare's API timed out)/i.test(
         stderr,
       ));
-  return Object.assign(new Error("Cloudflare command failed; raw output withheld"), {
-    code: timeout ? "ETIMEDOUT" : "SNAPSHOT_REJECTED",
+  const code = timeout ? "ETIMEDOUT" : "SNAPSHOT_REJECTED";
+  // Surface only strictly whitelisted non-sensitive numeric/enum tokens so operators can diagnose
+  // Cloudflare CLI failures without ever leaking credentials, tokens, account IDs, or raw output.
+  const details = [`code=${code}`];
+  if (Number.isInteger(result?.status)) details.push(`exit=${result.status}`);
+  if (typeof result?.signal === "string" && /^SIG[A-Z0-9]+$/.test(result.signal))
+    details.push(`signal=${result.signal}`);
+  if (typeof result?.error?.code === "string" && /^[A-Z0-9_]{2,32}$/.test(result.error.code))
+    details.push(`err=${result.error.code}`);
+  const cfCodes = [...new Set([...combined.matchAll(/\[code:\s*(\d{4,6})\]/gi)].map((m) => m[1]))].slice(0, 5);
+  if (cfCodes.length) details.push(`cfCodes=${cfCodes.join(",")}`);
+  const httpCodes = [
+    ...new Set([...combined.matchAll(/\bHTTP\s+([45]\d\d)\b|\bstatus[:\s]+([45]\d\d)\b/gi)].map((m) => m[1] || m[2])),
+  ].slice(0, 3);
+  if (httpCodes.length) details.push(`http=${httpCodes.join(",")}`);
+  return Object.assign(new Error(`Cloudflare command failed; raw output withheld (${details.join(" ")})`), {
+    code,
   });
 }
 

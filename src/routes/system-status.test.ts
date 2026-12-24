@@ -99,6 +99,22 @@ describe("GET /api/admin/system/status", () => {
     expect((await app.request("/api/admin/system/status", {}, env())).status).toBe(401);
   });
 
+  it("reads deployed version from CF_VERSION_METADATA when bound (#1746 E-8)", async () => {
+    const withTag = await app.request("/api/admin/system/status", AUTH, {
+      ...env(),
+      CF_VERSION_METADATA: { id: "v-uuid-123", tag: "gh-abcdef1234", timestamp: "2026-12-24T00:00:00Z" },
+    });
+    expect(withTag.status).toBe(200);
+    expect(((await withTag.json()) as any).runtime.version).toBe("gh-abcdef1234");
+
+    const withIdOnly = await app.request("/api/admin/system/status", AUTH, {
+      ...env(),
+      CF_VERSION_METADATA: { id: "v-uuid-456", tag: "", timestamp: "2026-12-24T00:00:00Z" },
+    });
+    expect(withIdOnly.status).toBe(200);
+    expect(((await withIdOnly.json()) as any).runtime.version).toBe("v-uuid-456");
+  });
+
   it("#753-C4 聚合走 Cache API：miss 回填，命中直接返回不再回源（去全表 COUNT/SUM）", async () => {
     const store = new Map<string, string>();
     vi.stubGlobal("caches", {

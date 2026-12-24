@@ -130,4 +130,13 @@ test("stderr timeout classification never retries authentication, absent resourc
     assert.equal(api.snapshotCommandError({ stderr }).code, "SNAPSHOT_REJECTED");
   assert.equal(api.snapshotCommandError({ error: { code: "ETIMEDOUT" } }).code, "ETIMEDOUT");
   assert.equal(api.snapshotCommandError({ error: { code: "ETIMEDOUT" }, stderr: "403" }).code, "SNAPSHOT_REJECTED");
+  const safe = api.snapshotCommandError({
+    status: 1,
+    stderr: "Bearer secret-token-xyz HTTP 502 [code: 10021] account=deadbeef",
+  });
+  assert.match(safe.message, /code=SNAPSHOT_REJECTED/);
+  assert.match(safe.message, /exit=1/);
+  assert.match(safe.message, /cfCodes=10021/);
+  assert.match(safe.message, /http=502/);
+  assert.doesNotMatch(safe.message, /secret-token-xyz|deadbeef/);
 });
