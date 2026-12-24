@@ -9,6 +9,7 @@ import {
   DEFAULT_PLACEMENT_RULE,
   computeCampaignLpCtrBaseline,
   evaluatePlacementRule,
+  getEffectivePlacementRule,
   listPlacementAuditLogs,
   listPlacementRules,
   listPlacementStats,
@@ -33,6 +34,7 @@ const ruleBodySchema = z.object({
   l2Action: z.enum(["lower_bid", "blacklist"]).default(DEFAULT_PLACEMENT_RULE.l2Action),
   l3PayoutMultiplier: z.number().min(0.1).max(10).default(DEFAULT_PLACEMENT_RULE.l3PayoutMultiplier),
   l3DefaultPayout: z.number().min(0).max(10_000).default(DEFAULT_PLACEMENT_RULE.l3DefaultPayout),
+  l3MinAgeHours: z.number().min(0).max(720).optional(),
   cooldownMs: z
     .number()
     .int()
@@ -71,7 +73,13 @@ placements.put("/rules/:campaignId", async (c) => {
   if (!parsed.success) {
     return c.json({ ok: false, error: "invalid_rule_payload" }, 400);
   }
-  const rule = { campaignId, ...parsed.data };
+  // #1791 A5.2: 旧客户端缺省 l3MinAgeHours 时保留已存值，显式 0 可写回 0，负数已被 schema 拒绝。
+  let l3MinAgeHours = parsed.data.l3MinAgeHours;
+  if (l3MinAgeHours === undefined) {
+    const existing = await getEffectivePlacementRule(c.env.DB, campaignId);
+    l3MinAgeHours = existing.l3MinAgeHours ?? DEFAULT_PLACEMENT_RULE.l3MinAgeHours ?? 0;
+  }
+  const rule = { campaignId, ...parsed.data, l3MinAgeHours };
   await upsertPlacementRule(c.env.DB, rule);
   return c.json({ ok: true, rule });
 });

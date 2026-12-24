@@ -81,7 +81,7 @@ const REVIEWED_BUILD_INPUTS = {
   ],
   "ops/scripts/dev/cloudflare-dev.ts": [
     "7437e49a6b199b4296e884ff7e7429d4c40f654c171efed499da0dcbbf336a7b",
-    "46f752695ad137698e26b2e180c11fdf39b37160bbd0b1d08b09bf2bf24173cf",
+    "8aa767c066806997a5ba5f08f5f4d37578cd9e6242d024f0270e803de5995e17",
   ],
   "ops/scripts/dev/local-fixture.mjs": [null, "6a98b72856c6cb12f58af67fd5d9bc411228f38f1f3632e301cc2415d4ec48eb"],
 };

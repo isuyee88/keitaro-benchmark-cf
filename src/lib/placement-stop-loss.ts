@@ -9,8 +9,12 @@
 import { executeSql, queryAll } from "../infra/db";
 import type { Env } from "../types";
 import { executePlatformPlacementAction, type PlatformCredentials } from "./ad-platform-client";
-import { sendFeishuAlarmCard } from "./feishu-alarm";
 import { saveProposal } from "./optimizer-engine";
+import {
+  buildFeishuPlacementCard,
+  notifyPlacementBuckets,
+  type FeishuPlacementCard,
+} from "./placement-stop-loss-notify";
 import {
   DEFAULT_PLACEMENT_RULE,
   derivePlacementMetrics,
@@ -44,6 +48,7 @@ export {
   type RuleTier,
 };
 export { unblockPlacement } from "./placement-stop-loss-store";
+export { buildFeishuPlacementCard, type FeishuPlacementCard };
 
 export interface PlacementEvaluationMatch {
   campaignId: string;
@@ -150,6 +155,8 @@ export function evaluatePlacementRule(
   nowMs = Date.now(),
 ): PlacementEvaluationMatch | null {
   if (!rule.enabled || stat.status === "blocked") return null;
+  // #1791 A5.6: 已有真实转化且实现盈利/保本的媒体位受利润保护，不因短停留或滚动率被 L1/L2 误封。
+  if (stat.conversions > 0 && stat.revenue >= stat.spend) return null;
   const inCooldown = stat.lastTriggeredAt !== null && nowMs - stat.lastTriggeredAt < rule.cooldownMs;
   const derived = derivePlacementMetrics(stat);
   const metrics = {
@@ -161,7 +168,8 @@ export function evaluatePlacementRule(
     baselineLpCtr: Math.round(baselineLpCtr * 10_000) / 10_000,
   };
 
-  const l1Reason = checkL1Fuse(stat, derived, rule, inCooldown);
+  // 已有真实转化的媒体位跳过 L1 爬虫/误触熔断（真实出单流量非纯爬虫）。
+  const l1Reason = stat.conversions > 0 ? null : checkL1Fuse(stat, derived, rule, inCooldown);
   if (l1Reason) {
     return {
       campaignId: stat.campaignId,
@@ -197,48 +205,6 @@ export function evaluatePlacementRule(
   return null;
 }
 
-export interface FeishuPlacementCard {
-  msg_type: "interactive";
-  card: {
-    config: { wide_screen_mode: boolean };
-    header: { title: { tag: "plain_text"; content: string }; template: "red" | "orange" | "blue" };
-    elements: Array<{ tag: "div"; text: { tag: "lark_md"; content: string } }>;
-  };
-}
-
-/** 构建媒体位三层漏斗止损飞书互动审批/审计卡片。 */
-export function buildFeishuPlacementCard(
-  matches: readonly PlacementEvaluationMatch[],
-  mode: RuleMode,
-  nowMs = Date.now(),
-): FeishuPlacementCard | null {
-  if (matches.length === 0) return null;
-  const bj = new Date(nowMs + 8 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
-  const hasL1 = matches.some((m) => m.tier === "L1");
-  const modeLabel = mode === "auto" ? "已自动执行" : mode === "semi_auto" ? "待人工审批" : "Dry-Run 演练";
-  return {
-    msg_type: "interactive",
-    card: {
-      config: { wide_screen_mode: true },
-      header: {
-        title: { tag: "plain_text", content: `媒体位止损 [${modeLabel}] ${matches.length} 项（${bj} 北京时间）` },
-        template: hasL1 ? "red" : mode === "auto" ? "orange" : "blue",
-      },
-      elements: matches.slice(0, 20).map((m) => ({
-        tag: "div",
-        text: {
-          tag: "lark_md",
-          content:
-            `**[${m.tier} · ${m.action === "blacklist" ? "封禁" : "降价"}]** Campaign #${m.campaignId} · \`${m.siteId}\`\n` +
-            `消耗 $${m.metrics.spend.toFixed(2)} | 点击 ${m.metrics.clicks} | 均停 ${(m.metrics.avgDwellMs / 1000).toFixed(1)}s | ` +
-            `交互 ${(m.metrics.interactiveRate * 100).toFixed(1)}% | 到达#1 ${(m.metrics.scrollOffer1Rate * 100).toFixed(1)}% | LP CTR ${(m.metrics.lpCtr * 100).toFixed(1)}%\n` +
-            `${m.reason}`,
-        },
-      })),
-    },
-  };
-}
-
 function readPlatformCredentials(env: Env): PlatformCredentials {
   const e = env as unknown as Record<string, string | undefined>;
   return {
@@ -251,23 +217,18 @@ function readPlatformCredentials(env: Env): PlatformCredentials {
   };
 }
 
-async function applyPlacementMatch(
+async function resolvePlacementActionOutcome(
   env: Env,
   match: PlacementEvaluationMatch,
   rule: PlacementStopLossRule,
   creds: PlatformCredentials,
-  nowMs: number,
   fetchImpl: typeof fetch,
-): Promise<{ mode: RuleMode; blocked: boolean }> {
-  let proposalId: string | null = null;
-  let platformStatus: string;
-  let nextStatus: PlacementStatRow["status"];
-
+): Promise<{ proposalId: string | null; platformStatus: string; nextStatus: PlacementStatRow["status"] }> {
   if (rule.mode === "dry_run") {
-    platformStatus = "dry_run";
-    nextStatus = "alerted";
-  } else if (rule.mode === "semi_auto") {
-    proposalId = await saveProposal(env.DB, {
+    return { proposalId: null, platformStatus: "dry_run", nextStatus: "alerted" };
+  }
+  if (rule.mode === "semi_auto") {
+    const proposalId = await saveProposal(env.DB, {
       campaignId: match.campaignId,
       targetType: "zone",
       targetId: match.siteId,
@@ -281,31 +242,45 @@ async function applyPlacementMatch(
         roi: match.metrics.roi,
       },
     });
-    nextStatus = "alerted";
-    platformStatus = "awaiting_approval";
-  } else {
-    const actionRes = await executePlatformPlacementAction(
-      {
-        platform: rule.platform,
-        campaignId: match.campaignId,
-        siteId: match.siteId,
-        action: match.action,
-        bidReductionRatio: 0.45,
-        dryRun: false,
-      },
-      creds,
-      fetchImpl,
-    );
-    platformStatus = actionRes.status;
-    // 仅在外部平台真实执行成功时才推进为 blocked / bid_lowered；失败/缺凭据回退 alerted 以便冷却后重试，杜绝漏封烧钱。
-    nextStatus =
-      actionRes.ok && actionRes.status === "executed"
-        ? match.action === "blacklist"
-          ? "blocked"
-          : "bid_lowered"
-        : "alerted";
+    return { proposalId, platformStatus: "awaiting_approval", nextStatus: "alerted" };
   }
+  const actionRes = await executePlatformPlacementAction(
+    {
+      platform: rule.platform,
+      campaignId: match.campaignId,
+      siteId: match.siteId,
+      action: match.action,
+      bidReductionRatio: 0.45,
+      dryRun: false,
+    },
+    creds,
+    fetchImpl,
+  );
+  // 仅在外部平台真实执行成功时才推进为 blocked / bid_lowered；失败/缺凭据回退 alerted 以便冷却后重试，杜绝漏封烧钱。
+  const nextStatus: PlacementStatRow["status"] =
+    actionRes.ok && actionRes.status === "executed"
+      ? match.action === "blacklist"
+        ? "blocked"
+        : "bid_lowered"
+      : "alerted";
+  return { proposalId: null, platformStatus: actionRes.status, nextStatus };
+}
 
+async function applyPlacementMatch(
+  env: Env,
+  match: PlacementEvaluationMatch,
+  rule: PlacementStopLossRule,
+  creds: PlatformCredentials,
+  nowMs: number,
+  fetchImpl: typeof fetch,
+): Promise<{ mode: RuleMode; blocked: boolean; executed: boolean }> {
+  const { proposalId, platformStatus, nextStatus } = await resolvePlacementActionOutcome(
+    env,
+    match,
+    rule,
+    creds,
+    fetchImpl,
+  );
   await executeSql(
     env.DB,
     `UPDATE placement_stats
@@ -331,7 +306,11 @@ async function applyPlacementMatch(
       platformStatus,
     ],
   );
-  return { mode: rule.mode, blocked: nextStatus === "blocked" };
+  return {
+    mode: rule.mode,
+    blocked: nextStatus === "blocked",
+    executed: rule.mode === "auto" && (nextStatus === "blocked" || nextStatus === "bid_lowered"),
+  };
 }
 
 function applyGuardrailsToRule(
@@ -342,23 +321,23 @@ function applyGuardrailsToRule(
   alreadyBlocked: number,
 ): PlacementStopLossRule {
   if (rule.mode !== "auto") return rule;
-  const maxAutoBlocks = Math.max(1, Math.ceil(campActive * 0.2));
-  const lpOutageSuspected = campActive >= 5 && baselineLpCtr === 0 && match.tier !== "L3";
+  // #1791 A5.8: 20% 硬上限向下取整（<5 位活动自动降级 semi_auto，避免误清空小活动）；全站 LP 断采时对含 L3 在内的全部层级降级。
+  const maxAutoBlocks = Math.floor(campActive * 0.2);
+  const lpOutageSuspected = campActive >= 5 && baselineLpCtr === 0;
   const overBlockCap = match.action === "blacklist" && alreadyBlocked >= maxAutoBlocks;
   return lpOutageSuspected || overBlockCap ? { ...rule, mode: "semi_auto" } : rule;
 }
 
-async function notifyPlacementBuckets(
-  webhookUrl: string | undefined,
-  buckets: Map<RuleMode, PlacementEvaluationMatch[]>,
-  nowMs: number,
-  fetchImpl: typeof fetch,
-): Promise<void> {
-  if (!webhookUrl) return;
-  for (const [mode, list] of buckets.entries()) {
-    const card = buildFeishuPlacementCard(list, mode, nowMs);
-    if (card) await sendFeishuAlarmCard(webhookUrl, card as never, fetchImpl);
-  }
+function tallyCronOutcome(
+  counts: { dry_run: number; semi_auto: number; executed: number; unconfirmedAuto: number },
+  mode: RuleMode,
+  executed: boolean,
+): void {
+  // #1791 A5.10: 仅外部广告平台真实执行成功时才计入 executed；缺凭据/失败不虚增已执行数。
+  if (mode === "dry_run") counts.dry_run++;
+  else if (mode === "semi_auto") counts.semi_auto++;
+  else if (executed) counts.executed++;
+  else counts.unconfirmedAuto++;
 }
 
 async function loadActivePlacementRows(db: Env["DB"], campaignId?: string): Promise<Record<string, unknown>[]> {
@@ -396,7 +375,7 @@ export async function runPlacementStopLossCron(
   const resolveRule = await loadEffectivePlacementRuleResolver(env.DB);
   const creds = readPlatformCredentials(env);
   const notifyBuckets = new Map<RuleMode, PlacementEvaluationMatch[]>();
-  const counts = { dry_run: 0, semi_auto: 0, auto: 0 };
+  const counts = { dry_run: 0, semi_auto: 0, executed: 0, unconfirmedAuto: 0 };
 
   for (const stat of stats) {
     const rule = resolveRule(stat.campaignId);
@@ -411,9 +390,9 @@ export async function runPlacementStopLossCron(
       baselineLpCtr,
       alreadyBlocked,
     );
-    const { mode, blocked } = await applyPlacementMatch(env, match, effectiveRule, creds, nowMs, fetchImpl);
+    const { mode, blocked, executed } = await applyPlacementMatch(env, match, effectiveRule, creds, nowMs, fetchImpl);
     if (blocked) autoBlockedCounts.set(stat.campaignId, alreadyBlocked + 1);
-    counts[mode]++;
+    tallyCronOutcome(counts, mode, executed);
     const list = notifyBuckets.get(mode) ?? [];
     list.push(match);
     notifyBuckets.set(mode, list);
@@ -421,12 +400,12 @@ export async function runPlacementStopLossCron(
 
   await notifyPlacementBuckets(env.FEISHU_WEBHOOK_URL, notifyBuckets, nowMs, fetchImpl);
 
-  const matched = counts.dry_run + counts.semi_auto + counts.auto;
+  const matched = counts.dry_run + counts.semi_auto + counts.executed + counts.unconfirmedAuto;
   return {
     evaluated: stats.length,
     matched,
     dryRun: counts.dry_run,
     proposed: counts.semi_auto,
-    executed: counts.auto,
+    executed: counts.executed,
   };
 }

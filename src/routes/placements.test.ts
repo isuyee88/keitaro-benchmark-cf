@@ -414,4 +414,69 @@ describe("/api/admin/placements routes", () => {
     expect(body.matches).toHaveLength(3);
     expect(ruleQueries).toBe(1);
   });
+
+  it("persists l3MinAgeHours, preserves stored value when omitted, allows 0, and rejects negative values (#1791 A5.2)", async () => {
+    const env = { DB: createAdminMockDb() } as unknown as Env;
+
+    // 1) Save l3MinAgeHours = 24
+    const save24 = await placements.request(
+      "/rules/c1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: true, mode: "semi_auto", l3MinAgeHours: 24 }),
+      },
+      env,
+    );
+    expect(save24.status).toBe(200);
+    expect(((await save24.json()) as { rule: { l3MinAgeHours: number } }).rule.l3MinAgeHours).toBe(24);
+
+    // 2) GET /rules reads back 24
+    const list1 = (await (await placements.request("/rules", { method: "GET" }, env)).json()) as {
+      items: Array<{ campaignId: string; l3MinAgeHours: number }>;
+    };
+    expect(list1.items.find((r) => r.campaignId === "c1")?.l3MinAgeHours).toBe(24);
+
+    // 3) Legacy PUT updating another field without l3MinAgeHours preserves 24
+    const partial = await placements.request(
+      "/rules/c1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: true, mode: "dry_run", l1MinClicks: 80 }),
+      },
+      env,
+    );
+    expect(partial.status).toBe(200);
+    expect(((await partial.json()) as { rule: { l3MinAgeHours: number } }).rule.l3MinAgeHours).toBe(24);
+
+    // 4) Negative value rejected with 400 and does NOT overwrite 24
+    const bad = await placements.request(
+      "/rules/c1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: true, mode: "dry_run", l3MinAgeHours: -1 }),
+      },
+      env,
+    );
+    expect(bad.status).toBe(400);
+    const list2 = (await (await placements.request("/rules", { method: "GET" }, env)).json()) as {
+      items: Array<{ campaignId: string; l3MinAgeHours: number }>;
+    };
+    expect(list2.items.find((r) => r.campaignId === "c1")?.l3MinAgeHours).toBe(24);
+
+    // 5) Explicit 0 writes 0 cleanly
+    const save0 = await placements.request(
+      "/rules/c1",
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: true, mode: "dry_run", l3MinAgeHours: 0 }),
+      },
+      env,
+    );
+    expect(save0.status).toBe(200);
+    expect(((await save0.json()) as { rule: { l3MinAgeHours: number } }).rule.l3MinAgeHours).toBe(0);
+  });
 });

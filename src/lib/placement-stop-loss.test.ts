@@ -119,6 +119,31 @@ describe("evaluatePlacementRule (L1 / L2 / L3 funnel)", () => {
     const blocked = makeStat({ status: "blocked", spend: 500 });
     expect(evaluatePlacementRule(blocked, 0.2, DEFAULT_PLACEMENT_RULE, now)).toBeNull();
   });
+
+  it("protects profitable converting placements from L1/L2 behavioral fuses (#1791 A5.6)", () => {
+    const profitableShortDwell = makeStat({
+      clicks: 65,
+      uniqueClicks: 65,
+      totalActiveDwellMs: 130_000,
+      lpClicks: 0,
+      conversions: 2,
+      spend: 20,
+      revenue: 30,
+    });
+    expect(evaluatePlacementRule(profitableShortDwell, 0.2, DEFAULT_PLACEMENT_RULE, 1_000_000)).toBeNull();
+
+    // Even when not yet net-profitable, a converting placement skips L1 bot/misclick fuse
+    const convertingLoss = makeStat({
+      clicks: 65,
+      uniqueClicks: 65,
+      totalActiveDwellMs: 130_000,
+      lpClicks: 0,
+      conversions: 1,
+      spend: 25,
+      revenue: 10,
+    });
+    expect(evaluatePlacementRule(convertingLoss, 0.2, DEFAULT_PLACEMENT_RULE, 1_000_000)).toBeNull();
+  });
 });
 
 describe("buildFeishuPlacementCard", () => {
@@ -220,5 +245,158 @@ describe("runPlacementStopLossCron", () => {
     expect(statusUpdates).toHaveLength(1);
     expect(statusUpdates[0][0]).toBe("alerted");
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("enforces floor(20%) auto-block cap, LP outage guard on L3, and separates confirmed execution from mode (#1791 A5.8 & A5.10)", async () => {
+    const buildCronDb = (
+      rows: Array<Record<string, unknown>>,
+      ruleMode: "auto" | "semi_auto" = "auto",
+      platform = "taboola",
+    ) => {
+      const updates: Array<{ siteId: string; status: string }> = [];
+      const db = {
+        prepare(sql: string) {
+          let bound: unknown[] = [];
+          const stmt = {
+            bind(...args: unknown[]) {
+              bound = args;
+              return stmt;
+            },
+            async all() {
+              if (sql.includes("FROM placement_stop_loss_rules")) {
+                return {
+                  results: [
+                    {
+                      campaign_id: "*",
+                      enabled: 1,
+                      mode: ruleMode,
+                      l1_min_clicks: 60,
+                      l1_max_avg_dwell_ms: 3000,
+                      l1_min_interactive_rate: 0.15,
+                      l1_require_zero_lp_ctr: 1,
+                      l2_min_clicks: 120,
+                      l2_min_scroll_rate: 0.2,
+                      l2_lp_ctr_ratio_below_avg: 0.4,
+                      l2_action: "lower_bid",
+                      l3_payout_multiplier: 1.5,
+                      l3_default_payout: 30,
+                      l3_min_age_hours: 0,
+                      cooldown_ms: 21_600_000,
+                      platform,
+                    },
+                  ],
+                };
+              }
+              return { results: rows };
+            },
+            async first() {
+              return null;
+            },
+            async run() {
+              if (sql.includes("UPDATE placement_stats")) {
+                updates.push({ status: String(bound[0]), siteId: String(bound[4]) });
+              }
+              return { success: true, meta: { changes: 1 } };
+            },
+          };
+          return stmt;
+        },
+        async batch() {
+          return [];
+        },
+      };
+      return { db, updates };
+    };
+
+    // 1) A5.8: 4 active placements (<5) → floor(4 * 0.2) = 0, so auto-blacklist downgrades to semi_auto (0 executed)
+    const fourRows = [1, 2, 3, 4].map((i) => ({
+      campaign_id: "c-small",
+      site_id: `s-${i}`,
+      source_id: "taboola",
+      clicks: 80,
+      unique_clicks: 80,
+      interactive_visitors: 2,
+      total_active_dwell_ms: 80_000,
+      scroll_to_offer1_count: 1,
+      lp_clicks: i === 1 ? 20 : 0, // non-zero baseline LP CTR so only cap applies
+      conversions: 0,
+      spend: 15,
+      revenue: 0,
+      avg_payout: 30,
+      status: "active",
+      last_rule_tier: null,
+      last_triggered_at: null,
+      updated_at: "2026-12-18T00:00:00Z",
+    }));
+    const small = buildCronDb(fourRows, "auto", "taboola");
+    const mockFetch = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const smallRes = await runPlacementStopLossCron(
+      { DB: small.db, TABOOLA_ACCOUNT_ID: "acc", TABOOLA_ACCESS_TOKEN: "tok" } as unknown as Env,
+      1_700_000_000_000,
+      mockFetch as never,
+    );
+    expect(smallRes.executed).toBe(0);
+    expect(smallRes.proposed).toBe(smallRes.matched);
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // 2) A5.8: 5 active placements with baseline LP CTR === 0 → LP outage downgrades L3 to semi_auto too
+    const outageRows = [1, 2, 3, 4, 5].map((i) => ({
+      campaign_id: "c-outage",
+      site_id: `s-${i}`,
+      source_id: "taboola",
+      clicks: 30, // below L1/L2 min clicks
+      unique_clicks: 30,
+      interactive_visitors: 20,
+      total_active_dwell_ms: 300_000,
+      scroll_to_offer1_count: 20,
+      lp_clicks: 0,
+      conversions: 0,
+      spend: i === 1 ? 60 : 5, // s-1 hits L3
+      revenue: 0,
+      avg_payout: 30,
+      status: "active",
+      last_rule_tier: null,
+      last_triggered_at: null,
+      updated_at: "2026-12-18T00:00:00Z",
+    }));
+    const outage = buildCronDb(outageRows, "auto", "taboola");
+    const outageRes = await runPlacementStopLossCron(
+      { DB: outage.db, TABOOLA_ACCOUNT_ID: "acc", TABOOLA_ACCESS_TOKEN: "tok" } as unknown as Env,
+      1_700_000_000_000,
+      mockFetch as never,
+    );
+    expect(outageRes.matched).toBe(1);
+    expect(outageRes.proposed).toBe(1);
+    expect(outageRes.executed).toBe(0);
+
+    // 3) A5.10: 6 active placements (cap = floor(1.2) = 1), auto mode, missing credentials → executed MUST be 0
+    const sixRows = [1, 2, 3, 4, 5, 6].map((i) => ({
+      campaign_id: "c-nocred",
+      site_id: `s-${i}`,
+      source_id: "taboola",
+      clicks: i === 1 ? 80 : 20,
+      unique_clicks: i === 1 ? 80 : 20,
+      interactive_visitors: 10,
+      total_active_dwell_ms: i === 1 ? 80_000 : 200_000,
+      scroll_to_offer1_count: 10,
+      lp_clicks: i === 1 ? 0 : 10,
+      conversions: 0,
+      spend: 15,
+      revenue: 0,
+      avg_payout: 30,
+      status: "active",
+      last_rule_tier: null,
+      last_triggered_at: null,
+      updated_at: "2026-12-18T00:00:00Z",
+    }));
+    const noCred = buildCronDb(sixRows, "auto", "taboola");
+    const noCredRes = await runPlacementStopLossCron(
+      { DB: noCred.db } as unknown as Env, // missing TABOOLA credentials
+      1_700_000_000_000,
+      mockFetch as never,
+    );
+    expect(noCredRes.matched).toBe(1);
+    expect(noCredRes.executed).toBe(0);
+    expect(noCred.updates[0]?.status).toBe("alerted");
   });
 });
