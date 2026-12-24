@@ -13,6 +13,7 @@
 import type { FlowConfig } from "../../lib/flow-config";
 import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
 import { parseFlowFilters } from "../../../shared/flow-filters";
+import { selectFirstDefaultFlow } from "../../core/click-kernel";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { flowRuntimeUnavailable } from "../../lib/click-legacy-snapshots";
 import { collectClickSpan } from "../../lib/click-telemetry";
@@ -123,10 +124,8 @@ export function resolveHistoryAllowed(
 
 /**
  * Selects the deterministic active default flow sorted by `(position, flowId)`,
- * matching `src/core/click-kernel/evaluator.ts` (#1746 C3-14).
+ * delegating directly to the click-kernel SSOT (`selectFirstDefaultFlow`, #1746 C3-1 / C3-14).
  */
 export function selectOrderedDefaultFlow(flows: readonly FlowConfig[]): FlowConfig | undefined {
-  return flows
-    .filter((f) => f.isDefault === 1 && f.state === "active")
-    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId))[0];
+  return selectFirstDefaultFlow(flows) ?? undefined;
 }

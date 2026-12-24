@@ -9,7 +9,8 @@ import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { flowRuntimeUnavailable, type OfferRecord } from "../../lib/click-legacy-snapshots";
-import { pickRandom, pickWeighted, visitorShardName } from "../../lib/click-flow-select";
+import { visitorShardName } from "../../lib/click-flow-select";
+import { selectFirstForcedFlow, selectRegularFlowByRotation } from "../../core/click-kernel";
 import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "../../lib/flow-click-counts";
 import { matchesNormalizedFlow } from "../../lib/flow-filter-match";
 import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
@@ -172,9 +173,7 @@ async function resolveVisitorBindingRegular(
 }
 
 function pickRegularFlow(rotation: string, rotationPool: FlowConfig[], clickId: string): FlowConfig | null {
-  if (rotation === "sequential") return rotationPool[0] ?? null;
-  if (rotation === "random") return pickRandom(rotationPool, clickId);
-  return pickWeighted(rotationPool, clickId);
+  return selectRegularFlowByRotation(rotationPool, rotation, clickId);
 }
 
 async function loadV2ControlsForSelection(
@@ -269,7 +268,7 @@ async function selectTerminalFlowCandidate(
         ),
     )
     .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId));
-  const forcedFlow = activeMatching.find((f) => f.isDefault === 2);
+  const forcedFlow = selectFirstForcedFlow(activeMatching) ?? undefined;
   const defaultFlow = selectOrderedDefaultFlow(flows);
   const regulars = activeMatching.filter((f) => f.isDefault === 0);
   const rotation = campaignCfg?.flowRotation ?? "weighted";
@@ -291,11 +290,11 @@ async function selectTerminalFlowCandidate(
       : pickedRegular;
   const selectedFlow =
     (boundFlow?.state === "active" ? boundFlow : undefined) ?? forcedFlow ?? selectedRegular ?? defaultFlow;
-  if (selectedFlow && flowRuntimeUnavailable(selectedFlow)) throw new Error("Flow unavailable");
   return { selectedFlow, hasV2, sideEffectControls };
 }
 
-async function finalizeCanarySelection(
+/** Unified post-selection guard pipeline shared by both canary and route-level flow selection (#1746 C3-1 / C3-4). */
+async function finalizeSelectedFlow(
   ctx: ClickDecisionContext,
   runtime: RuntimeSettings,
   cookieRecentVisits: FlowRecentVisits | undefined,
@@ -307,9 +306,14 @@ async function finalizeCanarySelection(
   depth: number,
   capped: ReadonlySet<string>,
   boundFlow: FlowConfig | undefined,
-  canary: Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute">,
+  candidate: {
+    selectedFlow: FlowConfig | undefined;
+    degradedFlowIds: ReadonlySet<string>;
+    kernelRoute: FlowSelectionResult["kernelRoute"];
+    preloadedV2?: { hasV2: boolean; controls: DeliverySideEffectControls | null };
+  },
 ): Promise<FlowSelectionResult> {
-  assertSelectedFlowAvailable(canary.selectedFlow);
+  assertSelectedFlowAvailable(candidate.selectedFlow);
   const capResult = await maybeReserveOrReselect(
     ctx,
     runtime,
@@ -322,42 +326,31 @@ async function finalizeCanarySelection(
     depth,
     capped,
     boundFlow,
-    canary.selectedFlow,
-    new Set(),
+    candidate.selectedFlow,
+    candidate.degradedFlowIds,
   );
   if ("reselect" in capResult) return capResult.reselect;
-  const { hasV2, controls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);
+  const { hasV2, controls } =
+    candidate.preloadedV2 ?? (await loadV2ControlsForSelection(ctx, payload.campaignId, flows));
+  const baseHistoryAllowed = resolveHistoryAllowed(candidate.selectedFlow, hasV2, controls);
   return {
     payload,
     campaignCfg,
     flows,
     tokenOffer,
     boundFlow,
-    selectedFlow: canary.selectedFlow,
+    selectedFlow: candidate.selectedFlow,
     capReservationId: capResult.capReservationId,
-    historyAllowed:
-      resolveHistoryAllowed(canary.selectedFlow, hasV2, controls) &&
-      ctx.privacyCollectionAllowed &&
-      runtime.main.trackingCookies,
-    kernelRoute: canary.kernelRoute,
+    historyAllowed: candidate.kernelRoute
+      ? baseHistoryAllowed && ctx.privacyCollectionAllowed && runtime.main.trackingCookies
+      : baseHistoryAllowed,
+    kernelRoute: candidate.kernelRoute,
   };
 }
 
 /**
  * Selects an active flow for a campaign using Forced → Regular (weighted/sequential/random) → Default order,
  * respecting visitor bindings and atomic flow cap reservations.
- *
- * @param ctx Shared click decision context.
- * @param runtime Loaded runtime settings.
- * @param cookieRecentVisits Parsed recent visit timestamps from `uc` cookie.
- * @param payload Campaign token payload.
- * @param campaignCfg Campaign configuration.
- * @param flows Campaign flows.
- * @param tokenOffer Fallback offer from inbound token.
- * @param bundleEpoch Optional config bundle epoch for canary kernel lookup.
- * @param depth Current cap re-selection recursion depth.
- * @param capped Set of flow IDs whose cap was already exhausted in this click.
- * @returns Selected flow, cap reservation receipt, and metadata.
  */
 export async function selectFlowForCampaign(
   ctx: ClickDecisionContext,
@@ -378,7 +371,7 @@ export async function selectFlowForCampaign(
       ? await tryKernelCanarySelection(ctx, payload, flows, cookieRecentVisits, bundleEpoch)
       : null;
   if (canary) {
-    return finalizeCanarySelection(
+    return finalizeSelectedFlow(
       ctx,
       runtime,
       cookieRecentVisits,
@@ -390,7 +383,7 @@ export async function selectFlowForCampaign(
       depth,
       capped,
       boundFlow,
-      canary,
+      { selectedFlow: canary.selectedFlow, degradedFlowIds: new Set(), kernelRoute: canary.kernelRoute },
     );
   }
 
@@ -406,7 +399,7 @@ export async function selectFlowForCampaign(
     capped,
     degradedFlowIds,
   );
-  const capResult = await maybeReserveOrReselect(
+  return finalizeSelectedFlow(
     ctx,
     runtime,
     cookieRecentVisits,
@@ -418,19 +411,11 @@ export async function selectFlowForCampaign(
     depth,
     capped,
     boundFlow,
-    selectedFlow,
-    degradedFlowIds,
+    {
+      selectedFlow,
+      degradedFlowIds,
+      kernelRoute: null,
+      preloadedV2: { hasV2, controls: sideEffectControls },
+    },
   );
-  if ("reselect" in capResult) return capResult.reselect;
-  return {
-    payload,
-    campaignCfg,
-    flows,
-    tokenOffer,
-    boundFlow,
-    selectedFlow,
-    capReservationId: capResult.capReservationId,
-    historyAllowed: resolveHistoryAllowed(selectedFlow, hasV2, sideEffectControls),
-    kernelRoute: null,
-  };
 }

@@ -62,10 +62,12 @@ export function campaignFlowsKey(campaignId: string): string {
   return `flows:${campaignId}`;
 }
 
-/** Flow 默认档位（#101 三态）：1=Default、2=Forced，界外收敛 0=Regular。 */
-function flowDefaultKind(raw: unknown): 0 | 1 | 2 {
+/** Flow 默认档位（#101 三态）：1=Default、2=Forced，界外收敛 0=Regular 并记录结构化告警（#1746 C3-14）。 */
+function flowDefaultKind(raw: unknown, flowId?: unknown): 0 | 1 | 2 {
   const n = Number(raw ?? 0);
-  return n === 1 ? 1 : n === 2 ? 2 : 0;
+  if (n === 0 || n === 1 || n === 2) return n;
+  console.warn({ event: "flow_config_invalid_enum", field: "is_default", flowId: String(flowId ?? ""), raw });
+  return 0;
 }
 
 /** #138 landing_offer_mode：undefined→paired、null→null、其它→字符串。 */
@@ -74,9 +76,12 @@ function pickLandingOfferMode(raw: unknown): "paired" | null | string {
   return raw === null ? null : String(raw);
 }
 
-/** #104-S3 action_type：界外值收敛 null（防御脏数据）。 */
-function flowActionTypeOf(raw: unknown): FlowConfig["actionType"] | null {
-  return FLOW_ACTION_TYPES.includes(raw as FlowActionType) ? (raw as FlowConfig["actionType"]) : null;
+/** #104-S3 action_type：界外值收敛 null 并记录结构化告警（#1746 C3-14）。 */
+function flowActionTypeOf(raw: unknown, flowId?: unknown): FlowConfig["actionType"] | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (FLOW_ACTION_TYPES.includes(raw as FlowActionType)) return raw as FlowConfig["actionType"];
+  console.warn({ event: "flow_config_invalid_enum", field: "action_type", flowId: String(flowId ?? ""), raw });
+  return null;
 }
 
 /** 可空字符串直传（D1 NULL → null）。 */
@@ -90,7 +95,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     campaignId: optString(row.campaign_id),
     offerId: optString(row.offer_id),
     landingId: optString(row.landing_id),
-    isDefault: flowDefaultKind(row.is_default),
+    isDefault: flowDefaultKind(row.is_default, row.id),
     state: String(row.state ?? "active"),
     filters: optString(row.filters),
     weight: Number(row.weight ?? 100),
@@ -100,7 +105,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     // #104-S2：D1 列 0026 direct_url；空串/缺失归一 null（点击侧按无 direct 处理）。
     directUrl: (row.direct_url as string | null) || null,
     // #104-S3：D1 列 0027；action_payload 透传，界外 action_type 收敛 null（防御脏数据）。
-    actionType: flowActionTypeOf(row.action_type),
+    actionType: flowActionTypeOf(row.action_type, row.id),
     actionPayload: optString(row.action_payload),
     // #138：0030 列；界外值收敛 before_click（防御脏数据，与 zod 口径一致）。
     offerSelection: row.offer_selection === "after_click" ? "after_click" : "before_click",

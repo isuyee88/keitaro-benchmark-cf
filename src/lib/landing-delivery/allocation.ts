@@ -4,18 +4,26 @@
  * @module lib/landing-delivery/allocation
  */
 
-import { PROGRESSION_SCHEMA } from "../../../shared/progression-contract";
 import { prepareStmt, queryOne } from "../../infra/db";
 import type { Ct3TokenPayload, Env } from "../../types";
 import { CTA_TOKEN_MAX_TTL_SECONDS, type CtaDeliveryTokenPayload } from "../cta-token";
 import { RuntimeStorageError } from "../independent-runtime";
-import { writeProgressionEvent } from "../progression-ae";
 import {
   loadLandingDeliveryVersion,
   type FlowDeliveryVersion,
   type LandingDeliveryVersion,
 } from "../runtime-delivery-versions";
-import { ordered, orderedPairs, pairedRows, primary, seed, storage, uniqueIds, weighted } from "./helpers";
+import {
+  emitRuntimeProgressionEvent,
+  ordered,
+  orderedPairs,
+  pairedRows,
+  primary,
+  seed,
+  storage,
+  uniqueIds,
+  weighted,
+} from "./helpers";
 import type { Allocation, DeliveryContext, LandingGateMeta, LandingReference, OfferReference } from "./types";
 
 /** Queries active, non-archived landing or offer IDs from D1. */
@@ -227,38 +235,22 @@ export function observeLanding(
   enabled: boolean,
   nowMs: number,
 ): void {
-  if (input.dryRun) return;
-  const generation = input.captureGeneration;
-  if (
-    !enabled ||
-    !generation ||
-    !/^[A-Za-z0-9:_-]{1,128}$/.test(generation) ||
-    generation.startsWith("probe:") ||
-    typeof env.PROGRESSION_AE?.writeDataPoint !== "function"
-  )
-    return;
-  try {
-    writeProgressionEvent(env.PROGRESSION_AE, {
-      schema: PROGRESSION_SCHEMA,
-      kind: "landing_view",
-      eventId: crypto.randomUUID(),
-      clickId: root.clickId,
-      campaignId: version.campaignId,
-      flowId: version.flowId,
-      landingId,
-      actualOfferId: "",
-      sourceId: root.sourceId || "",
-      occurredAt: new Date(nowMs).toISOString(),
-      flowSchemaRevision: version.schemaRevision,
-      selectionStage: version.offerSelection === "before_click" ? "before" : "after",
-      captureGeneration: generation,
-      responseKind: kind,
-      ...input.dimensions,
-      fromLanding: false,
-    });
-  } catch {
-    /* A failed observation never repeats navigation. */
-  }
+  emitRuntimeProgressionEvent(env, {
+    dryRun: input.dryRun,
+    enabled,
+    captureGeneration: input.captureGeneration,
+    clickId: root.clickId,
+    campaignId: version.campaignId,
+    flowId: version.flowId,
+    schemaRevision: version.schemaRevision,
+    offerSelection: version.offerSelection,
+    sourceId: root.sourceId || "",
+    landingId,
+    actualOfferId: "",
+    responseKind: kind,
+    dimensions: input.dimensions,
+    nowMs,
+  });
 }
 
 /** Validates that a CTA delivery capability token matches the flow version, audience, and TTL bounds. */

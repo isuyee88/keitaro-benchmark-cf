@@ -5,10 +5,13 @@
  */
 
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/inbound-parameters";
+import { PROGRESSION_SCHEMA, type ProgressionEvent } from "../../../shared/progression-contract";
 import { hotPathSession } from "../../infra/db";
+import type { Env } from "../../types";
 import { hash32, pickWeightedByHash, sortByPosition } from "../click-flow-select";
 import type { CtaDeliveryTokenPayload } from "../cta-token";
 import { prepareRuntimeOfferResponse, RuntimeStorageError } from "../independent-runtime";
+import { writeProgressionEvent } from "../progression-ae";
 import { DEFAULT_ALLOW_COLLECTING_DATA, DEFAULT_TRACKING_COOKIES } from "../settings-defaults";
 import type { VisitorPairedRow } from "../visitor-binding";
 import type { CurrentFlow, DeliveryRuntimeResult, Pair } from "./types";
@@ -124,6 +127,59 @@ export function pairedRows(pairs: readonly Pair[]): VisitorPairedRow[] {
 /** Deduplicates and filters non-empty IDs while preserving first-seen order. */
 export function uniqueIds(ids: readonly string[]): string[] {
   return [...new Set(ids.filter(Boolean))];
+}
+
+export interface RuntimeProgressionInput {
+  dryRun?: boolean;
+  enabled: boolean;
+  captureGeneration: string | null;
+  clickId: string;
+  campaignId: string;
+  flowId: string;
+  schemaRevision: string;
+  offerSelection: "before_click" | "after_click";
+  sourceId: string;
+  landingId: string;
+  actualOfferId: string;
+  responseKind: ProgressionEvent["responseKind"];
+  dimensions: Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
+  nowMs: number;
+}
+
+/** Shared progression observation writer for v1 independent and v2 landing-delivery runtimes (#1746 C3-8). */
+export function emitRuntimeProgressionEvent(env: Env, input: RuntimeProgressionInput): void {
+  if (input.dryRun || !input.enabled) return;
+  const generation = input.captureGeneration;
+  if (
+    !generation ||
+    !/^[A-Za-z0-9:_-]{1,128}$/.test(generation) ||
+    generation.startsWith("probe:") ||
+    typeof env.PROGRESSION_AE?.writeDataPoint !== "function"
+  )
+    return;
+  const kind = input.actualOfferId ? "offer_visit" : "landing_view";
+  try {
+    writeProgressionEvent(env.PROGRESSION_AE, {
+      schema: PROGRESSION_SCHEMA,
+      kind,
+      eventId: crypto.randomUUID(),
+      clickId: input.clickId,
+      campaignId: input.campaignId,
+      flowId: input.flowId,
+      landingId: input.landingId,
+      actualOfferId: input.actualOfferId,
+      sourceId: input.sourceId,
+      occurredAt: new Date(input.nowMs).toISOString(),
+      flowSchemaRevision: input.schemaRevision,
+      selectionStage: input.offerSelection === "before_click" ? "before" : "after",
+      captureGeneration: generation,
+      responseKind: input.responseKind,
+      ...input.dimensions,
+      fromLanding: kind === "offer_visit" && input.landingId !== "",
+    });
+  } catch {
+    /* An observation failure never causes a duplicate navigation or automatic retry. */
+  }
 }
 
 /** Wraps `prepareRuntimeOfferResponse` with `Referrer-Policy: no-referrer` and resolved delivery controls. */

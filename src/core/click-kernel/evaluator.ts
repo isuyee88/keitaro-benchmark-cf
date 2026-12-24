@@ -8,9 +8,10 @@
  */
 import { parseFlowFilters } from "../../../shared/flow-filters";
 import type { FlowActionType } from "../../../shared/flow-schema";
-import { pickRandomItem, pickWeightedItem, sortByPosition } from "../../lib/click-flow-select";
+import { pickWeightedItem } from "../../lib/click-flow-select";
 import type { NormalizedClickInput } from "../../lib/click-input";
 import { evaluateFlowFilters, type FlowFilterDependencies } from "../../lib/flow-filter-runtime";
+import { selectFlowByPriority } from "./flow-priority";
 import type { ClickKernelBundle, ClickKernelFlow, ClickKernelFlowRow } from "./snapshot";
 
 export interface ClickKernelEvalInput {
@@ -52,34 +53,9 @@ function flowMatches(flow: ClickKernelFlow, evalInput: ClickKernelEvalInput): bo
   return evaluateFlowFilters(parsed.config, evalInput.input, evalInput.filterDeps ?? {}).state === "match";
 }
 
-function selectRegularFlow(
-  candidates: readonly ClickKernelFlow[],
-  rotation: ClickKernelBundle["flowRotation"],
-  seed: string,
-): ClickKernelFlow | null {
-  if (candidates.length === 0) return null;
-  const ordered = sortByPosition(candidates, (f) => f.flowId);
-  if (rotation === "sequential") return ordered[0] ?? null;
-  if (rotation === "random") return pickRandomItem(candidates, (f) => f.flowId, seed);
-  return pickWeightedItem(candidates, (f) => f.flowId, seed);
-}
-
 function selectFlow(bundle: ClickKernelBundle, evalInput: ClickKernelEvalInput): ClickKernelFlow | null {
-  const forced = sortByPosition(
-    bundle.flows.filter((f) => f.isDefault === 2 && flowMatches(f, evalInput)),
-    (f) => f.flowId,
-  );
-  if (forced.length > 0) return forced[0];
-
-  const regular = bundle.flows.filter((f) => f.isDefault === 0 && flowMatches(f, evalInput));
-  const pickedRegular = selectRegularFlow(regular, bundle.flowRotation, evalInput.clickId);
-  if (pickedRegular) return pickedRegular;
-
-  const defaults = sortByPosition(
-    bundle.flows.filter((f) => f.isDefault === 1 && f.state === "active"),
-    (f) => f.flowId,
-  );
-  return defaults[0] ?? null;
+  const activeMatching = bundle.flows.filter((f) => f.isDefault !== 1 && flowMatches(f, evalInput));
+  return selectFlowByPriority(activeMatching, bundle.flows, bundle.flowRotation, evalInput.clickId);
 }
 
 function resolveOfferOutcome(
