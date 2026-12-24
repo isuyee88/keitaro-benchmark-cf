@@ -4,7 +4,8 @@ import type { PostbackResult } from "./postback-outbound";
 import { MAX_POSTBACK_TARGETS } from "./outbound-url";
 import { deliverOutboxRow, DEFAULT_TIMEOUT_MS } from "./postback-outbox-execute";
 import type { MacroContextFallback } from "./postback-outbox-macros";
-import type { OutboxState } from "../../shared/postback-outbox";
+import type { OutboxChannel, OutboxState } from "../../shared/postback-outbox";
+import type { CapiSecretEnv } from "./capi/types";
 
 export interface OutboxRow {
   id: number;
@@ -15,6 +16,8 @@ export interface OutboxRow {
   body: string | null;
   entity_type: "campaign_id" | "source_id" | "network_id" | null;
   entity_id: string | null;
+  channel?: OutboxChannel | string;
+  payload_json?: string | null;
   attempts: number;
   lease_token: string;
 }
@@ -33,6 +36,12 @@ export interface DrainPostbackOutboxOptions {
   budgetMs?: number;
   /** 可选覆盖重试基础退避（ms，来自 Settings → System s2sRetryBaseSeconds）。 */
   baseRetryDelayMs?: number;
+  /** CAPI 出站密钥上下文（用于 channel = fb_capi | tiktok_events | ga4_mp，#1746 C2-5）。 */
+  capiEnv?: CapiSecretEnv;
+  /** 可选自定义 fetch（供单测注入）。 */
+  fetchImpl?: typeof fetch;
+  /** 测试显式开关：确定性时钟下是否启用按 host 熔断器。 */
+  useHostBreaker?: boolean;
 }
 
 export interface DrainPostbackOutboxResult {
@@ -174,7 +183,7 @@ async function claimOne(
        WHERE id = (
          ${selector}
        )
-       RETURNING id, conversion_id, target_index, method, url, body, entity_type, entity_id, attempts, lease_token`,
+       RETURNING id, conversion_id, target_index, method, url, body, entity_type, entity_id, channel, payload_json, attempts, lease_token`,
     bindings,
   );
 }
@@ -309,6 +318,9 @@ export async function drainPostbackOutbox(
         deterministic: options.now !== undefined,
         macroContextFallback: options.macroContextFallback,
         baseRetryDelayMs: options.baseRetryDelayMs,
+        capiEnv: options.capiEnv,
+        fetchImpl: options.fetchImpl,
+        useHostBreaker: options.useHostBreaker,
       }),
     ),
   );

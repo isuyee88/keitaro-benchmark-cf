@@ -11,6 +11,7 @@ import { buildCapacityWritebackFromDb, writeCapacityCache } from "../../lib/capa
 import { drainConversionContexts } from "../../lib/conversion-context";
 import { backfillConversionDimensions } from "../../lib/conversion-dimensions-backfill";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../../lib/conversions";
+import { configuredCapiSecretEnv } from "../../lib/postback-outbox-capi";
 import { drainPostbackOutbox } from "../../lib/postback-outbox";
 import { createAeMacroContextResolver } from "../../lib/click-macro-context-ae";
 import type { Ct3TokenPayload, Env } from "../../types";
@@ -81,12 +82,14 @@ function schedulePostbackWaitUntilTasks(
 ): void {
   const deliver = async () => {
     try {
+      const capiEnv = configuredCapiSecretEnv(env);
       const drained = await drainPostbackOutbox(env.DB, {
         conversionId: rec.conversionId,
         maxItems: 3,
         timeoutMs: Math.min(runtime.main.s2sTimeoutSeconds * 1000, 5000),
         budgetMs: 10000,
         macroContextFallback: createAeMacroContextResolver(env),
+        ...(capiEnv ? { capiEnv } : {}),
       });
       const logs = postbackResultsToLogs(drained.results);
       if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);

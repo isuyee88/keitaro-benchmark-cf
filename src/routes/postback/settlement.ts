@@ -7,7 +7,9 @@
 import { queryOne } from "../../infra/db";
 import { readClickContext } from "../../lib/click-context-store";
 import { extractConversionDimensions } from "../../lib/conversion-context";
-import { scopeConversionId, type ConversionRecord } from "../../lib/conversions";
+import { scopeConversionId, type ConversionOutboxRequest, type ConversionRecord } from "../../lib/conversions";
+import { capiSecretEnv, readCapiConfig, readCapiCurrency } from "../../lib/capi/config";
+import { buildCapiOutboxRequests, isUnifiedCapiOutboxEnabled } from "../../lib/postback-outbox-capi";
 import { convertAmount, loadFxRates } from "../../lib/fx-rates";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../../lib/offer-config";
 import { sanitizeLoggedUrl } from "../../lib/outbound-url";
@@ -15,7 +17,6 @@ import {
   buildPostbackRequests,
   loadSourcePostback,
   type CampaignEntity,
-  type PostbackRequest,
   type SourceEntity,
 } from "../../lib/postback-outbound";
 import type { Ct3TokenPayload, Env } from "../../types";
@@ -27,10 +28,10 @@ import type {
   PostbackRuntimeSettings,
 } from "./types";
 
-/** Prepared conversion record and outbound S2S postback requests ready for atomic persistence. */
+/** Prepared conversion record and outbound S2S/CAPI requests ready for atomic persistence. */
 export interface SettledPostbackPayload {
   rec: ConversionRecord;
-  requests: PostbackRequest[];
+  requests: ConversionOutboxRequest[];
   destinationUrls: string[];
 }
 
@@ -257,7 +258,17 @@ export async function settlePostbackConversion(
     };
   }
 
-  const requests = buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes);
+  const requests: ConversionOutboxRequest[] = [
+    ...buildPostbackRequests(rec, campaign, source, null, runtime.conversionTypes),
+  ];
+  if (isUnifiedCapiOutboxEnabled(env)) {
+    try {
+      const [capiConfig, capiCurrency] = await Promise.all([readCapiConfig(env.DB), readCapiCurrency(env.DB)]);
+      requests.push(...buildCapiOutboxRequests(rec, capiConfig, capiSecretEnv(env), capiCurrency));
+    } catch {
+      /* CAPI config lookup failure never blocks primary conversion settlement. */
+    }
+  }
   const destinationUrls = requests.map((request) => sanitizeLoggedUrl(request.url));
   return { ok: true, settled: { rec, requests, destinationUrls } };
 }

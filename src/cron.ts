@@ -9,6 +9,7 @@ import {
   backfillConversionIntervalMinutes,
 } from "./lib/env-tuning";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
+import { configuredCapiSecretEnv } from "./lib/postback-outbox-capi";
 import { drainPostbackOutbox } from "./lib/postback-outbox";
 import { createAeMacroContextResolver } from "./lib/click-macro-context-ae";
 import { batchInsertAdminLogs, postbackResultsToLogs } from "./lib/admin-logs";
@@ -133,8 +134,10 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
   }
   if (hasPostbackOutbox) {
     try {
+      const capiEnv = configuredCapiSecretEnv(env);
       const outbox = await drainPostbackOutbox(env.DB, {
         macroContextFallback: createAeMacroContextResolver(env),
+        ...(capiEnv ? { capiEnv } : {}),
         ...(typeof runtimeSystem?.s2sRetryBaseSeconds === "number"
           ? { baseRetryDelayMs: runtimeSystem.s2sRetryBaseSeconds * 1000 }
           : {}),

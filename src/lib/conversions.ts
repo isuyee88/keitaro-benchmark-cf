@@ -5,7 +5,7 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { executeBatch, prepareStmt, queryOne } from "../infra/db";
 import { normalizeStatus } from "./conversion";
-import { MAX_POSTBACK_TARGETS } from "./outbound-url";
+import type { OutboxChannel } from "../../shared/postback-outbox";
 import { isLegalTransition, normalizeConversionStatus, type ConversionType } from "./settings-defaults";
 import { offerCapacityEffect } from "../../shared/conversion-capacity";
 import { conversionContextJobStatement } from "./conversion-context";
@@ -203,6 +203,8 @@ export function conversionInsertStatement(
   );
 }
 
+import { MAX_POSTBACK_TARGETS } from "./outbound-url";
+
 export interface PostbackWriteResult extends WriteResult {
   transitionRejected: boolean;
   currentStatus: string | null;
@@ -214,6 +216,8 @@ export interface ConversionOutboxRequest {
   body?: string;
   entityType?: "campaign_id" | "source_id" | "network_id";
   entityId?: string;
+  channel?: OutboxChannel;
+  payloadJson?: string;
 }
 
 /** Gate the whole target set on this batch's conversion write token, never on cross-statement changes(). */
@@ -226,11 +230,14 @@ function conversionOutboxStatement(
   return prepareStmt(
     db,
     `INSERT INTO postback_outbox
-    (conversion_id, target_index, method, url, body, entity_type, entity_id, state, available_at, updated_at)
+    (conversion_id, target_index, method, url, body, entity_type, entity_id, channel, payload_json, state, available_at, updated_at)
     SELECT c.conversion_id, c.outbound_version * ? + CAST(target.key AS INTEGER),
       json_extract(target.value, '$.method'), json_extract(target.value, '$.url'),
       json_extract(target.value, '$.body'), json_extract(target.value, '$.entityType'),
-      json_extract(target.value, '$.entityId'), 'pending',
+      json_extract(target.value, '$.entityId'),
+      COALESCE(json_extract(target.value, '$.channel'), 's2s'),
+      json_extract(target.value, '$.payloadJson'),
+      'pending',
       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
     FROM conversions c CROSS JOIN json_each(?) target
     WHERE c.conversion_id = ? AND c.audit_write_token = ?
