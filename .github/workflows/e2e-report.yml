@@ -1,12 +1,5 @@
 name: e2e-report
 
-# 异步 E2E 报告（2026-12-15 用户决策）：
-# - 端到端测试耗时长、flaky，且不是合并/发布阻塞门禁；主 ci.yml 不再包含 e2e，ci-summary / PR 合并 /
-#   deploy.yml 都不等待本 workflow。
-# - 本 workflow 独立异步运行 Playwright：支持 workflow_dispatch 选择 smoke（快速 @smoke 子集）/
-#   core（4 shard）/ audit（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system）/ all；
-#   push 到 main 默认运行 core + audit。无论成功/失败只产出报告，不阻塞后续合并与部署。
-# - 成本边界：所有 Playwright / E2E 均在免费 GitHub Actions 执行，不在计费远程 VM 上执行。
 on:
   push:
     branches: [main]
@@ -25,6 +18,21 @@ on:
           - core
           - audit
           - all
+      agent_email:
+        description: "Optional originating account email for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      agent_session:
+        description: "Optional originating session ID for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      report_id:
+        description: "Optional report ID for traceability"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: e2e-report-${{ github.event.pull_request.number || github.ref }}
@@ -83,8 +91,6 @@ jobs:
     if: github.event_name == 'push' || inputs.suite == 'core' || inputs.suite == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # 分片理由（2026-12-10 实测）：单 job 跑全量 992 条 test 在 2 worker 下超过 30 分钟被 cancelled；
-    # 4 shard 并行，每片约 1/4 用例量。本 workflow 独立、非阻塞，失败不会影响合并/部署。
     strategy:
       fail-fast: false
       matrix:
@@ -107,9 +113,6 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
-      # 配置单一真源：e2e 用 `npm run preview` 起同源 Worker，需要 ADMIN_* / CLICK_TOKEN_SECRET* /
-      # POSTBACK_KEY 存在；真实 `.dev.vars` 被 gitignore（CI 无此文件）。必须在 `npm run build` 之前
-      # 物化 `.dev.vars` 并初始化本地 D1 schema，避免预览服务器环境性假红。
       - name: Provision dev vars and local D1 schema for the preview server
         run: |
           cp ops/fixtures/ci-e2e.dev.vars .dev.vars
@@ -134,8 +137,6 @@ jobs:
     if: github.event_name == 'push' || inputs.suite == 'audit' || inputs.suite == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # #1550：跨页面审计资产（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等）
-    # 进入独立异步报告；仍按 2026-12-15 用户决策保持非阻塞，不影响合并/部署。
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
@@ -201,8 +202,7 @@ jobs:
             echo "- Suite：${SUITE_INPUT}"
             echo "- Smoke 结果：**${SMOKE_RESULT}**（@smoke 快速子集）"
             echo "- Core 结果：**${E2E_RESULT}**（Playwright core project，4 shard）"
-            echo "- 审计结果：**${AUDIT_RESULT}**（a11y/contrast/theme/mobile/keyboard/i18n/overlay/design-system 等 audit project，非阻塞参考）"
-            echo "- 说明：本 workflow 独立于 ci / 合并 / 部署；失败不会阻塞后续流程，仅作参考。"
+            echo "- 审计结果：**${AUDIT_RESULT}**（audit project，非阻塞参考）"
             echo "- Run：${run_url}"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -216,7 +216,6 @@ jobs:
           - Core 结果：**${E2E_RESULT}**
           - 审计结果：**${AUDIT_RESULT}**（audit project）
           - Run：${run_url}
-          - 失败时请查看该 Run 的 Artifacts（\`playwright-report-smoke\` / \`playwright-report-shard-*\` / \`playwright-report-audit\` / \`test-results\`）。
           EOF
           )" || echo "::warning::PR comment failed (non-blocking)"
           fi
@@ -228,6 +227,10 @@ jobs:
           WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
           WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
           WORKFLOW_NAME: e2e-report
+          TRIGGER_EVENT: ${{ github.event_name }}
+          INPUT_AGENT_EMAIL: ${{ inputs.agent_email || '' }}
+          INPUT_AGENT_SESSION: ${{ inputs.agent_session || '' }}
+          INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
           SMOKE_RESULT: ${{ needs.smoke.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
           AUDIT_RESULT: ${{ needs.audit.result }}
@@ -235,7 +238,9 @@ jobs:
           HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if { [ "$SMOKE_RESULT" = "success" ] || [ "$SMOKE_RESULT" = "skipped" ]; } \
+          if [ "$SMOKE_RESULT" = "cancelled" ] || [ "$E2E_RESULT" = "cancelled" ] || [ "$AUDIT_RESULT" = "cancelled" ]; then
+            CONCLUSION="cancelled"
+          elif { [ "$SMOKE_RESULT" = "success" ] || [ "$SMOKE_RESULT" = "skipped" ]; } \
             && { [ "$E2E_RESULT" = "success" ] || [ "$E2E_RESULT" = "skipped" ]; } \
             && { [ "$AUDIT_RESULT" = "success" ] || [ "$AUDIT_RESULT" = "skipped" ]; }; then
             CONCLUSION="success"

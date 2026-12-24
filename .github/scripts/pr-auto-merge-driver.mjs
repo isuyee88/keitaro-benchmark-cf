@@ -1,32 +1,12 @@
 #!/usr/bin/env node
-// pr-auto-merge-driver.mjs —— PR 自动合并编排器（fail-closed + BEHIND 自愈）。
-//
-// 背景（2026-12-17）：
-//   main 开启 required_status_checks.strict=true 后，PR 阻塞门禁全绿但分支落后 main 时，
-//   `gh pr merge --squash --match-head-commit` 直接报 "head branch is not up to date with the base branch"
-//   并失败（run 50041484783），PR 永久卡在 BEHIND。
-//
-// 设计：
-//   1. 复用 `.github/scripts/pr-auto-merge-gate.mjs` 纯判定（阻塞门禁 + 防假绿 + 合并状态），任何未知/冲突/
-//      受保护/门禁失败一律 fail-closed，不尝试合并。
-//   2. 仅当门禁全绿且 mergeStateStatus=BEHIND 时调用 `gh pr update-branch`；GITHUB_TOKEN 的写事件不会触发
-//      workflow（GitHub 递归保护），因此 update-branch 后必须显式 dispatch ci.yml 在该 PR 分支的**新 head** 上
-//      复验全部阻塞门禁，复验通过后才允许合并。
-//   3. 合并使用 `--match-head-commit <当前 head>`；若并发合并导致 main 在窗口内再次前进，捕获
-//      "not up to date" 类错误并重新评估/更新/复验，最多 MAX_ATTEMPTS 轮，仍失败则抛错（不静默）。
-//   4. 合并成功后保持既有部署链：dispatch main ci -> 等其 success -> dispatch deploy（幂等：已有同 main
-//      SHA 的 workflow_dispatch 部署在途/成功时跳过重复 dispatch）。
-//   5. 同一 PR 分支的并发 auto-merge run 由 workflow concurrency group 串行化；已合并/关闭的 PR 直接 skip，
-//      因此每个 PR 只会成功合并一次。
-//
-// gh 调用通过依赖注入（默认 spawnSync）以便离线单测完整覆盖状态机。
+// pr-auto-merge-driver.mjs —— PR 自动合并编排器（fail-closed + BEHIND 自愈 + 多账号路由透传）。
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseAgentEmail, parseAgentSession, parseReportId } from "./ci-agent-dispatch.mjs";
 import { evaluateAutoMerge, isRetryableMergeError, normalizeMergeState } from "./pr-auto-merge-gate.mjs";
 
-// attempt 1/3/5 为合并机会，2/4 用于 BEHIND 后的 update-branch + 复验 CI；共支持至多 2 次 main 前进竞态重试。
 export const MAX_ATTEMPTS = 5;
 
 export const DEFAULT_TIMING = Object.freeze({
@@ -57,10 +37,14 @@ const compact = (value, limit = 800) => {
   return text.length > limit ? `…${text.slice(-limit)}` : text;
 };
 
-/**
- * 运行一次自动合并编排。
- * `gh` / `sleep` / `log` 可注入；返回 { outcome: "merged" | "skip", ... }，失败时抛错（CLI 退出码 1）。
- */
+function buildRoutingFlags(routing) {
+  const flags = [];
+  if (routing?.agentEmail) flags.push("-f", `agent_email=${routing.agentEmail}`);
+  if (routing?.agentSession) flags.push("-f", `agent_session=${routing.agentSession}`);
+  if (routing?.reportId) flags.push("-f", `report_id=${routing.reportId}`);
+  return flags;
+}
+
 export async function runAutoMerge({
   env = process.env,
   gh = defaultGh,
@@ -124,13 +108,7 @@ export async function runAutoMerge({
     throw new Error(`timed out waiting for ${label} run ${id}`);
   };
 
-  /**
-   * 复用或 dispatch 一个 workflow_dispatch run，并等待它出现在 run 列表中。
-   * - 同 head 的在途 run 直接复用（幂等/并发收敛）。
-   * - 同 head 的已完成 run：reuseAnyCompleted=true 时复用（复验 run 由 gate 重新裁决）；
-   *   否则仅复用 success（main ci 的失败 run 不复用，重新跑一次以获取最新结果）。
-   */
-  const ensureWorkflowRun = async ({ workflow, branch, sha, label, reuseAnyCompleted = false }) => {
+  const ensureWorkflowRun = async ({ workflow, branch, sha, label, reuseAnyCompleted = false, routing = null }) => {
     const runs = listWorkflowRuns(workflow, branch, { event: "workflow_dispatch" });
     const inFlight = runs.find((r) => r.head_sha === sha && IN_FLIGHT.has(r.status));
     if (inFlight) {
@@ -154,7 +132,10 @@ export async function runAutoMerge({
 
     const knownIds = new Set(runs.map((r) => r.id));
     log(`Dispatching ${label}: ${workflow} on ${branch} (${sha}).`);
-    call(["workflow", "run", workflow, "--repo", repo, "--ref", branch], { context: `dispatch ${workflow}` });
+    call(
+      ["workflow", "run", workflow, "--repo", repo, "--ref", branch, ...buildRoutingFlags(routing)],
+      { context: `dispatch ${workflow}` },
+    );
     for (let i = 0; i < timing.dispatchAttempts; i += 1) {
       await sleep(timing.dispatchPollMs);
       const fresh = listWorkflowRuns(workflow, branch, { event: "workflow_dispatch" });
@@ -164,7 +145,7 @@ export async function runAutoMerge({
     throw new Error(`dispatched ${workflow} run for ${sha} on ${branch} not found; refusing to continue`);
   };
 
-  const dispatchMainChain = async () => {
+  const dispatchMainChain = async (routing = null) => {
     const mainSha = call(["api", `repos/${repo}/git/ref/heads/main`, "--jq", ".object.sha"], {
       context: "read main sha",
     }).stdout.trim();
@@ -177,6 +158,7 @@ export async function runAutoMerge({
       sha: mainSha,
       label: "main ci",
       reuseAnyCompleted: false,
+      routing,
     });
     log(`Waiting for ci run ${ci.runId} (main ${mainSha})...`);
     const ciRun = await waitForRunCompletion(ci.runId, "main ci");
@@ -185,9 +167,6 @@ export async function runAutoMerge({
     }
     log(`✅ main ci ${ci.runId} passed.`);
 
-    // 并发合并可能已为同一 main SHA dispatch 了精确部署（workflow_dispatch 的 head_sha == 目标 SHA）。
-    // 仅复用 workflow_dispatch 部署：workflow_run 触发的 deploy run 记录的 head_sha 是触发时 main 顶端，
-    // 不能证明其目标就是该 SHA。
     const deploys = listWorkflowRuns("deploy.yml", "main", { event: "workflow_dispatch" });
     const existing = deploys.find(
       (r) =>
@@ -202,7 +181,9 @@ export async function runAutoMerge({
       return { mainSha, mainCiRunId: ci.runId, deployRunId: existing.id, deployDispatched: false };
     }
     log(`Dispatching deploy on main (${mainSha})...`);
-    call(["workflow", "run", "deploy.yml", "--repo", repo, "--ref", "main"], { context: "dispatch deploy" });
+    call(["workflow", "run", "deploy.yml", "--repo", repo, "--ref", "main", ...buildRoutingFlags(routing)], {
+      context: "dispatch deploy",
+    });
     log("✅ deploy dispatched on main.");
     return { mainSha, mainCiRunId: ci.runId, deployDispatched: true };
   };
@@ -229,6 +210,12 @@ export async function runAutoMerge({
       pr = await waitForMergeable(prNumber);
       prFiles = await fetchFiles(prNumber);
     }
+    const routing = {
+      agentEmail: parseAgentEmail({ prBody: pr?.body || "" }),
+      agentSession: parseAgentSession({ prBody: pr?.body || "" }),
+      reportId: parseReportId({ prBody: pr?.body || "" }),
+    };
+
     const decision = evaluateAutoMerge({
       workflowRun,
       jobs,
@@ -269,14 +256,13 @@ export async function runAutoMerge({
       const branch = updated?.head?.ref;
       if (!branch) throw new Error(`PR #${prNumber} has no head ref after update-branch`);
 
-      // update-branch 由 GITHUB_TOKEN 执行，GitHub 不会因此触发 pull_request workflow；
-      // 必须显式 dispatch ci 到新 head 并等其完成，再用 jobs 重新过门禁。
       const ci = await ensureWorkflowRun({
         workflow: "ci.yml",
         branch,
         sha: newHead,
         label: "revalidation ci",
         reuseAnyCompleted: true,
+        routing,
       });
       log(`Waiting for revalidation ci run ${ci.runId} on ${branch} (${newHead})...`);
       const run = await waitForRunCompletion(ci.runId, "revalidation ci");
@@ -289,10 +275,7 @@ export async function runAutoMerge({
       continue;
     }
 
-    // 仅 action=merge 且 allow=true 才允许合并；block/未知一律 fail-closed。
     if (decision.action !== "merge" || decision.allow !== true) {
-      // 上游 pull_request CI 已失败并告警时，首轮 block 不重复抛红，避免 main 上产生双倍 pr-auto-merge 失败噪音（CI-B2）；
-      // 复验轮（attempt > 1）仍 fail-closed 抛错，确保 update-branch 后的回归必被告警。
       if (
         attempt === 1 &&
         workflowRun.event === "pull_request" &&
@@ -323,7 +306,7 @@ export async function runAutoMerge({
       throw new Error(`gh pr merge failed (exit ${merge.status}): ${compact(message)}`);
     }
     log(`✅ PR #${prNumber} merged.`);
-    const chain = await dispatchMainChain();
+    const chain = await dispatchMainChain(routing);
     return { outcome: "merged", prNumber, headSha: headToMerge, attempts: attempt, ...chain };
   }
   throw new Error(`auto-merge loop exhausted for PR #${prNumber}`);
