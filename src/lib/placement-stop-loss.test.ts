@@ -171,6 +171,9 @@ describe("runPlacementStopLossCron", () => {
             return stmt;
           },
           async all() {
+            if (sql.includes("FROM placement_stop_loss_rules")) {
+              return { results: [] };
+            }
             return {
               results: [
                 {

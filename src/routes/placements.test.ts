@@ -331,4 +331,87 @@ describe("/api/admin/placements routes", () => {
     expect(body.matched).toBe(1);
     expect(persistedCampaignIds.every((id) => id !== "c2")).toBe(true);
   });
+
+  it("preloads placement rules in a single query without N+1 lookups during multi-campaign evaluate (#1746 E-10)", async () => {
+    let ruleQueries = 0;
+    const rows = ["c1", "c2", "c3"].map((cid) => ({
+      campaign_id: cid,
+      site_id: `s-${cid}`,
+      source_id: "taboola",
+      clicks: 80,
+      unique_clicks: 80,
+      interactive_visitors: 5,
+      total_active_dwell_ms: 80_000,
+      scroll_to_offer1_count: 2,
+      lp_clicks: 0,
+      conversions: 0,
+      spend: 18,
+      revenue: 0,
+      avg_payout: 30,
+      status: "active",
+      last_rule_tier: null,
+      last_triggered_at: null,
+      updated_at: "2026-12-18T00:00:00Z",
+    }));
+    const db = {
+      prepare(sql: string) {
+        const stmt = {
+          bind() {
+            return stmt;
+          },
+          async all() {
+            if (sql.includes("FROM placement_stats")) return { results: rows };
+            if (sql.includes("FROM placement_stop_loss_rules")) {
+              ruleQueries++;
+              return {
+                results: [
+                  {
+                    campaign_id: "*",
+                    enabled: 1,
+                    mode: "dry_run",
+                    l1_min_clicks: 60,
+                    l1_max_avg_dwell_ms: 3000,
+                    l1_min_interactive_rate: 0.15,
+                    l1_require_zero_lp_ctr: 1,
+                    l2_min_clicks: 120,
+                    l2_min_scroll_rate: 0.2,
+                    l2_lp_ctr_ratio_below_avg: 0.4,
+                    l2_action: "lower_bid",
+                    l3_payout_multiplier: 1.5,
+                    l3_default_payout: 30,
+                    l3_min_age_hours: 0,
+                    cooldown_ms: 21_600_000,
+                    platform: "",
+                  },
+                ],
+              };
+            }
+            return { results: [] };
+          },
+          async first() {
+            if (sql.includes("FROM placement_stop_loss_rules")) ruleQueries++;
+            return null;
+          },
+          async run() {
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+      async batch() {
+        return [];
+      },
+    };
+    const res = await placements.request(
+      "/evaluate",
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) },
+      { DB: db } as unknown as Env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; evaluated: number; matches: unknown[] };
+    expect(body.ok).toBe(true);
+    expect(body.evaluated).toBe(3);
+    expect(body.matches).toHaveLength(3);
+    expect(ruleQueries).toBe(1);
+  });
 });

@@ -781,4 +781,46 @@ describe("click-kernel-canary (Phase 3 canary execution adapter)", () => {
     expect(res).toBeNull();
     expect(kv.get).not.toHaveBeenCalled();
   });
+
+  it("falls back to legacy (returns null) when selected flow targets a capped offer or v2/independent pool (#1746 C3-1)", () => {
+    const live = makeLiveConfig()!;
+    const inputUs = normalizeClickInput({
+      url: new URL("https://p.isuyee.com/c/59"),
+      headers: new Headers({ "user-agent": "Mozilla/5.0" }),
+      cf: { country: "US" },
+    });
+
+    // Capped offer is absent from `live.uncappedOffers` → kernel reports `offer_missing` → must fall back to legacy.
+    const cappedLive = {
+      ...live,
+      flows: [{ ...live.flows[0], offerId: "offer-capped-99" }, live.flows[1]],
+    } as unknown as NonNullable<LiveConfig>;
+    expect(
+      trySelectFlowWithClickKernel({
+        env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+        campaignId: "59",
+        clickId: "clk-capped",
+        liveConfig: cappedLive,
+        input: inputUs,
+        flows: cappedLive.flows,
+      }),
+    ).toBeNull();
+
+    // v2/independent flow has offerId=null and empty rows → kernel reports `no_offer_target` with flowId → must fall back.
+    const v2Live = {
+      ...live,
+      campaign: { ...(live.campaign as Record<string, unknown>), default_offer_id: null },
+      flows: [{ ...live.flows[0], offerId: null, landingId: null, rows: [] }, live.flows[1]],
+    } as unknown as NonNullable<LiveConfig>;
+    expect(
+      trySelectFlowWithClickKernel({
+        env: { CLICK_KERNEL_MODE: "canary", CLICK_KERNEL_CANARY_CAMPAIGNS: "59" },
+        campaignId: "59",
+        clickId: "clk-v2",
+        liveConfig: v2Live,
+        input: inputUs,
+        flows: v2Live.flows,
+      }),
+    ).toBeNull();
+  });
 });

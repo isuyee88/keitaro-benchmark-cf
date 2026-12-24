@@ -140,6 +140,22 @@ export async function listPlacementRules(db: DbLike): Promise<PlacementStopLossR
   return rows.map(mapRuleRow);
 }
 
+/** 一次查表预加载全部止损规则并构造 O(1) 解析器，避免评估循环内 N+1 查库（#1746 E-10）。 */
+export async function loadEffectivePlacementRuleResolver(
+  db: DbLike,
+): Promise<(campaignId: string) => PlacementStopLossRule> {
+  const rules = await listPlacementRules(db);
+  const byCampaign = new Map<string, PlacementStopLossRule>();
+  for (const rule of rules) byCampaign.set(rule.campaignId, rule);
+  const globalRule = byCampaign.get("*");
+  return (campaignId: string): PlacementStopLossRule => {
+    const specific = byCampaign.get(campaignId);
+    if (specific) return specific;
+    if (globalRule) return { ...globalRule, campaignId };
+    return { ...DEFAULT_PLACEMENT_RULE, campaignId };
+  };
+}
+
 export async function getEffectivePlacementRule(db: DbLike, campaignId: string): Promise<PlacementStopLossRule> {
   const specific = await queryOne<Record<string, unknown>>(
     db,

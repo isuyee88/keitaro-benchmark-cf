@@ -15,6 +15,7 @@ import { readRollupSource } from "../lib/progression-rollup-query";
 import type { RollupFailure, RollupGroup, RollupIdentity } from "../lib/progression-rollup-contract";
 import { noStore } from "../lib/cache";
 import type { Env } from "../types";
+import { checkAdminRateLimit, readWorkerVersionMetadata } from "./progression-helpers";
 
 const DIAGNOSTIC_NAMESPACE = "synthetic:progression-rollup-diagnostic";
 const DIAGNOSTIC_CAMPAIGN = "24600000000000000001";
@@ -37,10 +38,6 @@ export const progressionRollupDiagnostic = new Hono<{ Bindings: Env }>();
 progressionRollupDiagnostic.use("*", requireAdmin);
 type DiagnosticContext = Context<{ Bindings: Env }>;
 
-function workerVersion(env: Env): string | null {
-  return env.CF_VERSION_METADATA?.id ?? null;
-}
-
 function invalidRequest(c: DiagnosticContext) {
   noStore(c);
   return c.json({ ok: false, code: "invalid_request" }, 400);
@@ -53,16 +50,6 @@ function failureStatus(code: RollupFailure): 409 | 503 {
 function failureResponse(c: DiagnosticContext, code: RollupFailure) {
   noStore(c);
   return c.json({ ok: false, synthetic: true, captureState: "not_enabled", code, reason: code }, failureStatus(code));
-}
-
-async function limiter(env: Env, key: string): Promise<"allowed" | "rate_limited" | "limiter_unavailable"> {
-  try {
-    const result = await env.ADMIN_RATE_LIMITER.limit({ key });
-    if (typeof result?.success !== "boolean") return "limiter_unavailable";
-    return result.success ? "allowed" : "rate_limited";
-  } catch {
-    return "limiter_unavailable";
-  }
 }
 
 async function parseAttempt(c: DiagnosticContext): Promise<1 | 2 | null> {
@@ -119,7 +106,7 @@ progressionRollupDiagnostic.get("/", async (c) => {
   noStore(c);
   if (c.env.ENVIRONMENT !== "preview") return c.json({ ok: false, status: 404 }, 404);
   if (new URL(c.req.url).search !== "") return c.json({ ok: false, code: "invalid_request" }, 400);
-  const limited = await limiter(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
+  const limited = await checkAdminRateLimit(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
     return c.json(
@@ -189,7 +176,7 @@ progressionRollupDiagnostic.post("/", async (c) => {
   if (new URL(c.req.url).search !== "") return c.json({ ok: false, code: "invalid_request" }, 400);
   const attempt = await parseAttempt(c);
   if (attempt === null) return invalidRequest(c);
-  const limited = await limiter(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
+  const limited = await checkAdminRateLimit(c.env, adminRateLimitKey(c, "progression-rollup-diagnostic"));
   if (limited !== "allowed") {
     if (limited === "rate_limited") c.header("Retry-After", "60");
     return c.json(
@@ -197,7 +184,7 @@ progressionRollupDiagnostic.post("/", async (c) => {
       limited === "rate_limited" ? 429 : 503,
     );
   }
-  const acquired = await acquireRollup(c.env.DB, identity, attempt, workerVersion(c.env));
+  const acquired = await acquireRollup(c.env.DB, identity, attempt, readWorkerVersionMetadata(c.env)?.id ?? null);
   if (!acquired.ok) return failureResponse(c, acquired.code);
   const lease = acquired.lease;
   const pipeline = await runDiagnosticPublishPipeline(c.env.DB, c.env.ANALYTICS_SQL, lease, Date.now() + 20_000);

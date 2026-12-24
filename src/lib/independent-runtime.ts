@@ -1,5 +1,5 @@
 import type { Ct3TokenPayload, Env } from "../types";
-import { loadFlowRuntimeVersion, loadLandingRuntimeVersion, type FlowRuntimeVersion } from "./runtime-versions";
+import type { FlowRuntimeVersion } from "./runtime-versions";
 import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from "./runtime-version-cache";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache";
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
@@ -483,7 +483,10 @@ export async function prepareIndependentContinuation(
       !["before_click", "after_click"].includes(p.stage)
     )
       return unavailable();
-    const version = await storageRead(() => loadFlowRuntimeVersion(env.DB, p.flowId, p.flowVersionId));
+    const cacheTtlSeconds = liveConfigCacheTtlSeconds(env);
+    const version = await storageRead(() =>
+      loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, p.flowId, p.flowVersionId, cacheTtlSeconds),
+    );
     if (
       !version ||
       version.campaignId !== p.campaignId ||
@@ -499,7 +502,15 @@ export async function prepareIndependentContinuation(
     if (
       !reference ||
       !(await eligibleIds(env.DB, "landing", [p.landingId])).has(p.landingId) ||
-      !(await storageRead(() => loadLandingRuntimeVersion(env.DB, p.landingId, p.landingVersionId)))
+      !(await storageRead(() =>
+        loadLandingRuntimeVersionCached(
+          env.DB,
+          env.LANDING_PAGE_CACHE,
+          p.landingId,
+          p.landingVersionId,
+          cacheTtlSeconds,
+        ),
+      ))
     )
       return unavailable();
     const eligible = await eligibleIds(

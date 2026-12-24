@@ -18,6 +18,7 @@ import {
   listPlacementAuditLogs,
   listPlacementRules,
   listPlacementStats,
+  loadEffectivePlacementRuleResolver,
   mapStatRow,
   upsertPlacementRule,
   type DerivedPlacementMetrics,
@@ -34,6 +35,7 @@ export {
   listPlacementAuditLogs,
   listPlacementRules,
   listPlacementStats,
+  loadEffectivePlacementRuleResolver,
   upsertPlacementRule,
   type DerivedPlacementMetrics,
   type PlacementStatRow,
@@ -391,14 +393,13 @@ export async function runPlacementStopLossCron(
   const activeCounts = new Map<string, number>();
   for (const s of stats) activeCounts.set(s.campaignId, (activeCounts.get(s.campaignId) ?? 0) + 1);
   const autoBlockedCounts = new Map<string, number>();
-  const ruleCache = new Map<string, PlacementStopLossRule>();
+  const resolveRule = await loadEffectivePlacementRuleResolver(env.DB);
   const creds = readPlatformCredentials(env);
   const notifyBuckets = new Map<RuleMode, PlacementEvaluationMatch[]>();
   const counts = { dry_run: 0, semi_auto: 0, auto: 0 };
 
   for (const stat of stats) {
-    const rule = ruleCache.get(stat.campaignId) ?? (await getEffectivePlacementRule(env.DB, stat.campaignId));
-    ruleCache.set(stat.campaignId, rule);
+    const rule = resolveRule(stat.campaignId);
     const baselineLpCtr = baselines.get(stat.campaignId) ?? 0;
     const match = evaluatePlacementRule(stat, baselineLpCtr, rule, nowMs);
     if (!match) continue;

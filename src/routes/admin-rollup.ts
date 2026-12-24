@@ -7,14 +7,14 @@ import type { Env } from "../types";
 import { queryAll, queryOne } from "../infra/db";
 import { isHourISO, recentCompleteHours, runRollup } from "../lib/rollup";
 import { parseLogSearch } from "../lib/log-search";
-import { rollupFreshnessSloHours } from "../lib/env-tuning";
+import { DEFAULT_ROLLUP_FRESHNESS_SLO_HOURS, rollupFreshnessSloHours } from "../lib/env-tuning";
 import { safeQueryError } from "../lib/query-error";
 
 export const adminRollup = new Hono<{ Bindings: Env }>();
 
 const MAX_HOURS = 24;
-/** #1034 Rollup 新鲜度 SLO 阈值（小时）：最新成功汇总距当前完整小时超过 3h 判定为 stale。 */
-export const ROLLUP_FRESHNESS_SLO_HOURS = 3;
+/** #1034 Rollup 新鲜度 SLO 阈值（小时）：最新成功汇总距当前完整小时超过阈值判定为 stale（与 env-tuning SSOT 一致）。 */
+export const ROLLUP_FRESHNESS_SLO_HOURS = DEFAULT_ROLLUP_FRESHNESS_SLO_HOURS;
 
 export function computeRollupFreshness(
   latest: { hour_utc: string; updated_at: string } | null | undefined,
