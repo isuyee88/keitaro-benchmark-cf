@@ -36,6 +36,12 @@ describe("livecfg-serve CDN 投递端点", () => {
     const res = await app.request("https://tracker.test/__livecfg/serve/143", {}, env());
     expect(res.status).toBe(403);
     expect(readLiveClickConfigCached).not.toHaveBeenCalled();
+
+    const valid = await liveConfigServeToken(SECRET, "143");
+    const tampered = `${valid.slice(0, -1)}${valid.endsWith("A") ? "B" : "A"}`;
+    const resTampered = await app.request(`https://tracker.test/__livecfg/serve/143?t=${tampered}`, {}, env());
+    expect(resTampered.status).toBe(403);
+    expect(readLiveClickConfigCached).not.toHaveBeenCalled();
   });
 
   it("合法 token 返回 JSON 与长 TTL 缓存头（供 CDN Cache Everything）", async () => {

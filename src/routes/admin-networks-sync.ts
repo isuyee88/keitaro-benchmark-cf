@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
 import { encryptCredential } from "../lib/credential-vault";
+import { isAllowedOutboundPostbackDestination } from "../lib/outbound-url";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
 import { syncNetworkOffers } from "../lib/offer-config";
 import { invalidateCompiledLandingsForOffer } from "../lib/landing-offer-inline";
@@ -13,19 +14,39 @@ const networkSyncPutSchema = z.object({
     .string()
     .trim()
     .max(2048)
-    .refine((v) => {
-      if (!v) return true;
-      try {
-        return new URL(v).protocol === "https:";
-      } catch {
-        return false;
-      }
-    }, "apiUrl must be a valid https:// URL")
+    .refine(
+      (v) => !v || (/^https:\/\//i.test(v) && isAllowedOutboundPostbackDestination(v)),
+      "apiUrl must be a public https:// URL",
+    )
     .optional()
     .default(""),
   apiKey: z.string().trim().max(2048).optional().default(""),
   syncEnabled: z.boolean().optional().default(false),
 });
+
+function originOfUrl(raw: string | null | undefined): string {
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+async function resolveUpdatedNetworkApiKey(
+  env: Env,
+  existing: { api_url?: string | null; api_key_encrypted?: string | null; api_key_hint?: string | null },
+  apiUrl: string,
+  apiKey: string,
+): Promise<{ encrypted: string | null; hint: string | null }> {
+  if (apiKey.length > 0) {
+    const enc = await encryptCredential(env, { apiToken: apiKey });
+    return { encrypted: enc.ciphertext, hint: enc.hint };
+  }
+  const originChanged = Boolean(apiUrl) && originOfUrl(apiUrl) !== originOfUrl(existing.api_url);
+  if (originChanged) return { encrypted: null, hint: null };
+  return { encrypted: existing.api_key_encrypted ?? null, hint: existing.api_key_hint ?? null };
+}
 
 export const adminNetworksSync = new Hono<{ Bindings: Env }>();
 
@@ -67,11 +88,12 @@ adminNetworksSync.put("/:id/sync", async (c) => {
   const id = c.req.param("id");
   const exists = await queryOne<{
     id: string | number;
+    api_url?: string | null;
     api_key_encrypted?: string | null;
     api_key_hint?: string | null;
   }>(
     c.env.DB,
-    "SELECT id, api_key_encrypted, api_key_hint FROM networks WHERE CAST(id AS TEXT) = ? AND archived_at IS NULL",
+    "SELECT id, api_url, api_key_encrypted, api_key_hint FROM networks WHERE CAST(id AS TEXT) = ? AND archived_at IS NULL",
     [id],
   );
   if (!exists) return c.json({ ok: false, status: 404, error: "Network not found" }, 404);
@@ -85,13 +107,7 @@ adminNetworksSync.put("/:id/sync", async (c) => {
   const { syncAdapter, apiUrl, apiKey, syncEnabled: syncEnabledBool } = parsed.data;
   const syncEnabled = syncEnabledBool ? 1 : 0;
 
-  let encrypted = exists.api_key_encrypted ?? null;
-  let hint = exists.api_key_hint ?? null;
-  if (apiKey.length > 0) {
-    const enc = await encryptCredential(c.env, { apiToken: apiKey });
-    encrypted = enc.ciphertext;
-    hint = enc.hint;
-  }
+  const { encrypted, hint } = await resolveUpdatedNetworkApiKey(c.env, exists, apiUrl, apiKey);
 
   await executeSql(
     c.env.DB,

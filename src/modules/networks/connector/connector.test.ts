@@ -508,4 +508,151 @@ describe("connector/offer-sync D1 integration (P1-o & P1-q)", () => {
       DB.close();
     }
   });
+
+  it("rejects SSRF URLs and clears stored credentials on origin change for both /connector and /sync (#1870)", async () => {
+    const DB = await createTestD1();
+    const kv = makeKv();
+    const secret = "test-admin-secret-0123456789abcdef";
+    const { token } = await signJwt("admin", secret);
+    const env = { DB, DOMAIN_CONFIG_CACHE: kv, ADMIN_JWT_SECRET: secret } as never;
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+
+    try {
+      await DB.prepare("INSERT INTO networks (id, name, status) VALUES (1, 'Net Sec', 'active')").run();
+
+      // 1) /connector rejects SSRF URLs
+      for (const badUrl of [
+        "http://169.254.169.254/latest/meta-data",
+        "https://127.0.0.1/offers.csv",
+        "https://net.example:8443/offers.csv",
+      ]) {
+        const res = await app.request(
+          "/api/admin/networks/1/connector",
+          {
+            method: "PUT",
+            headers,
+            body: JSON.stringify({ kind: "generic_csv", offersUrl: badUrl }),
+          },
+          env,
+        );
+        expect(res.status, badUrl).toBe(400);
+      }
+
+      // 2) /connector stores credential, preserves on same origin, clears on new origin without new credential
+      const saveConn = await app.request(
+        "/api/admin/networks/1/connector",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            kind: "generic_csv",
+            offersUrl: "https://net-a.example/v1/offers.csv",
+            apiToken: "net-secret-tok",
+          }),
+        },
+        env,
+      );
+      expect(saveConn.status).toBe(200);
+      expect(((await saveConn.json()) as any).credential.hasStoredCredential).toBe(true);
+
+      const sameOriginConn = await app.request(
+        "/api/admin/networks/1/connector",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            kind: "generic_csv",
+            offersUrl: "https://net-a.example/v2/offers.csv",
+            balanceUrl: "https://net-a.example/balance",
+          }),
+        },
+        env,
+      );
+      expect(sameOriginConn.status).toBe(200);
+      expect(((await sameOriginConn.json()) as any).credential.hasStoredCredential).toBe(true);
+
+      const movedOriginConn = await app.request(
+        "/api/admin/networks/1/connector",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            kind: "generic_csv",
+            offersUrl: "https://attacker.example/steal.csv",
+          }),
+        },
+        env,
+      );
+      expect(movedOriginConn.status).toBe(200);
+      expect(((await movedOriginConn.json()) as any).credential.hasStoredCredential).toBe(false);
+
+      // 3) /sync rejects SSRF apiUrl and clears stored apiKey when apiUrl origin changes without new apiKey
+      const badSync = await app.request(
+        "/api/admin/networks/1/sync",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            syncAdapter: "partnerboost",
+            apiUrl: "http://127.0.0.1/api",
+            apiKey: "pb-key",
+            syncEnabled: true,
+          }),
+        },
+        env,
+      );
+      expect(badSync.status).toBe(400);
+
+      const goodSync = await app.request(
+        "/api/admin/networks/1/sync",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            syncAdapter: "partnerboost",
+            apiUrl: "https://api.partnerboost.example/v1",
+            apiKey: "pb-secret-key",
+            syncEnabled: true,
+          }),
+        },
+        env,
+      );
+      expect(goodSync.status).toBe(200);
+      expect(((await goodSync.json()) as any).hasApiKey).toBe(true);
+
+      const sameOriginSync = await app.request(
+        "/api/admin/networks/1/sync",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            syncAdapter: "partnerboost",
+            apiUrl: "https://api.partnerboost.example/v2",
+            syncEnabled: true,
+          }),
+        },
+        env,
+      );
+      expect(sameOriginSync.status).toBe(200);
+      expect(((await sameOriginSync.json()) as any).hasApiKey).toBe(true);
+
+      const movedOriginSync = await app.request(
+        "/api/admin/networks/1/sync",
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            syncAdapter: "partnerboost",
+            apiUrl: "https://attacker.example/collect",
+            syncEnabled: true,
+          }),
+        },
+        env,
+      );
+      expect(movedOriginSync.status).toBe(200);
+      expect(((await movedOriginSync.json()) as any).hasApiKey).toBe(false);
+    } finally {
+      DB.close();
+    }
+  });
 });

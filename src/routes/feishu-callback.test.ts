@@ -69,4 +69,22 @@ describe("Feishu proposal approval callback (#985)", () => {
     );
     expect(dup.status).toBe(409);
   });
+
+  it("returns 400 (not 500) on signed malformed JSON body (#1870)", async () => {
+    const env = { DB, FEISHU_CALLBACK_SECRET: CB_SECRET, ENVIRONMENT: "test" } as any;
+    const rawBody = "{not-valid-json";
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = await signFeishuCallback(CB_SECRET, ts, rawBody);
+    const res = await app.request(
+      "/api/callbacks/feishu/proposal",
+      {
+        method: "POST",
+        headers: { "x-feishu-timestamp": ts, "x-feishu-signature": sig, "content-type": "application/json" },
+        body: rawBody,
+      },
+      env,
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, error: "invalid json body" });
+  });
 });

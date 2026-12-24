@@ -40,6 +40,7 @@ export interface FlowCapLeaseGuardOptions {
 
 export interface FlowCapLeaseGuard {
   tryAdmitClick: (store: FlowCapLeaseStore, input: FlowCapLeaseGuardInput) => Promise<FlowCapLeaseAdmissionResult>;
+  releaseClick: (bucketKey: string, nowMs?: number) => boolean;
   isExhaustedMemoized: (bucketKey: string, nowMs?: number) => boolean;
   clearBucket: (bucketKey: string) => void;
   clearAll: () => void;
@@ -119,8 +120,16 @@ export function createFlowCapLeaseGuard(options: FlowCapLeaseGuardOptions = {}):
     };
   }
 
+  function releaseClick(bucketKey: string, nowMs = Date.now()): boolean {
+    exhaustedMemo.delete(bucketKey);
+    if (pool.release(bucketKey, 1, nowMs)) return true;
+    pool.grant(bucketKey, 1, ttlMs, nowMs);
+    return true;
+  }
+
   return {
     tryAdmitClick,
+    releaseClick,
     isExhaustedMemoized,
     clearBucket(bucketKey: string) {
       exhaustedMemo.delete(bucketKey);

@@ -69,13 +69,17 @@ export function buildBatchedAeClickLookupQuery(
   const sql = [
     "SELECT",
     "  blob1 AS click_id,",
-    "  blob2 AS campaign_id,",
-    "  blob3 AS offer_id,",
-    "  blob4 AS flow_id,",
-    "  blob5 AS landing_id,",
-    "  blob6 AS source_id,",
-    "  blob19 AS ua,",
-    "  blob20 AS event_source_url",
+    "  index1 AS campaign_id,",
+    "  blob2 AS offer_id,",
+    "  blob3 AS flow_id,",
+    "  blob4 AS landing_id,",
+    "  blob5 AS source_id,",
+    "  blob6 AS country,",
+    "  blob7 AS device,",
+    "  blob8 AS os,",
+    "  blob9 AS browser,",
+    "  blob19 AS req_ctx_json,",
+    "  blob20 AS ctx_json",
     `FROM ${clickAeTable(clickAeDataset(environment))}`,
     `WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")})`,
     `LIMIT ${unique.length}`,
@@ -83,13 +87,64 @@ export function buildBatchedAeClickLookupQuery(
   return { sql, params };
 }
 
+function parseJsonObject(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function firstNonEmpty(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return null;
+}
+
+interface RawPostbackAeLookupRow extends PostbackAeLookupRow {
+  req_ctx_json?: string | null;
+  ctx_json?: string | null;
+}
+
+function hydrateAeLookupRow(raw: RawPostbackAeLookupRow): PostbackAeLookupRow {
+  const reqCtx = parseJsonObject(raw.req_ctx_json);
+  const ctx = parseJsonObject(raw.ctx_json);
+  const headers = parseJsonObject(reqCtx.headers);
+  return {
+    click_id: raw.click_id,
+    campaign_id: firstNonEmpty(raw.campaign_id),
+    offer_id: firstNonEmpty(raw.offer_id),
+    flow_id: firstNonEmpty(raw.flow_id),
+    landing_id: firstNonEmpty(raw.landing_id),
+    source_id: firstNonEmpty(raw.source_id),
+    country: firstNonEmpty(raw.country),
+    device: firstNonEmpty(raw.device),
+    os: firstNonEmpty(raw.os),
+    browser: firstNonEmpty(raw.browser),
+    ua: firstNonEmpty(raw.ua, reqCtx.ua, headers["user-agent"], ctx.ua),
+    fbc: firstNonEmpty(raw.fbc, ctx.fbc, reqCtx.fbc),
+    fbp: firstNonEmpty(raw.fbp, ctx.fbp, reqCtx.fbp),
+    ttclid: firstNonEmpty(raw.ttclid, ctx.ttclid, reqCtx.ttclid),
+    event_source_url: firstNonEmpty(
+      raw.event_source_url,
+      ctx.eventSourceUrl,
+      ctx.event_source_url,
+      reqCtx.eventSourceUrl,
+      reqCtx.referer,
+    ),
+  };
+}
+
 async function defaultLookupAeBatch(env: Env, clickIds: readonly string[]): Promise<Map<string, PostbackAeLookupRow>> {
   const result = new Map<string, PostbackAeLookupRow>();
   if (clickIds.length === 0 || !env.ANALYTICS_SQL) return result;
   const query = buildBatchedAeClickLookupQuery(clickIds, env.ENVIRONMENT);
-  const rows = await queryReport<PostbackAeLookupRow>(env.ANALYTICS_SQL, query);
+  const rows = await queryReport<RawPostbackAeLookupRow>(env.ANALYTICS_SQL, query);
   for (const row of rows) {
-    if (row.click_id) result.set(row.click_id, row);
+    if (row.click_id) result.set(row.click_id, hydrateAeLookupRow(row));
   }
   return result;
 }

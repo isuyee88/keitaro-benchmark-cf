@@ -74,7 +74,12 @@ export type SmartFormConditionRule = z.infer<typeof smartFormConditionRuleSchema
 
 export const smartFormConfigSchema = z.object({
   title: z.string().trim().max(160).default("Smart Quote & Qualification Form"),
-  subtitle: z.string().trim().max(300).optional().default("Answer a few quick questions to see your illustrative estimate."),
+  subtitle: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .default("Answer a few quick questions to see your illustrative estimate."),
   submitLabel: z.string().trim().min(1).max(60).default("Get My Estimate"),
   submitActionUrl: z.string().trim().max(1000).optional().default("{target}"),
   showProgressBar: z.boolean().optional().default(true),
@@ -144,7 +149,8 @@ export const DEFAULT_SMART_FORM_CONFIG: SmartFormConfig = {
     {
       id: "step_estimate",
       title: "Illustrative Estimate & Contact",
-      description: "Illustrative figures based on benchmark assumptions only; actual results vary by market and creative.",
+      description:
+        "Illustrative figures based on benchmark assumptions only; actual results vary by market and creative.",
       fields: [
         {
           id: "fld_est_rev",

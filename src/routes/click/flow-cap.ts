@@ -14,6 +14,7 @@ import { emitFlowCapUnavailablePoint } from "../../lib/flow-cap-telemetry";
 import type { ClickRuntimeState, UniqueStub } from "./types";
 
 const FLOW_CAP_EXHAUSTED_MEMO_MAX = 512;
+const D1_LEASE_RECEIPT_PREFIX = "d1lease:";
 const flowCapExhaustedMemo = new Map<string, number>();
 const flowCapLeaseGuard = createFlowCapLeaseGuard();
 
@@ -95,6 +96,10 @@ async function reserveFlowCapViaD1Lease(
   if (!db) return { reached: failClosed, reservationId: null };
   const store = createFlowCapLeaseD1Store(db);
   const nowMs = Date.now();
+  const admittedBuckets: string[] = [];
+  const rollbackAdmitted = () => {
+    for (const key of admittedBuckets) flowCapLeaseGuard.releaseClick(key, nowMs);
+  };
   try {
     for (const cap of caps) {
       const leaseWindow = mapFlowCapWindowToLeaseWindow(cap.window);
@@ -106,11 +111,14 @@ async function reserveFlowCapViaD1Lease(
         nowMs,
       });
       if (!res.admitted) {
+        rollbackAdmitted();
         return { reached: res.source === "conflict" ? failClosed : true, reservationId: null };
       }
+      admittedBuckets.push(bucket.bucketKey);
     }
-    return { reached: false, reservationId: null };
+    return { reached: false, reservationId: `${D1_LEASE_RECEIPT_PREFIX}${admittedBuckets.join("|")}` };
   } catch (error) {
+    rollbackAdmitted();
     console.warn({ event: "flow_cap_d1_lease_unavailable", flowId, failClosed, error: String(error) });
     emitFlowCapUnavailablePoint(state.env.CACHE_AE, {
       campaignId,
@@ -186,6 +194,12 @@ export async function releaseFlowCap(
 ): Promise<void> {
   const { env, options } = state;
   if (options.dryRun || !reservationId || !flowId) return;
+  if (reservationId.startsWith(D1_LEASE_RECEIPT_PREFIX)) {
+    const keys = reservationId.slice(D1_LEASE_RECEIPT_PREFIX.length).split("|").filter(Boolean);
+    const nowMs = Date.now();
+    for (const key of keys) flowCapLeaseGuard.releaseClick(key, nowMs);
+    return;
+  }
   clearFlowCapExhaustedFor(campaignId, flowId);
   const capShardName = `cap:${campaignId}:${flowId}`;
   const stub = env.UNIQUE_DO

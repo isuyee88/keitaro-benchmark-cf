@@ -359,16 +359,29 @@ async function notifyPlacementBuckets(
   }
 }
 
+async function loadActivePlacementRows(db: Env["DB"], campaignId?: string): Promise<Record<string, unknown>[]> {
+  const scoped = campaignId?.trim() || undefined;
+  if (scoped) {
+    return queryAll<Record<string, unknown>>(
+      db,
+      "SELECT * FROM placement_stats WHERE status <> 'blocked' AND campaign_id = ? ORDER BY spend DESC LIMIT 2000",
+      [scoped],
+    );
+  }
+  return queryAll<Record<string, unknown>>(
+    db,
+    "SELECT * FROM placement_stats WHERE status <> 'blocked' ORDER BY campaign_id, spend DESC LIMIT 2000",
+  );
+}
+
 /** Cron 主流程：扫描活跃媒体位，按 Campaign 规则执行 dry_run / semi_auto / auto 并记录审计日志。 */
 export async function runPlacementStopLossCron(
   env: Env,
   nowMs = Date.now(),
   fetchImpl: typeof fetch = fetch,
+  opts?: { campaignId?: string },
 ): Promise<{ evaluated: number; matched: number; dryRun: number; proposed: number; executed: number }> {
-  const rawRows = await queryAll<Record<string, unknown>>(
-    env.DB,
-    "SELECT * FROM placement_stats WHERE status <> 'blocked' ORDER BY campaign_id, spend DESC LIMIT 2000",
-  );
+  const rawRows = await loadActivePlacementRows(env.DB, opts?.campaignId);
   if (rawRows.length === 0) {
     return { evaluated: 0, matched: 0, dryRun: 0, proposed: 0, executed: 0 };
   }

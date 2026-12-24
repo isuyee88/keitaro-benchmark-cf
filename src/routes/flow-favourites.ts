@@ -41,7 +41,7 @@ const catalogQuery = z
 /** Mounted beneath the existing admin guard. Star metadata does not publish traffic KV. */
 export const flowFavourites = new Hono<{ Bindings: Env }>();
 flowFavourites.get("/favourites/catalog", async (c) => {
-  if (Object.values(c.req.queries()).some((values) => values.length !== 1))
+  if (Object.values(c.req.queries()).some((values) => (values?.length ?? 0) !== 1))
     return c.json({ ok: false, status: 400, error: "Favourite catalog query parameters must not be repeated" }, 400);
   const parsed = catalogQuery.safeParse(c.req.query());
   if (!parsed.success) return c.json({ ok: false, status: 400, error: "Invalid favourite catalog query" }, 400);

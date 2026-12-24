@@ -177,7 +177,11 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   social_proof: {
     heading: "Verified Reader Feedback",
     reviews: [
-      { author: "Alex M.", rating: "4.9", quote: "Appreciated the side-by-side renewal pricing breakdown before signing up." },
+      {
+        author: "Alex M.",
+        rating: "4.9",
+        quote: "Appreciated the side-by-side renewal pricing breakdown before signing up.",
+      },
       { author: "Sarah K.", rating: "4.8", quote: "Clear comparison and the verified promo code worked at checkout." },
     ],
   },

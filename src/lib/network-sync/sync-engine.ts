@@ -1,6 +1,7 @@
 import type { Env } from "../../types";
 import { executeSql, queryAll, queryOne, type DbLike } from "../../infra/db";
 import { decryptCredential } from "../credential-vault";
+import { isAllowedOutboundPostbackDestination } from "../outbound-url";
 import { sendFeishuAlarmCard, type FeishuAlarmCard } from "../feishu-alarm";
 import { fetchImpactOffers } from "./impact";
 import { fetchPartnerBoostOffers } from "./partnerboost";
@@ -127,6 +128,9 @@ async function fetchByAdapter(
   apiKey: string,
   fetchImpl: typeof fetch,
 ): Promise<ExternalOfferRecord[]> {
+  if (apiUrl && !isAllowedOutboundPostbackDestination(apiUrl)) {
+    throw new Error("blocked outbound sync url");
+  }
   if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl });
   if (adapter === "impact") return fetchImpactOffers({ apiUrl, apiKey, fetchImpl });
   return [];

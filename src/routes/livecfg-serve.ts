@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import type { Env } from "../types";
 import { readLiveClickConfigCached, readLiveClickConfigSnapshot } from "../lib/live-config-cache";
 import { liveConfigServeToken } from "../lib/livecfg-serve-token";
+import { safeEqual } from "../lib/auth";
 
 export { liveConfigServeToken };
 
@@ -20,7 +21,7 @@ export function createLiveConfigServeRoute() {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(campaignId)) return c.json({ ok: false }, 400);
     if (!c.env.CLICK_TOKEN_SECRET) return c.json({ ok: false }, 503);
     const expected = await liveConfigServeToken(c.env.CLICK_TOKEN_SECRET, campaignId);
-    if (c.req.query("t") !== expected) return c.json({ ok: false }, 403);
+    if (!safeEqual(c.req.query("t") ?? "", expected)) return c.json({ ok: false }, 403);
     const isSnapshot = c.req.query("format") === "snapshot";
     if (isSnapshot) {
       const snapshot = await readLiveClickConfigSnapshot(c.env, campaignId, "primary");
