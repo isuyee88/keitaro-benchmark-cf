@@ -20,6 +20,7 @@ import {
 import { L } from "../lib/ui-label";
 import { DASHBOARD_WEB_PERF_CHART_METRICS } from "./dashboard/constants";
 import { DashboardPanel } from "./dashboard/DashboardPanel";
+import { DashboardChartSkeleton, DashboardKpiSkeleton } from "./dashboard/DashboardSkeletons";
 import { DashboardToolbar } from "./dashboard/DashboardToolbar";
 import { DashboardWebPerfStrip } from "./dashboard/DashboardWebPerfStrip";
 import { useDashboardQueries } from "./dashboard/useDashboardQueries";
@@ -133,9 +134,10 @@ export default function Dashboard() {
           />
         </div>
       ) : summaryState.isPending || !summaryState.data ? (
-        <p role="status" className="text-sm text-[var(--tc-muted)]">
-          {t("dashboard.loadingMetrics", { defaultValue: "Loading metrics…" })}
-        </p>
+        <DashboardKpiSkeleton
+          count={preferences.metrics.length}
+          label={t("dashboard.loadingMetrics", { defaultValue: "Loading metrics…" })}
+        />
       ) : (
         <>
           {/* #1541：移动端不再强制 640px 内滚——KpiCards 自身 flex-wrap，320/375/390 全部 KPI 直接可见。 */}
@@ -168,9 +170,7 @@ export default function Dashboard() {
             />
           </div>
         ) : seriesState.isPending ? (
-          <p role="status" className="text-sm text-[var(--tc-muted)]">
-            {t("dashboard.loadingChart", { defaultValue: "Loading chart…" })}
-          </p>
+          <DashboardChartSkeleton label={t("dashboard.loadingChart", { defaultValue: "Loading chart…" })} />
         ) : (
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-end gap-2">

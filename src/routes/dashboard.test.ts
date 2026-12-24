@@ -194,4 +194,43 @@ describe("GET /api/dashboard/bootstrap", () => {
     expect(body.panels.campaignId.ok).toBe(true);
     expect(body.recent).toBeUndefined();
   });
+
+  it("times out a single stalled section without blocking healthy sections (#1872)", async () => {
+    vi.useFakeTimers();
+    try {
+      const db = mockDb();
+      let markHungStarted!: () => void;
+      const hungStarted = new Promise<void>((resolve) => {
+        markHungStarted = resolve;
+      });
+      const query = vi.fn().mockImplementation((stmt: { query: string }) => {
+        if (stmt.query.includes("blob6")) {
+          // Never resolves — simulates a hung AE dimension query
+          markHungStarted();
+          return new Promise(() => {});
+        }
+        return Promise.resolve({ data: [] });
+      });
+      const pending = adminRequest(
+        "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&dims=country,campaignId&include_recent=0",
+        {},
+        { ANALYTICS_SQL: { query }, DB: db },
+      );
+      await hungStarted;
+      await vi.advanceTimersByTimeAsync(12_500);
+      const res = await pending;
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        ok: boolean;
+        summary: { ok: boolean };
+        panels: { country: { ok: boolean }; campaignId: { ok: boolean } };
+      };
+      expect(body.ok).toBe(true);
+      expect(body.summary.ok).toBe(true);
+      expect(body.panels.campaignId.ok).toBe(true);
+      expect(body.panels.country.ok).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
