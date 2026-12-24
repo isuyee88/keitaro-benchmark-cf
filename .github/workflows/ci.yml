@@ -7,13 +7,26 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 允许 pr-auto-merge 在 bot 合并（GITHUB_TOKEN push 不链式触发）后显式 dispatch main 门禁，
-  # 由 ci completed -> deploy.yml workflow_run 完成上线。非 PR 事件走 full CI matrix（见 changes job）。
   workflow_dispatch:
+    inputs:
+      agent_email:
+        description: "Optional originating account email for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      agent_session:
+        description: "Optional originating session ID for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      report_id:
+        description: "Optional report ID for traceability"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  # PR 上取消旧跑以节省配额；main 分支合入时绝不取消正在进行的验收。
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -42,12 +55,8 @@ jobs:
             exit 0
           fi
           BASE_REF="${{ github.base_ref }}"
-          # 2026-12-06 事故：`git fetch origin "$BASE_REF" --depth=1` 会把 origin/main 截成浅引用，
-          # main 前进后 `origin/main...HEAD` 报 `fatal: no merge base` → detect changes 红 →
-          # 所有 needs:changes 的阻塞门禁 SKIPPED。checkout 已是 fetch-depth: 0，这里不再做浅拉取。
           git fetch --no-tags origin "$BASE_REF" || echo "::warning::fetch origin/$BASE_REF 失败，沿用 checkout 自带引用"
           if ! CHANGED=$(git diff --name-only "origin/$BASE_REF...HEAD" 2>&1); then
-            # 判定不出变更范围时必须跑全量，绝不能因此让门禁被跳过。
             echo "::warning::无法计算变更范围（$CHANGED）——按全量矩阵处理"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -71,8 +80,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # 设计/UX 静态门禁需要可解析的 base；浅克隆会让 resolveBase 失败并 fail-open。
-      # checkout 用完整历史，并显式给出 PR 的 base 引用。
       DESIGN_GATE_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'origin/main' }}
     steps:
       - uses: actions/checkout@v7
@@ -87,12 +94,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    # D10 F4（#1196）：`npm run test:ops` 由 `ops/scripts/ci/ops-test-runner.mjs` 接管，改为
-    # glob `ops/scripts/**/*.test.mjs` 全量发现 + 显式排除清单（排除项必须有原因，否则 fail-closed）。
-    # 截至 2026-12-16：100 个测试文件 / 1331 项用例（数量以 runner 与 node --test 实际输出为准）。
-    # 全部纯本地、不触网、确定性，故设为阻塞门禁。
-    # 必须 fetch-depth: 0：fixture-stage / local-reader-floor-asn-evidence 等守卫用
-    # `git show 3eaad254…:` 绑定已批准安装版本，浅克隆会让它们误红（报错形如“文件不存在”）。
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -110,6 +111,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-workspace
       - name: Run Vitest with JUnit report
         run: npx vitest run --reporter=default --reporter=junit --outputFile=vitest-report.xml
@@ -176,8 +179,6 @@ jobs:
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # 非阻塞遥测：测量 302 P95 (<200ms) 与 Lighthouse (>=90) 基准数据并回传 Summary + Artifact，
-    # 供后续 AI Agent 分析与优化，不阻塞 PR 合并。
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -280,7 +281,6 @@ jobs:
 
   ci-summary:
     name: ci summary gate
-    # e2e 已迁移至独立异步 e2e-report.yml（仅参考、不阻塞合并/部署）。
     needs: [changes, quality, unit, ops-gate, qa, cloudflare, perf, perf-gate, codex, security]
     if: always()
     runs-on: ubuntu-latest
@@ -307,7 +307,7 @@ jobs:
           | `ops-gate` (full ops self-tests, glob + exclusions) | **Blocking** | `${{ needs.ops-gate.result }}` |
           | `qa` (qa receiver) | **Blocking** | `${{ needs.qa.result }}` |
           | `cloudflare` (ops + bundle + migrations) | **Blocking** | `${{ needs.cloudflare.result }}` |
-          | `perf-gate` (302 P95 + cache-hit, hermetic) | Non-blocking（#1187 绩效目标，不做部署/合并阻塞） | `${{ needs.perf-gate.result }}` |
+          | `perf-gate` (302 P95 + cache-hit, hermetic) | Non-blocking | `${{ needs.perf-gate.result }}` |
           | `perf` (302 P95 <200ms & Lighthouse >=90) | Non-blocking | `${{ needs.perf.result }}` |
           | `codex` (config check) | Non-blocking | `${{ needs.codex.result }}` |
           | `security` (gitleaks + npm audit) | Non-blocking | `${{ needs.security.result }}` |
@@ -347,6 +347,10 @@ jobs:
           WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
           WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
           WORKFLOW_NAME: ci
+          TRIGGER_EVENT: ${{ github.event_name }}
+          INPUT_AGENT_EMAIL: ${{ inputs.agent_email || '' }}
+          INPUT_AGENT_SESSION: ${{ inputs.agent_session || '' }}
+          INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
           Q_RES: ${{ needs.quality.result }}
           U_RES: ${{ needs.unit.result }}
           O_RES: ${{ needs.ops-gate.result }}
@@ -358,11 +362,16 @@ jobs:
         run: |
           CONCLUSION="success"
           DOCS_ONLY="${{ needs.changes.outputs.docs_only }}"
-          if [ "${{ needs.changes.result }}" != "success" ] || [ "$Q_RES" != "success" ]; then
+          if [ "${{ needs.changes.result }}" = "cancelled" ] || [ "$Q_RES" = "cancelled" ]; then
+            CONCLUSION="cancelled"
+          elif [ "${{ needs.changes.result }}" != "success" ] || [ "$Q_RES" != "success" ]; then
             CONCLUSION="failure"
           else
             for res in "$U_RES" "$O_RES" "$QA_RES" "$CF_RES"; do
-              if [ "$DOCS_ONLY" != "true" ] && [ "$res" != "success" ]; then
+              if [ "$res" = "cancelled" ]; then
+                CONCLUSION="cancelled"
+                break
+              elif [ "$DOCS_ONLY" != "true" ] && [ "$res" != "success" ]; then
                 CONCLUSION="failure"
                 break
               elif [ "$res" != "success" ] && [ "$res" != "skipped" ]; then

@@ -1,23 +1,5 @@
 name: deploy
 
-# 方案 C（#1196，用户于 2026-12-11 确认）：自动部署使用 CI 验证结果，发布身份为 evidenceMode=bypass。
-# 发布入口仍校验干净的 exact-main、已合并 PR、源码树、build/bundle、D1/DO、capture、单次上传与健康。
-# strict 的本机 preflight/stage/business 归档及 reader floor 由本机发布路径校验。bypass 收据不能作为 strict reader floor。
-# GitHub runner 的 remote 模式未能生成所需的 D1 业务证据，因此本工作流不生成本机 strict 收据。
-#
-# 2026-12-06 事故复盘：ci 整条 run 常因 flaky 非阻塞（perf/codex；e2e 已于 2026-12-15 迁出主 ci
-#   到独立异步 e2e-report.yml）conclusion=failure，使自动部署不触发 → hotfix 合入后长时间不自动上线。
-#   故部署门禁只认「阻塞门禁」绿 —— ci failure 但唯一失败的是 flaky 非阻塞时仍部署（由 deploy-gate 步骤裁决）。
-# e2e 不再位于 ci workflow，也不阻塞合并/部署；异步 e2e-report 结果只作报告参考。
-#
-# 必备仓库 secrets（Settings → Secrets and variables → Actions）：
-#   CLOUDFLARE_API_TOKEN   —— 需 D1 Edit / Workers Scripts Edit / Workers KV Storage Edit /
-#                             Durable Objects Edit / Account Settings Read（迁移与健康核验需要）
-#   CLOUDFLARE_ACCOUNT_ID  —— 账户 ID
-#   （GITHUB_TOKEN 用于查询 CI、main、已合并 PR，以及触发被取代版本的追赶任务。）
-#
-# 触发：ci 在 main 上 completed，或手动 workflow_dispatch。两者都由本工作流以 bypass 发布。
-
 on:
   workflow_run:
     workflows: [ci]
@@ -29,8 +11,22 @@ on:
         description: "在日志中标注显式应急发布（本工作流均记录 evidenceMode=bypass）"
         type: boolean
         default: false
+      agent_email:
+        description: "Optional originating account email for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      agent_session:
+        description: "Optional originating session ID for [GH-CB] session callback"
+        required: false
+        default: ""
+        type: string
+      report_id:
+        description: "Optional report ID for traceability"
+        required: false
+        default: ""
+        type: string
 
-# 同一时刻只允许一个生产部署；不取消进行中的部署，避免半途中断。
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
@@ -38,16 +34,10 @@ concurrency:
 permissions:
   contents: read
   pull-requests: read
-  # 允许 superseded 时自愈：dispatch 一个部署最新 main 的 run。
   actions: write
 
 jobs:
   deploy:
-    # 自动触发接受「ci 在 main 上 completed」；阻塞裁决由 deploy-gate 步骤执行。
-    # cancelled 兜底（2026-12-08 事故）：main 上 ci 偶发被 cancelled 时也要进入 gate，
-    # 只要阻塞门禁（quality/ops/unit/qa/cloudflare）全绿（被取消的仅是非阻塞 perf/codex）就照常部署；
-    # e2e 已迁出主 ci（独立异步 e2e-report.yml），不参与本 workflow_run 触发/门禁。
-    # 手动触发无条件。
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -74,15 +64,6 @@ jobs:
           ref: ${{ steps.target.outputs.sha }}
           fetch-depth: 0
 
-      # 部署门禁只认阻塞门禁：ci failure/cancelled 但失败/被取消的仅是 canonical 非阻塞 job
-      # （e2e/perf/codex；e2e 现已迁出主 ci）时仍允许部署；若有任何一个阻塞任务失败/被取消
-      # → 退出 1 跳过部署（不发布）。
-      # 性能门禁统一定为非阻塞（与 ops/scripts/dev/delivery-gates.mjs 的 `perf` ∈ NON_BLOCKING 收敛）：
-      # `perf gate (302 P95 <200ms ...)` 与 `perf telemetry (... non-blocking)` 都属于性能质量项，
-      # 生产 302 P95 基线(~400ms)未达 200ms 目标（#1187 专项优化中），若将其作为部署阻塞会让每一轮自动部署
-      # 都因未达标的绩效目标被跳过；性能改为报告项，由 #1187 跟踪推进，不阻塞部署正确性。
-      # 判定复用 ops/scripts/dev/delivery-gates.mjs 的 canonical 映射（deploy-gate.mjs）：
-      # 未映射的新 job 名一律按阻塞处理（fail-closed），不再按任务名子串放行。
       - name: Deploy gate — block if any blocking ci job failed or was cancelled (flaky non-blocking allowed)
         id: gate
         if: >-
@@ -101,12 +82,6 @@ jobs:
           fi
           echo "所有失败/取消均为 canonical 非阻塞（perf/e2e/codex），继续部署。"
 
-      # 自愈：被更新的 main 取代时，先查该最新 main SHA 是否已有成功/进行中的 deploy run，
-      # 避免为已上线 SHA 再起重复 run 导致 version 不匹配假失败（#1046）。
-      # 2026-12-17 误判修复（run 50047344321）：workflow_run 触发的 deploy run 自身记录的 head_sha
-      # 是触发时刻的 main 顶端，可能等于 remote_main；若不排除当前 run（GITHUB_RUN_ID），会把自身
-      # 当作「已部署/在途」而跳过 catch-up，导致 main 前进后无人部署。故必须排除自身，并把所有
-      # 非 completed 状态（含 waiting/requested/pending）都视为在途。
       - name: Catch up when superseded (dispatch deploy of latest main)
         id: latest
         env:
@@ -139,13 +114,10 @@ jobs:
           if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 未配置，跳过自动部署。"
-            echo "在 Settings → Secrets and variables → Actions 配置后本 workflow 即可自动上线。"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # 使用与 ci.yml 相同的 setup-workspace（读取 .node-version = 24 并复用 node_modules 缓存），
-      # 避免 Node 22 的 node:sqlite 对 \u0000 截断导致 runtime-delivery-versions.test.ts 失败。
       - uses: ./.github/actions/setup-workspace
         if: steps.latest.outputs.is_latest == 'true' && steps.creds.outputs.ready == 'true'
 
@@ -156,9 +128,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 故障恢复：当现役生产 release 属无 tag 的 secret-successor（unknown provenance）时，
-          # 操作人设仓库变量 LOCAL_RELEASE_BASELINE_VERSION=<已核实 reference version UUID>，
-          # 部署门禁按 proveSecretSuccessor 用该 reference 重建立 provenance 后放行；未设则不注入、行为不变。
           RELEASE_BASELINE: ${{ vars.LOCAL_RELEASE_BASELINE_VERSION }}
           EMERGENCY_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.bypass == 'true' }}
         run: |
@@ -172,9 +141,6 @@ jobs:
             echo "::info::方案 C 发布（evidenceMode=bypass，触发方式 ${{ github.event_name }}）。"
           fi
 
-          # 有界重试由发布器的 cloudflare-readonly.mjs 处理，限白名单只读调用。
-          # 保留原始退出码和完整诊断，由发布器记录失败阶段和恢复结果。
-          # 若构建窗口内 main 被新提交推进触发 manual-release.mjs 的 HEAD 漂移门禁，则视为 superseded 优雅跳过（CI-B4）。
           deploy_out=$(mktemp)
           deploy_err=$(mktemp)
           set +e
@@ -207,17 +173,14 @@ jobs:
         run: |
           set -euo pipefail
           expected="gh-${{ steps.target.outputs.sha }}"
-          # 1) API 健康 + 缓存击穿（防读到边缘缓存/瞬态旧版本）
           body=$(curl -fsS --max-time 30 "https://p.isuyee.com/api/health?cb=$(date +%s%N)")
           echo "$body"
           echo "$body" | grep -q '"status":"ok"' || { echo "::error::health not ok (status != ok)"; exit 1; }
           tag=$(echo "$body" | sed -n 's/.*"tag":"\(gh-[0-9a-f]*\)".*/\1/p')
           echo "health tag: $tag  (expected $expected)"
-          # 2) 权威活跃版本核验（防假成功：health/curl 可能因缓存或瞬态读到新 tag，而 CF 权威活跃版本其实未切换）
           active=$(npx wrangler deployments status --name keitaro-benchmark-cf 2>/dev/null || true)
           echo "--- 权威活跃部署 ---"
           echo "$active" | head -25
-          # 活跃(100%)部署的 Tag 必须 == expected；且期望 tag 必须出现在部署历史/消息里
           cur=$(echo "$active" | sed -n 's/.*Tag:  *\(gh-[0-9a-f]*\).*/\1/p' | head -1)
           if [ -z "$cur" ]; then
             echo "::error::假成功检测：无法从 wrangler deployments status 读到活跃版本。"
@@ -250,16 +213,6 @@ jobs:
             echo "- CI 门禁：${{ steps.gate.outcome }}"
             echo "- 发布：${{ steps.deploy.outcome }}"
             echo "- 发布后核验：${{ steps.verify_active.outcome }}"
-            echo "- 计划发布身份：evidenceMode=bypass（不能作为 strict reader floor）"
-            echo ""
-            if [ "${{ steps.deploy.outcome }}" = "failure" ]; then
-              echo "发布器返回失败。先检查发布日志及已有收据中的 failedStep、uploadAttempted、recovery。"
-              echo "若已尝试上传或上传结果未知，先按原收据核对 Cloudflare 权威活跃版本和恢复结果；目标已激活时禁止重传，其余情况按原收据恢复，不得盲目重发。"
-            elif [ "${{ steps.verify_active.outcome }}" = "failure" ]; then
-              echo "发布命令已执行，发布后核验失败。只读核对 Cloudflare 权威活跃版本和健康接口；目标已激活时禁止重传，结果未知时按原收据恢复，不得盲目重发。"
-            else
-              echo "部署前置步骤失败。查看 CI 门禁、目标 SHA、凭据和 setup-workspace 的日志。"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Notify Cloudflare CI Origin Router & Agent Diagnostics
@@ -269,12 +222,19 @@ jobs:
           WEBHOOK_URL: ${{ vars.CI_ORIGIN_WEBHOOK_URL || 'https://ci-origin-router.suyee88.workers.dev/webhook/github' }}
           WEBHOOK_SECRET: ${{ secrets.CI_ORIGIN_WEBHOOK_SECRET || secrets.GITHUB_WEBHOOK_SECRET }}
           WORKFLOW_NAME: Deploy
+          TRIGGER_EVENT: ${{ github.event_name }}
+          INPUT_AGENT_EMAIL: ${{ inputs.agent_email || '' }}
+          INPUT_AGENT_SESSION: ${{ inputs.agent_session || '' }}
+          INPUT_REPORT_ID: ${{ inputs.report_id || '' }}
+          SKIP_NOTIFY: ${{ steps.latest.outputs.is_latest == 'false' || steps.deploy.outputs.superseded == 'true' }}
           JOB_STATUS: ${{ job.status }}
           HEAD_BRANCH: main
           HEAD_SHA: ${{ steps.target.outputs.sha || github.sha }}
         run: |
           if [ "$JOB_STATUS" = "success" ]; then
             CONCLUSION="success"
+          elif [ "$JOB_STATUS" = "cancelled" ]; then
+            CONCLUSION="cancelled"
           else
             CONCLUSION="failure"
           fi
