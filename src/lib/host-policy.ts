@@ -9,7 +9,13 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
-import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "./landing-alias";
+import {
+  deliverLandingByAlias,
+  invalidateLandingAliasIndex,
+  isValidLandingAlias,
+  loadActiveAliasesForHostCached,
+  resolveLandingByAlias,
+} from "./landing-alias";
 import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
 
 export interface HostTrackingDomainRow {
@@ -193,6 +199,7 @@ function getHostPolicyCache(cache: object): TieredCache<string, HostTrackingDoma
 /** 主动失效单个 host 的 Host 策略缓存（写库成功后调用，同步清除本 isolate 缓存与 KV 快照）。 */
 export async function invalidateHostPolicyCache(env: Env, host: string): Promise<void> {
   if (!host) return;
+  await invalidateLandingAliasIndex(env, host);
   const cache = (env.DOMAIN_CONFIG_CACHE as unknown as HostPolicyCache | undefined) ?? null;
   if (!cache) return;
   const key = hostPolicyCacheKey(host);
@@ -271,6 +278,9 @@ async function resolveLandingAliasResponse(
 ): Promise<Response | null> {
   const seg = path.startsWith("/") ? path.slice(1) : path;
   if (!seg || seg.includes("/") || !isValidLandingAlias(seg)) return null;
+  // 先查 L0/KV 有效别名集合：99.9% 的随机 404 扫描直接 O(1) 短路，0 次 D1 往返
+  const activeAliases = await loadActiveAliasesForHostCached(c.env, host).catch(() => null);
+  if (activeAliases && !activeAliases.has(seg)) return null;
   const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
   return aliasRow ? deliverLandingByAlias(c.env, aliasRow, c.req.raw) : null;
 }
