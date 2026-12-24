@@ -321,6 +321,35 @@ test("bypass skips build on failed PR reads and blocks a main advance after buil
   assert.ok(!changed.calls.some(([operation]) => operation === "deploy"));
 });
 
+test("bypass resolves long-lived merged PRs via updated sort and commit-pulls fallback", async () => {
+  const f = fixture();
+  const baseApi = f.options.api;
+  const queried = [];
+  const result = await release.manualRelease({
+    ...f.options,
+    bypass: true,
+    api: (path) => {
+      queried.push(path);
+      if (path.includes("/pulls?state=closed")) return [];
+      if (path.includes(`/commits/${sha}/pulls?`))
+        return [{ number: 1815, merged_at: "2026-12-24T02:26:00Z", merge_commit_sha: sha, head: { sha: head } }];
+      return baseApi(path);
+    },
+    buildArtifact: () => "a".repeat(64),
+  });
+  assert.equal(result.releaseId, releaseId);
+  assert.ok(
+    queried.some((path) => path.includes("sort=updated&direction=desc")),
+    "expected closed PR lookup to sort by updated desc",
+  );
+  assert.ok(
+    queried.some((path) => path.includes(`/commits/${sha}/pulls?`)),
+    "expected fallback to commit-associated PR lookup",
+  );
+  const input = f.calls.find((c) => c[0] === "deploy")?.[1];
+  assert.equal(input?.identity.prNumber, 1815);
+});
+
 test("bypass rejects a different local checkout after building", async () => {
   const changed = fixture();
   let built = false;
