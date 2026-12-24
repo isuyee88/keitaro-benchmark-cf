@@ -6,8 +6,10 @@ import {
   cleanLogLine,
   extractFailureExcerpt,
   isGhostEmptyFailure,
+  parseAgentEmail,
   parseAgentOrigin,
   parseAgentSession,
+  parseReportId,
   redactSecrets,
 } from "./ci-agent-dispatch.mjs";
 
@@ -26,6 +28,18 @@ test("parseAgentSession detects HTML marker and trailer and ignores absent value
   );
   assert.equal(parseAgentSession({ commitMessage: "feat: x\n\nAgent-Session: vox:sre_01" }), "vox:sre_01");
   assert.equal(parseAgentSession({ prBody: "normal PR" }), "");
+});
+
+test("parseAgentEmail extracts valid reply-to email from HTML marker or trailer", () => {
+  assert.equal(parseAgentEmail({ prBody: "<!-- agent-email: UserA@Gmail.com -->" }), "usera@gmail.com");
+  assert.equal(parseAgentEmail({ commitMessage: "fix: x\n\nAgent-Email: userb@example.com" }), "userb@example.com");
+  assert.equal(parseAgentEmail({ prBody: "<!-- agent-email: not-an-email -->" }), "");
+});
+
+test("parseReportId extracts explicit report id or synthesizes from runId/attempt", () => {
+  assert.equal(parseReportId({ prBody: "<!-- agent-report-id: rep-20261224-01 -->" }), "rep-20261224-01");
+  assert.equal(parseReportId({ commitMessage: "Report-Id: rep-custom-9" }), "rep-custom-9");
+  assert.equal(parseReportId({ runId: "51566116884", runAttempt: "2" }), "rep_51566116884_2");
 });
 
 test("cleanLogLine strips ANSI escapes and GitHub timestamps", () => {
@@ -56,7 +70,7 @@ test("extractFailureExcerpt captures failure context before cleanup", () => {
   assert.ok(!excerpt.includes("Cleaning up..."));
 });
 
-test("buildErrorCommentBody formats markdown with marker, optional session, and failed job", () => {
+test("buildErrorCommentBody formats markdown with marker, email, session, reportId, and failed job", () => {
   const body = buildErrorCommentBody({
     workflowName: "e2e-report",
     runId: "49783766029",
@@ -64,7 +78,9 @@ test("buildErrorCommentBody formats markdown with marker, optional session, and 
     headBranch: "fix/1549-i18n-3",
     headSha: "347cf3c4b9b28e7f",
     agentOrigin: "gemini",
+    agentEmail: "suyee88@gmail.com",
     agentSession: "track-p0-perf-1891",
+    reportId: "rep_49783766029_1",
     failedJobs: [
       {
         name: "e2e (playwright, shard 1/4)",
@@ -75,8 +91,9 @@ test("buildErrorCommentBody formats markdown with marker, optional session, and 
     ],
   });
   assert.ok(body.includes("<!-- agent-ci-error-log -->"));
+  assert.ok(body.includes("<!-- agent-email: suyee88@gmail.com -->"));
   assert.ok(body.includes("<!-- agent-session: track-p0-perf-1891 -->"));
-  assert.ok(body.includes("track-p0-perf-1891"));
+  assert.ok(body.includes("<!-- agent-report-id: rep_49783766029_1 -->"));
   assert.ok(body.includes("e2e (playwright, shard 1/4)"));
   assert.ok(body.includes("Error: timeout"));
 });
