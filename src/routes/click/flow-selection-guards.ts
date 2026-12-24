@@ -105,3 +105,13 @@ export function resolveHistoryAllowed(
   if (flow?.collectClicks === false) return false;
   return !hasV2 || historyAuthorized(controls, flow ?? undefined);
 }
+
+/**
+ * Selects the deterministic active default flow sorted by `(position, flowId)`,
+ * matching `src/core/click-kernel/evaluator.ts` (#1746 C3-14).
+ */
+export function selectOrderedDefaultFlow(flows: readonly FlowConfig[]): FlowConfig | undefined {
+  return flows
+    .filter((f) => f.isDefault === 1 && f.state === "active")
+    .sort((a, b) => a.position - b.position || a.flowId.localeCompare(b.flowId))[0];
+}

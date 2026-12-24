@@ -91,7 +91,7 @@ describe("Next-Gen v2 Bundles Publish & Canary Health (/api/v1/bundles/:campaign
     expect(body.data.environment).toBe("prod");
     expect(body.data.cloudflareVersion.id).toBe("ver-test-123");
     expect(body.data.clickKernel).toEqual({ mode: "canary", canaryCampaigns: ["59"], blockedOffers: ["999"] });
-    expect(body.data.slo.clickP95Ms).toBe(120);
+    expect(body.data.slo.clickP95Ms).toBe(200);
     expect(body.data.slo.cacheHitPct).toBe(99.5);
   });
 

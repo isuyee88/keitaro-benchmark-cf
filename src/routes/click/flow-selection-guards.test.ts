@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
-import { assertSelectedFlowAvailable, historyAuthorized, resolveHistoryAllowed } from "./flow-selection-guards";
+import {
+  assertSelectedFlowAvailable,
+  historyAuthorized,
+  resolveHistoryAllowed,
+  selectOrderedDefaultFlow,
+} from "./flow-selection-guards";
 
 function makeFlow(overrides: Partial<FlowConfig> = {}): FlowConfig {
   return {
@@ -54,5 +59,16 @@ describe("flow-selection post-selection guards (#1746 C3-4)", () => {
     expect(() =>
       assertSelectedFlowAvailable(makeFlow({ flowVersionId: null } as unknown as Partial<FlowConfig>)),
     ).toThrow("Flow unavailable");
+  });
+
+  it("selectOrderedDefaultFlow picks active default flow deterministically by (position, flowId) (#1746 C3-14)", () => {
+    const flows = [
+      makeFlow({ flowId: "def-b", isDefault: 1, position: 2 }),
+      makeFlow({ flowId: "def-inactive", isDefault: 1, position: 0, state: "disabled" }),
+      makeFlow({ flowId: "def-a2", isDefault: 1, position: 1 }),
+      makeFlow({ flowId: "def-a1", isDefault: 1, position: 1 }),
+      makeFlow({ flowId: "reg-0", isDefault: 0, position: 0 }),
+    ];
+    expect(selectOrderedDefaultFlow(flows)?.flowId).toBe("def-a1");
   });
 });

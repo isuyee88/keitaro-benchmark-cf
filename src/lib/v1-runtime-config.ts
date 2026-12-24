@@ -9,19 +9,26 @@
 import { z } from "zod";
 import { readKvJson, writeKvJson, type KvLike } from "../infra/cache";
 import type { DbLike } from "../infra/db";
+import {
+  DEFAULT_CAPACITY_HIGH_WATERMARK_TTL_SEC,
+  DEFAULT_CONFIG_SELECTOR_MEMO_MS,
+  DEFAULT_REPORT_CACHE_TTL_SEC,
+  DEFAULT_SLO_CACHE_HIT_PCT,
+  DEFAULT_SLO_CLICK_P95_MS,
+} from "./env-tuning";
 import { executeIdempotentWrite, type IdempotentWriteOutcome, type WriteEnvelopeHeaders } from "./v1-write-guard";
 
 export const RUNTIME_CONFIG_KV_KEY = "config:runtime:v1";
 
 export const v1RuntimeConfigValuesSchema = z
   .object({
-    SNAPSHOT_MEMO_TTL_MS: z.number().int().min(1000).max(300_000).default(15_000),
+    SNAPSHOT_MEMO_TTL_MS: z.number().int().min(1000).max(300_000).default(DEFAULT_CONFIG_SELECTOR_MEMO_MS),
     SNAPSHOT_EDGE_TTL_SEC: z.number().int().min(30).max(86_400).default(300),
-    REPORT_CACHE_TTL_SEC: z.number().int().min(5).max(3600).default(30),
-    CAP_HIGH_WATERMARK_TTL_SEC: z.number().int().min(5).max(300).default(15),
+    REPORT_CACHE_TTL_SEC: z.number().int().min(5).max(3600).default(DEFAULT_REPORT_CACHE_TTL_SEC),
+    CAP_HIGH_WATERMARK_TTL_SEC: z.number().int().min(5).max(300).default(DEFAULT_CAPACITY_HIGH_WATERMARK_TTL_SEC),
     DO_TIMEOUT_MS: z.number().int().min(20).max(2000).default(80),
-    SLO_CLICK_P95_MS: z.number().int().min(30).max(2000).default(120),
-    SLO_CACHE_HIT_PCT: z.number().min(50).max(100).default(99.5),
+    SLO_CLICK_P95_MS: z.number().int().min(30).max(2000).default(DEFAULT_SLO_CLICK_P95_MS),
+    SLO_CACHE_HIT_PCT: z.number().min(50).max(100).default(DEFAULT_SLO_CACHE_HIT_PCT),
     AUTO_BUDGET_MAX_STEP_PCT: z.number().min(5).max(100).default(30),
     AUTO_DAILY_BUDGET_CAP_USD: z.number().min(10).max(50_000).default(500),
     AUTO_COOLDOWN_HOURS: z.number().int().min(1).max(168).default(4),
