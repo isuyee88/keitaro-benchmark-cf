@@ -20,6 +20,15 @@ const MAX_LIMIT = 200;
 const DEFAULT_LIMIT = 100;
 // 单条导出内容上限 ~2 MB；超限拒绝写入，避免 D1 行膨胀。
 const MAX_CONTENT_BYTES = EXPORT_MAX_CONTENT_BYTES;
+const EXPORT_R2_POINTER_PREFIX = "__r2_export__:";
+const EXPORT_R2_POINTER_RE =
+  /^__r2_export__:(exports\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.csv)$/i;
+
+function parseExportR2Key(content: string | null | undefined): string | null {
+  if (!content) return null;
+  const m = EXPORT_R2_POINTER_RE.exec(content);
+  return m ? m[1] : null;
+}
 
 interface ExportRow {
   id: string;
@@ -148,18 +157,38 @@ exports.post("/", async (c) => {
     return c.json({ ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "invalid export payload" }, 400);
   }
   const { fileName, format, content } = parsed.data;
-  const bytes = new TextEncoder().encode(content).byteLength;
+  const encoded = new TextEncoder().encode(content);
+  const bytes = encoded.byteLength;
   if (bytes > MAX_CONTENT_BYTES) return c.json({ ok: false, status: 413, error: "export content too large" }, 413);
+
+  // #1746 E-7：已绑定 R2 时将 CSV 正文落私有 `exports/<uuid>.csv`（不入公开 `/lp/media/` 前缀），
+  // D1 仅存轻量指针，避免高达 1.9MB 文本行膨胀；无 R2 绑定时透明回退 D1 原文。
+  let storedContent = content;
+  let uploadedR2Key: string | null = null;
+  if (c.env.LANDING_MEDIA) {
+    const r2Key = `exports/${crypto.randomUUID()}.csv`;
+    await c.env.LANDING_MEDIA.put(r2Key, encoded, {
+      httpMetadata: { contentType: "text/csv; charset=utf-8" },
+    });
+    uploadedR2Key = r2Key;
+    storedContent = `${EXPORT_R2_POINTER_PREFIX}${r2Key}`;
+  }
 
   // #60：id 由 INTEGER AUTOINCREMENT 生成，从 meta.last_row_id 读回并以字符串返回。
   // #1198 F9：记录发起导出的管理员主体（JWT sub）用于审计与按人过滤。
   const now = new Date().toISOString();
   const createdBy = adminClaimsOf(c)?.sub?.trim() || "";
-  const res = await executeSql(
-    c.env.DB,
-    "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [fileName, format, bytes, content, createdBy, now],
-  );
+  let res: { lastRowId?: number | null };
+  try {
+    res = await executeSql(
+      c.env.DB,
+      "INSERT INTO exported_reports (file_name, format, size_bytes, content, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      [fileName, format, bytes, storedContent, createdBy, now],
+    );
+  } catch (error) {
+    if (uploadedR2Key) await c.env.LANDING_MEDIA?.delete(uploadedR2Key).catch(() => {});
+    throw error;
+  }
   const id = String(res.lastRowId ?? 0);
   await batchInsertAdminLogs(c.env.DB, [
     {
@@ -189,9 +218,35 @@ exports.get("/:id/download", async (c) => {
     return c.json({ ok: false, status: 403, error: "forbidden" }, 403);
   }
 
+  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
+  const filename = encodeURIComponent(row.file_name).replace(/%20/g, " ");
+  const r2Key = parseExportR2Key(row.content);
+  if (r2Key) {
+    const obj = await c.env.LANDING_MEDIA?.get(r2Key);
+    if (!obj) return c.json({ ok: false, status: 404, error: "export payload not found" }, 404);
+    const sizeBytes = obj.size ?? row.size_bytes;
+    await batchInsertAdminLogs(c.env.DB, [
+      {
+        category: "audit",
+        entityType: "exported_report",
+        entityId: String(row.id),
+        action: "export_downloaded",
+        metadata: JSON.stringify({ actor, fileName: row.file_name, sizeBytes }),
+      },
+    ]);
+    return new Response(obj.body as BodyInit, {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Length": String(sizeBytes),
+        "Content-Disposition": `attachment; filename*=UTF-8''${filename}`,
+      },
+    });
+  }
+
   const enc = new TextEncoder();
   const bytes = enc.encode(row.content);
-  const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
   await batchInsertAdminLogs(c.env.DB, [
     {
       category: "audit",
@@ -201,7 +256,6 @@ exports.get("/:id/download", async (c) => {
       metadata: JSON.stringify({ actor, fileName: row.file_name, sizeBytes: bytes.length }),
     },
   ]);
-  const filename = encodeURIComponent(row.file_name).replace(/%20/g, " ");
   return c.body(bytes.buffer as ArrayBuffer, 200, {
     "Content-Type": "text/csv; charset=utf-8",
     "Content-Length": String(bytes.length),
@@ -212,9 +266,9 @@ exports.get("/:id/download", async (c) => {
 exports.delete("/:id", async (c) => {
   c.header("Cache-Control", "no-store");
   const id = c.req.param("id");
-  const row = await queryOne<{ id: string; created_by: string | null }>(
+  const row = await queryOne<{ id: string; created_by: string | null; content: string | null }>(
     c.env.DB,
-    "SELECT id, created_by FROM exported_reports WHERE id = ?",
+    "SELECT id, created_by, content FROM exported_reports WHERE id = ?",
     [id],
   );
   if (!row) return c.json({ ok: false, status: 404, error: "not found" }, 404);
@@ -223,6 +277,8 @@ exports.delete("/:id", async (c) => {
   }
   const res = await executeSql(c.env.DB, "DELETE FROM exported_reports WHERE id = ?", [id]);
   if (res.changes === 0) return c.json({ ok: false, status: 404, error: "not found" }, 404);
+  const r2Key = parseExportR2Key(row.content);
+  if (r2Key) await c.env.LANDING_MEDIA?.delete(r2Key).catch(() => {});
   const actor = adminClaimsOf(c)?.sub?.trim() || "unknown";
   await batchInsertAdminLogs(c.env.DB, [
     {

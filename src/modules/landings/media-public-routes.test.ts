@@ -81,6 +81,8 @@ describe("createLandingMediaPublicRouter edge cache & ETag/304", () => {
     const app = createLandingMediaPublicRouter();
 
     expect((await app.request("https://p.isuyee.com/..%2Fsecret", {}, env)).status).toBe(400);
+    expect((await app.request("https://p.isuyee.com/exports/private.csv", {}, env)).status).toBe(400);
+    expect((await app.request("https://p.isuyee.com/livecfg/v1/manifest.json", {}, env)).status).toBe(400);
     expect((await app.request("https://p.isuyee.com/landings/missing.png", {}, env)).status).toBe(404);
   });
 });
