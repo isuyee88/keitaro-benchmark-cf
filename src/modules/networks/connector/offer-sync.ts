@@ -3,8 +3,7 @@
  */
 import type { Env } from "../../../types";
 import { executeBatch, prepareStmt, queryAll } from "../../../infra/db";
-import { invalidateConfigForEntity } from "../../../lib/live-config-cache";
-import { syncOfferConfig } from "../../../lib/offer-config";
+import { invalidateNetworkOfferSyncCaches } from "../../../lib/network-sync/post-sync-invalidate";
 import { isAllowedOutboundPostbackDestination } from "../../../lib/outbound-url";
 import { validOfferUrl } from "../../../lib/offer-url";
 import { readConnectorCredentialSecret, type StoredCredentialPayload } from "../../../lib/credential-vault";
@@ -212,14 +211,7 @@ async function applyOfferPlan(
     if (state.failed.length >= 50) break;
   }
 
-  for (const id of state.touchedIds.slice(0, 50)) {
-    try {
-      await syncOfferConfig(env.DOMAIN_CONFIG_CACHE, { id }, env.DB);
-      await invalidateConfigForEntity(env, "offers", id, "offer_sync");
-    } catch {
-      /* 单条缓存刷新失败不阻断其余 */
-    }
-  }
+  await invalidateNetworkOfferSyncCaches(env, networkId, state.touchedIds, { kvSyncMode: "offers" });
   return {
     created: state.created,
     updated: state.updated,
