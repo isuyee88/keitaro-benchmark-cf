@@ -5,7 +5,16 @@
 //   - 重跑同一小时替换完整快照，因此可以每小时重算最近 N 小时以吸收 AE 迟到数据；
 //   - AE 读取尽量避免：仅汇总任务 + 今天的实时查询走 AE，历史读取全部走 D1。
 import type { Env } from "../types";
-import { executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
+import { executeSql, prepareStmt, queryAll } from "../infra/db";
+import {
+  isWholeHourIso,
+  runHourlySnapshotBatch,
+  runHourlySnapshotPipeline,
+  throwIfPipelineAborted,
+  wholeHourRange,
+  type HourlySnapshotPipelineSpec,
+  type HourlySnapshotResult,
+} from "./hourly-snapshot-pipeline";
 import {
   BLOCKED_INDEX_EXCLUSION,
   CLICK_AE_DATASETS,
@@ -62,12 +71,7 @@ export interface RollupRow extends Record<RollupDim, string> {
   uniques: number;
 }
 
-export interface RollupResult {
-  hour: string;
-  rows: number;
-  ok: boolean;
-  error?: string;
-}
+export type RollupResult = HourlySnapshotResult;
 
 /** AE 单小时聚合 SQL：只查 [from, until)，按 10 维 GROUP BY，Analytics SQL 自动采样加权。
  *  注意：Analytics SQL 方言不支持 COALESCE；空维度在 mapRollupRows 归一为 ''。 */
@@ -128,13 +132,9 @@ INSERT INTO rollup_runs (hour_utc, rows, ok, error, updated_at) VALUES (?, ?, ?,
 ON CONFLICT(hour_utc) DO UPDATE SET rows = excluded.rows, ok = excluded.ok, error = excluded.error, updated_at = excluded.updated_at`;
 
 /** 整点 ISO 校验：只接受 `...:00:00.000Z`，避免汇总半个小时的窗口。 */
-export function isHourISO(v: string): boolean {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:00:00\.000Z$/.test(v) && !Number.isNaN(Date.parse(v));
-}
+export const isHourISO = isWholeHourIso;
 
-export function hourRange(hourISO: string): { from: string; to: string } {
-  return { from: hourISO, to: new Date(Date.parse(hourISO) + 3600_000).toISOString() };
-}
+export const hourRange = wholeHourRange;
 
 async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
   try {
@@ -150,11 +150,6 @@ async function writeRun(db: D1Database, result: RollupResult): Promise<void> {
   }
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (!signal?.aborted) return;
-  throw signal.reason instanceof Error ? signal.reason : new Error("rollup aborted");
-}
-
 const MAX_ROLLUP_QUERIES = 31;
 const MIN_ROLLUP_WINDOW_MS = 1000;
 /** Split overflowing windows, then merge complete tuples before publishing any hour rows. */
@@ -167,11 +162,11 @@ async function completeHourRows(
   let queries = 0;
   const merged = new Map<string, RollupRow>();
   const visit = async (start: number, end: number): Promise<void> => {
-    throwIfAborted(signal);
+    throwIfPipelineAborted(signal, "rollup");
     if (++queries > MAX_ROLLUP_QUERIES) throw new Error("rollup incomplete: query budget exhausted");
     const q = rollupQuery(new Date(start).toISOString(), new Date(end).toISOString(), clickAeDataset(env.ENVIRONMENT));
     const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({ query: q.sql, params: q.params });
-    throwIfAborted(signal);
+    throwIfPipelineAborted(signal, "rollup");
     if (!Array.isArray(res?.data)) throw new Error("rollup incomplete: missing Analytics SQL data");
     if (res.data.length >= 10000) {
       if (end - start <= MIN_ROLLUP_WINDOW_MS) throw new Error("rollup incomplete: saturated minimum time window");
@@ -193,78 +188,61 @@ async function completeHourRows(
   return [...merged.values()];
 }
 
+function createClickRollupSpec(
+  env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
+): HourlySnapshotPipelineSpec<{ rows: RollupRow[]; existingRaw: Record<string, unknown>[] }> {
+  return {
+    name: "rollup",
+    async loadHour(hourISO, range, signal) {
+      const [rows, existingRaw] = await Promise.all([
+        completeHourRows(env, range.from, range.to, signal),
+        queryAll<Record<string, unknown>>(env.DB, EXISTING_HOUR_SQL, [hourISO]),
+      ]);
+      return { rows, existingRaw };
+    },
+    buildPublication(hourISO, { rows, existingRaw }, now) {
+      const existingByKey = new Map<string, RollupRow>();
+      for (const row of mapRollupRows(existingRaw)) existingByKey.set(rollupTupleKey(row), row);
+
+      const statements: D1PreparedStatement[] = [];
+      const seenKeys = new Set<string>();
+      for (const r of rows) {
+        const key = rollupTupleKey(r);
+        seenKeys.add(key);
+        const prev = existingByKey.get(key);
+        if (prev && prev.clicks === r.clicks && prev.uniques === r.uniques) continue;
+        statements.push(
+          prepareStmt(env.DB, INSERT_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now]),
+        );
+      }
+      for (const [key, prev] of existingByKey) {
+        if (seenKeys.has(key)) continue;
+        statements.push(prepareStmt(env.DB, DELETE_TUPLE_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => prev[d])]));
+      }
+      // Single-batch transaction: rollback all changes if any upsert/delete or marker fails.
+      statements.push(prepareStmt(env.DB, RUN_SQL, [hourISO, rows.length, 1, null, now]));
+      return { statements, rowCount: rows.length };
+    },
+    onFailure: (result) => writeRun(env.DB, result),
+  };
+}
+
 /** 查完 AE 后在一个 D1 事务发布整小时（增量 upsert + 仅删消失行）。失败保留旧快照并记录 ok=0，交由调用方重试。 */
-export async function rollupHour(
+export function rollupHour(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hourISO: string,
   opts: { signal?: AbortSignal } = {},
 ): Promise<RollupResult> {
-  throwIfAborted(opts.signal);
-  if (!isHourISO(hourISO)) throw new Error(`rollup hour must be整点 ISO, got ${hourISO}`);
-  const { from, to } = hourRange(hourISO);
-  const now = new Date().toISOString();
-  try {
-    const [rows, existingRaw] = await Promise.all([
-      completeHourRows(env, from, to, opts.signal),
-      queryAll<Record<string, unknown>>(env.DB, EXISTING_HOUR_SQL, [hourISO]),
-    ]);
-    throwIfAborted(opts.signal);
-    const existingByKey = new Map<string, RollupRow>();
-    for (const row of mapRollupRows(existingRaw)) {
-      existingByKey.set(rollupTupleKey(row), row);
-    }
-
-    const statements: D1PreparedStatement[] = [];
-    const seenKeys = new Set<string>();
-
-    for (const r of rows) {
-      const key = rollupTupleKey(r);
-      seenKeys.add(key);
-      const prev = existingByKey.get(key);
-      if (prev && prev.clicks === r.clicks && prev.uniques === r.uniques) continue;
-      statements.push(
-        prepareStmt(env.DB, INSERT_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => r[d]), r.clicks, r.uniques, now]),
-      );
-    }
-
-    for (const [key, prev] of existingByKey) {
-      if (seenKeys.has(key)) continue;
-      statements.push(prepareStmt(env.DB, DELETE_TUPLE_SQL, [hourISO, ...ROLLUP_DIMS.map((d) => prev[d])]));
-    }
-
-    statements.push(prepareStmt(env.DB, RUN_SQL, [hourISO, rows.length, 1, null, now]));
-
-    // D1 batch is one transaction: a later upsert/delete or the success marker failing
-    // rolls back all changes in this batch. Never split this commit.
-    // Each row statement has <= 14 bindings (< D1's 100); the entire batch is subject
-    // to D1's 30-second timeout, which must fail the whole hour rather than publish part.
-    await executeBatch(env.DB, statements);
-    const result: RollupResult = { hour: hourISO, rows: rows.length, ok: true };
-    return result;
-  } catch (e: any) {
-    const result: RollupResult = { hour: hourISO, rows: 0, ok: false, error: String(e?.message || e).slice(0, 500) };
-    await writeRun(env.DB, result);
-    throw e;
-  }
+  return runHourlySnapshotPipeline(env.DB, createClickRollupSpec(env), hourISO, opts);
 }
 
 /** 按小时列表顺序汇总；单个小时失败不阻断后续小时（返回结果里带 ok=false）；signal 取消时立即中止。 */
-export async function runRollup(
+export function runRollup(
   env: Pick<Env, "ANALYTICS_SQL" | "DB"> & Partial<Pick<Env, "ENVIRONMENT">>,
   hours: string[],
   opts: { signal?: AbortSignal } = {},
 ): Promise<RollupResult[]> {
-  const out: RollupResult[] = [];
-  for (const h of hours) {
-    throwIfAborted(opts.signal);
-    try {
-      out.push(await rollupHour(env, h, opts));
-    } catch (e: any) {
-      if (opts.signal?.aborted) throw e;
-      out.push({ hour: h, rows: 0, ok: false, error: String(e?.message || e).slice(0, 500) });
-    }
-  }
-  return out;
+  return runHourlySnapshotBatch(env.DB, createClickRollupSpec(env), hours, opts);
 }
 
 /** 生成「最近 count 个完整小时」的整点列表（UTC），按时间升序。now 可注入。 */
