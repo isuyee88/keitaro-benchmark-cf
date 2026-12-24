@@ -69,6 +69,10 @@ describe("PR-2: R2 着陆页富媒体存储与安全分发", () => {
     expect(isValidMediaKey("landings/123-abc.png")).toBe(true);
     expect(isValidMediaKey("../secret.txt")).toBe(false);
     expect(isValidMediaKey("/abs/path.png")).toBe(false);
+    expect(isValidMediaKey("exports/550e8400-e29b-41d4-a716-446655440000.csv")).toBe(false);
+    expect(isValidMediaKey("livecfg/v1/manifest.json")).toBe(false);
+    expect(isValidMediaKey("landing-zips/1.zip")).toBe(false);
+    expect(isValidMediaKey("landing-sites/1/index.html")).toBe(false);
   });
 
   it("uploadLandingMedia / listLandingMedia / deleteLandingMedia 完整生命周期", async () => {

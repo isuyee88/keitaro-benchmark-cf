@@ -3,6 +3,7 @@ import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import {
   assertSelectedFlowAvailable,
+  hasActiveLimitClicksFlow,
   historyAuthorized,
   resolveHistoryAllowed,
   selectOrderedDefaultFlow,
@@ -70,5 +71,17 @@ describe("flow-selection post-selection guards (#1746 C3-4)", () => {
       makeFlow({ flowId: "reg-0", isDefault: 0, position: 0 }),
     ];
     expect(selectOrderedDefaultFlow(flows)?.flowId).toBe("def-a1");
+  });
+
+  it("hasActiveLimitClicksFlow detects active non-default limit_clicks flows for canary fallback (#1746 C3-1)", () => {
+    const limitFilter = JSON.stringify({
+      version: 2,
+      mode: "AND",
+      rows: [{ type: "limit_clicks", mode: "IS", values: ["100"], window: "rolling_24h" }],
+    });
+    expect(hasActiveLimitClicksFlow([makeFlow({ filters: "[]" })])).toBe(false);
+    expect(hasActiveLimitClicksFlow([makeFlow({ state: "disabled", filters: limitFilter })])).toBe(false);
+    expect(hasActiveLimitClicksFlow([makeFlow({ isDefault: 1, filters: limitFilter })])).toBe(false);
+    expect(hasActiveLimitClicksFlow([makeFlow({ isDefault: 0, state: "active", filters: limitFilter })])).toBe(true);
   });
 });

@@ -199,4 +199,51 @@ describe("DELETE /:id", () => {
     expect((await req(admin, "GET", `/api/admin/exports/${id}/download`)).status).toBe(200);
     expect((await req(admin, "DELETE", `/api/admin/exports/${id}`)).status).toBe(200);
   });
+
+  it("stores CSV payload in R2 (with lightweight D1 pointer), streams download, and cleans up R2 on delete (#1746 E-7)", async () => {
+    const r2Store = new Map<string, Uint8Array>();
+    const LANDING_MEDIA = {
+      put: async (key: string, val: Uint8Array) => {
+        r2Store.set(key, new Uint8Array(val));
+      },
+      get: async (key: string) => {
+        const buf = r2Store.get(key);
+        return buf ? { body: buf, size: buf.byteLength } : null;
+      },
+      delete: async (key: string) => {
+        r2Store.delete(key);
+      },
+    };
+    const r2Env = { ...env(), LANDING_MEDIA };
+    const csv = "\uFEFFcol1,col2\r\nhello,world\r\n";
+
+    const created = await app.request(
+      "/api/admin/exports",
+      {
+        method: "POST",
+        headers: { ...AUTH.headers, "content-type": "application/json" },
+        body: JSON.stringify({ fileName: "r2-report.csv", format: "csv", content: csv }),
+      },
+      r2Env,
+    );
+    expect(created.status).toBe(201);
+    const { id } = ((await created.json()) as any).row;
+    expect(r2Store.size).toBe(1);
+    const [storedKey] = [...r2Store.keys()];
+    expect(storedKey).toMatch(/^exports\/[0-9a-f-]+\.csv$/);
+
+    // D1 row stores only the compact pointer, never the raw CSV payload
+    const dbRow = (await DB.prepare("SELECT content FROM exported_reports WHERE id = ?").bind(id).first()) as {
+      content: string;
+    };
+    expect(dbRow.content).toBe(`__r2_export__:${storedKey}`);
+
+    const dl = await app.request(`/api/admin/exports/${id}/download`, { headers: AUTH.headers }, r2Env);
+    expect(dl.status).toBe(200);
+    expect(new Uint8Array(await dl.arrayBuffer())).toEqual(new TextEncoder().encode(csv));
+
+    const del = await app.request(`/api/admin/exports/${id}`, { method: "DELETE", headers: AUTH.headers }, r2Env);
+    expect(del.status).toBe(200);
+    expect(r2Store.size).toBe(0);
+  });
 });

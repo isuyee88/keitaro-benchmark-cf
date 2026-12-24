@@ -12,12 +12,26 @@
 
 import type { FlowConfig } from "../../lib/flow-config";
 import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
+import { parseFlowFilters } from "../../../shared/flow-filters";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { flowRuntimeUnavailable } from "../../lib/click-legacy-snapshots";
 import { collectClickSpan } from "../../lib/click-telemetry";
 import { resolveBundleEpochFromConfigReads, trySelectFlowWithClickKernelFromKv } from "../../lib/click-kernel-canary";
 import type { Ct3TokenPayload } from "../../types";
 import type { ClickDecisionContext, ClickUniquenessState, FlowSelectionResult } from "./types";
+
+/**
+ * Returns true when any active non-default flow uses a `limit_clicks` filter rule.
+ * Canary does not prefetch AE clickCounts, so campaigns using `limit_clicks` must fall back
+ * to the legacy path (`loadFlowCountsForCampaign`) instead of silently evaluating `count_unavailable` (#1746 C3-1).
+ */
+export function hasActiveLimitClicksFlow(flows: readonly FlowConfig[]): boolean {
+  return flows.some((flow) => {
+    if (flow.state !== "active" || flow.isDefault === 1) return false;
+    const parsed = parseFlowFilters(flow.filters);
+    return parsed.ok && parsed.config.rows.some((row) => row.type === "limit_clicks" && row.values.length > 0);
+  });
+}
 
 /** Runs the click-kernel canary selection branch and returns `null` when ineligible or unavailable. */
 export async function tryKernelCanarySelection(
@@ -27,6 +41,7 @@ export async function tryKernelCanarySelection(
   cookieRecentVisits: FlowRecentVisits | undefined,
   bundleEpoch: string | null | undefined,
 ): Promise<Pick<FlowSelectionResult, "selectedFlow" | "kernelRoute"> | null> {
+  if (hasActiveLimitClicksFlow(flows)) return null;
   const { state, clickId, normalizedInput, uniqueness } = ctx;
   const { env, c, configReads, liveConfigsByCampaign } = state;
   const canary = await trySelectFlowWithClickKernelFromKv({

@@ -46,10 +46,18 @@ export function detectImageMimeFromMagicBytes(bytes: Uint8Array): string | null 
   return null;
 }
 
+export const PUBLIC_MEDIA_KEY_PREFIX = "landings/";
+
+/**
+ * 公开媒体 key 白名单校验：
+ * `LANDING_MEDIA` 桶同时承载内部对象（`landing-sites/`、`landing-zips/`、`livecfg/`、`exports/`），
+ * `/lp/media/:key` 仅允许读取 `landings/` 前缀下的公开图片资产，禁止越权读取桶内私有前缀。
+ */
 export function isValidMediaKey(key: string): boolean {
   if (!key || key.length > 200) return false;
+  if (!key.startsWith(PUBLIC_MEDIA_KEY_PREFIX)) return false;
   if (key.includes("..") || key.startsWith("/") || key.endsWith("/")) return false;
-  return /^[a-zA-Z0-9][a-zA-Z0-9/_.-]*$/.test(key);
+  return /^landings\/[a-zA-Z0-9][a-zA-Z0-9/_.-]*$/.test(key);
 }
 
 function extForMime(mime: string): string {
