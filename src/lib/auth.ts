@@ -24,6 +24,27 @@ export function isAdministratorClaims(claims: AdminClaims | null | undefined): b
   return claims?.role === "administrator";
 }
 
+/**
+ * #1746 E-10：审计操作者身份单一提取入口（优先复用 requireAdmin 写入的 context claims，
+ * 避免路由重复 WebCrypto verifyJwt；仅在无中间件的隔离单测中回退验签）。
+ */
+export async function auditActorOf(
+  c: {
+    req: { header(name: string): string | undefined };
+    env: Pick<Env, "ADMIN_JWT_SECRET">;
+    get?: (k: string) => unknown;
+  },
+  fallback = "unknown",
+): Promise<string> {
+  const fromCtx = typeof c.get === "function" ? adminClaimsOf(c as unknown as Context)?.sub?.trim() : "";
+  if (fromCtx) return fromCtx;
+  const token = bearerToken(c.req.header("authorization"));
+  const secret = c.env.ADMIN_JWT_SECRET;
+  if (!token || !secret) return fallback;
+  const claims = await verifyJwt(token, secret);
+  return claims?.sub?.trim() || fallback;
+}
+
 /** #665 P4：诊断端点按管理员身份（sub + 回退 IP）分 key 限流，避免单一全局 key 互相挤占。 */
 export function adminRateLimitKey(c: Context, scope: string): string {
   const sub = adminClaimsOf(c)?.sub?.trim();

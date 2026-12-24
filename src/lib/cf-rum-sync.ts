@@ -8,20 +8,24 @@
  *   4. 按主键 `(hour_utc, source_kind, request_host, request_path, country, device, browser)` 幂等 UPSERT。
  */
 import type { Env } from "../types";
-import { executeBatch, prepareStmt } from "../infra/db";
 import {
   loadAttributionContext,
   normalizeHost,
   resolveAttribution,
   type AttributionContext,
 } from "./cf-rum-attribution";
+import {
+  pruneStaleRumRows,
+  upsertRumVitalsRows,
+  type NormalizedRumRow,
+  type RumMetricTuple as MetricTuple,
+} from "./cf-rum-store";
 
 const CF_GRAPHQL_ENDPOINT = "https://api.cloudflare.com/client/v4/graphql";
 const CF_RUM_TIMEOUT_MS = 12_000;
 const CF_RUM_GRAPHQL_LIMIT = 10_000;
 const MAX_SPLIT_QUERIES = 15;
 const MIN_SPLIT_WINDOW_MS = 60_000;
-const UPSERT_BATCH_SIZE = 100;
 
 export interface CfRumSyncResult {
   attempted: boolean;
@@ -48,21 +52,6 @@ interface CfRumGroup {
     interactionToNextPaintP75?: number | null;
     firstContentfulPaintP75?: number | null;
   } | null;
-}
-
-type MetricTuple = [number | null, number | null, number | null, number | null, number | null, number | null];
-
-interface NormalizedRumRow {
-  hourUtc: string;
-  requestHost: string;
-  requestPath: string;
-  campaignId: string;
-  landingId: string;
-  country: string;
-  device: string;
-  browser: string;
-  samples: number;
-  metrics: MetricTuple;
 }
 
 /** Convert Cloudflare GraphQL microsecond quantile to rounded milliseconds; negative/non-finite -> null. */
@@ -180,30 +169,21 @@ async function fetchRumWindow(
   return Array.isArray(groups) ? groups : [];
 }
 
-function buildContiguousWindows(hours: readonly string[]) {
-  const windows: Array<{ startMs: number; endMs: number; hours: string[] }> = [];
-  for (const h of [...new Set(hours)].sort()) {
-    const startMs = Date.parse(h);
-    const last = windows[windows.length - 1];
-    if (last && last.endMs === startMs) {
-      last.endMs += 3_600_000;
-      last.hours.push(h);
-    } else {
-      windows.push({ startMs, endMs: startMs + 3_600_000, hours: [h] });
-    }
-  }
-  return windows;
-}
-
 async function collectRumGroups(
   fetchFn: typeof fetch,
   token: string,
   accountId: string,
   normalizedHours: string[],
   siteTags: string[],
-): Promise<Array<{ group: CfRumGroup; fallbackHour: string | null }>> {
-  const out: Array<{ group: CfRumGroup; fallbackHour: string | null }> = [];
-  for (const win of buildContiguousWindows(normalizedHours)) {
+): Promise<{
+  items: Array<{ group: CfRumGroup; fallbackHour: string | null }>;
+  truncatedHours: Set<string>;
+}> {
+  const items: Array<{ group: CfRumGroup; fallbackHour: string | null }> = [];
+  const truncatedHours = new Set<string>();
+  // #1746 C1-5：按单个完整 UTC 小时直查，避免多小时合并窗口触及 limit 时跨小时中点二分导致分位数失真。
+  for (const hour of [...new Set(normalizedHours)].sort()) {
+    const hourStartMs = Date.parse(hour);
     let queries = 0;
     const visit = async (startMs: number, endMs: number): Promise<void> => {
       queries++;
@@ -226,6 +206,7 @@ async function collectRumGroups(
         return;
       }
       if (groups.length >= CF_RUM_GRAPHQL_LIMIT) {
+        truncatedHours.add(hour);
         console.warn(
           JSON.stringify({
             event: "cf-rum-sync-truncated",
@@ -234,12 +215,11 @@ async function collectRumGroups(
           }),
         );
       }
-      const fallbackHour = win.hours.length === 1 ? win.hours[0] : null;
-      for (const group of groups) out.push({ group, fallbackHour });
+      for (const group of groups) items.push({ group, fallbackHour: hour });
     };
-    await visit(win.startMs, win.endMs);
+    await visit(hourStartMs, hourStartMs + 3_600_000);
   }
-  return out;
+  return { items, truncatedHours };
 }
 
 interface MetricAccumulator {
@@ -320,25 +300,6 @@ function finalizeAccumulator(acc: MetricAccumulator): NormalizedRumRow {
   return { ...acc.base, samples: acc.samples, metrics };
 }
 
-const UPSERT_SQL = `INSERT INTO rum_vitals_hourly (
-  hour_utc, source_kind, request_host, request_path, campaign_id, landing_id,
-  country, device, browser, samples,
-  ttfb_p50_ms, ttfb_p75_ms, lcp_p75_ms, cls_p75, inp_p75_ms, fcp_p75_ms,
-  updated_at
-) VALUES (?, 'cf_rum', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-ON CONFLICT(hour_utc, source_kind, request_host, request_path, country, device, browser)
-DO UPDATE SET
-  campaign_id = CASE WHEN excluded.campaign_id != '' THEN excluded.campaign_id ELSE rum_vitals_hourly.campaign_id END,
-  landing_id = CASE WHEN excluded.landing_id != '' THEN excluded.landing_id ELSE rum_vitals_hourly.landing_id END,
-  samples = excluded.samples,
-  ttfb_p50_ms = excluded.ttfb_p50_ms,
-  ttfb_p75_ms = excluded.ttfb_p75_ms,
-  lcp_p75_ms = excluded.lcp_p75_ms,
-  cls_p75 = excluded.cls_p75,
-  inp_p75_ms = excluded.inp_p75_ms,
-  fcp_p75_ms = excluded.fcp_p75_ms,
-  updated_at = excluded.updated_at`;
-
 function resolveSyncConfig(env: Env) {
   const secrets = env as unknown as Record<string, string | undefined>;
   if (
@@ -373,7 +334,7 @@ export async function syncCfRumVitals(
   const normalizedHours = hours.map((h) => normalizeHourIso(h)).filter((h): h is string => h !== null);
   if (normalizedHours.length === 0) return { attempted: true, fetchedRows: 0, upsertedRows: 0 };
 
-  const rawGroups = await collectRumGroups(
+  const { items: rawGroups, truncatedHours } = await collectRumGroups(
     opts?.fetchFn ?? fetch,
     cfg.token,
     cfg.accountId,
@@ -387,28 +348,17 @@ export async function syncCfRumVitals(
   const merged = new Map<string, MetricAccumulator>();
   for (const item of rawGroups) accumulateGroup(merged, item, hourSet, ctx);
 
-  const rows = [...merged.values()].map(finalizeAccumulator);
-  let upsertedRows = 0;
-  for (let i = 0; i < rows.length; i += UPSERT_BATCH_SIZE) {
-    const chunk = rows.slice(i, i + UPSERT_BATCH_SIZE);
-    await executeBatch(
-      env.DB,
-      chunk.map((r) =>
-        prepareStmt(env.DB, UPSERT_SQL, [
-          r.hourUtc,
-          r.requestHost,
-          r.requestPath,
-          r.campaignId,
-          r.landingId,
-          r.country,
-          r.device,
-          r.browser,
-          r.samples,
-          ...r.metrics,
-        ]),
-      ),
-    );
-    upsertedRows += chunk.length;
+  let approximateRows = 0;
+  for (const acc of merged.values()) {
+    if (acc.count > 1) approximateRows += 1;
   }
+  if (approximateRows > 0) {
+    console.warn(JSON.stringify({ event: "cf-rum-sync-approximate-merge", approximateRows }));
+  }
+
+  const rows = [...merged.values()].map(finalizeAccumulator);
+  const upsertedRows = await upsertRumVitalsRows(env.DB, rows);
+  const cleanSyncedHours = [...new Set(rows.map((r) => r.hourUtc))].filter((h) => !truncatedHours.has(h));
+  await pruneStaleRumRows(env.DB, cleanSyncedHours, new Set(merged.keys()));
   return { attempted: true, fetchedRows: rawGroups.length, upsertedRows };
 }

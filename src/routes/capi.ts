@@ -9,6 +9,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
+import { safeQueryError } from "../lib/query-error";
 import {
   CAPI_PLATFORMS,
   capiTokenConfigured,
@@ -52,8 +53,8 @@ capi.get("/", async (c) => {
       },
       logs,
     });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "capi status unavailable" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -183,8 +184,8 @@ capi.post("/test", async (c) => {
       );
     }
     return c.json({ ok: true, platform, status: result.status, eventId: result.eventIds[0] });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "capi test failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -245,9 +246,8 @@ capi.post("/dispatch", async (c) => {
       );
     }
     return c.json({ ok: true, summaries });
-  } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : "capi dispatch failed";
-    return c.json({ ok: false, status: 502, error: msg || "capi dispatch failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -256,7 +256,7 @@ capi.get("/logs", async (c) => {
   const requested = Number(c.req.query("limit"));
   try {
     return c.json({ ok: true, logs: await recentCapiLogs(c.env.DB, Number.isInteger(requested) ? requested : 10) });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "capi logs unavailable" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });

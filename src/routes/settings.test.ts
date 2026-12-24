@@ -646,4 +646,21 @@ describe("System runtime & queue tuning parameters round-trip", () => {
     const bad = await call("PUT", "/api/admin/settings/system", { postbackQueueDelaySeconds: 9999 });
     expect(bad.status).toBe(400);
   });
+
+  it("masks raw D1 error messages behind safeQueryError 502 envelope (#1746 E-10)", async () => {
+    const failingDb = {
+      prepare: () => ({
+        bind: () => ({ all: async () => Promise.reject(new Error("SECRET_SQLITE_INTERNAL_DETAIL")) }),
+        all: async () => Promise.reject(new Error("SECRET_SQLITE_INTERNAL_DETAIL")),
+      }),
+    };
+    const res = await app.request("/api/admin/settings", { headers: AUTH.headers }, {
+      DB: failingDb,
+      ADMIN_JWT_SECRET: SECRET,
+    } as any);
+    expect(res.status).toBe(502);
+    const text = await res.text();
+    expect(text).not.toContain("SECRET_SQLITE_INTERNAL_DETAIL");
+    expect(JSON.parse(text)).toMatchObject({ ok: false, status: 502, code: "query_failed", error: "query failed" });
+  });
 });

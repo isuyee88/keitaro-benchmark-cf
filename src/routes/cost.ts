@@ -10,8 +10,7 @@
 import { Hono } from "hono";
 
 import type { Env } from "../types";
-import { bearerToken } from "../lib/auth";
-import { verifyJwt } from "../lib/jwt";
+import { auditActorOf } from "../lib/auth";
 import { COST_MODELS, type ClickCostBasis } from "../lib/cost-model";
 import { applyCostWriteback, type ClickCostInput, type CostWritebackRequest } from "../lib/cost-writeback";
 import { getCostLedgerByFingerprint, insertCostLedgerRow, listCostLedgers, toCostLedgerRow } from "../lib/cost-ledger";
@@ -133,13 +132,6 @@ function parseWritebackBody(raw: unknown): { ok: true; value: WritebackInput } |
   return { ok: true, value: { request, clicks: clicks.value } };
 }
 
-async function operatorOf(secret: string | undefined, header: string | undefined): Promise<string> {
-  const token = bearerToken(header);
-  if (!token || !secret) return "admin";
-  const claims = await verifyJwt(token, secret);
-  return claims?.sub || "admin";
-}
-
 cost.post("/writeback", async (c) => {
   c.header("Cache-Control", "no-store");
   let raw: unknown;
@@ -152,7 +144,7 @@ cost.post("/writeback", async (c) => {
   if (!parsed.ok) return c.json({ ok: false, status: 400, error: parsed.error }, 400);
   const { request, clicks } = parsed.value;
   if (!c.env.DB) return c.json({ ok: false, status: 503, error: "D1 unavailable" }, 503);
-  request.operator = await operatorOf(c.env.ADMIN_JWT_SECRET, c.req.header("authorization"));
+  request.operator = await auditActorOf(c, "admin");
 
   let res;
   try {

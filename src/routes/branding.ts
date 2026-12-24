@@ -5,6 +5,7 @@ import { Hono } from "hono";
 
 import type { Env } from "../types";
 import { deleteKvKey } from "../infra/cache";
+import { safeQueryError } from "../lib/query-error";
 import {
   BRANDING_KINDS,
   BRANDING_MAX_BYTES,
@@ -105,8 +106,8 @@ adminBranding.put("/:kind", async (c) => {
   try {
     const asset = await writeAsset(c.env.LANDING_PAGE_CACHE, kind, check.mime!, bytes);
     return c.json({ ok: true, asset: toMeta(asset) });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "branding write failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });
 
@@ -118,7 +119,7 @@ adminBranding.delete("/:kind", async (c) => {
     await deleteKvKey(c.env.LANDING_PAGE_CACHE, `branding:${raw}`);
     invalidateBrandingMemo(c.env.LANDING_PAGE_CACHE, raw);
     return c.json({ ok: true, deleted: true });
-  } catch (e: any) {
-    return c.json({ ok: false, status: 502, error: e?.message || "branding delete failed" }, 502);
+  } catch {
+    return c.json({ ok: false, status: 502, ...safeQueryError(c) }, 502);
   }
 });

@@ -372,6 +372,8 @@ describe("#619/#614 401 会话守卫（旧请求 401 不清当前会话）", () 
     await apiFetch("/api/admin/offers", { method: "POST", body: "{}" });
     await apiFetch("/api/admin/offers?limit=25");
     await apiFetch("/api/report?group=campaign");
-    expect(sent).toEqual([null, "bm-write-10", "bm-read-11"]);
+    await apiFetch("/api/stats");
+    await apiFetch("/api/attribution?since_iso=2026-12-01T00:00:00Z");
+    expect(sent).toEqual([null, "bm-write-10", "bm-read-11", "bm-read-11", "bm-read-11"]);
   });
 });
