@@ -26,11 +26,17 @@ function command(invoke, program, args, { inherit = false } = {}) {
 /** Local release is a separate explicit mode; it never creates or impersonates Actions evidence. */
 const HASH = /^[a-f0-9]{64}$/;
 
-function mergedPullFor(api, sha) {
-  const pulls = api(`repos/${REPO}/pulls?state=closed&base=main&per_page=30`);
-  const pull = Array.isArray(pulls)
+function findMergedPull(pulls, sha) {
+  return Array.isArray(pulls)
     ? pulls.find((entry) => entry?.merge_commit_sha === sha && typeof entry.merged_at === "string")
     : null;
+}
+
+function mergedPullFor(api, sha) {
+  // Sort by updated desc so long-lived PRs (e.g. Dependabot) merged onto main stay in the first page,
+  // and fall back to commit-associated pulls if the recent closed window misses the merge commit.
+  const pulls = api(`repos/${REPO}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=30`);
+  const pull = findMergedPull(pulls, sha) ?? findMergedPull(api(`repos/${REPO}/commits/${sha}/pulls?per_page=30`), sha);
   if (!pull?.head?.sha || !/^[a-f0-9]{40}$/i.test(pull.head.sha))
     throw new Error("Bypass release requires a merged PR with an exact head commit.");
   return pull;

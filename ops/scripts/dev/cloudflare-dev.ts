@@ -1,4 +1,4 @@
-import type { PluginConfig, WorkerConfig } from "@cloudflare/vite-plugin";
+import type { PluginConfig } from "@cloudflare/vite-plugin";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { prepareAnalyticsEngineLifecycle } from "./analytics-engine-lifecycle.mjs";
@@ -8,7 +8,26 @@ export { prepareLocalFixture };
 
 const remoteConfigPath = ".wrangler.dev-remote.jsonc";
 
-export function remoteDevConfig(config: Partial<WorkerConfig>): Partial<WorkerConfig> {
+type RemoteDevConfigInput = {
+  vars?: Record<string, unknown>;
+  d1_databases?: ReadonlyArray<object>;
+  kv_namespaces?: ReadonlyArray<object>;
+  analytics_engine_datasets?: ReadonlyArray<object>;
+  analytics?: object;
+};
+
+type RemoteDevConfigOutput<T extends RemoteDevConfigInput> = Omit<
+  T,
+  "vars" | "d1_databases" | "kv_namespaces" | "analytics_engine_datasets" | "analytics"
+> & {
+  vars: Record<string, unknown> & { ENVIRONMENT: "prod" };
+  d1_databases?: Array<object & { remote: true }>;
+  kv_namespaces?: Array<object & { remote: true }>;
+  analytics_engine_datasets?: Array<object & { remote: true }>;
+  analytics?: object & { remote: true };
+};
+
+export function remoteDevConfig<T extends RemoteDevConfigInput>(config: T): RemoteDevConfigOutput<T> {
   // Plugin config() merges arrays by concatenation, so supply one complete config file instead.
   return {
     ...config,
