@@ -16,6 +16,10 @@ async function bootstrap(): Promise<void> {
   // 首帧前确保当前语言的语言包就绪（zh-CN 为按需懒加载），避免中文用户闪现回退英文。
   // #1148：首帧前同步消费边缘内联展示配置（时区/币种），保证日志等表格首帧即用时区渲染。
   hydrateEdgeBootstrap();
+  // #1872：在语言包加载的同时动态预载 Dashboard 路由 chunk，消除首页串行瀑布且零增加首屏入口包体。
+  if (typeof window !== "undefined" && window.location.pathname === "/") {
+    void import("./pages/Dashboard").catch(() => {});
+  }
   await ensureLocaleForPrimaryLanguage();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

@@ -36,7 +36,7 @@ interface RawDashboardBootstrapPayload {
   campaignId?: string;
   bucket: Bucket;
   summary?: RawSection<RawSummarySection>;
-  series: RawSection<RawReportPayload>;
+  series?: RawSection<RawReportPayload>;
   panels?: Record<string, RawSection<RawReportPayload>>;
   recent?: RawSection<RawClickPage>;
   campaigns?: RawSection<RawCampaignsSection>;
@@ -51,6 +51,7 @@ export interface DashboardBootstrapArgs {
   bucket: Bucket;
   dims: readonly DashboardPanelKey[];
   includeSummary: boolean;
+  includeSeries?: boolean;
   includeRecent: boolean;
   recentLimit?: number;
   includeCampaigns: boolean;
@@ -64,7 +65,7 @@ export type DashboardBootstrapResult =
   | {
       supported: true;
       summary?: BootstrapSection<Summary>;
-      series: BootstrapSection<TimeSeriesReportPage>;
+      series?: BootstrapSection<TimeSeriesReportPage>;
       panels: Partial<Record<DashboardPanelKey, BootstrapSection<ReportRow[]>>>;
       recent?: BootstrapSection<ClickPage>;
       campaigns?: BootstrapSection<{ rows: CampaignOption[]; truncated: boolean }>;
@@ -90,6 +91,7 @@ function buildBootstrapQueryString(args: DashboardBootstrapArgs): string {
     recent_limit: String(args.recentLimit ?? 10),
     include_campaigns: args.includeCampaigns ? "1" : "0",
   });
+  if (args.includeSeries === false) qs.set("include_series", "0");
   if (args.untilIso) qs.set("until_iso", args.untilIso);
   if (args.campaignId) qs.set("campaign_id", args.campaignId);
   if (args.compareSinceIso) qs.set("compare_since_iso", args.compareSinceIso);
@@ -126,13 +128,18 @@ export async function fetchDashboardBootstrap(args: DashboardBootstrapArgs): Pro
     throw error;
   }
 
+  const series =
+    args.includeSeries === false
+      ? undefined
+      : (mapSection(raw.series, (data) => normalizeTimeSeriesReportPage(data, { metrics: true })) ?? {
+          ok: false as const,
+          error: "Missing series payload",
+        });
+
   return {
     supported: true,
     summary: mapSection(raw.summary, (data) => data),
-    series: mapSection(raw.series, (data) => normalizeTimeSeriesReportPage(data, { metrics: true })) ?? {
-      ok: false,
-      error: "Missing series payload",
-    },
+    ...(series ? { series } : {}),
     panels: normalizeBootstrapPanels(args.dims, raw.panels),
     recent: mapSection(raw.recent, normalizeClickPage),
     campaigns: mapSection(raw.campaigns, (data) => ({

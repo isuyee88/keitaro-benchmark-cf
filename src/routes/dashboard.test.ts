@@ -80,6 +80,7 @@ describe("GET /api/dashboard/bootstrap", () => {
       "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&bucket=year",
       "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&dims=campaignId,badDim",
       "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&include_summary=2",
+      "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&include_series=2",
       "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&recent_limit=999",
     ];
     for (const url of cases) {
@@ -232,5 +233,28 @@ describe("GET /api/dashboard/bootstrap", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("supports include_series=0 to fetch panels/recent without running time-series queries (#1872)", async () => {
+    const db = mockDb();
+    const query = vi.fn().mockResolvedValue({ data: [] });
+    const res = await adminRequest(
+      "/api/dashboard/bootstrap?since_iso=2026-11-01T00:00:00Z&dims=country&include_summary=0&include_series=0&include_recent=1",
+      {},
+      { ANALYTICS_SQL: { query }, DB: db },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      summary?: unknown;
+      series?: unknown;
+      panels: { country?: { ok: boolean } };
+      recent?: { ok: boolean };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.summary).toBeUndefined();
+    expect(body.series).toBeUndefined();
+    expect(body.panels.country?.ok).toBe(true);
+    expect(body.recent?.ok).toBe(true);
   });
 });
