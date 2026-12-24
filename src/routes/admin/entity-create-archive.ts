@@ -23,6 +23,7 @@ import { loadFlowDetail, removeCampaignFlows, syncCampaignFlows, syncLandingFlow
 import { writeFlow } from "../../lib/flow-drafts";
 import { listFlowCampaigns } from "../../lib/campaign-flows";
 import { removeLandingConfig } from "../../lib/landing-config";
+import { invalidateLandingAliasIndex } from "../../lib/landing-alias";
 import { invalidateHostPolicyCache } from "../../lib/host-policy";
 import { invalidateConfigForEntity } from "../../lib/live-config-cache";
 import { guardTargetLifecycle } from "../../lib/target-lifecycle";
@@ -93,6 +94,7 @@ async function publishCreatedEntity(
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   if (CONFIG_INVALIDATED_ENTITIES.has(name)) await invalidateConfigForEntity(c.env, name, String(newId), "admin");
+  if (name === "landings") await invalidateLandingAliasIndex(c.env);
   if (name === "domains" && serialized?.hostname) await invalidateHostPolicyCache(c.env, String(serialized.hostname));
   maybeProbeCreatedOffer(c, name, serialized);
   const nextBookmark = d1BookmarkOf(writeDb);
@@ -246,6 +248,7 @@ async function publishEntityArchiveCache(
   } else if (name === "landings") {
     await removeLandingConfig(c.env.DOMAIN_CONFIG_CACHE, id);
     await syncLandingFlowVersions(c.env.DOMAIN_CONFIG_CACHE, c.env.DB, id, c.env);
+    await invalidateLandingAliasIndex(c.env);
     await invalidateKvKey(c.env.LANDING_PAGE_CACHE, compiledLandingKey(id));
     await invalidateKvKey(c.env.LANDING_PAGE_CACHE, `middleware:landing:${id}:v1`);
     await invalidateKvKey(c.env.DOMAIN_CONFIG_CACHE, "middleware:target-hosts:v1");

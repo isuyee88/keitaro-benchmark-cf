@@ -2,7 +2,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import type { Env } from "../types";
 import { readClickContext } from "./click-context-store";
 import { loadRuntimeSettings } from "./runtime-settings";
-import { executeBatch, executeSql, prepareStmt, queryAll } from "../infra/db";
+import { executeBatch, prepareStmt, queryAll } from "../infra/db";
 import { prepareSyncConversionDimsByCampaignClick, type ConversionDimensionPatch } from "./conversion-dimensions-write";
 
 /** Added to the same conversion batch, after S2S changes() is consumed. */
@@ -142,22 +142,22 @@ async function submitCapturedContext(
   return Number(result[2]?.meta?.changes) > 0;
 }
 
-/** 未捕获：terminal 则置终态；否则按退避延迟回 pending 重试。返回是否已 deferred。 */
-async function requeueContextJob(
-  env: Env,
+/** 未捕获：terminal 则置终态；否则按退避延迟回 pending 重试。构造批量执行语句。 */
+function prepareRequeueStatement(
+  db: D1Database,
   job: ContextJob,
   found: { status: string },
   token: string,
-): Promise<boolean> {
-  const terminal = found.status === "not_linked" || found.status === "expired" || job.expired;
+): { stmt: D1PreparedStatement; deferred: boolean } {
+  const terminal = found.status === "not_linked" || found.status === "expired" || Boolean(job.expired);
   const delay = Math.min(3600, 30 * 2 ** Math.min(job.attempts, 7));
-  await executeSql(
-    env.DB,
+  const stmt = prepareStmt(
+    db,
     `UPDATE conversion_context_jobs SET state=?,state_updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),last_error=?,lease_token=NULL,lease_until=NULL,
     available_at=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE campaign_id=? AND click_id=? AND lease_token=?`,
     [terminal ? found.status : "pending", found.status, `+${delay} seconds`, job.campaign_id, job.click_id, token],
   );
-  return !terminal;
+  return { stmt, deferred: !terminal };
 }
 
 export async function drainConversionContexts(
@@ -170,21 +170,44 @@ export async function drainConversionContexts(
   const limit = Math.min(20, Math.max(1, options.limit ?? 10));
   const filter = claimFilter(options);
   const { token, jobs } = await claimContextJobs(env, limit, filter);
-  for (const job of jobs) {
-    summary.attempted++;
-    let found: ContextFound = job.expired
-      ? { status: "unavailable" }
-      : await readClickContext(env, job.click_id, job.campaign_id);
-    if (
-      found.status === "captured" &&
-      (found.context.clickId !== job.click_id || !found.context.campaignIds.includes(job.campaign_id))
-    )
-      found = { status: "not_linked" };
+  if (jobs.length === 0) return summary;
+
+  // 并发读 DO（上限 10~20，单次 Cron 仅数条），消除串行 RPC 累加
+  const reads = await Promise.all(
+    jobs.map(async (job) => {
+      let found: ContextFound = job.expired
+        ? { status: "unavailable" }
+        : await readClickContext(env, job.click_id, job.campaign_id);
+      if (
+        found.status === "captured" &&
+        (found.context.clickId !== job.click_id || !found.context.campaignIds.includes(job.campaign_id))
+      ) {
+        found = { status: "not_linked" };
+      }
+      return { job, found };
+    }),
+  );
+
+  summary.attempted = reads.length;
+  const capturedTasks: Promise<boolean>[] = [];
+  const requeueStmts: D1PreparedStatement[] = [];
+
+  for (const { job, found } of reads) {
     if (found.status === "captured") {
-      if (await submitCapturedContext(env, job, found.context, token)) summary.resolved++;
-      continue;
+      capturedTasks.push(submitCapturedContext(env, job, found.context, token));
+    } else {
+      const { stmt, deferred } = prepareRequeueStatement(env.DB, job, found, token);
+      requeueStmts.push(stmt);
+      if (deferred) summary.deferred++;
     }
-    if (await requeueContextJob(env, job, found, token)) summary.deferred++;
+  }
+
+  const [capturedResults] = await Promise.all([
+    capturedTasks.length > 0 ? Promise.all(capturedTasks) : Promise.resolve([]),
+    requeueStmts.length > 0 ? executeBatch(env.DB, requeueStmts) : Promise.resolve([]),
+  ]);
+  for (const ok of capturedResults) {
+    if (ok) summary.resolved++;
   }
   return summary;
 }

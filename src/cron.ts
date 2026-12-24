@@ -91,6 +91,119 @@ export async function batchQueueHasLiveWork(db: D1Database | undefined, sqls: re
   return Promise.all(sqls.map((sql) => queueHasLiveWork(db, sql)));
 }
 
+async function runConversionContextWave(env: Env): Promise<void> {
+  try {
+    const contexts = await drainConversionContexts(env);
+    if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
+  } catch {
+    console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+  }
+}
+
+async function runPostbackOutboxWave(
+  controller: ScheduledController,
+  env: Env,
+  nowMs: number,
+  s2sRetryBaseSeconds: number | undefined,
+): Promise<void> {
+  try {
+    const capiEnv = configuredCapiSecretEnv(env);
+    const outbox = await drainPostbackOutbox(env.DB, {
+      macroContextFallback: createAeMacroContextResolver(env),
+      ...(capiEnv ? { capiEnv } : {}),
+      ...(typeof s2sRetryBaseSeconds === "number" ? { baseRetryDelayMs: s2sRetryBaseSeconds * 1000 } : {}),
+    });
+    if (outbox.attempted > 0) {
+      const logs = postbackResultsToLogs(outbox.results);
+      if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
+      console.log(
+        JSON.stringify({
+          event: "postback-outbox",
+          cron: controller.cron,
+          at: new Date(nowMs).toISOString(),
+          attempted: outbox.attempted,
+          delivered: outbox.delivered,
+          failed: outbox.failed,
+          deferred: outbox.deferred,
+        }),
+      );
+    }
+  } catch (error) {
+    console.log(
+      JSON.stringify({
+        event: "postback-outbox",
+        cron: controller.cron,
+        at: new Date(nowMs).toISOString(),
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+}
+
+async function runRuntimeDependentWaves(
+  controller: ScheduledController,
+  env: Env,
+  nowMs: number,
+  utcMin: number,
+  hasRealDb: boolean,
+  hasPostbackOutbox: boolean,
+): Promise<void> {
+  let runtimeSystem: Awaited<ReturnType<typeof loadRuntimeSettings>>["system"] | undefined;
+  if (env.DOMAIN_CONFIG_CACHE) {
+    try {
+      runtimeSystem = (await loadRuntimeSettings(env)).system;
+    } catch {
+      /* fail-open to env-tuning defaults */
+    }
+  }
+  const subTasks: Promise<void>[] = [];
+  const backfillIntervalMin = backfillConversionIntervalMinutes(env, runtimeSystem?.backfillIntervalMinutes);
+  const backfillDue = backfillIntervalMin > 0 && (!hasRealDb || utcMin % backfillIntervalMin === 0);
+  if (backfillDue && env.DB && env.ANALYTICS_SQL) {
+    subTasks.push(
+      (async () => {
+        try {
+          const backfill = await backfillConversionDimensions(env, { limit: 20 });
+          if (backfill.attempted)
+            console.log(JSON.stringify({ event: "conversion-dimensions-backfill", cron: controller.cron, ...backfill }));
+        } catch (error) {
+          console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
+        }
+      })(),
+    );
+  }
+  if (hasPostbackOutbox) {
+    subTasks.push(runPostbackOutboxWave(controller, env, nowMs, runtimeSystem?.s2sRetryBaseSeconds));
+  }
+  if (subTasks.length > 0) await Promise.allSettled(subTasks);
+}
+
+async function runMonitoringWave(controller: ScheduledController, env: Env, nowMs: number): Promise<void> {
+  try {
+    const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
+    if (monitoring.attempted > 0) {
+      console.log(
+        JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }),
+      );
+    }
+  } catch {
+    console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
+  }
+}
+
+async function runPublicationWave(controller: ScheduledController, env: Env): Promise<void> {
+  try {
+    const publication = await drainFlowRuntimePublications(env);
+    if (publication.attempted > 0) {
+      console.log(JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, ...publication }));
+    }
+  } catch {
+    console.log(
+      JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
+    );
+  }
+}
+
 export async function scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
   const nowMs = controller.scheduledTime || Date.now();
   const utcMin = new Date(nowMs).getUTCMinutes();
@@ -104,115 +217,37 @@ export async function scheduled(controller: ScheduledController, env: Env, _ctx:
       "SELECT 1 FROM flow_runtime_mutations WHERE publication_state = 'pending' LIMIT 1",
       "SELECT 1 FROM flow_campaign_publications WHERE generation <> published_generation LIMIT 1",
     ]);
-  if (hasConversionJobs) {
-    try {
-      const contexts = await drainConversionContexts(env);
-      if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });
-    } catch {
-      console.warn({ event: "conversion-context", error: "resolution-unavailable" });
-    }
-  }
-  let runtimeSystem: Awaited<ReturnType<typeof loadRuntimeSettings>>["system"] | undefined;
-  if (env.DOMAIN_CONFIG_CACHE && (hasPostbackOutbox || (env.DB && env.ANALYTICS_SQL))) {
-    try {
-      runtimeSystem = (await loadRuntimeSettings(env)).system;
-    } catch {
-      /* fail-open to env-tuning defaults */
-    }
-  }
-  // 转化维度 AE 兜底回填：优先读取 Settings → System backfillIntervalMinutes，其次 env BACKFILL_CONVERSION_INTERVAL_MIN（默认 5 分钟槽，0=关闭，1=每次执行）。
-  const backfillIntervalMin = backfillConversionIntervalMinutes(env, runtimeSystem?.backfillIntervalMinutes);
-  const backfillDue = backfillIntervalMin > 0 && (!hasRealDb || utcMin % backfillIntervalMin === 0);
-  if (backfillDue && env.DB && env.ANALYTICS_SQL) {
-    try {
-      const backfill = await backfillConversionDimensions(env, { limit: 20 });
-      if (backfill.attempted)
-        console.log(JSON.stringify({ event: "conversion-dimensions-backfill", cron: controller.cron, ...backfill }));
-    } catch (error) {
-      console.warn({ event: "conversion-dimensions-backfill", error: String(error) });
-    }
-  }
-  if (hasPostbackOutbox) {
-    try {
-      const capiEnv = configuredCapiSecretEnv(env);
-      const outbox = await drainPostbackOutbox(env.DB, {
-        macroContextFallback: createAeMacroContextResolver(env),
-        ...(capiEnv ? { capiEnv } : {}),
-        ...(typeof runtimeSystem?.s2sRetryBaseSeconds === "number"
-          ? { baseRetryDelayMs: runtimeSystem.s2sRetryBaseSeconds * 1000 }
-          : {}),
-      });
-      if (outbox.attempted > 0) {
-        const logs = postbackResultsToLogs(outbox.results);
-        if (logs.length > 0) await batchInsertAdminLogs(env.DB, logs);
-        console.log(
-          JSON.stringify({
-            event: "postback-outbox",
-            cron: controller.cron,
-            at: new Date(nowMs).toISOString(),
-            attempted: outbox.attempted,
-            delivered: outbox.delivered,
-            failed: outbox.failed,
-            deferred: outbox.deferred,
-          }),
-        );
-      }
-    } catch (error) {
-      console.log(
-        JSON.stringify({
-          event: "postback-outbox",
-          cron: controller.cron,
-          at: new Date(nowMs).toISOString(),
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-    }
-  }
 
   const fiveMinuteSlot = !hasRealDb || utcMin % 5 === 0;
-
-  if (hasMonitoringTasks) {
-    try {
-      const monitoring = await runDueMonitoringTasks(env, { now: nowMs });
-      if (monitoring.attempted > 0) {
-        console.log(
-          JSON.stringify({ event: "flow-monitoring", cron: controller.cron, attempted: monitoring.attempted }),
-        );
-      }
-    } catch {
-      console.log(JSON.stringify({ event: "flow-monitoring", cron: controller.cron, error: "monitoring-unavailable" }));
-    }
-  }
-
-  if (hasPendingMutations || hasPendingPublications) {
-    try {
-      const publication = await drainFlowRuntimePublications(env);
-      if (publication.attempted > 0) {
-        console.log(JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, ...publication }));
-      }
-    } catch {
-      console.log(
-        JSON.stringify({ event: "flow-runtime-publication", cron: controller.cron, error: "publication-unavailable" }),
-      );
-    }
-  }
-
-  // #682 E2 + PERF-TAIL-1 续片：将 */5、*/15 与每日 UTC 04:15 互不依赖任务合并为单波次 Promise.allSettled，
-  // 消除多段串行 await 屏障，将周期 Cron 墙钟 P99 从串行累加压降至 max(T_i)。
   const repairDue = !hasRealDb || utcMin === 0 || hasPendingMutations || hasPendingPublications;
-  await runPeriodicCronTasks({
-    controller,
-    env,
-    nowMs,
-    utcMin,
-    fiveMinuteSlot,
-    repairDue,
-    defaultTimeoutMs: CRON_TASK_TIMEOUT_MS,
-    deps: { runWithTimeout, queueHasLiveWork },
-  });
+  const waves: Promise<void>[] = [];
+
+  if (hasConversionJobs) waves.push(runConversionContextWave(env));
+  if (hasPostbackOutbox || (env.DB && env.ANALYTICS_SQL)) {
+    waves.push(runRuntimeDependentWaves(controller, env, nowMs, utcMin, hasRealDb, hasPostbackOutbox));
+  }
+  if (hasMonitoringTasks) waves.push(runMonitoringWave(controller, env, nowMs));
+  if (hasPendingMutations || hasPendingPublications) waves.push(runPublicationWave(controller, env));
+
+  // #682 E2 + PERF-TAIL-1：将所有互不依赖的队列/周期/小时任务合并为单波次 Promise.allSettled，
+  // 消除顶层串行 await 屏障，将 Cron 墙钟 P99 从 sum(T_i) 压降至 max(T_i)。
+  waves.push(
+    runPeriodicCronTasks({
+      controller,
+      env,
+      nowMs,
+      utcMin,
+      fiveMinuteSlot,
+      repairDue,
+      defaultTimeoutMs: CRON_TASK_TIMEOUT_MS,
+      deps: { runWithTimeout, queueHasLiveWork },
+    }),
+  );
 
   // 仅在 */5 Cron 的 UTC 05 分槽触发小时级任务（#1746 C1-9：已移除旧 UTC 07 分测试兼容分支）。
-  if (utcMin !== 5) return;
-  // PERF-TAIL-1：5 个互不依赖的小时任务并发执行（各带超时与异常隔离），将小时级 Cron 墙钟 P99 从串行累加压降至 max(T_i)。
-  await runHourlyCronTasks(controller, env, nowMs, { runWithTimeout, queueHasLiveWork });
+  if (utcMin === 5) {
+    waves.push(runHourlyCronTasks(controller, env, nowMs, { runWithTimeout, queueHasLiveWork }));
+  }
+
+  await Promise.allSettled(waves);
 }

@@ -102,7 +102,7 @@ const cspHeaderCache = new Map<string, string>();
 const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
 const HIDDEN_DOT_SEGMENT_RE = /(?:^|\/)\.(?!well-known(?:\/|$))/i;
 const DEBUG_ENDPOINT_PROBE_RE =
-  /(?:^|\/)(?:_profiler|_debugbar|__debug__|debug\/(?:vars|pprof|requests|events|default|config)|pprof|phpinfo|server-status|server-info|actuator|telescope|jolokia|elmah\.axd|trace\.axd|heapdump|threaddump)(?:\/|$)/i;
+  /(?:^|\/)(?:_profiler|_debugbar|__debug__|debug\/(?:vars|pprof|requests|events|default|config)|pprof|phpinfo|server-status|server-info|actuator|telescope|jolokia|elmah\.axd|trace\.axd|heapdump|threaddump|bedrock-?runtime|foundation-models|invoke)(?:\/|$)/i;
 const PROBE_EXTENSION_RE =
   /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
 const VITE_DEV_MODULE_PREFIXES = [

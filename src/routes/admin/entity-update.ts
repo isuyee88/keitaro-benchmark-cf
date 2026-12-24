@@ -23,6 +23,7 @@ import {
   type EntityQuery,
 } from "../../lib/entities";
 import { writeFlow } from "../../lib/flow-drafts";
+import { invalidateLandingAliasIndex } from "../../lib/landing-alias";
 import { invalidateHostPolicyCache } from "../../lib/host-policy";
 import { invalidateConfigForEntity } from "../../lib/live-config-cache";
 import { guardTargetLifecycle } from "../../lib/target-lifecycle";
@@ -336,6 +337,7 @@ async function publishUpdatedEntity(
   const serialized = row ? serializeEntityRow(row as Record<string, unknown>) : null;
   await syncOfferCache(c, name, serialized);
   if (CONFIG_INVALIDATED_ENTITIES.has(name)) await invalidateConfigForEntity(c.env, name, id, "admin");
+  if (name === "landings") await invalidateLandingAliasIndex(c.env);
   if (name === "domains" && serialized?.hostname) {
     const next = String(serialized.hostname);
     await invalidateHostPolicyCache(c.env, next);

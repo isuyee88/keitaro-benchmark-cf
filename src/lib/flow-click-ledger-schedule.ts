@@ -12,6 +12,7 @@ import {
 
 export const FLOW_LEDGER_CAMPAIGNS_PER_RUN = 2;
 export const FLOW_LEDGER_HOURS_PER_CAMPAIGN = 6;
+const FLOW_LEDGER_HOUR_CONCURRENCY = 4;
 const RUN_DEADLINE_MS = 15_000;
 // 调度游标存 D1 app_meta（#665 M1，原报表缓存 KV 命名空间）：D1 没有 KV 同键 1 次/秒限流（#627），
 // 同轮多个 Campaign 可逐个推进游标，无需写入间隔；每轮至多 maxCampaigns 次单行 upsert。
@@ -150,17 +151,23 @@ async function rollCampaignHours(
   );
   if (since >= cutoff) return outcome;
   const hours = await loadMissingHours(env, bounded, role, campaign.campaignId, since, cutoff, maxHours);
-  for (const hour of hours) {
-    const remaining = deadline - Date.now();
-    if (remaining < 1) break;
-    outcome.attempted++;
-    const result = await rollupFlowClickHour(env, { resourceRole: role, campaignId: campaign.campaignId }, hour, {
-      nowMs,
-      timeoutMs: Math.min(4000, remaining),
-    });
-    if (result.ok) outcome.published++;
-    else outcome.failed++;
-  }
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < hours.length) {
+      const remaining = deadline - Date.now();
+      if (remaining < 1) break;
+      const hour = hours[cursor++];
+      outcome.attempted++;
+      const result = await rollupFlowClickHour(env, { resourceRole: role, campaignId: campaign.campaignId }, hour, {
+        nowMs,
+        timeoutMs: Math.min(4000, remaining),
+      });
+      if (result.ok) outcome.published++;
+      else outcome.failed++;
+    }
+  };
+  const workers = Array.from({ length: Math.min(FLOW_LEDGER_HOUR_CONCURRENCY, hours.length) }, () => worker());
+  await Promise.all(workers);
   return outcome;
 }
 
