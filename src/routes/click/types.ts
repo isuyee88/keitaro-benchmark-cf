@@ -160,6 +160,13 @@ export interface ClickCollectionPayload {
   context: Record<string, unknown>;
 }
 
+/** Per-request memoized bot list/heuristic checks to prevent repeated UA/IP rule scans. */
+export interface ClickBotMatchCache {
+  likelyBot?: boolean;
+  uaListMatch?: boolean;
+  ipListMatch?: boolean;
+}
+
 /** Mutable per-request execution state shared across click hot-path modules. */
 export interface ClickRuntimeState {
   c: Context<{ Bindings: Env }>;
@@ -206,6 +213,7 @@ export interface ClickRuntimeState {
   pendingRawMobileCarrierTask: Promise<string | null>;
   botSourceBaseForAsync: Omit<BotEvidenceSource, "ipReputationHosting"> | null;
   runtimeBotsForAsync: BotSettings | null;
+  botMatchCache: ClickBotMatchCache;
   liveConfigsByCampaign: Map<string, LiveConfig>;
   routingStorageUnavailable: boolean;
   sideEffectControlsMemo: Map<string, Promise<DeliverySideEffectControls>>;

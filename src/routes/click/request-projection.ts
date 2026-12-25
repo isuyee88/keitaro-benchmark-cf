@@ -16,8 +16,7 @@ import { tlsLiteV1 } from "../../lib/tls-lite";
 import { normalizeClickInput, type NormalizedClickInput } from "../../lib/click-input";
 import { requestFilterValues } from "../../lib/request-filter-values";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
-import { isLikelyBot } from "../../lib/dimensions";
-import { isConfiguredBot } from "../../lib/runtime-settings";
+import { isBaseClickBot, resolveClickBotListMatches } from "./bot-signals";
 import type { LiveConfig } from "../../lib/live-config-cache";
 import type { IpReputation } from "../../../shared/ip-reputation";
 import type { ClickCollectionPayload, ClickDimensions, ClickRuntimeState, RuntimeSettings } from "./types";
@@ -44,6 +43,10 @@ function evaluateProjectionBotSignals(
   ipReputation: IpReputation | null,
 ) {
   const { env, input } = state;
+  const verifiedBot = Boolean(
+    (typeof requestContext.verifiedBotCategory === "string" && requestContext.verifiedBotCategory.trim()) ||
+    requestContext.verifiedBot === true,
+  );
   const botSourceBase: Omit<BotEvidenceSource, "ipReputationHosting"> = {
     ua,
     ip,
@@ -61,6 +64,7 @@ function evaluateProjectionBotSignals(
     asOrganization: requestContext.asOrganization as string | undefined,
     secChUa: requestContext.secChUa as string | undefined,
     forwarded: Boolean(input.ip),
+    ...(verifiedBot ? {} : { precomputedListMatch: resolveClickBotListMatches(state, ua, ip, runtime) }),
   };
   state.botSourceBaseForAsync = botSourceBase;
   state.runtimeBotsForAsync = runtime.bots;
@@ -69,7 +73,7 @@ function evaluateProjectionBotSignals(
     botEvidenceSettingsFrom(runtime.bots),
   );
   const botDecision = enforceBotDecision(
-    isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime),
+    isBaseClickBot(state, ua, ip, runtime),
     shadowEvidence,
     runtime.bots,
     env.BOT_ENFORCEMENT === "off",
