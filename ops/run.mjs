@@ -16,6 +16,7 @@ import { guardedMigration, manualRelease } from "./scripts/dev/manual-release.mj
 import { parseUploadConfirmationArgs } from "./scripts/dev/local-upload-confirmation.mjs";
 import { parseDeployFlags } from "./scripts/dev/deploy-cli.mjs";
 import { builtArtifactSha256 } from "./scripts/dev/local-deploy.mjs";
+import { syncDeployAdminWorker } from "./scripts/dev/sync-admin-worker-deploy.mjs";
 import {
   gitCommonDir,
   archiveRelease,
@@ -89,6 +90,16 @@ async function deployShared(target) {
   console.log(
     `[deploy] ${bypass ? "BYPASS" : "STRICT"} 发布通过 ${result.sha}；version=${result.version_id}；release=${result.releaseId}`,
   );
+  // 双 Worker 资产对齐：用本次刚构建的同一份 dist/client 同步发布 Worker B（keitaro-benchmark-admin），
+  // 避免 Worker A `/assets/*` 与 Worker B `index.html` 哈希漂移导致后台白屏。
+  const adminSync = syncDeployAdminWorker({
+    sha: result.sha,
+    releaseId: result.releaseId,
+    runWrangler: runArgs,
+  });
+  if (!adminSync.skipped) {
+    console.log(`[deploy] Worker B（keitaro-benchmark-admin）已使用同一 dist/client 同步发布（sha=${result.sha}）`);
+  }
   // issue #1196：deploy 成功后把最新发布证据归档到可同步位置（纯增量，不改门禁判定）。
   try {
     const archived = archiveRelease({ common: gitCommonDir(), releaseId: result.releaseId });
