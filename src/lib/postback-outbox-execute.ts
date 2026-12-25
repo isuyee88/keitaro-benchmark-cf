@@ -248,12 +248,13 @@ async function settleFailure(
   const update = await executeSql(
     db,
     `UPDATE postback_outbox
-         SET state = ?, available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
+         SET state = ?, url = ?, available_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now',?)),
              lease_token = NULL, lease_expires_at = NULL,
              last_status = ?, last_error = ?, updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
          WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
     [
       terminal ? "failed" : "pending",
+      result.url,
       deps.deterministic ? nextAttempt : null,
       `+${delayMs / 1000} seconds`,
       result.status ?? null,
@@ -341,12 +342,13 @@ async function finishSend(
     const update = await executeSql(
       db,
       `UPDATE postback_outbox
-         SET state = 'delivered', lease_token = NULL, lease_expires_at = NULL,
+         SET state = 'delivered', url = ?, lease_token = NULL, lease_expires_at = NULL,
              last_status = ?, last_error = NULL,
              delivered_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
              updated_at = COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
          WHERE id = ? AND state = 'in_flight' AND lease_token = ?`,
       [
+        request.url,
         result.status,
         deps.deterministic ? finishedAt : null,
         deps.deterministic ? finishedAt : null,
