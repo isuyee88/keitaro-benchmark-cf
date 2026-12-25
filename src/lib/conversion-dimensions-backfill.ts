@@ -157,14 +157,15 @@ async function writeRowDimensions(
   return syncConversionDimsByConversionClick(env.DB!, d, row.conversion_id, row.click_id);
 }
 
-const RETIRE_CLICK_SQL = `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, 'no_ae_event')
-  ON CONFLICT(click_id) DO UPDATE SET last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
+const RETIRE_CLICK_SQL = `INSERT INTO conversion_backfill_state(click_id, reason) VALUES (?, ?)
+  ON CONFLICT(click_id) DO UPDATE SET reason = excluded.reason, last_probe_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`;
 
-/** 对仍缺 AE 事件的 click：批量老化（或 immediate）后记入 conversion_backfill_state 静默（消除 N+1）。 */
+/** 对仍缺 AE 事件或已完成 AE 维度回填的 click：批量老化（或 immediate）后记入 conversion_backfill_state 静默（消除 N+1）。 */
 export async function retireMissingClicks(
   env: Env,
   clickIds: Set<string>,
   immediate: boolean,
+  reason: "backfilled" | "no_ae_event" = immediate ? "backfilled" : "no_ae_event",
 ): Promise<{ retired: number }> {
   if (clickIds.size === 0 || !env.DB) return { retired: 0 };
   const ids = [...clickIds];
@@ -184,7 +185,7 @@ export async function retireMissingClicks(
       .map((row) => row.click_id);
   }
   if (toRetire.length === 0) return { retired: 0 };
-  const stmts = toRetire.map((id) => prepareStmt(env.DB!, RETIRE_CLICK_SQL, [id]));
+  const stmts = toRetire.map((id) => prepareStmt(env.DB!, RETIRE_CLICK_SQL, [id, reason]));
   await executeBatch(env.DB, stmts);
   return { retired: toRetire.length };
 }

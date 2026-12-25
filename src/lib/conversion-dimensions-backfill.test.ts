@@ -377,4 +377,45 @@ describe("backfillConversionDimensions", () => {
     expect(selectQueries).toBe(0);
     expect(batchCalls).toBe(1);
   });
+
+  it("retire 原因区分 AE 命中回填（backfilled）与缺失老化（no_ae_event）", async () => {
+    const oldTs = new Date(Date.now() - 8 * 3600_000).toISOString();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("hit-1", "clk-hit-reason", "1", "final", oldTs)
+      .run();
+    await db
+      .prepare(
+        "INSERT INTO conversions(conversion_id, click_id, campaign_id, offer_id, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind("miss-1", "clk-miss-reason", "1", "final", oldTs)
+      .run();
+
+    const env = {
+      DB: db,
+      ANALYTICS_SQL: {
+        query: vi.fn(async () => ({
+          data: [{ clickId: "clk-hit-reason", country: "US", device: "desktop", subId1: "s1" }],
+        })),
+      },
+    } as unknown as Env;
+
+    const stats = await backfillConversionDimensions(env, { limit: 25 });
+    expect(stats.updated).toBe(1);
+    expect(stats.retired).toBe(2);
+
+    const hitState = (await db
+      .prepare("SELECT reason FROM conversion_backfill_state WHERE click_id = ?")
+      .bind("clk-hit-reason")
+      .first()) as { reason: string } | null;
+    const missState = (await db
+      .prepare("SELECT reason FROM conversion_backfill_state WHERE click_id = ?")
+      .bind("clk-miss-reason")
+      .first()) as { reason: string } | null;
+
+    expect(hitState?.reason).toBe("backfilled");
+    expect(missState?.reason).toBe("no_ae_event");
+  });
 });

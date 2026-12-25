@@ -65,4 +65,16 @@ describe("hydrateConversionContext", () => {
     expect(s2).toBe("ae");
     expect(backfill2).toHaveBeenCalledTimes(1);
   });
+
+  it("CLICK_RAW_CONTEXT_MODE=off 时跳过 DO drain，直接走 AE 维度回填", async () => {
+    const drainContexts = vi.fn(async () => ({ attempted: 1, resolved: 1, deferred: 0 }));
+    const backfillDimensions = vi.fn(async () => ({ attempted: 1, updated: 1, missingClickIds: [], retired: 1 }));
+    const source = await hydrateConversionContext({ CLICK_RAW_CONTEXT_MODE: "off" } as unknown as Env, rec, runtime, {
+      drainContexts,
+      backfillDimensions,
+    });
+    expect(source).toBe("ae");
+    expect(drainContexts).not.toHaveBeenCalled();
+    expect(backfillDimensions).toHaveBeenCalledTimes(1);
+  });
 });

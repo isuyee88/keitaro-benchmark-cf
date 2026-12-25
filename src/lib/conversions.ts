@@ -399,6 +399,11 @@ async function commitConversionStatements(
   return { changes, attributionChanges: Number(batch.at(-2)?.meta?.changes ?? 0), persisted };
 }
 
+export interface ConversionWriteOptions {
+  /** 为 true 时跳过向 conversion_context_jobs 写入待拉取任务（用于 CLICK_RAW_CONTEXT_MODE=off 或无 DO 绑定场景）。 */
+  skipContextJob?: boolean;
+}
+
 /** 共通后置推送语句：outbox → 物化容量计数 → 上下文任务（原子批内顺序固定）。 */
 async function pushShippedConversionStatements(
   db: D1Database,
@@ -406,6 +411,7 @@ async function pushShippedConversionStatements(
   statements: D1PreparedStatement[],
   outboxRequests: ConversionOutboxRequest[],
   writeToken: string,
+  options?: ConversionWriteOptions,
 ): Promise<void> {
   if (outboxRequests.length) {
     statements.push(conversionOutboxStatement(db, scoped.conversionId, outboxRequests, writeToken));
@@ -413,7 +419,9 @@ async function pushShippedConversionStatements(
   // #379：物化容量计数与转化写入同一 D1 batch，原子提交（写失败整体回滚）。
   const capacityCounters = await offerCapacityCounterStatements(db, scoped, writeToken);
   if (capacityCounters) statements.push(...capacityCounters);
-  statements.push(conversionContextJobStatement(db, scoped.conversionId));
+  if (!options?.skipContextJob) {
+    statements.push(conversionContextJobStatement(db, scoped.conversionId));
+  }
 }
 
 /** Conversion, immutable attribution and outbox commit atomically. */
@@ -422,11 +430,12 @@ export async function writeConversion(
   rec: ConversionRecord,
   outboxRequests: ConversionOutboxRequest[] = [],
   conversionTypes: ConversionType[] = [],
+  options?: ConversionWriteOptions,
 ): Promise<WriteResult> {
   const scoped = scopedRecord(rec);
   const writeToken = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [conversionInsertStatement(db, scoped, conversionTypes, writeToken)];
-  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken);
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken, options);
   statements.push(attributionUpsertStatement(db, scoped), persistedStatement(db, scoped));
   const committed = await commitConversionStatements(db, statements);
   return {
@@ -616,13 +625,14 @@ export async function writePostbackConversion(
   rec: ConversionRecord,
   outboxRequests: ConversionOutboxRequest[] = [],
   conversionTypes: ConversionType[] = [],
+  options?: ConversionWriteOptions,
 ): Promise<PostbackWriteResult> {
   const scoped = scopedRecord(rec);
   const writeToken = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [
     postbackConversionUpsertStatement(db, scoped, conversionTypes, writeToken),
   ];
-  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken);
+  await pushShippedConversionStatements(db, scoped, statements, outboxRequests, writeToken, options);
   const acceptedStatus = conversionTypes.some((type) => type.id === scoped.status)
     ? scoped.status!
     : normalizeStatus(scoped.status).conversion_type;
