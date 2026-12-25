@@ -119,4 +119,50 @@ describe("src/app-click (Worker A slim data-plane router)", () => {
     const res = await clickApp.request("https://p.isuyee.com/api/admin/settings", undefined, makeEnv());
     expect(res.status).toBe(404);
   });
+
+  it("falls back to ASSETS on GET SPA routes when ADMIN_WORKER returns 503 or is unbound", async () => {
+    const adminFetch = vi.fn(async () => new Response("Service unavailable", { status: 503 }));
+    const assetsFetch = vi.fn(async () =>
+      makeImmutableResponse("<!doctype html><div id='root'></div>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      }),
+    );
+
+    const localPreviewRes = await clickApp.request(
+      "http://localhost:8787/login",
+      undefined,
+      makeEnv({
+        ADMIN_WORKER: { fetch: adminFetch } as never,
+        ASSETS: { fetch: assetsFetch } as never,
+      }),
+    );
+    expect(localPreviewRes.status).toBe(200);
+    expect(await localPreviewRes.text()).toContain("id='root'");
+    expect(adminFetch).toHaveBeenCalledTimes(1);
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+
+    const previewUnboundRes = await clickApp.request(
+      "https://preview.example/offers?x=1",
+      undefined,
+      makeEnv({ ASSETS: { fetch: assetsFetch } as never }),
+    );
+    expect(previewUnboundRes.status).toBe(200);
+    expect(assetsFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not fall back to ASSETS for /api/* routes when ADMIN_WORKER returns 503", async () => {
+    const adminFetch = vi.fn(async () => new Response("Service unavailable", { status: 503 }));
+    const assetsFetch = vi.fn(async () => new Response("should-not-hit", { status: 200 }));
+    const res = await clickApp.request(
+      "http://localhost:8787/api/admin/settings",
+      undefined,
+      makeEnv({
+        ADMIN_WORKER: { fetch: adminFetch } as never,
+        ASSETS: { fetch: assetsFetch } as never,
+      }),
+    );
+    expect(res.status).toBe(503);
+    expect(assetsFetch).not.toHaveBeenCalled();
+  });
 });
