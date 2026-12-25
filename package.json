@@ -37,6 +37,7 @@
     "perf:ci": "node ops/scripts/ci/perf-telemetry.mjs",
     "test:module": "node ops/scripts/ci/module-runner.mjs",
     "check:bundle": "node ops/scripts/dev/check-bundle.mjs",
+    "check:worker-a": "node ops/scripts/dev/check-worker-a-bundle.mjs --entry src/index-click.ts --max-kib 700",
     "check:backend": "node ops/scripts/dev/check-backend-gates.mjs",
     "lint": "eslint . && prettier --check . && node ops/scripts/dev/check-design-gates.mjs && node ops/scripts/dev/check-ux-gates.mjs && node ops/scripts/dev/check-backend-gates.mjs",
     "format": "eslint . --fix && prettier --write .",

@@ -56,6 +56,8 @@ import { noStoreIfAbsent } from "./lib/cache";
 import { ENTITY_NAMES } from "./lib/entities";
 import { requestLogger } from "./lib/request-log";
 import { createHostPolicyMiddleware, isAssetPath, isServicePath, type HostPolicy } from "./lib/host-policy";
+import { isLikelyProbeNotFoundPath, isLocalViteDevModuleRequest } from "./lib/probe-guard";
+export { isLikelyProbeNotFoundPath };
 import { analyticsProgression } from "./routes/analytics-progression";
 import { reportProgression, reportProgressionDiagnostic } from "./routes/report-progression";
 import { flowFavourites } from "./routes/flow-favourites";
@@ -64,6 +66,7 @@ import { ipDbs } from "./routes/ip-dbs";
 import { flowCapabilities } from "./routes/flow-capabilities";
 import { createLandingTemplatesRouter } from "./modules/landings/template-routes";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
+import { renderSmartOfferDemoLanding } from "./modules/landings/smart-demo";
 import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
@@ -98,45 +101,6 @@ const CF_INSIGHTS_SCRIPT = "https://static.cloudflareinsights.com";
 const CF_INSIGHTS_CONNECT = "https://cloudflareinsights.com";
 const CSP_CACHE_MAX_ENTRIES = 16;
 const cspHeaderCache = new Map<string, string>();
-
-const ALLOWED_STATIC_ROOT_FILES = new Set(["/robots.txt", "/sitemap.xml", "/manifest.json", "/favicon.ico"]);
-const HIDDEN_DOT_SEGMENT_RE = /(?:^|\/)\.(?!well-known(?:\/|$))/i;
-const DEBUG_ENDPOINT_PROBE_RE =
-  /(?:^|\/)(?:_profiler|_debugbar|__debug__|debug\/(?:vars|pprof|requests|events|default|config)|pprof|phpinfo|server-status|server-info|actuator|telescope|jolokia|elmah\.axd|trace\.axd|heapdump|threaddump|bedrock-?runtime|foundation-models|invoke)(?:\/|$)/i;
-const PROBE_EXTENSION_RE =
-  /\.(?:php|env|md|json|xml|yml|yaml|txt|map|sql|bak|ini|log|conf|config|cgi|asp|aspx|jsp|sh|py|rb|pl|tar|gz|zip|rar|7z)$/i;
-const VITE_DEV_MODULE_PREFIXES = [
-  "/web/src/",
-  "/shared/",
-  "/.wrangler/vite-cache/",
-  "/node_modules/",
-  "/@fs/",
-  "/@id/",
-];
-
-function isLocalViteDevModuleRequest(url: URL, env: Env): boolean {
-  const isLocalHost = url.hostname === "127.0.0.1" || url.hostname === "localhost";
-  if (!isLocalHost && env.ENVIRONMENT !== "local-fixture") return false;
-  return VITE_DEV_MODULE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
-}
-
-/**
- * 识别明显属于扫描器/爬虫探测的非 SPA 路径（例如隐藏点文件 `/.npmrc`/`/.env`/`/.git`、调试端点 `/_profiler`/`/debug/vars`/`/phpinfo`/`/actuator`、`.php`/`.md`/`/@id/`/`/wp-*`），
- * 在进入 Host 策略与 `env.ASSETS.fetch()` 之前直接 404，避免把探测流量放大成 D1/KV/ASSETS 开销或触发误报转发。
- */
-export function isLikelyProbeNotFoundPath(pathname: string): boolean {
-  const lower = pathname.toLowerCase();
-  if (ALLOWED_STATIC_ROOT_FILES.has(lower) || isAssetPath(pathname)) return false;
-  if (
-    HIDDEN_DOT_SEGMENT_RE.test(lower) ||
-    DEBUG_ENDPOINT_PROBE_RE.test(lower) ||
-    lower.startsWith("/@id/") ||
-    lower.startsWith("/wp-")
-  ) {
-    return true;
-  }
-  return PROBE_EXTENSION_RE.test(lower);
-}
 
 async function sha256Base64(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -276,7 +240,7 @@ app.route("/lp-gate", landingGate);
 // CTA 指向 Campaign 点击入口 /c/<campaignId>（保留入站 query）——不再把发布契约的
 // 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
 app.route("/lp/media", createLandingMediaPublicRouter());
-app.route("/lp", createLandingSiteRouter());
+app.route("/lp", createLandingSiteRouter({ demoHandler: renderSmartOfferDemoLanding }));
 app.route(
   "/cta",
   createCtaRouter({

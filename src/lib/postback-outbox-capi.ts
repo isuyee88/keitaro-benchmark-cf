@@ -17,7 +17,7 @@ import { executeSql, queryOne } from "../infra/db";
 import type { ConversionOutboxRequest, ConversionRecord } from "./conversions";
 import type { PostbackResult } from "./postback-outbound";
 import type { OutboxRow } from "./postback-outbox";
-import { capiSecretEnv, capiTokenConfigured, readCapiConfig, readCapiCurrency } from "./capi/config";
+import { capiSecretEnv, capiTokenConfigured, readCapiConfig, readCapiCurrency } from "./capi/runtime-config";
 import { isPermanentPayloadError, isRetryableCapiStatus, sendCapiBatch } from "./capi/dispatch";
 import { buildPlatformPayload, formatFbc, providerEndpoint, sanitizeSubIds } from "./capi/payloads";
 import { resolveCapiMoney } from "./capi/store";

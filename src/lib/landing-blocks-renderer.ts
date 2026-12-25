@@ -4,8 +4,8 @@ import {
   type ModularBlock,
   type ModularListItem,
   type TrackingConfig,
-} from "../../shared/landing-modular";
-import { normalizeSmartFormProps } from "../../shared/smart-form-schema";
+} from "../../shared/landing-modular-runtime";
+import { normalizeSmartFormProps } from "../../shared/smart-form-runtime";
 import {
   buildDynamicStickyTocHtml,
   renderCompliancePoliciesHtml,

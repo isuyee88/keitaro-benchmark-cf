@@ -4,7 +4,7 @@
  * @module lib/capi/payloads
  */
 
-import { FB_DEFAULT_API_VERSION, FB_EVENTS_URL, GOOGLE_EVENTS_URL, TIKTOK_EVENTS_URL } from "./config";
+import { FB_DEFAULT_API_VERSION, FB_EVENTS_URL, GOOGLE_EVENTS_URL, TIKTOK_EVENTS_URL } from "./runtime-config";
 import type { CapiConfig, CapiConversionEventInput, CapiEventPayload, CapiPlatform, CapiSecretEnv } from "./types";
 
 async function sha256Hex(value: string): Promise<string> {

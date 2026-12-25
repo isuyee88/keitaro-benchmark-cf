@@ -37,6 +37,8 @@ export interface Env {
   DB: D1Database;
   /** 静态资产 binding：run_worker_first=true 后由 Worker 显式服务 SPA 与 assets（#147 Host 策略必需）。 */
   ASSETS?: Fetcher;
+  /** #1899 Stage 2 Worker A → Worker B (keitaro-benchmark-admin) Service Binding，转发管理端/报表/SPA 请求。 */
+  ADMIN_WORKER?: Fetcher;
   DOMAIN_CONFIG_CACHE: KVNamespace;
   /** #953 指标告警：飞书 webhook（可变 var/secret；未设置则告警 cron 为 no-op）。 */
   FEISHU_WEBHOOK_URL?: string;

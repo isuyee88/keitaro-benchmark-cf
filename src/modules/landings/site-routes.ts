@@ -29,7 +29,6 @@ import {
 } from "../../lib/landing-site/edge-cache";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
-import { renderSmartOfferDemoLanding } from "./smart-demo";
 
 const LANDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ASSET_CACHE_CONTROL = "public, max-age=3600";
@@ -41,6 +40,8 @@ export interface LandingSiteRouterOptions {
    * （D1 只读，见 lib/landing-site/direct-target.ts），解析不到则宏保留字面量。
    */
   resolveOffer?: (env: Env, landingId: string) => Promise<OfferLandingMetadata | null>;
+  /** 可选演示路由处理器（`/lp/smart-offer-demo`）；仅控制面挂载，避免 Worker A 引入预设演示包。 */
+  demoHandler?: (requestUrl: string) => Response | Promise<Response>;
 }
 
 function notFound(): Response {
@@ -163,7 +164,10 @@ async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterO
 
 export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Hono<{ Bindings: Env }> {
   const router = new Hono<{ Bindings: Env }>();
-  router.get("/smart-offer-demo", (c) => renderSmartOfferDemoLanding(c.req.url));
+  if (opts.demoHandler) {
+    const handleDemo = opts.demoHandler;
+    router.get("/smart-offer-demo", (c) => handleDemo(c.req.url));
+  }
   router.get("/site/:landingId", (c) => serveSite(c, opts));
   router.get("/site/:landingId/*", (c) => serveSite(c, opts));
   router.get("/:alias", async (c) => {

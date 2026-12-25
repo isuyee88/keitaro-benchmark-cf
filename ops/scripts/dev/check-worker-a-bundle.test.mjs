@@ -28,12 +28,23 @@ test("auditWorkerABundle catches every forbidden Worker A dependency and size ov
     "../../src/modules/networks/sync.ts",
     "../../src/routes/report.ts",
     "../../src/cron.ts",
+    "../../src/lib/ip-reputation-build.ts",
+    "../../src/routes/admin.ts",
   ];
   const inputs = extractInputsFromSourceMap({ sources });
   const report = auditWorkerABundle({ inputs, totalBytes: 2048 * 1024, maxKib: 1500 });
   assert.equal(report.ok, false);
   const rules = report.violations.map((v) => v.rule);
-  assert.deepEqual(rules, ["zod", "ua-parser-js", "networks", "report", "cron", "max-kib"]);
+  assert.deepEqual(rules, [
+    "zod",
+    "ua-parser-js",
+    "networks",
+    "report",
+    "cron",
+    "ipdb-builder",
+    "admin-routes",
+    "max-kib",
+  ]);
 });
 
 test("auditWorkerABundle ignores unrelated similarly-named local files", () => {
