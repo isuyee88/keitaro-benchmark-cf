@@ -60,20 +60,23 @@ describe("IpdbSnapshot entrypoint (Workers Caching origin)", () => {
     expect((await head.arrayBuffer()).byteLength).toBe(0);
   });
 
-  it("returns 503 no-store on /__ipdb/flat-bin when binary snapshot is missing, truncated, or bad magic", async () => {
+  it("returns 404 no-store on /__ipdb/flat-bin when binary snapshot is missing, truncated, or bad magic", async () => {
     const kv = new MemoryKV();
     const ep = makeEntrypoint(kv);
-    expect((await ep.fetch(new Request(`https://internal${IPDB_SNAPSHOT_BINARY_PATH}`))).status).toBe(503);
+    const missing = await ep.fetch(new Request(`https://internal${IPDB_SNAPSHOT_BINARY_PATH}`));
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("cache-control")).toBe("no-store");
+    expect(await missing.json()).toEqual({ ok: false, error: "snapshot_unavailable" });
 
     kv.values.set(IPDB_FLAT_BINARY_KEY, new Uint8Array([0, 1, 2, 3]).buffer);
     const bad = await ep.fetch(new Request(`https://internal${IPDB_SNAPSHOT_BINARY_PATH}`));
-    expect(bad.status).toBe(503);
+    expect(bad.status).toBe(404);
     expect(bad.headers.get("cache-control")).toBe("no-store");
 
     const bin = binarySnapshot("trunc-g1");
     kv.values.set(IPDB_FLAT_BINARY_KEY, bin.slice(0, bin.byteLength - 4));
     const truncated = await ep.fetch(new Request(`https://internal${IPDB_SNAPSHOT_BINARY_PATH}`));
-    expect(truncated.status).toBe(503);
+    expect(truncated.status).toBe(404);
     expect(truncated.headers.get("cache-control")).toBe("no-store");
   });
 
@@ -93,15 +96,16 @@ describe("IpdbSnapshot entrypoint (Workers Caching origin)", () => {
     decodeSpy.mockRestore();
   });
 
-  it("returns 503 no-store when the snapshot is missing/corrupt (click path falls back to buckets)", async () => {
+  it("returns 404 no-store when the snapshot is missing/corrupt (click path falls back without 5xx alert)", async () => {
     const kv = new MemoryKV();
     const empty = await makeEntrypoint(kv).fetch(new Request(`https://internal${IPDB_SNAPSHOT_PATH}`));
-    expect(empty.status).toBe(503);
+    expect(empty.status).toBe(404);
     expect(empty.headers.get("cache-control")).toBe("no-store");
+    expect(await empty.json()).toEqual({ ok: false, error: "snapshot_unavailable" });
 
     kv.values.set(IPDB_FLAT_KEY, "{bad json");
     const corrupt = await makeEntrypoint(kv).fetch(new Request(`https://internal${IPDB_SNAPSHOT_PATH}`));
-    expect(corrupt.status).toBe(503);
+    expect(corrupt.status).toBe(404);
     expect(corrupt.headers.get("cache-control")).toBe("no-store");
   });
 
