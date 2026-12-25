@@ -17,6 +17,26 @@ import { DEFAULT_IP_REPUTATION_SETTINGS, type IpReputation } from "../../../shar
 import type { ClickRuntimeState, PrefetchedIpReputation, RuntimeSettings } from "./types";
 
 let lastKnownIpReputationEnabled: boolean | null = null;
+let lastKnownBotEnforce: boolean | null = null;
+const CAMPAIGN_IPDB_NEED_MEMO_MAX = 512;
+const campaignNeedsIpdbMemo = new Map<string, boolean>();
+
+function recordCampaignIpdbNeed(campaignId: string, needed: boolean): void {
+  if (!campaignId) return;
+  if (campaignNeedsIpdbMemo.has(campaignId)) campaignNeedsIpdbMemo.delete(campaignId);
+  campaignNeedsIpdbMemo.set(campaignId, needed);
+  if (campaignNeedsIpdbMemo.size > CAMPAIGN_IPDB_NEED_MEMO_MAX) {
+    const oldest = campaignNeedsIpdbMemo.keys().next().value;
+    if (oldest !== undefined) campaignNeedsIpdbMemo.delete(oldest);
+  }
+}
+
+/** Resets warm-isolate IPDB rule-gating hints (intended for unit tests). */
+export function resetClickIpReputationMemo(): void {
+  lastKnownIpReputationEnabled = null;
+  lastKnownBotEnforce = null;
+  campaignNeedsIpdbMemo.clear();
+}
 
 /** Handle returned by {@link startT0IpPrefetch} for parallel t0 IPDB/flat loading. */
 export interface T0IpPrefetchHandle {
@@ -35,7 +55,7 @@ export interface T0IpPrefetchHandle {
  * @param ip Client IP address.
  * @returns Prefetch handles consumed after live config loads.
  */
-export function startT0IpPrefetch(state: ClickRuntimeState, ip: string): T0IpPrefetchHandle {
+export function startT0IpPrefetch(state: ClickRuntimeState, ip: string, campaignId?: string): T0IpPrefetchHandle {
   const { env, c, cacheBase, defer, workerExports } = state;
   const flatModeCandidate = Boolean(env.IP_DB_CACHE) && ipdbFlatReadEnabled(env);
   const trackFlatLoad = (
@@ -61,13 +81,17 @@ export function startT0IpPrefetch(state: ClickRuntimeState, ip: string): T0IpPre
       });
   };
   const deferUntilRules = clickRawContextMode(env) === "off";
-  const allowBotFlatPrefetch = botIpdbSyncBudgetMs(env) > 0 && env.BOT_ENFORCEMENT !== "off";
+  const allowBotFlatPrefetch =
+    botIpdbSyncBudgetMs(env) > 0 && env.BOT_ENFORCEMENT !== "off" && lastKnownBotEnforce !== false;
+  const knownCampaignNeedsIpdb = Boolean(campaignId && campaignNeedsIpdbMemo.get(campaignId) === true);
   const t0IpPrefetch =
     !deferUntilRules && env.IP_DB_CACHE && !flatModeCandidate && lastKnownIpReputationEnabled !== false
       ? prefetchIpReputation(env, ip, cacheBase, Date.now(), defer, state.observeIpdb)
       : null;
   const t0FlatPrefetch =
-    (!deferUntilRules || allowBotFlatPrefetch) && flatModeCandidate && lastKnownIpReputationEnabled !== false
+    (!deferUntilRules || allowBotFlatPrefetch || knownCampaignNeedsIpdb) &&
+    flatModeCandidate &&
+    lastKnownIpReputationEnabled !== false
       ? trackFlatLoad(loadFlatIpSnapshot(env, workerExports, defer))
       : null;
   return { flatModeCandidate, t0IpPrefetch, t0FlatPrefetch, trackFlatLoad };
@@ -251,6 +275,8 @@ function resolveIpReputationFlags(
   lastKnownIpReputationEnabled = settings.enabled;
   const waitsForRouting = !settings.observeOnly && hasEntryIpClassConsumer(entryCampaignCfg, entryFlows);
   const waitsForBot = runtime.bots.evidenceMode === "enforce" && env.BOT_ENFORCEMENT !== "off";
+  lastKnownBotEnforce = waitsForBot;
+  if (entryCampaignCfg?.campaignId) recordCampaignIpdbNeed(entryCampaignCfg.campaignId, waitsForRouting);
   const waitsForExecution = !hasExecutionCtx || Boolean(options.dryRun || options.onReputation);
   const needsBackgroundEnrichment = clickRawContextMode(env) !== "off";
   const effectiveEnabled =

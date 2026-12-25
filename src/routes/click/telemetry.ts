@@ -11,8 +11,7 @@ import { collectClickMark, d7ZeroSignal } from "../../lib/click-telemetry";
 import { batchInsertAdminLogs } from "../../lib/admin-logs";
 import { enrichClickRowWithIpReputation } from "../../lib/click-route-helpers";
 import { ipReputationContext } from "../../lib/ip-reputation";
-import { isLikelyBot } from "../../lib/dimensions";
-import { isConfiguredBot } from "../../lib/runtime-settings";
+import { isBaseClickBot } from "./bot-signals";
 import type { IpReputation } from "../../../shared/ip-reputation";
 import type { FlatSnapshotExports } from "../../lib/ipdb-flat-cache";
 import type { DeferTask } from "../../lib/outbound-subid";
@@ -160,6 +159,7 @@ export function createClickRuntimeState(
     pendingRawMobileCarrierTask: Promise.resolve(null),
     botSourceBaseForAsync: null,
     runtimeBotsForAsync: null,
+    botMatchCache: {},
     liveConfigsByCampaign: new Map(),
     routingStorageUnavailable: false,
     sideEffectControlsMemo: new Map(),
@@ -375,7 +375,7 @@ export function recordBlockedClick(
       device: dims.device,
       os: dims.os,
       browser: dims.browser,
-      isBot: isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime) ? "1" : "0",
+      isBot: isBaseClickBot(state, ua, ip, runtime) ? "1" : "0",
       referrer: dims.referrer,
       ts: new Date().toISOString(),
       isUnique: 0,

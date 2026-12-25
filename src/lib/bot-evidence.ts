@@ -29,6 +29,8 @@ export const BUILTIN_DATACENTER_ASNS: readonly number[] = [
   26496, // GoDaddy (AS-26496-GOADDY)
 ];
 
+const BUILTIN_DATACENTER_ASN_SET: ReadonlySet<number> = new Set(BUILTIN_DATACENTER_ASNS);
+
 const TRUST_REASON = "trust:excluded";
 
 /** 影子观察权重（相对严重程度）。值=设计决策，仅用于可能性排序与得分展示，不触发拦截。
@@ -96,6 +98,12 @@ export interface BotEvidenceSource {
   indexedHostingAsns?: readonly number[] | ReadonlySet<number>;
   /** #983：IP 信誉库已将本次请求的 IP/ASN 分类为 hosting/datacenter（直接复用 ipReputation 判定，无需重复读 KV）。 */
   ipReputationHosting?: boolean;
+  /** #1899：点击热路径已计算过的 UA/IP 名单命中结果（避免同一请求内重复扫描 249 条 UA 规则）。 */
+  precomputedListMatch?: {
+    likelyBot: boolean;
+    uaListMatch: boolean;
+    ipListMatch: boolean;
+  };
 }
 
 // 托管/云厂商组织名关键词（与 datacenter_asn 同源，二者只计一次）。
@@ -236,6 +244,18 @@ function matchesDatacenterAsn(
   );
 }
 
+function resolveListMatch(
+  source: BotEvidenceSource,
+  settings: BotEvidenceSettings,
+): { likelyBot: boolean; uaListMatch: boolean; ipListMatch: boolean } {
+  if (source.precomputedListMatch) return source.precomputedListMatch;
+  return {
+    likelyBot: isLikelyBot(source.ua),
+    uaListMatch: matchesConfiguredUa(source.ua, settings),
+    ipListMatch: Boolean(settings.enableIpList && source.ip && ipMatchesList(source.ip, settings.extraIpList)),
+  };
+}
+
 /** UA/IP/ASN 名单证据（与 isConfiguredBot 语义对齐）。 */
 function collectListEvidence(
   source: BotEvidenceSource,
@@ -244,10 +264,11 @@ function collectListEvidence(
   asn: number | null,
   builtinDc: ReadonlySet<number>,
 ): void {
-  if (isLikelyBot(source.ua)) byName.add("heuristic:ua");
+  const { likelyBot, uaListMatch, ipListMatch } = resolveListMatch(source, settings);
+  if (likelyBot) byName.add("heuristic:ua");
   if (settings.emptyUaAsBot && !source.ua.trim()) byName.add("empty_ua");
-  if (matchesConfiguredUa(source.ua, settings)) byName.add("list:ua");
-  if (settings.enableIpList && source.ip && ipMatchesList(source.ip, settings.extraIpList)) byName.add("list:ip");
+  if (uaListMatch) byName.add("list:ua");
+  if (ipListMatch) byName.add("list:ip");
   if (matchesDatacenterAsn(asn, source, builtinDc, settings)) byName.add(`datacenter_asn:${asn}`);
   // 同源证据只计一次：已按 ASN 命中数据中心时不再按组织名加分。
   if (
@@ -286,7 +307,6 @@ function applyTrustExclusion(
  */
 export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvidenceSettings): BotEvidence {
   const byName = new Set<string>();
-  const builtinDc = new Set(BUILTIN_DATACENTER_ASNS);
   const asn = normaliseAsn(source.asn);
 
   const verified = Boolean((source.verifiedBotCategory ?? "").trim() || source.botVerified === true);
@@ -294,7 +314,7 @@ export function evaluateBotEvidence(source: BotEvidenceSource, settings: BotEvid
     byName.add("verified_bot");
   } else {
     collectRequestEvidence(source, byName);
-    collectListEvidence(source, settings, byName, asn, builtinDc);
+    collectListEvidence(source, settings, byName, asn, BUILTIN_DATACENTER_ASN_SET);
     protocolEvidence(source, (reason) => byName.add(reason));
   }
 

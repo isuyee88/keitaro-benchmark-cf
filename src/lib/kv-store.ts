@@ -14,6 +14,12 @@ export interface KvLike {
   list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<KvListResult>;
 }
 
+/** 面向二进制读写（ArrayBuffer）的 KV 最小子集，CF `KVNamespace` 原生兼容，不影响纯文本 `KvLike` mock。 */
+export interface BinaryKvLike {
+  get(key: string, options: { type: "arrayBuffer"; cacheTtl?: number }): Promise<ArrayBuffer | null>;
+  put?(key: string, value: ArrayBuffer | ArrayBufferView, options?: { expirationTtl?: number }): Promise<void>;
+}
+
 export async function listKvKeys(
   kv: KvLike | undefined | null,
   options?: { prefix?: string; limit?: number; cursor?: string },
@@ -44,6 +50,44 @@ export async function writeKvTextStrict(
 }
 
 export type KvTextStatusResult = { status: "hit"; value: string } | { status: "miss" } | { status: "error" };
+export type KvBinaryStatusResult = { status: "hit"; value: ArrayBuffer } | { status: "miss" } | { status: "error" };
+
+export async function readKvArrayBufferStatus(
+  kv: BinaryKvLike | undefined | null,
+  key: string,
+  options?: { cacheTtl?: number },
+): Promise<KvBinaryStatusResult> {
+  if (!kv || typeof kv.get !== "function") return { status: "miss" };
+  try {
+    const raw = await kv.get(key, {
+      type: "arrayBuffer",
+      ...(options?.cacheTtl ? { cacheTtl: options.cacheTtl } : {}),
+    });
+    return raw instanceof ArrayBuffer ? { status: "hit", value: raw } : { status: "miss" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+export async function writeKvArrayBuffer(
+  kv: BinaryKvLike | undefined | null,
+  key: string,
+  value: ArrayBuffer,
+  expirationTtl?: number,
+): Promise<boolean> {
+  if (!kv || typeof kv.put !== "function") return false;
+  try {
+    if (expirationTtl !== undefined) {
+      const ttl = Math.max(KV_MIN_EXPIRATION_TTL_SECONDS, Math.ceil(expirationTtl));
+      await kv.put(key, value, { expirationTtl: ttl });
+    } else {
+      await kv.put(key, value);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export async function readKvTextStatus(
   kv: KvLike | undefined | null,

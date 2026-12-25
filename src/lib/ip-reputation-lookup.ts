@@ -13,7 +13,7 @@ import {
 import type { BotSettings } from "./settings";
 import type { IpReputation, IpReputationSettings } from "../../shared/ip-reputation";
 import { classifyIp, type IpIndexReader } from "./ip-reputation";
-import { classifyFlatIp, type FlatIpSnapshot } from "./ip-reputation-flat";
+import { classifyFlatIp, type AnyFlatIpSnapshot } from "./ip-reputation-flat";
 import type { IpAsnLists } from "./flagship-ip-lists";
 import { readD1Bucket } from "./ip-index-d1";
 import type { DbLike } from "../infra/db";
@@ -379,8 +379,8 @@ export interface ClassifyClickIpOptions {
   cacheBase: string;
   now?: number;
   prefetched?: IpReputationPrefetch | null;
-  /** #IPDB-Flat（方案 C）：扁平快照（L0 SWR/分层缓存读取）；命中即跳过 gen/桶/ASN KV。 */
-  flat?: Promise<FlatIpSnapshot | null> | null;
+  /** #IPDB-Flat（方案 C）：扁平快照（L0 SWR/分层缓存读取；支持 v4 二进制与 v3 JSON）；命中即跳过 gen/桶/ASN KV。 */
+  flat?: Promise<AnyFlatIpSnapshot | null> | null;
   /** ASN 先行名单（Flagship/KV 解析后传入）；generation 与当前代际不符时忽略。 */
   asnLists?: IpAsnLists | null;
   /**

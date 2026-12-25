@@ -4,8 +4,11 @@ import { app } from "../app";
 import { createCt3 } from "../lib/ct3";
 import { resetIpReputationGenerationMemo } from "../lib/ip-reputation-lookup";
 import { resetFlatSnapshotMemo } from "../lib/ipdb-flat-cache";
+import { resetClickIpReputationMemo } from "./click/ip-reputation";
+import * as botUa from "../../shared/bot-ua";
 import { buildIpIndex, serializeBucket } from "../lib/ip-reputation-index";
 import { buildFlatSnapshot, serializeFlatSnapshot } from "../lib/ip-reputation-flat";
+import { IPDB_FLAT_BINARY_KEY, encodeFlatSnapshotBinary } from "../lib/ip-reputation-flat-binary";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
 import type { FlagshipBindingLike } from "../core/click-kernel/flags";
 
@@ -133,6 +136,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   resetIpReputationGenerationMemo();
   resetFlatSnapshotMemo();
+  resetClickIpReputationMemo();
 });
 
 function flagshipFor(value: unknown): FlagshipBindingLike {
@@ -164,12 +168,14 @@ describe("IP reputation at the real click boundary", () => {
     expect(ctx).toMatchObject({ ip_class: "hosting", ip_proxy: true, ip_score: 40, ip_reason: ["dc:aws"] });
   });
 
-  it("#IPDB-Flat（方案 C）：flat 模式下点击走内存扁平快照，不读分桶 KV", async () => {
+  it("#IPDB-Flat（方案 C）：flat 模式下点击优先走 v4 二进制快照（且兼容 v3 JSON 回退），不读分桶 KV", async () => {
     const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
-    const raw = serializeFlatSnapshot(
-      buildFlatSnapshot(index, { generation: "gen-click-flat", builtAt: "2026-12-15T00:00:00.000Z" }),
+    const bin = encodeFlatSnapshotBinary(
+      buildFlatSnapshot(index, { generation: "gen-click-flat-v4", builtAt: "2026-12-15T00:00:00.000Z" }),
     );
-    const get = vi.fn(async (key: string) => (key === "ipdb:flat:v3" ? raw : null));
+    const get = vi.fn(async (key: string, opts?: { type?: string }) =>
+      key === IPDB_FLAT_BINARY_KEY && opts?.type === "arrayBuffer" ? bin : null,
+    );
     const result = await hit({
       ip: "1.2.3.4",
       ipDb: { get },
@@ -181,7 +187,25 @@ describe("IP reputation at the real click boundary", () => {
     expect(ctx).toMatchObject({ ip_class: "tor", ip_proxy: true, ip_score: 95, ip_reason: ["tor:exit"] });
     // 只允许读取固定扁平快照键；不得回退读 gen/meta/桶。
     expect(get.mock.calls.map(([k]) => String(k)).filter((k) => k.startsWith("ipdb:idx:"))).toEqual([]);
-    expect(get.mock.calls.map(([k]) => String(k))).toContain("ipdb:flat:v3");
+    expect(get.mock.calls.map(([k]) => String(k))).toContain(IPDB_FLAT_BINARY_KEY);
+
+    // 缺少 v4 时自动回退 v3 JSON
+    resetFlatSnapshotMemo();
+    const raw = serializeFlatSnapshot(
+      buildFlatSnapshot(index, { generation: "gen-click-flat-v3", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const v3Get = vi.fn(async (key: string) => (key === "ipdb:flat:v3" ? raw : null));
+    const v3Result = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get: v3Get },
+      env: { CLICK_IPDB_READ_MODE: "flat" },
+    });
+    expect(JSON.parse(v3Result.write.mock.calls[0][0].blobs[18])).toMatchObject({
+      ip_class: "tor",
+      ip_proxy: true,
+      ip_score: 95,
+    });
+    expect(v3Get.mock.calls.map(([k]) => String(k))).toContain("ipdb:flat:v3");
   });
 
   it("writes clean for an unknown IP", async () => {
@@ -358,17 +382,17 @@ describe("IP reputation at the real click boundary", () => {
     expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true, ip_score: 80, ip_reason: ["vpn:mullvad"] });
   });
 
-  it("#IPDB-Flat：经 ctx.exports.IpdbSnapshot loopback 走缓存入口，不直读 KV 快照", async () => {
+  it("#IPDB-Flat：经 ctx.exports.IpdbSnapshot loopback 走 v4 二进制缓存入口，不直读 KV 快照", async () => {
     const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
-    const raw = serializeFlatSnapshot(
+    const bin = encodeFlatSnapshotBinary(
       buildFlatSnapshot(index, { generation: "gen-loopback", builtAt: "2026-12-15T00:00:00.000Z" }),
     );
     const fetchMock = vi.fn(
       async (_request: Request) =>
-        new Response(raw, {
+        new Response(bin, {
           status: 200,
           headers: {
-            "content-type": "application/json",
+            "content-type": "application/octet-stream",
             "cache-control": "public, max-age=86400, stale-while-revalidate=604800",
             "cf-cache-status": "HIT",
           },
@@ -396,8 +420,8 @@ describe("IP reputation at the real click boundary", () => {
     expect(result.response.status).toBe(302);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const request = fetchMock.mock.calls[0][0];
-    expect(new URL(request.url).pathname).toBe("/__ipdb/flat");
-    // 入口命中后不再直读 KV（包括 ipdb:flat:v3 / gen / 桶 / ASN / carrier）。
+    expect(new URL(request.url).pathname).toBe("/__ipdb/flat-bin");
+    // 入口命中后不再直读 KV（包括 ipdb:flat:v4 / v3 / gen / 桶 / ASN / carrier）。
     expect(get).not.toHaveBeenCalled();
     // flat 主路用快照内 ASN，不再等待 Flagship ASN flag（冷 colo 省 ~50ms）。
     expect(getObjectDetails.mock.calls.filter(([key]) => key === "ipdb-asn-lists")).toEqual([]);
@@ -487,5 +511,77 @@ describe("IP reputation at the real click boundary", () => {
     await Promise.all(deferred);
     const ctx = JSON.parse(result.write.mock.calls[0][0].blobs[18]);
     expect(ctx).toMatchObject({ ip_class: "vpn", ip_proxy: true });
+  });
+
+  it("#1899 rule-driven gating: skips t0FlatPrefetch on warm clicks once shadow+no-IP-rules observed, and re-enables immediately when ip_class rule is added", async () => {
+    const index = buildIpIndex(new Map([["iplogs-tor-exits", "ip,date\n1.2.3.4,2026-12-01\n"]]), ["iplogs-tor-exits"]);
+    const bin = encodeFlatSnapshotBinary(
+      buildFlatSnapshot(index, { generation: "gen-gating", builtAt: "2026-12-15T00:00:00.000Z" }),
+    );
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(bin, {
+          status: 200,
+          headers: { "content-type": "application/octet-stream", "cf-cache-status": "HIT" },
+        }),
+    );
+    const makeCtx = () => {
+      const deferred: Promise<unknown>[] = [];
+      const ctx = {
+        waitUntil: (task: Promise<unknown>) => deferred.push(task),
+        passThroughOnException: () => {},
+        exports: { IpdbSnapshot: { fetch: fetchMock } },
+      } as unknown as ExecutionContext;
+      return { ctx, deferred };
+    };
+    const env = { CLICK_IPDB_READ_MODE: "flat", CLICK_RAW_CONTEXT_MODE: "off", BOT_IPDB_SYNC_BUDGET_MS: "80" };
+    // 第 1 次点击（冷 isolate）：未知 evidenceMode，预取一次并学习到 shadow + 无 ip_class 规则
+    const firstCtx = makeCtx();
+    await hit({ ip: "1.2.3.4", ipDb: { get: vi.fn(async () => null) }, env, executionCtx: firstCtx.ctx });
+    await Promise.all(firstCtx.deferred);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 清空 flat L0 memo 但保留 rule-gating 暖提示 → 第 2 次点击（无 IP 规则 + shadow）彻底跳过 IPDB（0 次拉取）
+    resetFlatSnapshotMemo();
+    fetchMock.mockClear();
+    const secondCtx = makeCtx();
+    const second = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get: vi.fn(async () => null) },
+      env,
+      executionCtx: secondCtx.ctx,
+    });
+    await Promise.all(secondCtx.deferred);
+    expect(second.response.status).toBe(302);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 后台动态新增 ip_class 规则 → 下一次点击立刻按需加载 IPDB 并完整拦截（零漏检）
+    const thirdCtx = makeCtx();
+    const third = await hit({
+      ip: "1.2.3.4",
+      ipDb: { get: vi.fn(async () => null) },
+      campaign: { blacklist: [{ type: "ip_class", value: "tor" }], listMode: "blacklist" },
+      env,
+      executionCtx: thirdCtx.ctx,
+    });
+    await Promise.all(thirdCtx.deferred);
+    expect(third.response.status).toBe(404);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(third.write.mock.calls[0][0].blobs[18])).toMatchObject({
+      blocked: true,
+      blocked_reason: "ip_class:tor",
+      ip_class: "tor",
+    });
+  });
+
+  it("#1899 deduplicates matchesConfiguredUa to at most 1 scan per click while preserving bot_reason/isBot", async () => {
+    const uaSpy = vi.spyOn(botUa, "matchesConfiguredUa");
+    const result = await hit({
+      ip: "203.0.113.77",
+      env: { CLICK_RAW_CONTEXT_MODE: "off" },
+    });
+    expect(result.response.status).toBe(302);
+    // 此前 uniqueness + evaluateBotEvidence + enforceBotDecision 重复扫描 2-3 次；优化后至多 1 次
+    expect(uaSpy).toHaveBeenCalledTimes(1);
   });
 });
