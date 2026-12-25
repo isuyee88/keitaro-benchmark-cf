@@ -9,10 +9,15 @@ import {
   readLiveConfigVersion,
   readCampaignEpoch,
   resetLiveConfigCacheMemos,
+  globalRulesApiUrl,
+  globalRulesCacheKey,
+  isCampaignDecisionBlockV3,
   liveConfigCacheKey,
   liveConfigLatestKey,
   liveConfigVersionKey,
   liveConfigEpochKey,
+  splitLiveConfigV3,
+  type CampaignDecisionBlockV3,
   type LiveConfig,
   type LiveConfigCacheSource,
   type ObserveConfigCache,
@@ -100,7 +105,50 @@ async function seedSnapshot(
   campaignId: string,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
 ): Promise<void> {
-  await caches.api.put(l1SnapshotUrl(campaignId), new Response(JSON.stringify(snapshot)));
+  const split = splitLiveConfigV3(snapshot.version, snapshot.config!);
+  await caches.api.put(globalRulesApiUrl(snapshot.version), new Response(JSON.stringify(split.globalBlock)));
+  await caches.api.put(
+    l1SnapshotUrl(campaignId),
+    new Response(JSON.stringify({ version: snapshot.version, token: snapshot.token, config: split.campaignBlock })),
+  );
+}
+
+async function seedKvConfigV3(
+  kv: MemKv,
+  key: string,
+  version: string,
+  config: LiveConfig,
+): Promise<CampaignDecisionBlockV3> {
+  const split = splitLiveConfigV3(version, config!);
+  await kv.cache.put(globalRulesCacheKey(version), JSON.stringify(split.globalBlock));
+  await kv.cache.put(key, JSON.stringify(split.campaignBlock));
+  return split.campaignBlock;
+}
+
+async function seedKvLatestV3(
+  kv: MemKv,
+  campaignId: string,
+  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+): Promise<CampaignDecisionBlockV3> {
+  const split = splitLiveConfigV3(snapshot.version, snapshot.config!);
+  await kv.cache.put(globalRulesCacheKey(snapshot.version), JSON.stringify(split.globalBlock));
+  await kv.cache.put(
+    liveConfigLatestKey(campaignId),
+    JSON.stringify({ version: snapshot.version, token: snapshot.token, config: split.campaignBlock }),
+  );
+  return split.campaignBlock;
+}
+
+async function seedCacheApiConfigV3(
+  caches: ReturnType<typeof fakeCaches>,
+  url: string,
+  version: string,
+  config: LiveConfig,
+): Promise<CampaignDecisionBlockV3> {
+  const split = splitLiveConfigV3(version, config!);
+  await caches.api.put(globalRulesApiUrl(version), new Response(JSON.stringify(split.globalBlock)));
+  await caches.api.put(url, new Response(JSON.stringify(split.campaignBlock)));
+  return split.campaignBlock;
 }
 
 beforeEach(() => {
@@ -110,8 +158,8 @@ beforeEach(() => {
 
 describe("live-config-l1 纯函数", () => {
   it("稳定 URL 不含 version/token，冷 isolate 可直接构造", () => {
-    expect(l1SnapshotUrl("64")).toBe("https://livecfg.internal/__livecfg/v2/latest/64");
-    expect(l1SnapshotUrl("64", "https://p.isuyee.com")).toBe("https://p.isuyee.com/__livecfg/v2/latest/64");
+    expect(l1SnapshotUrl("64")).toBe("https://livecfg.internal/__livecfg/v3/latest/64");
+    expect(l1SnapshotUrl("64", "https://p.isuyee.com")).toBe("https://p.isuyee.com/__livecfg/v3/latest/64");
   });
 
   it("形状校验：选择器字段与 config 领域校验都通过才接受", () => {
@@ -334,10 +382,10 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
 
     const raw = caches.store.get(l1SnapshotUrl("1"));
     expect(raw).toBeDefined();
-    const parsed = parseL1Snapshot(await raw!.json(), (v): v is LiveConfig => !!v && typeof v === "object");
+    const parsed = parseL1Snapshot(await raw!.json(), isCampaignDecisionBlockV3);
     expect(parsed?.version).toBe("vA");
     expect(parsed?.token).toBeNull();
-    expect(parsed?.config).toEqual(cfg());
+    expect(parsed?.config).toEqual(splitLiveConfigV3("vA", cfg()!).campaignBlock);
   });
 
   it("L1 开关关闭时回源不写快照", async () => {
@@ -364,7 +412,7 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     const { kv, env } = makeEnv();
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
-    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+    const expectedBlock = await seedKvConfigV3(kv, liveConfigCacheKey("vA", "1"), "vA", cfg());
     const t = tracked();
     const d = deferCollector();
 
@@ -382,16 +430,16 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     expect(t.sources).toEqual(["kv"]);
     const raw = caches.store.get(l1SnapshotUrl("1"));
     expect(raw).toBeDefined();
-    const parsed = parseL1Snapshot(await raw!.json(), (v): v is LiveConfig => !!v && typeof v === "object");
+    const parsed = parseL1Snapshot(await raw!.json(), isCampaignDecisionBlockV3);
     expect(parsed?.version).toBe("vA");
-    expect(parsed?.config).toEqual(cfg());
+    expect(parsed?.config).toEqual(expectedBlock);
   });
 
   it("Cache API 命中后同样补写 L1 快照（稳定键，供后续冷 isolate 跳过 KV 选择器）", async () => {
     const { kv, env } = makeEnv();
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
-    await caches.api.put("https://livecfg.internal/__livecfg/v2/vA/1", new Response(JSON.stringify(cfg())));
+    await seedCacheApiConfigV3(caches, "https://livecfg.internal/__livecfg/v3/vA/1", "vA", cfg());
     const t = tracked();
     const d = deferCollector();
 
@@ -414,7 +462,7 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     const { kv, env } = makeEnv();
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
-    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+    await seedKvConfigV3(kv, liveConfigCacheKey("vA", "1"), "vA", cfg());
 
     await readLiveClickConfigCached(
       env,
@@ -455,7 +503,7 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
   it("内容键 KV 读带长 cacheTtl；选择器读不带（保持编辑传播上界不变）", async () => {
     const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "1800" });
     await kv.cache.put(liveConfigVersionKey, "vA");
-    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+    await seedKvConfigV3(kv, liveConfigCacheKey("vA", "1"), "vA", cfg());
 
     await readLiveClickConfigCached(
       env,
@@ -473,14 +521,14 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     for (const call of selectorCalls) expect(call[1]).toBeUndefined();
   });
 
-  it("Phase 3 单键冷读：冷 colo L1 miss 时 1 次 KV 读 livecfg:v2:latest:<id> 直接返回，避免 2 轮串行 KV 往返", async () => {
+  it("Phase 3 单键冷读：冷 colo L1 miss 时读 livecfg:v3:latest:<id> 直接返回，避免 2 轮串行 KV 往返", async () => {
     const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "3600" });
     const snapshot: LiveConfigL1Snapshot<LiveConfig> = {
       version: "v-single",
       token: null,
       config: cfg({ campaign: { id: 59, default_offer_id: "offer-59", default_source_id: "src-59" } as never }),
     };
-    await kv.cache.put("livecfg:v2:latest:59", JSON.stringify(snapshot));
+    await seedKvLatestV3(kv, "59", snapshot);
     const loader = vi.fn(async () => cfg());
     const sources: LiveConfigCacheSource[] = [];
     const deferred: Promise<unknown>[] = [];
@@ -493,8 +541,8 @@ describe("readLiveClickConfigCached —— L1 快照快路径", () => {
     expect(out?.campaign).toMatchObject({ id: 59 });
     expect(loader).not.toHaveBeenCalled();
     expect(sources).toEqual(["kv"]);
-    // 响应返回前热路径只读单键快照，绝不读 versioned 内容键（后台重验经 defer 异步进行）
-    expect(kv.getMock.mock.calls[0]?.[0]).toBe("livecfg:v2:latest:59");
+    // 响应返回前热路径只读单键快照 + 共享全局块，绝不读 versioned 内容键（后台重验经 defer 异步进行）
+    expect(kv.getMock.mock.calls[0]?.[0]).toBe("livecfg:v3:latest:59");
     expect(kv.getMock.mock.calls[0]?.[1]).toEqual({ cacheTtl: 3600 });
     expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigCacheKey("v-single", "59"))).toBe(false);
     await Promise.allSettled(deferred);
@@ -573,12 +621,9 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       token: "t59",
       config: cfg({ campaign: { id: 59 } as never }),
     });
-    await kv.cache.put(
-      liveConfigLatestKey("61"),
-      JSON.stringify({ version: "vA", token: "t61", config: cfg({ campaign: { id: 61 } as never }) }),
-    );
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "t61", config: cfg({ campaign: { id: 61 } as never }) });
     // 权威 epoch 分片内容键另放一份不同配置：证明热路径走 latest，而不是 epoch+内容两轮串行 KV。
-    await kv.cache.put("livecfg:v2:vA:t61:61", JSON.stringify(cfg({ campaign: { id: 999 } as never })));
+    await seedKvConfigV3(kv, "livecfg:v3:vA:t61:61", "vA", cfg({ campaign: { id: 999 } as never }));
     const loader = vi.fn(async () => cfg());
     const d = deferCollector();
 
@@ -622,7 +667,7 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       const again = await readLiveClickConfigCached(env, "61", "replica", loader, later.onSource, undefined, d.defer);
       expect(again?.campaign).toMatchObject({ id: 61 });
       expect(later.sources).toEqual(["l1"]);
-      expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigLatestKey("61") || k === "livecfg:v2:vA:t61:61")).toBe(
+      expect(kv.getMock.mock.calls.some(([k]) => k === liveConfigLatestKey("61") || k === "livecfg:v3:vA:t61:61")).toBe(
         false,
       );
       await d.settle();
@@ -723,7 +768,7 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
       config: cfg({ campaign: { id: 111 } as never }),
     });
     const newCfg = cfg({ campaign: { id: 222 } as never });
-    await caches.api.put("https://livecfg.internal/__livecfg/v2/vNEW/t61/61", new Response(JSON.stringify(newCfg)));
+    await seedCacheApiConfigV3(caches, "https://livecfg.internal/__livecfg/v3/vNEW/t61/61", "vNEW", newCfg);
     // 模拟同 isolate 已读到权威新版本（versionMemo 新鲜）。
     expect(await readLiveConfigVersion(env)).toBe("vNEW");
     const d = deferCollector();
@@ -750,9 +795,11 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
     await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
-    await caches.api.put(
-      "https://livecfg.internal/__livecfg/v2/vA/tNEW/61",
-      new Response(JSON.stringify(cfg({ campaign: { id: 222 } as never }))),
+    await seedCacheApiConfigV3(
+      caches,
+      "https://livecfg.internal/__livecfg/v3/vA/tNEW/61",
+      "vA",
+      cfg({ campaign: { id: 222 } as never }),
     );
     await seedSnapshot(caches, "61", {
       version: "vA",
@@ -785,15 +832,14 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
     const caches = fakeCaches();
     await kv.cache.put(liveConfigVersionKey, "vA");
     await kv.cache.put(liveConfigEpochKey("61"), "tOLD");
-    await kv.cache.put(
-      liveConfigLatestKey("61"),
-      JSON.stringify({ version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) }),
-    );
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) });
     // 编辑后权威代次与内容已更新（latest 尚未被 prewarm 覆盖）。
     await kv.cache.put(liveConfigEpochKey("61"), "tNEW");
-    await caches.api.put(
-      "https://livecfg.internal/__livecfg/v2/vA/tNEW/61",
-      new Response(JSON.stringify(cfg({ campaign: { id: 222 } as never }))),
+    await seedCacheApiConfigV3(
+      caches,
+      "https://livecfg.internal/__livecfg/v3/vA/tNEW/61",
+      "vA",
+      cfg({ campaign: { id: 222 } as never }),
     );
     const d = deferCollector();
 
@@ -878,8 +924,8 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
     const oldCfg = cfg({ campaign: { id: 111 } as never });
     const newCfg = cfg({ campaign: { id: 222 } as never });
     await seedSnapshot(caches, "61", { version: "vA", token: "t61", config: oldCfg });
-    await kv.cache.put("livecfg:v2:vA:t61:61", JSON.stringify(newCfg));
-    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vA", token: "t61", config: newCfg }));
+    await seedKvConfigV3(kv, "livecfg:v3:vA:t61:61", "vA", newCfg);
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "t61", config: newCfg });
     const loader = vi.fn(async () => newCfg);
     const d = deferCollector();
 
@@ -925,8 +971,7 @@ describe("readLiveClickConfigCached —— #1511 快路径不被其他 Campaign 
 // #1511 评论追加：revalidateL1Selector 发现换代后不再「删后不补」——拉取新配置原地写回 L1 + memo，
 // 失败保留删除让下一击走权威路径；陈旧窗口仍为「每 colo 第一击 + 节流 5s 重验」，不新增。
 describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
-  const asConfig = (v: unknown): v is LiveConfig =>
-    !!v && typeof v === "object" && "campaign" in v && "flows" in v && "runtimeSettings" in v;
+  const asConfig = isCampaignDecisionBlockV3;
 
   it("重验换代（epoch 变化）→ 从 push-on-write KV 内容键拉取新配置，原地替换 L1 + memo；下一击 0ms", async () => {
     const { kv, env } = makeEnv({ CLICK_CONFIG_KV_CACHE_TTL_SEC: "3600" });
@@ -937,8 +982,8 @@ describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
     const newCfg = cfg({ campaign: { id: 222 } as never });
     await seedSnapshot(caches, "61", { version: "vA", token: "tOLD", config: oldCfg });
     // 模拟 push-on-write：保存路径已写入新代次 KV 内容键；旧 latest 仍指向旧快照。
-    await kv.cache.put("livecfg:v2:vA:tNEW:61", JSON.stringify(newCfg));
-    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vA", token: "tOLD", config: oldCfg }));
+    await seedKvConfigV3(kv, "livecfg:v3:vA:tNEW:61", "vA", newCfg);
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "tOLD", config: oldCfg });
     const loader = vi.fn(async () => cfg());
     const d = deferCollector();
 
@@ -977,7 +1022,7 @@ describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
     const newCfg = cfg({ campaign: { id: 222 } as never });
     await seedSnapshot(caches, "61", { version: "vOLD", token: null, config: oldCfg });
     // 保存/预热路径已写入新选择器 latest（version=vNEW、token=null）。
-    await kv.cache.put(liveConfigLatestKey("61"), JSON.stringify({ version: "vNEW", token: null, config: newCfg }));
+    await seedKvLatestV3(kv, "61", { version: "vNEW", token: null, config: newCfg });
     const loader = vi.fn(async () => cfg());
     const d = deferCollector();
 
@@ -1017,10 +1062,7 @@ describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
       token: "tOLD",
       config: cfg({ campaign: { id: 111 } as never }),
     });
-    await kv.cache.put(
-      liveConfigLatestKey("61"),
-      JSON.stringify({ version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) }),
-    );
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "tOLD", config: cfg({ campaign: { id: 111 } as never }) });
     const newCfg = cfg({ campaign: { id: 222 } as never });
     const loader = vi.fn(async () => newCfg);
     const d = deferCollector();
@@ -1054,10 +1096,7 @@ describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
       token: "tOLD",
       config: cfg({ campaign: { id: 111 } as never }),
     });
-    await kv.cache.put(
-      liveConfigLatestKey("61"),
-      JSON.stringify({ version: "vA", token: "tNEW", config: cfg({ campaign: { id: 222 } as never }) }),
-    );
+    await seedKvLatestV3(kv, "61", { version: "vA", token: "tNEW", config: cfg({ campaign: { id: 222 } as never }) });
     const loader = vi.fn(async () => cfg());
     const d = deferCollector();
     caches.api.put.mockRejectedValueOnce(new Error("cache put down"));
@@ -1091,7 +1130,7 @@ describe("revalidateL1Selector —— 换代回填（删后补回）", () => {
       token: "tOLD",
       config: cfg({ campaign: { id: 111 } as never }),
     });
-    await kv.cache.put("livecfg:v2:vA:tNEW:61", JSON.stringify(cfg({ campaign: { id: 222 } as never })));
+    await seedKvConfigV3(kv, "livecfg:v3:vA:tNEW:61", "vA", cfg({ campaign: { id: 222 } as never }));
     const d = deferCollector();
     const t0 = Date.now();
     const nowSpy = vi.spyOn(Date, "now").mockReturnValue(t0);

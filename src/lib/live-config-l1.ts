@@ -26,9 +26,9 @@ export interface LiveConfigL1Snapshot<T> {
 
 const DEFAULT_BASE = "https://livecfg.internal";
 
-/** 稳定快照 URL：不含 version/token，故冷 isolate 无需先读 KV 即可构造。 */
+/** 稳定快照 URL：不含 version/token，故冷 isolate 无需先读 KV 即可构造（v3 瘦 CampaignDecisionBlockV3）。 */
 export function l1SnapshotUrl(campaignId: string, base?: string): string {
-  return `${base ?? DEFAULT_BASE}/__livecfg/v2/latest/${campaignId}`;
+  return `${base ?? DEFAULT_BASE}/__livecfg/v3/latest/${campaignId}`;
 }
 
 function isSnapshotShape(value: unknown): value is { version: string; token: string | null; config: unknown } {

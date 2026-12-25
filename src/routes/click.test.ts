@@ -7,7 +7,13 @@ import { matchesNormalizedFlow } from "../lib/flow-filter-match";
 import { toFlowConfig, type FlowConfig } from "../lib/flow-config";
 import type { Ct3TokenPayload } from "../types";
 import { createTestD1 } from "../lib/testing/sqlite-d1";
-import { liveConfigCacheKey, liveConfigVersionKey, resetLiveConfigCacheMemos } from "../lib/live-config-cache";
+import {
+  globalRulesCacheKey,
+  liveConfigCacheKey,
+  liveConfigVersionKey,
+  resetLiveConfigCacheMemos,
+  splitLiveConfigV3,
+} from "../lib/live-config-cache";
 import { decodeOutboundSubIdToUuid } from "../lib/crockford-base32";
 import { edgeCacheDouble, resetEdgeCache, withEdgeCache } from "../lib/testing/edge-cache-double";
 vi.mock("../lib/edge-cache", async (importOriginal) => ({
@@ -2179,9 +2185,11 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
       sourceAliases: {},
     };
     const VERSION = "ver-camp-a";
+    const split = splitLiveConfigV3(VERSION, cachedConfig as never);
     const kvStore = new Map<string, string>([
       [liveConfigVersionKey, VERSION],
-      [liveConfigCacheKey(VERSION, "camp-1"), JSON.stringify(cachedConfig)],
+      [globalRulesCacheKey(VERSION), JSON.stringify(split.globalBlock)],
+      [liveConfigCacheKey(VERSION, "camp-1"), JSON.stringify(split.campaignBlock)],
     ]);
     const cache = {
       get: vi.fn(async (k: string) => kvStore.get(k) ?? null),
@@ -2218,8 +2226,13 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
   it("#1033 edge 档零 I/O 契约：暖路径不触及 DB.prepare / KV.get / DO.idFromName 且 302 正常", async () => {
     const { app } = await import("../app");
     const { createTestD1 } = await import("../lib/testing/sqlite-d1");
-    const { resetLiveConfigCacheMemos, liveConfigVersionKey, liveConfigCacheKey } =
-      await import("../lib/live-config-cache");
+    const {
+      resetLiveConfigCacheMemos,
+      liveConfigVersionKey,
+      liveConfigCacheKey,
+      globalRulesCacheKey,
+      splitLiveConfigV3,
+    } = await import("../lib/live-config-cache");
     resetLiveConfigCacheMemos();
     const token = await ct3.sign(
       makePayload({ campaignId: "camp-edge", flowId: "", offerId: "", landingId: "" }),
@@ -2272,9 +2285,11 @@ describe("#379 live-config 边缘缓存（点击热路径）", () => {
       sourceAliases: {},
     };
     const VERSION = "ver-edge-1";
+    const splitEdge = splitLiveConfigV3(VERSION, cachedConfig as never);
     const kvStore = new Map<string, string>([
       [liveConfigVersionKey, VERSION],
-      [liveConfigCacheKey(VERSION, "camp-edge"), JSON.stringify(cachedConfig)],
+      [globalRulesCacheKey(VERSION), JSON.stringify(splitEdge.globalBlock)],
+      [liveConfigCacheKey(VERSION, "camp-edge"), JSON.stringify(splitEdge.campaignBlock)],
     ]);
     const kvGet = vi.fn(async (k: string) => kvStore.get(k) ?? null);
     const cache = {

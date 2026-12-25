@@ -17,6 +17,8 @@ import {
 } from "../livecfg-serve-token";
 import { bumpEpochRevision, clearMemosOnBump, memoSet } from "./memo-state";
 import { readCampaignEpoch, readVersionForInvalidation } from "./selectors";
+import type { CampaignDecisionBlockV3 } from "./shared-blocks";
+import { splitAndPublishSharedBlocksV3 } from "./shared-blocks-store";
 import { contentWriteTtlSeconds, liveConfigCacheTtlSeconds, writeApiJson } from "./ttl-and-codecs";
 import {
   epochScopedApiUrl,
@@ -25,7 +27,6 @@ import {
   liveConfigLatestKey,
   liveConfigVersionKey,
   type BumpLiveConfigVersionOptions,
-  type LiveConfig,
   type LiveConfigBumpCaller,
   type PrewarmOutcome,
 } from "./types";
@@ -131,15 +132,15 @@ function enqueueL1SnapshotWrites(
   version: string,
   token: string | null,
   campaignId: string,
-  config: LiveConfig,
+  block: CampaignDecisionBlockV3,
   cacheBase: string | undefined,
   kvTtlSeconds: number,
   writeTasks: Promise<unknown>[],
 ): Promise<boolean> {
-  const snap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config };
+  const snap: LiveConfigL1Snapshot<CampaignDecisionBlockV3> = { version, token, config: block };
   const snapshotPromise = publishLiveConfigTieredSnapshot(env, campaignId, snap).catch(() => false);
   writeTasks.push(
-    writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
+    writeL1Snapshot<CampaignDecisionBlockV3>(campaignId, cacheBase, snap, configL1SnapshotTtlSeconds(env)),
     snapshotPromise,
   );
   if (!resolveLiveConfigTieredOrigin(env)) {
@@ -187,15 +188,28 @@ export async function prewarmCampaignConfig(
     const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
     const apiUrl = epochScopedApiUrl(version, token, campaignId, cacheBase);
     const bundleEpoch = token ? `${version}:${token}` : version;
+    // Publish deduplicated shared blocks (GlobalRulesBlockV3 + SharedFlowBlockV3) BEFORE
+    // publishing the slim CampaignDecisionBlockV3 so cold readers always find referenced blocks.
+    const campaignBlock = await splitAndPublishSharedBlocksV3(env, version, config, cacheBase);
     const writeTasks: Promise<unknown>[] = [
-      cache.put(kvKey, JSON.stringify(config), { expirationTtl: kvTtlSeconds }),
-      writeApiJson(apiUrl, config, ttlSeconds),
+      cache.put(kvKey, JSON.stringify(campaignBlock), { expirationTtl: kvTtlSeconds }),
+      writeApiJson(apiUrl, campaignBlock, ttlSeconds),
       publishClickKernelBundle(cache, compileBundleFromLiveConfig(campaignId, bundleEpoch, config), kvTtlSeconds).catch(
         () => false,
       ),
     ];
     const snapshotPromise = configL1SnapshotEnabled(env)
-      ? enqueueL1SnapshotWrites(env, cache, version, token, campaignId, config, cacheBase, kvTtlSeconds, writeTasks)
+      ? enqueueL1SnapshotWrites(
+          env,
+          cache,
+          version,
+          token,
+          campaignId,
+          campaignBlock,
+          cacheBase,
+          kvTtlSeconds,
+          writeTasks,
+        )
       : null;
     await Promise.all(writeTasks);
     await finalizeTieredPublish(env, version, token, campaignId, snapshotPromise, opts);

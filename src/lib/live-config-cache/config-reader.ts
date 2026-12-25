@@ -1,52 +1,26 @@
 /**
  * @module live-config-cache/config-reader
- * @description Multi-tier hot-path reader (`readLiveClickConfigCached`) and fire-and-forget
- * cache fill helper (`fillConfigCache`) for campaign live click configuration.
+ * @description Multi-tier hot-path reader (`readLiveClickConfigCached`) for the
+ * single-track `livecfg:v3` shared-block cache.
  */
 import type { HotPathReadMode } from "../../infra/db";
 import type { Env } from "../../types";
 import { recordCacheOutcome } from "../cache-telemetry";
-import {
-  configL1SnapshotEnabled,
-  configL1SnapshotTtlSeconds,
-  configSelectorMemoMs,
-  configSelectorSwrSeconds,
-  contentKvCacheTtlSeconds,
-} from "../env-tuning";
+import { configL1SnapshotEnabled, configSelectorSwrSeconds, contentKvCacheTtlSeconds } from "../env-tuning";
 import { loadLiveClickConfig } from "../live-click-config";
-import { parseL1Snapshot, readL1Snapshot, writeL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
-import { fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
-import {
-  publishLiveConfigManifest,
-  publishLiveConfigTieredSnapshot,
-  resolveLiveConfigTieredOrigin,
-} from "../livecfg-serve-token";
 import { scheduleSwrRefresh } from "../tiered-cache";
+import { fillConfigCache } from "./config-fill";
 import { seedL1Snapshot, serveL1Snapshot } from "./l1-revalidation";
-import {
-  epochMemo,
-  getEpochRevision,
-  getVersionMemo,
-  inFlight,
-  memoGet,
-  memoPeek,
-  memoSet,
-  memoSwrRefreshInFlight,
-} from "./memo-state";
+import { getEpochRevision, inFlight, memoGet, memoPeek, memoSet, memoSwrRefreshInFlight } from "./memo-state";
 import { readCampaignEpoch, readLiveConfigVersion } from "./selectors";
-import {
-  contentWriteTtlSeconds,
-  isLiveConfig,
-  liveConfigCacheTtlSeconds,
-  parseConfig,
-  readApiJson,
-  writeApiJson,
-} from "./ttl-and-codecs";
+import { isCampaignDecisionBlockV3, parseCampaignDecisionBlockV3 } from "./shared-blocks";
+import { hydrateCampaignBlockV3 } from "./shared-blocks-store";
+import { captureSelectorState, trySnapshotFastPath, type SelectorState } from "./snapshot-fast-path";
+import { liveConfigCacheTtlSeconds, readApiJson } from "./ttl-and-codecs";
 import {
   epochScopedApiUrl,
   epochScopedNames,
   kv,
-  liveConfigLatestKey,
   type DeferTask,
   type FillConfigArgs,
   type LiveConfig,
@@ -58,70 +32,6 @@ import {
 
 const defaultLoader: LiveConfigLoader = (database, campaignId, readMode) =>
   loadLiveClickConfig(database, campaignId, readMode);
-
-function fillConfigCache(a: FillConfigArgs): void {
-  if (getEpochRevision() !== a.revisionAtFill) return;
-  memoSet(a.memoKey, a.config);
-  const cache = kv(a.env);
-  const ttlSeconds = liveConfigCacheTtlSeconds(a.env);
-  const kvTtlSeconds = contentWriteTtlSeconds(a.env);
-  const tasks: Promise<unknown>[] = [writeApiJson(a.apiUrl, a.config, ttlSeconds).catch(() => {})];
-  if (cache && typeof cache.put === "function") {
-    tasks.push(cache.put(a.kvKey, JSON.stringify(a.config), { expirationTtl: kvTtlSeconds }).catch(() => {}));
-  }
-  if (configL1SnapshotEnabled(a.env)) {
-    const snap: LiveConfigL1Snapshot<LiveConfig> = { version: a.version, token: a.token, config: a.config };
-    tasks.push(
-      writeL1Snapshot<LiveConfig>(a.campaignId, a.cacheBase, snap, configL1SnapshotTtlSeconds(a.env)).catch(() => {}),
-      publishLiveConfigTieredSnapshot(a.env, a.campaignId, snap).catch(() => false),
-      publishLiveConfigManifest(a.env, a.version, { [a.campaignId]: a.token }).catch(() => false),
-    );
-    if (!resolveLiveConfigTieredOrigin(a.env) && cache && typeof cache.put === "function") {
-      tasks.push(
-        cache
-          .put(liveConfigLatestKey(a.campaignId), JSON.stringify(snap), { expirationTtl: kvTtlSeconds })
-          .catch(() => {}),
-      );
-    }
-  }
-  if (a.defer) for (const task of tasks) a.defer(task);
-  else for (const task of tasks) void task;
-}
-
-interface SelectorState {
-  revisionAtRead: number;
-  memoVersionValid: boolean;
-  versionValue: string | null;
-  epochFresh: boolean;
-  cachedEpochToken: string | null;
-  epochUsableWithoutKv: boolean;
-}
-
-function captureSelectorState(env: Env, campaignId: string, defer: DeferTask | undefined): SelectorState {
-  const now = Date.now();
-  const selectorMs = configSelectorMemoMs(env);
-  const swrMs = configSelectorSwrSeconds(env) * 1000;
-  const versionMemo = getVersionMemo();
-  const memoVersionValid = versionMemo !== null && now - versionMemo.at <= selectorMs;
-  const cachedEpoch = epochMemo.get(campaignId);
-  const epochFresh = cachedEpoch !== undefined && now - cachedEpoch.at <= selectorMs;
-  const epochUsableWithoutKv =
-    cachedEpoch !== undefined && (epochFresh || (defer !== undefined && now - cachedEpoch.at <= selectorMs + swrMs));
-  return {
-    revisionAtRead: getEpochRevision(),
-    memoVersionValid,
-    versionValue: versionMemo ? versionMemo.value : null,
-    epochFresh,
-    cachedEpochToken: cachedEpoch ? cachedEpoch.token : null,
-    epochUsableWithoutKv,
-  };
-}
-
-function isSnapshotUsable(state: SelectorState, snap: LiveConfigL1Snapshot<LiveConfig> | null): boolean {
-  if (!snap || getEpochRevision() !== state.revisionAtRead) return false;
-  if (state.memoVersionValid && (state.versionValue === null || snap.version !== state.versionValue)) return false;
-  return !state.epochFresh || state.cachedEpochToken === snap.token;
-}
 
 async function tryMemoFastPath(
   env: Env,
@@ -151,82 +61,6 @@ async function tryMemoFastPath(
     return { hit: true, config: memo.config };
   }
   return { hit: false, skipSnapshotFastPath: Boolean(memo?.stale) };
-}
-
-type SnapshotCandidate = { snapshot: LiveConfigL1Snapshot<LiveConfig>; source: "l1" | "cache" | "kv" } | null;
-
-function parseSnapshotJson(raw: string | null): LiveConfigL1Snapshot<LiveConfig> | null {
-  return raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
-}
-
-async function tryLatestKvSnapshot(
-  env: Env,
-  campaignId: string,
-  state: SelectorState,
-  observe: ObserveConfigCache | undefined,
-): Promise<SnapshotCandidate> {
-  const cache = kv(env);
-  if ((state.memoVersionValid && state.versionValue === null) || !cache || typeof cache.get !== "function") {
-    return null;
-  }
-  const kvStarted = observe ? performance.now() : 0;
-  try {
-    const raw = await cache.get(liveConfigLatestKey(campaignId), { cacheTtl: contentKvCacheTtlSeconds(env) });
-    const kvSnap = parseSnapshotJson(raw);
-    const usable = isSnapshotUsable(state, kvSnap);
-    observe?.("kv", usable ? "hit" : kvSnap ? "stale" : "miss", undefined, performance.now() - kvStarted);
-    if (usable && kvSnap) {
-      observe?.("version", "kv", kvSnap.version);
-      observe?.("epoch", "kv", kvSnap.token);
-      return { snapshot: kvSnap, source: "kv" };
-    }
-  } catch {
-    observe?.("kv", "error", undefined, performance.now() - kvStarted);
-  }
-  return null;
-}
-
-async function tryTieredSnapshot(
-  env: Env,
-  campaignId: string,
-  state: SelectorState,
-  observe: ObserveConfigCache | undefined,
-  continent?: string,
-  colo?: string,
-): Promise<SnapshotCandidate> {
-  const started = observe ? performance.now() : 0;
-  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
-  if (!isSnapshotUsable(state, snap) || !snap) {
-    observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);
-    return null;
-  }
-  observe?.("cache_api", "hit", undefined, performance.now() - started);
-  observe?.("version", "l1", snap.version);
-  observe?.("epoch", "l1", snap.token);
-  return { snapshot: snap, source: "cache" };
-}
-
-async function trySnapshotFastPath(
-  env: Env,
-  campaignId: string,
-  cacheBase: string | undefined,
-  state: SelectorState,
-  observe: ObserveConfigCache | undefined,
-  continent?: string,
-  colo?: string,
-): Promise<SnapshotCandidate> {
-  const started = observe ? performance.now() : 0;
-  const snapshot = await readL1Snapshot<LiveConfig>(campaignId, cacheBase, isLiveConfig);
-  const usable = isSnapshotUsable(state, snapshot);
-  observe?.("l1", usable ? "hit" : snapshot ? "stale" : "miss", undefined, performance.now() - started);
-  if (usable && snapshot) {
-    observe?.("version", "l1", snapshot.version);
-    observe?.("epoch", "l1", snapshot.token);
-    return { snapshot, source: "l1" };
-  }
-  const tiered = await tryTieredSnapshot(env, campaignId, state, observe, continent, colo);
-  if (tiered || resolveLiveConfigTieredOrigin(env, continent, colo)) return tiered;
-  return tryLatestKvSnapshot(env, campaignId, state, observe);
 }
 
 async function resolveAuthoritativeSelectors(
@@ -266,38 +100,55 @@ async function resolveAuthoritativeSelectors(
   return { version, token: epoch.token };
 }
 
-async function readFromCacheApiOrKv(
+async function readFromCacheApi(
   a: Omit<FillConfigArgs, "config">,
   observe: ObserveConfigCache | undefined,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
-): Promise<{ hit: true; config: LiveConfig } | { hit: false }> {
+  continent?: string,
+  colo?: string,
+): Promise<LiveConfig | null> {
   const apiStarted = observe ? performance.now() : 0;
-  const api = await readApiJson(a.apiUrl, isLiveConfig);
-  observe?.("cache_api", api ? "hit" : "miss", undefined, performance.now() - apiStarted);
-  if (api) {
-    memoSet(a.memoKey, api);
-    seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, api, a.defer);
-    onSource?.("cache");
-    recordCacheOutcome("live-config", "hit", "cache");
-    return { hit: true, config: api };
-  }
+  const apiBlock = await readApiJson(a.apiUrl, isCampaignDecisionBlockV3);
+  const apiConfig = apiBlock
+    ? await hydrateCampaignBlockV3(a.env, a.version, apiBlock, a.cacheBase, continent, colo, a.defer)
+    : null;
+  observe?.("cache_api", apiConfig ? "hit" : "miss", undefined, performance.now() - apiStarted);
+  if (!apiConfig || !apiBlock) return null;
+  memoSet(a.memoKey, apiConfig);
+  seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, apiBlock, a.defer);
+  onSource?.("cache");
+  recordCacheOutcome("live-config", "hit", "cache");
+  return apiConfig;
+}
+
+async function readFromKv(
+  a: Omit<FillConfigArgs, "config">,
+  observe: ObserveConfigCache | undefined,
+  onSource: ((source: LiveConfigCacheSource) => void) | undefined,
+  continent?: string,
+  colo?: string,
+): Promise<LiveConfig | null> {
   const cache = kv(a.env);
-  if (!cache || typeof cache.get !== "function") return { hit: false };
+  if (!cache || typeof cache.get !== "function") return null;
   const kvStarted = observe ? performance.now() : 0;
   try {
-    const hit = parseConfig(await cache.get(a.kvKey, { cacheTtl: contentKvCacheTtlSeconds(a.env) }));
+    const kvBlock = parseCampaignDecisionBlockV3(
+      await cache.get(a.kvKey, { cacheTtl: contentKvCacheTtlSeconds(a.env) }),
+    );
+    const hit = kvBlock
+      ? await hydrateCampaignBlockV3(a.env, a.version, kvBlock, a.cacheBase, continent, colo, a.defer)
+      : null;
     observe?.("kv", hit ? "hit" : "miss", undefined, performance.now() - kvStarted);
-    if (hit) {
-      memoSet(a.memoKey, hit);
-      seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, hit, a.defer, true);
-      onSource?.("kv");
-      recordCacheOutcome("live-config", "hit", "kv");
-      return { hit: true, config: hit };
-    }
+    if (!hit || !kvBlock) return null;
+    memoSet(a.memoKey, hit);
+    seedL1Snapshot(a.env, a.campaignId, a.cacheBase, a.version, a.token, kvBlock, a.defer, true);
+    onSource?.("kv");
+    recordCacheOutcome("live-config", "hit", "kv");
+    return hit;
   } catch {
     observe?.("kv", "error", undefined, performance.now() - kvStarted);
+    return null;
   }
-  return { hit: false };
 }
 
 async function loadConfigSingleflight(
@@ -326,13 +177,17 @@ async function fillFreshConfig(
   a: Omit<FillConfigArgs, "config"> & { readMode: HotPathReadMode; loader: LiveConfigLoader },
   observe: ObserveConfigCache | undefined,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
+  continent?: string,
+  colo?: string,
 ): Promise<LiveConfig> {
-  const tierHit = await readFromCacheApiOrKv(a, observe, onSource);
-  if (tierHit.hit) return tierHit.config;
+  const apiHit = await readFromCacheApi(a, observe, onSource, continent, colo);
+  if (apiHit) return apiHit;
+  const kvHit = await readFromKv(a, observe, onSource, continent, colo);
+  if (kvHit) return kvHit;
   return loadConfigSingleflight(a, observe, onSource);
 }
 
-/** 读 live-config：L1 快照 → 三区 R2 Smart Tiered Cache → 单键 KV latest → 选择器 → memo/Cache/KV/D1。 */
+/** 读 live-config：L1 快照 → 三区 R2 Smart Tiered Cache → 单键 KV latest → 选择器 → memo/Cache/KV/D1（v3 共享块单轨）。 */
 export async function readLiveClickConfigCached(
   env: Env,
   campaignId: string,
@@ -354,13 +209,14 @@ export async function readLiveClickConfigCached(
   if (memoFast.hit) return memoFast.config;
 
   if (!memoFast.skipSnapshotFastPath && defer && configL1SnapshotEnabled(env)) {
-    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo);
+    const snapFast = await trySnapshotFastPath(env, campaignId, cacheBase, state, observe, continent, colo, defer);
     if (snapFast)
       return serveL1Snapshot(
         env,
         campaignId,
         cacheBase,
         snapFast.snapshot,
+        snapFast.block,
         onSource,
         defer,
         snapFast.source,
@@ -396,6 +252,8 @@ export async function readLiveClickConfigCached(
       },
       observe,
       onSource,
+      continent,
+      colo,
     );
   const memo = memoGet(memoKey, ttlMs, swrMs, observe);
   if (memo) {

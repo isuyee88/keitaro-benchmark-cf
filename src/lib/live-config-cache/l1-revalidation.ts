@@ -1,7 +1,7 @@
 /**
  * @module live-config-cache/l1-revalidation
  * @description Colo-local L1 snapshot serving, TTL renewal, seeding, and throttled
- * background selector revalidation for live-config-cache.
+ * background selector revalidation for single-track `livecfg:v3` shared-block cache.
  */
 import type { Env } from "../../types";
 import { recordCacheOutcome } from "../cache-telemetry";
@@ -20,6 +20,8 @@ import {
   writeL1Snapshot,
   type LiveConfigL1Snapshot,
 } from "../live-config-l1";
+import { fetchTieredLiveConfigManifest, fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
+import { publishLiveConfigTieredSnapshot, resolveLiveConfigTieredOrigin } from "../livecfg-serve-token";
 import {
   epochMemo,
   getEpochRevision,
@@ -29,10 +31,10 @@ import {
   memoSet,
   setVersionMemo,
 } from "./memo-state";
-import { fetchTieredLiveConfigManifest, fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
-import { publishLiveConfigTieredSnapshot, resolveLiveConfigTieredOrigin } from "../livecfg-serve-token";
 import { readCampaignEpochEdgeCached, readVersionEdgeCached } from "./selectors";
-import { isLiveConfig, parseConfig, readApiJson } from "./ttl-and-codecs";
+import { isCampaignDecisionBlockV3, parseCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./shared-blocks";
+import { hydrateCampaignBlockV3, splitAndPublishSharedBlocksV3 } from "./shared-blocks-store";
+import { readApiJson } from "./ttl-and-codecs";
 import {
   epochScopedApiUrl,
   epochScopedNames,
@@ -44,21 +46,16 @@ import {
   type LiveConfigCacheSource,
 } from "./types";
 
+interface RevalidatedPayload {
+  config: NonNullable<LiveConfig>;
+  block: CampaignDecisionBlockV3;
+}
+
 /**
  * 快照命中后的后台选择器重验（`waitUntil`）：读权威 version+epoch，与快照对比；
  * 未变化/选择器不可用 → 什么都不做（调用方可续期旧快照）；
- * 变化 → 立即切换 memos、删除旧 L1/latest，并拉取新配置原地写回 L1 + `liveConfigMemo`；
+ * 变化 → 立即切换 memos、删除旧 L1/latest，并拉取新配置原地写回 L1（v3 瘦块）+ `liveConfigMemo`；
  * 回填失败则保留删除，让下一击走权威路径。
- * 按 `CONFIG_SELECTOR_MEMO_MS` 节流，避免每击都付一次 KV 读。
- *
- * @param env - Worker environment bindings.
- * @param campaignId - Campaign identifier.
- * @param cacheBase - Optional zone origin base URL for Cache API.
- * @param snapshot - Served L1 snapshot to validate against authoritative selectors.
- * @param defer - Optional `waitUntil` scheduler.
- * @param continent - Optional visitor continent hint.
- * @param colo - Optional executing Cloudflare PoP IATA code.
- * @returns Promise of revalidation outcome if scheduled, or `null` if throttled/unscheduled.
  */
 export function scheduleL1Revalidation(
   env: Env,
@@ -92,15 +89,21 @@ export function scheduleL1Revalidation(
 async function readFreshLatestForRevalidation(
   env: Env,
   campaignId: string,
+  cacheBase: string | undefined,
   version: string,
   token: string | null,
-): Promise<LiveConfig | null> {
+  continent?: string,
+  colo?: string,
+): Promise<RevalidatedPayload | null> {
   const cache = kv(env);
   if (!cache || typeof cache.get !== "function") return null;
   try {
     const raw = await cache.get(liveConfigLatestKey(campaignId));
-    const latest = raw ? parseL1Snapshot<LiveConfig>(JSON.parse(raw), isLiveConfig) : null;
-    if (latest && latest.version === version && latest.token === token) return latest.config;
+    const latest = raw ? parseL1Snapshot<CampaignDecisionBlockV3>(JSON.parse(raw), isCampaignDecisionBlockV3) : null;
+    if (latest && latest.version === version && latest.token === token) {
+      const hydrated = await hydrateCampaignBlockV3(env, version, latest.config, cacheBase, continent, colo);
+      if (hydrated) return { config: hydrated, block: latest.config };
+    }
   } catch {
     /* 读失败按未命中继续 */
   }
@@ -113,10 +116,18 @@ async function readFallbackConfigForRevalidation(
   cacheBase: string | undefined,
   version: string,
   token: string | null,
-): Promise<LiveConfig | null> {
+  continent?: string,
+  colo?: string,
+): Promise<RevalidatedPayload | null> {
   try {
-    const api = await readApiJson(epochScopedApiUrl(version, token, campaignId, cacheBase), isLiveConfig);
-    if (api) return api;
+    const apiBlock = await readApiJson(
+      epochScopedApiUrl(version, token, campaignId, cacheBase),
+      isCampaignDecisionBlockV3,
+    );
+    if (apiBlock) {
+      const hydrated = await hydrateCampaignBlockV3(env, version, apiBlock, cacheBase, continent, colo);
+      if (hydrated) return { config: hydrated, block: apiBlock };
+    }
   } catch {
     /* 继续下一层 */
   }
@@ -124,15 +135,21 @@ async function readFallbackConfigForRevalidation(
   if (cache && typeof cache.get === "function") {
     try {
       const { kvKey } = epochScopedNames(version, token, campaignId);
-      const hit = parseConfig(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
-      if (hit) return hit;
+      const kvBlock = parseCampaignDecisionBlockV3(await cache.get(kvKey, { cacheTtl: contentKvCacheTtlSeconds(env) }));
+      if (kvBlock) {
+        const hydrated = await hydrateCampaignBlockV3(env, version, kvBlock, cacheBase, continent, colo);
+        if (hydrated) return { config: hydrated, block: kvBlock };
+      }
     } catch {
       /* 继续下一层 */
     }
   }
   if (!env.DB) return null;
   try {
-    return await loadLiveClickConfig(env.DB, campaignId, "primary");
+    const loaded = await loadLiveClickConfig(env.DB, campaignId, "primary");
+    if (!loaded) return null;
+    const block = await splitAndPublishSharedBlocksV3(env, version, loaded, cacheBase);
+    return { config: loaded, block };
   } catch {
     return null;
   }
@@ -144,11 +161,13 @@ async function fetchConfigForRevalidation(
   cacheBase: string | undefined,
   version: string,
   token: string | null,
-): Promise<{ config: LiveConfig; latestFresh: boolean } | null> {
-  const latestConfig = await readFreshLatestForRevalidation(env, campaignId, version, token);
-  if (latestConfig) return { config: latestConfig, latestFresh: true };
-  const fallback = await readFallbackConfigForRevalidation(env, campaignId, cacheBase, version, token);
-  return fallback ? { config: fallback, latestFresh: false } : null;
+  continent?: string,
+  colo?: string,
+): Promise<(RevalidatedPayload & { latestFresh: boolean }) | null> {
+  const latest = await readFreshLatestForRevalidation(env, campaignId, cacheBase, version, token, continent, colo);
+  if (latest) return { ...latest, latestFresh: true };
+  const fallback = await readFallbackConfigForRevalidation(env, campaignId, cacheBase, version, token, continent, colo);
+  return fallback ? { ...fallback, latestFresh: false } : null;
 }
 
 async function readCurrentSelectorsForRevalidation(
@@ -179,21 +198,22 @@ async function refreshRevalidatedConfig(
   fromTiered: boolean,
   continent?: string,
   colo?: string,
-): Promise<{ config: LiveConfig; tieredFresh: boolean } | null> {
+): Promise<(RevalidatedPayload & { tieredFresh: boolean }) | null> {
   if (fromTiered) {
     const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
     if (snap && snap.version === version && snap.token === token) {
-      return { config: snap.config, tieredFresh: true };
+      const hydrated = await hydrateCampaignBlockV3(env, version, snap.config, cacheBase, continent, colo);
+      if (hydrated) return { config: hydrated, block: snap.config, tieredFresh: true };
     }
   }
-  const fetched = await fetchConfigForRevalidation(env, campaignId, cacheBase, version, token);
+  const fetched = await fetchConfigForRevalidation(env, campaignId, cacheBase, version, token, continent, colo);
   if (!fromTiered && !fetched?.latestFresh) {
     const cache = kv(env);
     if (cache && typeof cache.delete === "function") {
       await cache.delete(liveConfigLatestKey(campaignId)).catch(() => {});
     }
   }
-  return fetched ? { config: fetched.config, tieredFresh: false } : null;
+  return fetched ? { config: fetched.config, block: fetched.block, tieredFresh: false } : null;
 }
 
 async function revalidateL1Selector(
@@ -232,36 +252,24 @@ async function revalidateL1Selector(
   setVersionMemo({ at: doneAt, value: version });
   epochMemo.set(campaignId, { token, at: doneAt });
   memoSet(epochScopedNames(version, token, campaignId).memoKey, refreshed.config);
-  const freshSnap: LiveConfigL1Snapshot<LiveConfig> = { version, token, config: refreshed.config };
+  const freshSnap: LiveConfigL1Snapshot<CampaignDecisionBlockV3> = { version, token, config: refreshed.block };
   await Promise.all([
-    writeL1Snapshot<LiveConfig>(campaignId, cacheBase, freshSnap, configL1SnapshotTtlSeconds(env)),
+    writeL1Snapshot<CampaignDecisionBlockV3>(campaignId, cacheBase, freshSnap, configL1SnapshotTtlSeconds(env)),
     ...(refreshed.tieredFresh ? [] : [publishLiveConfigTieredSnapshot(env, campaignId, freshSnap).catch(() => false)]),
   ]);
   return "changed";
 }
 
 /**
- * L1 快照命中：把快照选择器与内容同时播种进本 isolate 的 memo（后续点击 0 I/O），并按节流触发后台权威重验。
- * 重验未变/选择器不可用 → 续期或补写旧快照；重验发现变化 → 由 `revalidateL1Selector` 原地替换 L1/memo
- * （回填失败保留删除），此处不再回写旧快照，避免回填与续期竞态覆盖新配置。
- * 仅在有 defer（302 热路径）时启用——无 executionCtx 的调用方仍走权威路径，避免无界陈旧。
- *
- * @param env - Worker environment bindings.
- * @param campaignId - Campaign identifier.
- * @param cacheBase - Optional zone origin base URL.
- * @param snapshot - Validated L1 or `latest` KV snapshot.
- * @param onSource - Optional source telemetry callback.
- * @param defer - `waitUntil` task scheduler.
- * @param source - Origin tier of the snapshot (`"l1"` or `"kv"`).
- * @param continent - Optional visitor continent hint.
- * @param colo - Optional executing Cloudflare PoP IATA code.
- * @returns The snapshot's {@link LiveConfig} payload.
+ * L1 快照命中：把快照选择器与水合后的完整内容播种进本 isolate 的 memo（后续点击 0 I/O），
+ * 并按节流触发后台权威重验。续期/补写只落盘 v3 瘦 `CampaignDecisionBlockV3`。
  */
 export function serveL1Snapshot(
   env: Env,
   campaignId: string,
   cacheBase: string | undefined,
   snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  block: CampaignDecisionBlockV3,
   onSource: ((source: LiveConfigCacheSource) => void) | undefined,
   defer: DeferTask,
   source: "l1" | "cache" | "kv" = "l1",
@@ -273,10 +281,15 @@ export function serveL1Snapshot(
   epochMemo.set(campaignId, { token: snapshot.token, at: now });
   memoSet(epochScopedNames(snapshot.version, snapshot.token, campaignId).memoKey, snapshot.config);
   const revalidation = scheduleL1Revalidation(env, campaignId, cacheBase, snapshot, defer, continent, colo);
+  const blockSnap: LiveConfigL1Snapshot<CampaignDecisionBlockV3> = {
+    version: snapshot.version,
+    token: snapshot.token,
+    config: block,
+  };
   const commitSnapshot = (): Promise<void> | null =>
     source === "kv" || source === "cache"
-      ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, snapshot.config)
-      : refreshL1SnapshotTtl(env, campaignId, cacheBase, snapshot);
+      ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, block)
+      : refreshL1SnapshotTtl(env, campaignId, cacheBase, blockSnap);
   if (revalidation) {
     defer(
       revalidation
@@ -299,14 +312,19 @@ function refreshL1SnapshotTtl(
   env: Env,
   campaignId: string,
   cacheBase: string | undefined,
-  snapshot: LiveConfigL1Snapshot<LiveConfig>,
+  snapshot: LiveConfigL1Snapshot<CampaignDecisionBlockV3>,
 ): Promise<void> | null {
   const intervalMs = (configL1SnapshotTtlSeconds(env) * 1000) / 2;
   const now = Date.now();
   const last = l1RefreshedAt.get(campaignId);
   if (last !== undefined && now - last < intervalMs) return null;
   l1RefreshedAt.set(campaignId, now);
-  return writeL1Snapshot<LiveConfig>(campaignId, cacheBase, snapshot, configL1SnapshotTtlSeconds(env)).catch(() => {});
+  return writeL1Snapshot<CampaignDecisionBlockV3>(
+    campaignId,
+    cacheBase,
+    snapshot,
+    configL1SnapshotTtlSeconds(env),
+  ).catch(() => {});
 }
 
 function l1SeedTask(
@@ -315,27 +333,19 @@ function l1SeedTask(
   cacheBase: string | undefined,
   version: string,
   token: string | null,
-  config: LiveConfig,
+  block: CampaignDecisionBlockV3,
 ): Promise<void> | null {
   if (!configL1SnapshotEnabled(env)) return null;
-  return writeL1Snapshot<LiveConfig>(
+  return writeL1Snapshot<CampaignDecisionBlockV3>(
     campaignId,
     cacheBase,
-    { version, token, config },
+    { version, token, config: block },
     configL1SnapshotTtlSeconds(env),
   ).catch(() => {});
 }
 
 /**
- * 在 Cache API / KV 命中路径上补写 colo-local L1 快照（fire-and-forget，不阻塞 302）。
- *
- * @param env - Worker environment bindings.
- * @param campaignId - Campaign identifier.
- * @param cacheBase - Optional zone origin base URL.
- * @param version - Global config version token.
- * @param token - Campaign epoch token.
- * @param config - Validated live click config.
- * @param defer - Optional `waitUntil` scheduler.
+ * 在 Cache API / KV 命中路径上补写 colo-local L1 快照（v3 瘦块，fire-and-forget，不阻塞 302）。
  */
 export function seedL1Snapshot(
   env: Env,
@@ -343,14 +353,14 @@ export function seedL1Snapshot(
   cacheBase: string | undefined,
   version: string,
   token: string | null,
-  config: LiveConfig,
+  block: CampaignDecisionBlockV3,
   defer: DeferTask | undefined,
   backfillTiered = false,
 ): void {
   if (!defer) return;
-  const task = l1SeedTask(env, campaignId, cacheBase, version, token, config);
+  const task = l1SeedTask(env, campaignId, cacheBase, version, token, block);
   if (task) defer(task);
   if (backfillTiered && configL1SnapshotEnabled(env) && resolveLiveConfigTieredOrigin(env)) {
-    defer(publishLiveConfigTieredSnapshot(env, campaignId, { version, token, config }).catch(() => false));
+    defer(publishLiveConfigTieredSnapshot(env, campaignId, { version, token, config: block }).catch(() => false));
   }
 }

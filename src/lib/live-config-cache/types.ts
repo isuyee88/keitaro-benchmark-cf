@@ -71,15 +71,15 @@ export const liveConfigVersionKey = "livecfg:v1:version";
  * @returns Versioned KV key string.
  */
 export const liveConfigCacheKey = (version: string, campaignId: string): string =>
-  `livecfg:v2:${version}:${campaignId}`;
+  `livecfg:v3:${version}:${campaignId}`;
 
 /**
- * Phase 3 单键稳定快照 KV 键：冷 colo 1 次 KV 读直接拿到 `{version, token, config}`，省去 2 轮串行往返。
+ * Phase 3 单键稳定快照 KV 键：冷 colo 1 次 KV 读直接拿到 `{version, token, config}`（v3 瘦 CampaignDecisionBlockV3）。
  *
  * @param campaignId - Campaign identifier.
  * @returns Latest snapshot KV key string.
  */
-export const liveConfigLatestKey = (campaignId: string): string => `livecfg:v2:latest:${campaignId}`;
+export const liveConfigLatestKey = (campaignId: string): string => `livecfg:v3:latest:${campaignId}`;
 
 /**
  * Builds the versioned KV cache key for a landing page's HTML payload.
@@ -152,7 +152,7 @@ export const NETWORK_OFFER_BATCH = 50;
  * @returns Synthetic Cache API URL.
  */
 export const configApiUrl = (version: string, campaignId: string, base = DEFAULT_CACHE_BASE): string =>
-  `${base}/__livecfg/v2/${version}/${campaignId}`;
+  `${base}/__livecfg/v3/${version}/${campaignId}`;
 
 /**
  * Builds the Cache API synthetic URL for a versioned landing HTML entry.
@@ -179,7 +179,7 @@ export function epochScopedNames(
   campaignId: string,
 ): { memoKey: string; kvKey: string } {
   return token
-    ? { memoKey: `${version}:${token}:${campaignId}`, kvKey: `livecfg:v2:${version}:${token}:${campaignId}` }
+    ? { memoKey: `${version}:${token}:${campaignId}`, kvKey: `livecfg:v3:${version}:${token}:${campaignId}` }
     : { memoKey: `${version}:${campaignId}`, kvKey: liveConfigCacheKey(version, campaignId) };
 }
 
@@ -194,7 +194,7 @@ export function epochScopedNames(
  */
 export function epochScopedApiUrl(version: string, token: string | null, campaignId: string, base?: string): string {
   return token
-    ? `${base ?? DEFAULT_CACHE_BASE}/__livecfg/v2/${version}/${token}/${campaignId}`
+    ? `${base ?? DEFAULT_CACHE_BASE}/__livecfg/v3/${version}/${token}/${campaignId}`
     : configApiUrl(version, campaignId, base);
 }
 

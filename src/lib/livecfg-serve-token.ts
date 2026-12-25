@@ -63,7 +63,7 @@ export function buildLiveConfigServeUrl(
 }
 
 export function liveConfigR2ObjectKey(campaignId: string, token: string): string {
-  return `__livecfg/${encodeURIComponent(campaignId)}-${token}.json`;
+  return `__livecfg/v3/${encodeURIComponent(campaignId)}-${token}.json`;
 }
 
 export function liveConfigManifestObjectKey(token: string): string {
@@ -269,23 +269,30 @@ async function putToAllBuckets(
  * (or legacy `LANDING_MEDIA` when regional bindings are absent).
  * Returns `true` only when all configured buckets succeed (partial failures return `false`).
  */
+export async function publishLiveConfigTieredJson(env: Env, objectKey: string, payload: unknown): Promise<boolean> {
+  const buckets = listLiveConfigBuckets(env);
+  if (buckets.length === 0 || !objectKey) return false;
+  try {
+    const opts: R2PutOptions = {
+      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
+    };
+    const { outcome } = await putToAllBuckets(buckets, objectKey, JSON.stringify(payload), opts);
+    return outcome.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function publishLiveConfigTieredSnapshot(
   env: Env,
   campaignId: string,
   snapshot: unknown,
 ): Promise<boolean> {
-  const buckets = listLiveConfigBuckets(env);
   const secret = env.CLICK_TOKEN_SECRET?.trim();
-  if (buckets.length === 0 || !secret || !campaignId) return false;
+  if (!secret || !campaignId) return false;
   try {
     const token = await liveConfigServeToken(secret, campaignId);
-    const key = liveConfigR2ObjectKey(campaignId, token);
-    const payload = JSON.stringify(snapshot);
-    const opts: R2PutOptions = {
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
-    };
-    const { outcome } = await putToAllBuckets(buckets, key, payload, opts);
-    return outcome.ok;
+    return await publishLiveConfigTieredJson(env, liveConfigR2ObjectKey(campaignId, token), snapshot);
   } catch {
     return false;
   }

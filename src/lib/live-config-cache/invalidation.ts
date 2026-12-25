@@ -13,6 +13,7 @@ import { publishLiveConfigManifest, purgeLiveConfigTieredUrls } from "../livecfg
 import { deleteCampaignMemoEntries, landingEpochMemo, offerEpochMemo, setVersionMemo } from "./memo-state";
 import { bumpLiveConfigVersion, prewarmCampaignConfig } from "./prewarm";
 import { bumpCampaignEpochWithToken, bumpEntityEpoch, readVersionForInvalidation } from "./selectors";
+import { clearSharedFlowMemosForIds } from "./memo-state";
 import {
   kv,
   landingEpochKey,
@@ -273,6 +274,23 @@ export async function invalidateConfigForEntity(
  * @param caller - Stable caller enum for structured logging on fallback.
  * @returns Promise that resolves once batch invalidation or fallback completes.
  */
+async function bumpEntityEpochsForInvalidation(env: Env, entity: string, ids: readonly string[]): Promise<boolean> {
+  if (entity === "offers") {
+    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
+    return ok.every(Boolean);
+  }
+  if (entity === "landings") {
+    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
+    return ok.every(Boolean);
+  }
+  if (entity === "flows") {
+    // SharedFlowBlockV3 is content-addressed (immutable per body hash): no epoch to bump; just drop isolate memos.
+    clearSharedFlowMemosForIds(ids);
+    return true;
+  }
+  return true;
+}
+
 export async function invalidateConfigForEntities(
   env: Env,
   entity: string,
@@ -300,12 +318,8 @@ export async function invalidateConfigForEntities(
     }
   }
   if (mergedCampaigns.size === 0) return;
-  if (entity === "offers") {
-    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, offerEpochMemo, offerEpochKey, id)));
-    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed", caller);
-  } else if (entity === "landings") {
-    const ok = await Promise.all(ids.map((id) => bumpEntityEpoch(env, landingEpochMemo, landingEpochKey, id)));
-    if (ok.some((v) => !v)) return conservativeInvalidationFallback(env, "entity-epoch-bump-failed", caller);
+  if (!(await bumpEntityEpochsForInvalidation(env, entity, ids))) {
+    return conservativeInvalidationFallback(env, "entity-epoch-bump-failed", caller);
   }
   await invalidateCampaigns(env, [...mergedCampaigns], caller);
 }
