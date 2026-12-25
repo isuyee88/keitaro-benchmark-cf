@@ -1,5 +1,5 @@
-import type { OfferMetadata } from "../../shared/offer-metadata";
-import { parseLandingRoutingRules } from "../../shared/landing-routing";
+import type { OfferMetadata } from "../../shared/offer-metadata-runtime";
+import { parseLandingRoutingRules } from "../../shared/landing-routing-runtime";
 import { listLandingsReferencingOffer } from "./campaign-offer-pool";
 import { invalidateKvKey } from "../infra/cache";
 import { offerConfigKey, readOfferPublicationRow, buildOfferConfig, type OfferConfig } from "./offer-config";

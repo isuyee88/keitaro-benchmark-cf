@@ -8,7 +8,7 @@ import { queryOne } from "../../infra/db";
 import { readClickContext } from "../../lib/click-context-store";
 import { extractConversionDimensions } from "../../lib/conversion-context";
 import { scopeConversionId, type ConversionOutboxRequest, type ConversionRecord } from "../../lib/conversions";
-import { capiSecretEnv, readCapiConfig, readCapiCurrency } from "../../lib/capi/config";
+import { capiSecretEnv, readCapiConfig, readCapiCurrency } from "../../lib/capi/runtime-config";
 import { buildCapiOutboxRequests, isUnifiedCapiOutboxEnabled } from "../../lib/postback-outbox-capi";
 import { convertAmount, loadFxRates } from "../../lib/fx-rates";
 import { resolveConversionPayout, type OfferPayoutPolicy } from "../../lib/offer-config";

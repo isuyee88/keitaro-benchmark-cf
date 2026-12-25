@@ -13,7 +13,7 @@ import {
   serializeOfferMetadata,
   type OfferMetadata,
   type OfferOutboundMode,
-} from "../../shared/offer-metadata";
+} from "../../shared/offer-metadata-runtime";
 
 export interface OfferConfig extends OfferLandingMetadata {
   offerId: string;

@@ -15,7 +15,13 @@ export const FORBIDDEN_WORKER_A_PATTERNS = [
   { id: "ua-parser-js", re: /(?:^|\/)node_modules\/ua-parser-js(?:\/|$)/, label: "ua-parser-js" },
   { id: "networks", re: /(?:^|\/)src\/modules\/networks(?:\/|$)/, label: "src/modules/networks" },
   { id: "report", re: /(?:^|\/)src\/routes\/report(?:\.[cm]?[jt]s|\/|$|-)/, label: "src/routes/report" },
-  { id: "cron", re: /(?:^|\/)src\/cron\.[cm]?[jt]s$/, label: "src/cron.ts" },
+  { id: "cron", re: /(?:^|\/)src\/cron(?:\.[cm]?[jt]s|\/|$)/, label: "src/cron" },
+  {
+    id: "ipdb-builder",
+    re: /(?:^|\/)src\/(?:lib\/(?:ip-dbs|ip-reputation-build)|routes\/ip-dbs)\.[cm]?[jt]s$/,
+    label: "IPDB raw fetcher/builder",
+  },
+  { id: "admin-routes", re: /(?:^|\/)src\/routes\/admin(?:\.[cm]?[jt]s|\/|$|-)/, label: "src/routes/admin" },
 ];
 
 function normalizeInputPath(raw) {
@@ -89,10 +95,11 @@ export function auditWorkerABundle({ inputs, totalBytes = 0, maxKib = 0 }) {
 }
 
 function parseCliArgs(argv) {
-  const opts = { metafile: "", sourcemap: "", bundle: "", maxKib: 0, json: false };
+  const opts = { entry: "", metafile: "", sourcemap: "", bundle: "", maxKib: 0, json: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--metafile") opts.metafile = argv[++i] ?? "";
+    if (arg === "--entry") opts.entry = argv[++i] ?? "";
+    else if (arg === "--metafile") opts.metafile = argv[++i] ?? "";
     else if (arg === "--sourcemap") opts.sourcemap = argv[++i] ?? "";
     else if (arg === "--bundle") opts.bundle = argv[++i] ?? "";
     else if (arg === "--max-kib") opts.maxKib = Number(argv[++i] ?? "0");
@@ -104,16 +111,37 @@ function parseCliArgs(argv) {
   return opts;
 }
 
-if (process.argv[1] && basename(process.argv[1]) === "check-worker-a-bundle.mjs") {
+async function bundleEntryInMemory(entry) {
+  const esbuild = await import("esbuild");
+  const result = await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    minify: true,
+    write: false,
+    metafile: true,
+    format: "esm",
+    target: "es2022",
+    external: ["cloudflare:workers", "node:*"],
+  });
+  return extractInputsFromMetafile(result.metafile);
+}
+
+async function runCli() {
   const opts = parseCliArgs(process.argv.slice(2));
-  if (!opts.metafile && !opts.sourcemap) {
-    console.error("Usage: node ops/scripts/dev/check-worker-a-bundle.mjs --metafile <file> | --sourcemap <file>");
+  if (!opts.entry && !opts.metafile && !opts.sourcemap) {
+    console.error(
+      "Usage: node ops/scripts/dev/check-worker-a-bundle.mjs --entry <file> | --metafile <file> | --sourcemap <file>",
+    );
     process.exit(1);
   }
 
-  let inputs = [];
+  let inputs;
   let totalBytes = 0;
-  if (opts.metafile) {
+  if (opts.entry) {
+    const extracted = await bundleEntryInMemory(opts.entry);
+    inputs = extracted.inputs;
+    totalBytes = extracted.totalBytes;
+  } else if (opts.metafile) {
     const parsed = JSON.parse(readFileSync(opts.metafile, "utf8"));
     const extracted = extractInputsFromMetafile(parsed);
     inputs = extracted.inputs;
@@ -139,4 +167,8 @@ if (process.argv[1] && basename(process.argv[1]) === "check-worker-a-bundle.mjs"
     }
   }
   if (!report.ok) process.exit(1);
+}
+
+if (process.argv[1] && basename(process.argv[1]) === "check-worker-a-bundle.mjs") {
+  void runCli();
 }
