@@ -305,16 +305,18 @@ describe("daily cron gate", () => {
     expect(isReconciliationDue(Date.parse("2026-11-15T05:15:00.000Z"))).toBe(false);
   });
 
-  it("due minute is reachable by every cron expression configured in wrangler.jsonc (#1185)", async () => {
-    // 守卫本质：fixed UTC minute 必须落在真实 `*/5` 槽上；旧 04:17 在 wrangler.jsonc 的 `*/5 * * * *` 下
-    // 永不触发（单测 mock 了 isReconciliationDue，所以只有读真实 cron 配置才能抓到这类漂移）。
+  it("due minute is reachable by every cron expression configured across wrangler configs (#1185)", async () => {
+    // 守卫本质：fixed UTC minute 必须落在真实 `*/5` 槽上；Stage 2B 起 Cron 迁至 wrangler.admin.jsonc，
+    // 合并检查 Worker A + Worker B 全部配置，同时守卫「全网仅一条唯一 cron（不双跑）」。
     // @ts-ignore Worker typecheck excludes Node types.
     const { readFileSync } = await import("node:fs");
-    const raw = readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "");
-    const match = raw.match(/"crons"\s*:\s*\[([^\]]*)\]/);
-    expect(match, "wrangler.jsonc 必须声明 triggers.crons").not.toBeNull();
-    const crons = [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    expect(crons.length).toBeGreaterThan(0);
+    const extractCrons = (file: string): string[] => {
+      const raw = readFileSync(file, "utf8").replace(/^\s*\/\/.*$/gm, "");
+      const match = raw.match(/"crons"\s*:\s*\[([^\]]*)\]/);
+      return [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    };
+    const crons = [...extractCrons("wrangler.jsonc"), ...extractCrons("wrangler.admin.jsonc")];
+    expect(crons.length, "wrangler.jsonc 或 wrangler.admin.jsonc 必须声明 triggers.crons").toBeGreaterThan(0);
     // 生产现网只允许单条 cron（免费档 cron 唯一落点原则，见 src/cron.ts）。
     expect(crons).toHaveLength(1);
     const dueUtcMs = Date.UTC(2026, 10, 15, RECONCILIATION_UTC_HOUR, RECONCILIATION_UTC_MINUTE);
