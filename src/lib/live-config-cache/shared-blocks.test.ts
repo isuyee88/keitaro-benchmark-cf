@@ -332,4 +332,56 @@ describe("livecfg:v3 multi-campaign deduplication, hydration, and invalidation",
     expect(nextVersion).toBeTruthy();
     expect(nextVersion).not.toBe("v1");
   });
+
+  it("cold-colo tiered snapshot overlaps GlobalRulesBlockV3 in parallel (1 RTT, no extra versioned fetch)", async () => {
+    resetLiveConfigCacheMemos();
+    const cfg = makeConfig("61", [makeFlow({ flowId: "86", campaignId: "61" })]);
+    const split = splitLiveConfigV3("v-par-1", cfg);
+    const fetchedUrls: string[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url.includes("/__livecfg/v3/global-latest-")) {
+        return new Response(JSON.stringify(split.globalBlock), { status: 200 });
+      }
+      if (url.includes("/__livecfg/v3/61-")) {
+        return new Response(JSON.stringify({ version: "v-par-1", token: "tok-61", config: split.campaignBlock }), {
+          status: 200,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const env = {
+        DB: {},
+        CLICK_TOKEN_SECRET: "test-secret",
+        LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.isuyee.com",
+      } as unknown as Env;
+      const failLoader = vi.fn(async () => {
+        throw new Error("should not hit D1");
+      });
+      const loaded = await readLiveClickConfigCached(
+        env,
+        "61",
+        "replica",
+        failLoader,
+        undefined,
+        undefined,
+        () => {},
+        undefined,
+        "NA",
+        "ORD",
+      );
+      expect(loaded).toEqual(cfg);
+      expect(failLoader).not.toHaveBeenCalled();
+      expect(fetchedUrls.some((u) => u.includes("/__livecfg/v3/61-"))).toBe(true);
+      expect(fetchedUrls.some((u) => u.includes("/__livecfg/v3/global-latest-"))).toBe(true);
+      // Must NOT issue a 2nd serial fetch for the versioned global block when global-latest matched!
+      expect(fetchedUrls.some((u) => u.includes("/__livecfg/v3/global-v-par-1-"))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

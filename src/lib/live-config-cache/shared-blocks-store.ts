@@ -6,7 +6,11 @@
  */
 import type { Env } from "../../types";
 import { contentKvCacheTtlSeconds } from "../env-tuning";
-import { fetchTieredSharedBlockJson } from "../livecfg-serve-fetch";
+import {
+  fetchTieredSharedBlockJson,
+  GLOBAL_RULES_LATEST_R2_SCOPE,
+  globalRulesLatestR2ObjectKey,
+} from "../livecfg-serve-fetch";
 import {
   liveConfigServeToken,
   publishLiveConfigTieredJson,
@@ -180,7 +184,9 @@ async function publishGlobalBlockOnce(
   cacheBase: string | undefined,
 ): Promise<void> {
   memoSetBounded(globalBlockMemo, version, block, GLOBAL_MEMO_MAX);
-  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  // GlobalRulesBlockV3 is keyed by immutable `version`; keep in colo-local Cache API for 24h
+  // (contentWriteTtlSeconds) instead of 5m so warm-colo L1 hits never re-fetch global rules.
+  const ttlSeconds = contentWriteTtlSeconds(env);
   const apiUrl = globalRulesApiUrl(version, cacheBase);
   const renewMs = externalRenewWindowMs(env);
 
@@ -196,9 +202,27 @@ async function publishGlobalBlockOnce(
           (tok) => globalRulesR2ObjectKey(version, tok),
           block,
         );
+        const secret = env.CLICK_TOKEN_SECRET?.trim();
+        if (secret) {
+          await liveConfigServeToken(secret, GLOBAL_RULES_LATEST_R2_SCOPE)
+            .then((tok) => publishLiveConfigTieredJson(env, globalRulesLatestR2ObjectKey(tok), block))
+            .catch(() => false);
+        }
         if (ok) markPublished(publishedGlobalVersions, version, GLOBAL_MEMO_MAX);
       });
   await Promise.all([apiTask, extTask]);
+}
+
+/** Seeds isolate L0 memo and schedules 24h colo-local Cache API backfill for a version-verified global block. */
+export function seedGlobalRulesBlockV3(
+  env: Env,
+  block: GlobalRulesBlockV3,
+  cacheBase: string | undefined,
+  defer?: DeferTask,
+): void {
+  memoSetBounded(globalBlockMemo, block.version, block, GLOBAL_MEMO_MAX);
+  const apiUrl = globalRulesApiUrl(block.version, cacheBase);
+  scheduleBackfill(writeApiJson(apiUrl, block, contentWriteTtlSeconds(env)), defer);
 }
 
 async function publishSharedFlowBlockOnce(
@@ -209,7 +233,8 @@ async function publishSharedFlowBlockOnce(
 ): Promise<void> {
   const mKey = sharedFlowMemoKey(version, entry.flowEpoch, entry.flowId);
   memoSetBounded(sharedFlowMemo, mKey, entry.block, SHARED_FLOW_MEMO_MAX);
-  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  // SharedFlowBlockV3 is content-addressed by immutable (version, flowEpoch, flowId); retain 24h in Cache API.
+  const ttlSeconds = contentWriteTtlSeconds(env);
   const apiUrl = sharedFlowApiUrl(version, entry.flowEpoch, entry.flowId, cacheBase);
   const renewMs = externalRenewWindowMs(env);
 
@@ -276,7 +301,7 @@ async function readGlobalRulesBlockV3(
   if (memo) return memo;
 
   return singleflight(`v3:global:${version}`, async () => {
-    const ttlSeconds = liveConfigCacheTtlSeconds(env);
+    const ttlSeconds = contentWriteTtlSeconds(env);
     const apiUrl = globalRulesApiUrl(version, cacheBase);
     const api = await readApiJson(apiUrl, isGlobalRulesBlockV3);
     if (api && api.version === version) {
@@ -336,7 +361,7 @@ async function readSharedFlowBlockV3(
   if (memo) return memo;
 
   return singleflight(`v3:sf:${mKey}`, async () => {
-    const ttlSeconds = liveConfigCacheTtlSeconds(env);
+    const ttlSeconds = contentWriteTtlSeconds(env);
     const apiUrl = sharedFlowApiUrl(version, flowEpoch, flowId, cacheBase);
     const api = await readApiJson(apiUrl, isSharedFlowBlockV3);
     if (api && api.flowId === flowId) {
