@@ -45,6 +45,8 @@
   "routes": [{ "pattern": "p.isuyee.com", "custom_domain": true }],
   // #1749 Phase 1：生产仅经自定义域 p.isuyee.com 接入 WAF，关闭 workers.dev 防绕过自定义域防护。
   "workers_dev": false,
+  // #1899 Stage 2B：Cron 已迁至 Worker B（wrangler.admin.jsonc），此处显式声明空数组让 Wrangler 清除旧触发器。
+  "triggers": { "crons": [] },
   "vars": {
     "TRACKER_ORIGIN": "https://p.isuyee.com",
     "LIVECFG_TIERED_ORIGIN": "https://cfg.isuyee.com",
