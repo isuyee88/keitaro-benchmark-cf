@@ -216,6 +216,17 @@ tag 为 `gh-<merge SHA>`；message 明确 `commit=… source=local pr=… releas
 
 对应实现：`.github/workflows/deploy.yml` 的 `gate` / `deploy` / `verify_active` 步骤和 Failure summary。`gate` 只处理 `workflow_run` 的阻塞任务 failure/cancelled；手动触发不经过该步骤。双模式判据见 `ops/scripts/dev/manual-release.mjs` 与 `ops/scripts/dev/local-release-evidence.mjs`。
 
+### 5.3 双 Worker 同步发布与防错配规则（#1899 / #1906）
+
+2026-12-25 起生产采用双 Worker 物理拆分（详见 [双 Worker 架构权威手册](../../docs/dual-worker-hot-path-architecture.md)）：
+
+- **Worker A（`keitaro-benchmark-cf`，`wrangler.jsonc`）**：数据面点击热路径（`src/index-click.ts`）与公网域 `p.isuyee.com`，边缘就近运行（无 Smart Placement、无 Cron），`/assets/*` 由边缘资产层零调用直出，未命中控制面路径经 `ADMIN_WORKER` Service Binding 转发至 Worker B。
+- **Worker B（`keitaro-benchmark-admin`，`wrangler.admin.jsonc`）**：控制面管理端 SPA、报表、对外 API 与唯一 Cron（`*/5 * * * *`），开启 Smart Placement 贴近 D1。
+- **强制同版资产同步**：`node ops/run.mjs deploy prod --yes` 在完成 Worker A 受保护发布与健康核验后，由 `ops/scripts/dev/sync-admin-worker-deploy.mjs` 使用本次构建的**同一份 `dist/client`** 自动同步发布 Worker B（相同 `gh-<sha>` tag 与 release provenance）。严禁只发 Worker A 不发 Worker B，或在旧依赖目录（如 Vite 7 与 Vite 8 混用）构建 Worker B，否则 Worker B 的 `index.html` 与 Worker A 的 `/assets/*` 哈希漂移会导致后台白屏无登录界面。
+- **Secret 与 Cron 归属**：
+  - `triggers.crons` 仅归属 `wrangler.admin.jsonc`（Worker B），严禁加回 `wrangler.jsonc`。
+  - 管理登录鉴权（`/api/admin/auth/login`）由 Worker B 执行；变更 `ADMIN_PASSWORD` / `JWT_SECRET` / `CLICK_TOKEN_SECRET` / `POSTBACK_SECRET` 等密钥时须同步更新 Worker B，避免只改 Worker A 导致登录失败或跨端验签不一致。
+
 ## 6. 并发、历史版本与恢复
 
 同一时刻只允许一个发布执行者。common-dir 锁防止同仓不同 worktree 并发发布，不是跨主机分布式锁；不得从本机和 Actions runner 同时发布。Actions 中的 `deploy.yml` 使用同一发布器及已授权的方案 C（见 §5.2），其失败不能授权本机重传。遗留锁必须先核查 owner、进程和 Cloudflare 状态，不自动抢锁。

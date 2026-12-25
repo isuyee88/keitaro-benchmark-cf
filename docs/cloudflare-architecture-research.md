@@ -1,5 +1,8 @@
 # Cloudflare 架构研究报告：Keitaro 级自托管流量跟踪器
 
+> [!NOTE]
+> **部分结论已由新架构取代（2026-12-25）**：本文撰写于 2026-11-03，其中「单 Worker 全量部署」「`ct3` token」「旧单体 KV 缓存」已被 Issue #1899 的**双 Worker 物理拆分（Worker A 数据面 + Worker B 控制面）、`livecfg:v3` 单轨共享块、`ipdb:flat:v4` 二进制快照与 `ClickEventSink` 异步落盘**取代。当前生产架构、参数归属与防错配规则请以 [**`docs/dual-worker-hot-path-architecture.md`**](dual-worker-hot-path-architecture.md) 为准。
+
 日期：2026-11-03。研究对象：Cloudflare Workers 平台上的 Click/Conversion/Reporting 三层架构。所有平台行为均已对照官方文档（developers.cloudflare.com，以 `/index.md` 版本核对），不确定处显式标注。
 
 **结论先行（ONE recommended stack）**：

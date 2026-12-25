@@ -1,7 +1,7 @@
 # 文档索引（docs/README.md）
 
-本索引列出 `docs/` 下**全部有效文档**：共 **163 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
-**最后核对**：2026-12-17 · **基线**：`04fdf49f` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
+本索引列出 `docs/` 下**全部有效文档**：共 **167 篇** `.md`（不含本文件；其中 `docs/archive/` 13 篇历史归档、`docs/reviews/` 30 篇评审、`docs/superpowers/` 12 篇 v2.1 架构决策/计划；运维 runbook 见「运维手册」分组与 `ops/runbook/`）。
+**最后核对**：2026-12-25 · **基线**：`29a7a86c` · 计数口径：排除本文件自身，含 `docs/archive/` 归档。
 
 > **维护规则**（权威来源：[AGENTS.md](../AGENTS.md) §9）
 > 1. 新增文档必须在本索引对应分组登记；
@@ -16,8 +16,9 @@
 
 | 文档 | 为什么先读 |
 |---|---|
-| [../README.md](../README.md) | 仓库是什么 / 不是什么、技术栈、快速开始 |
-| [../AGENTS.md](../AGENTS.md) | 操作契约；**§0 事实基线与已知偏差** 必须先读 |
+| [../README.md](../README.md) | 仓库是什么 / 不是什么、双 Worker 技术栈、快速开始 |
+| [dual-worker-hot-path-architecture.md](dual-worker-hot-path-architecture.md) | **双 Worker 拓扑、`livecfg:v3` 单轨共享块、`ipdb:flat:v4`、参数/Secret 归属与防错配清单（权威真源）** |
+| [../AGENTS.md](../AGENTS.md) | 操作契约；**硬边界、验证与发布门禁** 必须先读 |
 | [acceptance-contract.md](acceptance-contract.md) | 验收口径（302 P95、缓存精确失效、Flow 过滤、转化对账、CWV） |
 | [industry-benchmark.md](industry-benchmark.md) | 行业对标与平台预期 |
 | [reviews/audit-2026-12-10/SUMMARY.md](reviews/audit-2026-12-10/SUMMARY.md) | 最近一次全平台评审：7×P0 + 38×P1 + 四波路线 |
@@ -28,7 +29,7 @@
 
 | 区域 | 篇数 | 用途 |
 |---|---|---|
-| `docs/*.md` | 71 | 顶层：设计、契约、计划、审计记录（含本文件时 72） |
+| `docs/*.md` | 75 | 顶层：设计、契约、计划、审计记录（含本文件时 76） |
 | `docs/briefs/` | 3 | 任务简报 |
 | `docs/evidence/` | 8 | 运行期证据快照 |
 | `docs/parity/` | 20 | Keitaro 对标契约与验收卡片 |
@@ -155,7 +156,7 @@
 - [plans/2026-12-17-report-longtail-dimensions.md](plans/2026-12-17-report-longtail-dimensions.md) — **T4.2 #931 报表长尾维度容量测算与 expand-only 方案（待 owner 决策）**：AE/D1 现状、基数爆炸测算、方案对比与推荐路径
 - [plans/2026-12-17-e2e-blocking-and-lighthouse.md](plans/2026-12-17-e2e-blocking-and-lighthouse.md) — **T3.3 E2E 金路径阻塞化与登录态 Lighthouse 方案（待 owner 决策）**：现状门禁、前置条件、两步方案与回滚
 
-## 顶层文档（`docs/*.md`，71 篇，按字母序，不含本文件）
+## 顶层文档（`docs/*.md`，75 篇，按字母序，不含本文件）
 
 - [0057-users-reconcile-plan-2026-11-23.md](0057-users-reconcile-plan-2026-11-23.md)
 - [CHANGELOG.md](CHANGELOG.md)
@@ -184,6 +185,7 @@
 - [d1-retention-and-outbox-proposal.md](d1-retention-and-outbox-proposal.md)
 - [db-plan.md](db-plan.md)
 - [design-interaction-cloudflare-review-plan-2026-12-02.md](design-interaction-cloudflare-review-plan-2026-12-02.md)
+- [dual-worker-hot-path-architecture.md](dual-worker-hot-path-architecture.md) — **双 Worker 物理拆分、`livecfg:v3`、`ipdb:flat:v4` 与参数防错配权威说明（#1899）**
 - [e2e-strategy.md](e2e-strategy.md)
 - [engineering-scripts.md](engineering-scripts.md)
 - [fb-tiktok-capi-integration-plan-2026-11-23.md](fb-tiktok-capi-integration-plan-2026-11-23.md)
