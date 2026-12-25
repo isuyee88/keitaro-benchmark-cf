@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 // @ts-ignore Worker typecheck excludes Node types（与 src/lib/testing/sqlite-d1.ts 同约定）。
 const { readFileSync } = await import("node:fs");
 const config = readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "");
-const indexSource = readFileSync("src/index.ts", "utf8");
+const entryMatch = config.match(/"main"\s*:\s*"([^"]+)"/);
+const entryPath = entryMatch?.[1] ?? "src/index.ts";
+const indexSource = readFileSync(entryPath, "utf8");
 
 const declared = [...config.matchAll(/"class_name"\s*:\s*"([A-Za-z0-9_]+)"/g)].map((m) => m[1]);
 const sqliteClasses = [...config.matchAll(/"new_sqlite_classes"\s*:\s*\[([^\]]*)\]/g)].flatMap((m) =>
@@ -27,7 +29,7 @@ for (const m of indexSource.matchAll(/export\s*\{([^}]*)\}/g)) {
 }
 
 describe("Durable Object 入口导出契约", () => {
-  it("wrangler 声明的 class_name 全部在 src/index.ts 导出", () => {
+  it(`wrangler 声明的 class_name 全部在 ${entryPath} 导出`, () => {
     const unique = [...new Set(declared)];
     expect(unique.length).toBeGreaterThan(0);
     const missing = unique.filter((name) => !exported.has(name));

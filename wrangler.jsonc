@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "keitaro-benchmark-cf",
-  "main": "src/index.ts",
+  "main": "src/index-click.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   // #IPDB-Flat（方案 C）：Workers Caching 分层缓存（lower→upper tier 默认开启）。
@@ -159,6 +159,12 @@
     "POSTBACK_OPTIONAL_TID": "true",
   },
   // Cloudflare Flagship (`cf-track`) 秒级开关/灰度/A/B Test 绑定（env.FLAGS），不可达时自动降级到上面 vars。
+  "services": [
+    {
+      "binding": "ADMIN_WORKER",
+      "service": "keitaro-benchmark-admin",
+    },
+  ],
   "flagship": [
     {
       "binding": "FLAGS",
@@ -279,12 +285,8 @@
   // health 兜底报 unknown（src/routes/health.ts `ENVIRONMENT || "unknown"`），不再伪装 prod；
   // GHA 部署链 --var ENVIRONMENT:prod、previews 块 ENVIRONMENT=preview 各自显式覆盖不受影响。
   // 本地 wrangler dev 需要环境标识时走 .dev.vars（gitignored，不进仓库）。
-  // Cron 每 5 分钟触发（UTC），将闲时固定 Worker 请求与 D1 队列探测次数降低 5×（1440 → 288/天）；
-  // 高优 postback_outbox 已在转化入库时由 waitUntil 立即投递，Cron 仅作失败重试、监控与整点汇总兜底。
-  // 小时任务落点同步调整为分钟 5（原 7），与 5 分钟槽精确对齐。
-  "triggers": {
-    "crons": ["*/5 * * * *"],
-  },
+  // Cron（*/5 * * * *）已随 #1899 Stage 2B 迁移至 Worker B（wrangler.admin.jsonc / keitaro-benchmark-admin），
+  // 保持 Worker A 专注高频点击热路径且避免双跑。
   // CI-4（#77）Worker Previews：官方语义为「预发不继承以上生产绑定」，须在 previews 块逐项换绑——
   // D1/KV×3/AE dataset 各自指向预发资源（物理隔离）；DO 每个 Preview 自动独立 namespace（env 读取须重声明）；
   // routes/cron 只打生产（官方限制），预发仅经 workers.dev Preview URL 访问。
