@@ -723,6 +723,14 @@ describe("drain resolves deferred postback macros from click context", () => {
       expect(fetchMock.mock.calls[0][0] as string).toBe(
         "https://www.conversionpx.com/?id=1G79&value=0.07&token=ext-token-10",
       );
+      const persisted = (await db.prepare("SELECT state, url FROM postback_outbox").first()) as {
+        state: string;
+        url: string;
+      };
+      expect(persisted).toEqual({
+        state: "delivered",
+        url: "https://www.conversionpx.com/?id=1G79&value=0.07&token=ext-token-10",
+      });
     } finally {
       db.close();
     }
