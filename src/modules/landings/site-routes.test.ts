@@ -1,6 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 
 import { createLandingSiteRouter } from "./site-routes";
+import { renderSmartOfferDemoLanding } from "./smart-demo";
 import { unpackZip } from "../../lib/landing-site/zip";
 import { replaceLandingSite, readLandingSiteIndex, readSiteFile } from "../../lib/landing-site/store";
 import { buildZip } from "../../lib/testing/zip-fixture";
@@ -206,9 +207,12 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(reload && decoder.decode(reload)).toBe("v2");
   });
 
-  it("serves ad-compliant /smart-offer-demo with rich affiliate blocks and smart Sub ID injection", async () => {
+  it("serves ad-compliant /smart-offer-demo when demoHandler is mounted and omits it otherwise", async () => {
     const kv = makeKv();
-    const router = createLandingSiteRouter();
+    const slimRouter = createLandingSiteRouter();
+    expect((await request(slimRouter, kv, "http://tracker.example/smart-offer-demo")).status).toBe(404);
+
+    const router = createLandingSiteRouter({ demoHandler: renderSmartOfferDemoLanding });
     const res = await request(router, kv, "http://tracker.example/smart-offer-demo?click_id=demo_sub_2026");
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");

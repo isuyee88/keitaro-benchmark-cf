@@ -1,4 +1,4 @@
-import { parseModularContent, sanitizeRichHtml, type ModularContent } from "../../shared/landing-modular";
+import { parseModularContent, sanitizeRichHtml, type ModularContent } from "../../shared/landing-modular-runtime";
 import {
   escapeHtmlText,
   isSafeDisplayUrl,

@@ -15,7 +15,7 @@ import {
   platformCursor,
   readCapiConfig,
   readCapiCurrency,
-} from "./config";
+} from "./runtime-config";
 import { buildPlatformPayload, providerEndpoint } from "./payloads";
 import { createD1CapiStore } from "./store";
 import { isCapiPlatformPaused, readCapiCircuitBreakerState, recordCapiDispatchOutcome } from "../postback-anomaly";

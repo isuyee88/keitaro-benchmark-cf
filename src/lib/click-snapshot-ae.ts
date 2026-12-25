@@ -8,7 +8,6 @@
  */
 import type { Env } from "../types";
 import { clickAeDataset, clickAeTable } from "./ae-dataset";
-import { queryReport } from "./report";
 
 /** 统一 AE 归因回溯窗口（天）：覆盖最大归因窗口（90 天），确保历史转化也能补齐维度与出站宏。 */
 export const AE_ATTRIBUTION_LOOKBACK_DAYS = 90;
@@ -42,8 +41,8 @@ export async function fetchClickSnapshotRowsFromAe(
     params[`id${index}`] = id;
     return `$id${index}`;
   });
-  return queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, {
-    sql: `SELECT
+  const res = await env.ANALYTICS_SQL.query<Record<string, unknown>>({
+    query: `SELECT
             blob1 AS clickId,
             blob6 AS country,
             blob7 AS device,
@@ -60,4 +59,5 @@ export async function fetchClickSnapshotRowsFromAe(
           WHERE timestamp >= $since AND blob1 IN (${slots.join(", ")}) LIMIT 500`,
     params,
   });
+  return res?.data ?? [];
 }

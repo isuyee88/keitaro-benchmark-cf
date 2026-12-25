@@ -24,7 +24,7 @@ import {
   parseLandingRoutingRules,
   pickWeightedVariant,
   type LandingVariant,
-} from "../../shared/landing-routing";
+} from "../../shared/landing-routing-runtime";
 import { extractOfferIdsFromHtml, inlineOfferPlaceholders, loadOfferConfigsByIds } from "./landing-offer-inline";
 import { injectLandingRenderHooks } from "./landing-render-hooks";
 import { isProbeAllowedUrl } from "./offer-link-probe";

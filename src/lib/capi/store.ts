@@ -8,7 +8,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 
 import { queryAll } from "../../infra/db";
 import { batchInsertAdminLogs } from "../admin-logs";
-import { saveCapiPlatformCursor } from "./config";
+import { saveCapiPlatformCursor } from "./runtime-config";
 import { formatFbc, sanitizeSubIds } from "./payloads";
 import type { CapiConversionEventInput, CapiStore } from "./types";
 
