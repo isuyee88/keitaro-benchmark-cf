@@ -7,6 +7,7 @@ import {
   DEFAULT_CRON_TASK_TIMEOUT_MS,
   DEFAULT_ROLLUP_LOOKBACK_HOURS,
   backfillConversionIntervalMinutes,
+  clickRawContextMode,
 } from "./lib/env-tuning";
 import { loadRuntimeSettings } from "./lib/runtime-settings";
 import { configuredCapiSecretEnv } from "./lib/postback-outbox-capi";
@@ -92,6 +93,7 @@ export async function batchQueueHasLiveWork(db: D1Database | undefined, sqls: re
 }
 
 async function runConversionContextWave(env: Env): Promise<void> {
+  if (!env.CLICK_CONTEXT_DO || clickRawContextMode(env) === "off") return;
   try {
     const contexts = await drainConversionContexts(env);
     if (contexts.attempted) console.log({ event: "conversion-context", ...contexts });

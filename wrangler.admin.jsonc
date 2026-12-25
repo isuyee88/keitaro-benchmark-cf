@@ -39,6 +39,7 @@
     "LANDING_DELIVERY_PUBLISHER": "1",
     "EDGE_FP_INJECTION": "true",
     "CLICK_CONTEXT_CLEANUP_ENABLED": "true",
+    "CLICK_RAW_CONTEXT_MODE": "off",
     "CLICK_CONFIG_CACHE_TTL": "300",
     "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
     "CONFIG_SELECTOR_MEMO_MS": "5000",
@@ -139,6 +140,17 @@
   ],
   "triggers": {
     "crons": ["*/5 * * * *"],
+  },
+  "queues": {
+    "producers": [{ "binding": "PLACEMENT_TELEMETRY_QUEUE", "queue": "keitaro-placement-telemetry" }],
+    "consumers": [
+      {
+        "queue": "keitaro-placement-telemetry",
+        "max_batch_size": 25,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+      },
+    ],
   },
   "previews": {
     "version_metadata": { "binding": "CF_VERSION_METADATA" },

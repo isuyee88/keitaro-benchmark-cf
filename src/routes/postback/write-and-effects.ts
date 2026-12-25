@@ -11,6 +11,7 @@ import { buildCapacityWritebackFromDb, writeCapacityCache } from "../../lib/capa
 import { drainConversionContexts } from "../../lib/conversion-context";
 import { backfillConversionDimensions } from "../../lib/conversion-dimensions-backfill";
 import { AttributionConflictError, writePostbackConversion, type ConversionRecord } from "../../lib/conversions";
+import { clickRawContextMode } from "../../lib/env-tuning";
 import { configuredCapiSecretEnv } from "../../lib/postback-outbox-capi";
 import { drainPostbackOutbox } from "../../lib/postback-outbox";
 import { createAeMacroContextResolver } from "../../lib/click-macro-context-ae";
@@ -55,16 +56,19 @@ export async function hydrateConversionContext(
 ): Promise<"do" | "ae"> {
   const drain = deps.drainContexts ?? drainConversionContexts;
   const backfill = deps.backfillDimensions ?? backfillConversionDimensions;
-  try {
-    const summary = await drain(env, {
-      limit: 1,
-      campaignId: rec.campaignId,
-      clickId: rec.clickId,
-      allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
-    });
-    if (summary.resolved > 0) return "do";
-  } catch {
-    console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+  const skipDo = clickRawContextMode(env) === "off" || (!deps.drainContexts && !env.CLICK_CONTEXT_DO);
+  if (!skipDo) {
+    try {
+      const summary = await drain(env, {
+        limit: 1,
+        campaignId: rec.campaignId,
+        clickId: rec.clickId,
+        allowCollectingData: runtime.privacy.allowCollectingData && runtime.privacySnapshotConfirmed === true,
+      });
+      if (summary.resolved > 0) return "do";
+    } catch {
+      console.warn({ event: "conversion-context", error: "resolution-unavailable" });
+    }
   }
   try {
     await backfill(env, { conversionId: rec.conversionId });
@@ -153,12 +157,10 @@ export async function persistPostbackAndScheduleEffects(
   const env = c.env;
   const { rec, requests, destinationUrls } = settled;
   try {
-    const { inserted, changes, attribution, transitionRejected, currentStatus } = await writePostbackConversion(
-      env.DB,
-      rec,
-      requests,
-      runtime.conversionTypes,
-    );
+    const skipContextJob = clickRawContextMode(env) === "off";
+    const { inserted, changes, attribution, transitionRejected, currentStatus } = skipContextJob
+      ? await writePostbackConversion(env.DB, rec, requests, runtime.conversionTypes, { skipContextJob: true })
+      : await writePostbackConversion(env.DB, rec, requests, runtime.conversionTypes);
     if (transitionRejected) {
       return responders.rejectWith200(
         400,
