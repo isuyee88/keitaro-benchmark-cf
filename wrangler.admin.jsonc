@@ -137,6 +137,9 @@
       "simple": { "limit": 600, "period": 60 },
     },
   ],
+  "triggers": {
+    "crons": ["*/5 * * * *"],
+  },
   "previews": {
     "version_metadata": { "binding": "CF_VERSION_METADATA" },
     "observability": {
