@@ -39,6 +39,11 @@ function isSpaOrAssetRequest(method: string, path: string): boolean {
   return true;
 }
 
+function isAdminBlockedByPolicy(policy: HostPolicy | undefined, path: string): boolean {
+  if (!policy?.matched || !policy.served || policy.adminDashboardAllowed) return false;
+  return !isAssetPath(path) && !isServicePath(path);
+}
+
 async function forwardToAdminWorker(
   adminWorker: NonNullable<Env["ADMIN_WORKER"]>,
   rawRequest: Request,
@@ -77,6 +82,28 @@ async function serveFromAssets(
     statusText: assetRes.statusText,
     headers,
   });
+}
+
+async function forwardControlPlaneRequest(
+  env: Env,
+  rawRequest: Request,
+  path: string,
+  policy: HostPolicy | undefined,
+): Promise<Response | null> {
+  const assets = isSpaOrAssetRequest(rawRequest.method, path) ? env.ASSETS : undefined;
+  if (!env.ADMIN_WORKER) {
+    return assets ? serveFromAssets(assets, rawRequest, policy) : null;
+  }
+  try {
+    const res = await forwardToAdminWorker(env.ADMIN_WORKER, rawRequest, policy);
+    if (res.status === 503 && assets) {
+      return serveFromAssets(assets, rawRequest, policy);
+    }
+    return res;
+  } catch (err) {
+    if (assets) return serveFromAssets(assets, rawRequest, policy);
+    throw err;
+  }
 }
 
 clickApp.use("*", requestLogger);
@@ -166,32 +193,10 @@ clickApp.notFound(async (c) => {
   const url = new URL(c.req.url);
   const path = url.pathname;
   const isProbe = !isLocalViteDevModuleRequest(url, c.env) && isLikelyProbeNotFoundPath(path);
-  if (isProbe) {
-    return c.json({ ok: false, status: 404 }, 404);
-  }
   const policy = c.get("hostPolicy");
-  if (policy?.matched && policy.served && !policy.adminDashboardAllowed && !isAssetPath(path) && !isServicePath(path)) {
+  if (isProbe || isAdminBlockedByPolicy(policy, path)) {
     return c.json({ ok: false, status: 404 }, 404);
   }
-  const adminWorker = c.env.ADMIN_WORKER;
-  const assets = c.env.ASSETS;
-  const canFallbackToAssets = Boolean(assets && isSpaOrAssetRequest(c.req.method, path));
-  if (!adminWorker) {
-    if (canFallbackToAssets && assets) {
-      return serveFromAssets(assets, c.req.raw, policy);
-    }
-    return c.json({ ok: false, status: 404 }, 404);
-  }
-  try {
-    const res = await forwardToAdminWorker(adminWorker, c.req.raw, policy);
-    if (res.status === 503 && canFallbackToAssets && assets) {
-      return serveFromAssets(assets, c.req.raw, policy);
-    }
-    return res;
-  } catch (err) {
-    if (canFallbackToAssets && assets) {
-      return serveFromAssets(assets, c.req.raw, policy);
-    }
-    throw err;
-  }
+  const forwarded = await forwardControlPlaneRequest(c.env, c.req.raw, path, policy);
+  return forwarded ?? c.json({ ok: false, status: 404 }, 404);
 });
