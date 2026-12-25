@@ -60,7 +60,7 @@ describe("shared Flow attachment API", () => {
 
     remove.mockClear();
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(200);
-    expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v2:current:2"]]);
+    expect(remove.mock.calls).toEqual([["flows:2"], ["livecfg:v3:current:2"]]);
     expect(await (await call("GET", "/api/admin/flows/10/attach")).json()).toEqual({ ok: true, campaigns: ["1"] });
     expect((await call("DELETE", "/api/admin/flows/10/attach/2")).status).toBe(404);
   });

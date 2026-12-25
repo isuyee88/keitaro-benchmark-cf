@@ -58,3 +58,22 @@ export {
   invalidateConfigForEntity,
   invalidateLiveClickConfig,
 } from "./live-config-cache/invalidation";
+
+export {
+  globalRulesApiUrl,
+  globalRulesCacheKey,
+  hydrateLiveConfigV3,
+  isCampaignDecisionBlockV3,
+  isGlobalRulesBlockV3,
+  isSharedFlowBlockV3,
+  sharedFlowApiUrl,
+  sharedFlowCacheKey,
+  splitLiveConfigV3,
+  type CampaignDecisionBlockV3,
+  type FlowSlotV3,
+  type GlobalRulesBlockV3,
+  type SharedFlowBlockV3,
+  type SharedFlowBodyV3,
+  type SharedFlowRefV3,
+  type SplitLiveConfigResultV3,
+} from "./live-config-cache/shared-blocks";

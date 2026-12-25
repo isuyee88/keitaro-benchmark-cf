@@ -56,6 +56,8 @@ export interface FlowConfig {
   /** Flow 级自定义 Bot UA 字面规则（JSON 文本数组，每项 { pattern, enabled, comment }）；
    *  null/undefined/空 = 无自定义模式，只用全局判定。 */
   customBotUaPatterns?: string | null;
+  /** 收藏 Flow 标记（is_favourite=1，如全站 Bot 防护 Flow）：供 livecfg:v3 提取为独立 SharedFlowBlockV3 共享块。 */
+  isFavourite?: boolean;
 }
 
 export function campaignFlowsKey(campaignId: string): string {
@@ -115,6 +117,7 @@ export function toFlowConfig(row: Record<string, unknown>): FlowConfig {
     ...(typeof row.custom_bot_ua_patterns === "string" && row.custom_bot_ua_patterns !== ""
       ? { customBotUaPatterns: row.custom_bot_ua_patterns }
       : {}),
+    ...(Number(row.is_favourite) === 1 ? { isFavourite: true } : {}),
     ...(typeof row.created_at === "string" ? { createdAt: row.created_at } : {}),
   };
 }

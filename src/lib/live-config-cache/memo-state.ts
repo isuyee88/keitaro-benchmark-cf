@@ -12,6 +12,7 @@ import {
   type LiveConfig,
   type ObserveConfigCache,
 } from "./types";
+import type { GlobalRulesBlockV3, SharedFlowBlockV3 } from "./shared-blocks";
 
 /**
  * 单 isolate 内容 memo：键已含 version+epoch，命中即零 KV/D1 往返。
@@ -36,9 +37,18 @@ export const landingTier = new CachedReader<LandingHtmlValue>({
   layer: "live-config",
 });
 
-/** 单 isolate 的 Landing / Offer 代次 memo（一致性守卫，按 configSelectorMemoMs 刷新，默认 5s）。 */
+/** 单 isolate 的 Landing / Offer / SharedFlow 代次 memo（一致性守卫，按 configSelectorMemoMs 刷新，默认 5s）。 */
 export const landingEpochMemo = new Map<string, { token: string | null; at: number }>();
 export const offerEpochMemo = new Map<string, { token: string | null; at: number }>();
+
+/** 单 isolate 的 v3 全局规则共享块 L0 memo（按 version 索引，全 isolate 所有 Campaign 共享，0ms 命中）。 */
+export const globalBlockMemo = new Map<string, { savedAt: number; block: GlobalRulesBlockV3 }>();
+/** 单 isolate 的 v3 收藏 Flow 共享块 L0 memo（按 version[:flowHash]:flowId 索引）。 */
+export const sharedFlowMemo = new Map<string, { savedAt: number; block: SharedFlowBlockV3 }>();
+/** 单 isolate 写端去重表（带时间戳与容量上限，按半 TTL 续期，防过期后无法自愈与无界增长）。 */
+export const publishedGlobalVersions = new Map<string, number>();
+export const publishedSharedFlows = new Map<string, number>();
+export const publishedSharedApiUrls = new Map<string, number>();
 
 /** 单 isolate 冷回源 singleflight：同 key 并发只回源一次（防击穿，削 900ms 尖峰）。 */
 export const inFlight = new Map<string, Promise<unknown>>();
@@ -121,10 +131,32 @@ export function bumpEpochRevision(): void {
 export function clearMemosOnBump(nextVersion: string | null): void {
   versionMemo = { at: Date.now(), value: nextVersion };
   liveConfigMemo.clear();
+  globalBlockMemo.clear();
+  sharedFlowMemo.clear();
+  publishedGlobalVersions.clear();
+  publishedSharedFlows.clear();
+  publishedSharedApiUrls.clear();
   landingTier.invalidateAll();
   epochMemo.clear();
   landingEpochMemo.clear();
   offerEpochMemo.clear();
+}
+
+/** 清理指定 Flow ID 关联的 SharedFlow L0 memo 与写端去重标记（Flow 编辑后强制重发布）。 */
+export function clearSharedFlowMemosForIds(flowIds: readonly string[]): void {
+  const idSet = new Set(flowIds);
+  for (const key of [...sharedFlowMemo.keys()]) {
+    const fid = key.slice(key.lastIndexOf(":") + 1);
+    if (idSet.has(fid)) sharedFlowMemo.delete(key);
+  }
+  for (const key of [...publishedSharedFlows.keys()]) {
+    const fid = key.slice(key.lastIndexOf(":") + 1);
+    if (idSet.has(fid)) publishedSharedFlows.delete(key);
+  }
+  for (const url of [...publishedSharedApiUrls.keys()]) {
+    const fid = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+    if (idSet.has(fid)) publishedSharedApiUrls.delete(url);
+  }
 }
 
 /**
@@ -145,6 +177,11 @@ export function deleteCampaignMemoEntries(version: string, campaignId: string): 
  */
 export function resetLiveConfigCacheMemos(): void {
   liveConfigMemo.clear();
+  globalBlockMemo.clear();
+  sharedFlowMemo.clear();
+  publishedGlobalVersions.clear();
+  publishedSharedFlows.clear();
+  publishedSharedApiUrls.clear();
   landingTier.invalidateAll();
   versionMemo = null;
   epochMemo.clear();

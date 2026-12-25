@@ -6,7 +6,8 @@
 
 import type { Context } from "hono";
 import type { Env } from "../../types";
-import { writeClickDataPoint, type ClickAnalyticsRow } from "../../lib/ae";
+import type { ClickAnalyticsRow } from "../../lib/ae";
+import { createClickEventSink, createClickFactEventV1 } from "../../lib/click-event-sink";
 import { collectClickMark, d7ZeroSignal } from "../../lib/click-telemetry";
 import { batchInsertAdminLogs } from "../../lib/admin-logs";
 import { enrichClickRowWithIpReputation } from "../../lib/click-route-helpers";
@@ -280,8 +281,9 @@ export function writeClickAnalytics(
 ): void {
   if (state.options.dryRun) return;
   const { performance: perfMeta, cache } = buildPerformanceAndCacheMeta(state, routeReadyMs);
+  const sink = createClickEventSink(state.env);
   const persist = (value: ClickAnalyticsRow) =>
-    writeClickDataPoint(state.env.CLICK_AE, { ...value, performance: { ...perfMeta, cache } });
+    sink.emit(createClickFactEventV1({ ...value, performance: { ...perfMeta, cache } }));
   emitD7ZeroCacheSignal(state, row);
 
   if (deferIpdbEnrichment(state, row, persist)) return;

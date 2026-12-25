@@ -57,10 +57,11 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
       version: "v1",
       token: "ep1",
       config: {
+        v: 3,
+        kind: "campaign",
         campaign: { id: "59", name: "Test", status: "active" },
         campaignConfig: { defaultOfferId: null },
         flows: [],
-        runtimeSettings: {},
         sourceAliases: {},
       },
     };
@@ -120,10 +121,11 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
       version: "v3",
       token: "ep3",
       config: {
+        v: 3,
+        kind: "campaign",
         campaign: { id: "59", name: "Test", status: "active" },
         campaignConfig: { defaultOfferId: null },
         flows: [],
-        runtimeSettings: {},
         sourceAliases: {},
       },
     };
@@ -168,10 +170,11 @@ describe("livecfg-serve-token & R2 tiered snapshot", () => {
       version: "v2",
       token: "ep2",
       config: {
+        v: 3,
+        kind: "campaign",
         campaign: { id: "59", name: "Test", status: "active" },
         campaignConfig: { defaultOfferId: null },
         flows: [],
-        runtimeSettings: {},
         sourceAliases: {},
       },
     };

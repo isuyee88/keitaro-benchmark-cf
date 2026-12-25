@@ -1,7 +1,8 @@
 /**
  * @module livecfg-serve-fetch
- * @description Cold-colo HTTP fetch client for the R2-backed Smart Tiered Cache snapshot
- * and version manifest (`LIVECFG_TIERED_ORIGIN/__livecfg/...`).
+ * @description Cold-colo HTTP fetch client for the R2-backed Smart Tiered Cache snapshot,
+ * shared v3 blocks (`GlobalRulesBlockV3`, `SharedFlowBlockV3`), and version manifest
+ * (`LIVECFG_TIERED_ORIGIN/__livecfg/...`).
  */
 import type { Env } from "../types";
 import { parseL1Snapshot, type LiveConfigL1Snapshot } from "./live-config-l1";
@@ -14,8 +15,7 @@ import {
   TIERED_CACHE_TTL_SEC,
   type LiveConfigTieredManifest,
 } from "./livecfg-serve-token";
-import { isLiveConfig } from "./live-config-cache/ttl-and-codecs";
-import type { LiveConfig } from "./live-config-cache/types";
+import { isCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./live-config-cache/shared-blocks";
 
 /**
  * Cold cross-continent Tiered Cache fills (e.g. SA/GRU -> WNAM cfg-us) can take 900-1300ms;
@@ -36,7 +36,28 @@ async function fetchTieredJson(url: string): Promise<unknown> {
 }
 
 /**
- * Fetches a campaign's live config snapshot through the nearest regional R2 custom domain backed by
+ * Fetches an immutable v3 shared block JSON object (`GlobalRulesBlockV3` or `SharedFlowBlockV3`)
+ * through the nearest regional R2 Smart Tiered Cache origin.
+ */
+export async function fetchTieredSharedBlockJson<T>(
+  env: Env,
+  objectKey: string,
+  validate: (value: unknown) => value is T,
+  continent?: string,
+  colo?: string,
+): Promise<T | null> {
+  const origin = resolveLiveConfigTieredOrigin(env, continent, colo);
+  if (!origin || !objectKey || typeof fetch !== "function") return null;
+  try {
+    const raw = await fetchTieredJson(`${origin.replace(/\/$/, "")}/${objectKey}`);
+    return raw && validate(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches a campaign's slim v3 decision snapshot through the nearest regional R2 custom domain backed by
  * Cloudflare Smart Tiered Cache (10-minute edge cache + 24h SWR, 0s negative cache on 4xx/5xx).
  */
 export async function fetchTieredLiveConfigSnapshot(
@@ -44,14 +65,14 @@ export async function fetchTieredLiveConfigSnapshot(
   campaignId: string,
   continent?: string,
   colo?: string,
-): Promise<LiveConfigL1Snapshot<LiveConfig> | null> {
+): Promise<LiveConfigL1Snapshot<CampaignDecisionBlockV3> | null> {
   const secret = env.CLICK_TOKEN_SECRET?.trim();
   const origin = resolveLiveConfigTieredOrigin(env, continent, colo);
   if (!secret || !origin || typeof fetch !== "function") return null;
   try {
     const token = await liveConfigServeToken(secret, campaignId);
     const raw = await fetchTieredJson(buildLiveConfigTieredUrl(origin, campaignId, token));
-    return raw ? parseL1Snapshot<LiveConfig>(raw, isLiveConfig) : null;
+    return raw ? parseL1Snapshot<CampaignDecisionBlockV3>(raw, isCampaignDecisionBlockV3) : null;
   } catch {
     return null;
   }

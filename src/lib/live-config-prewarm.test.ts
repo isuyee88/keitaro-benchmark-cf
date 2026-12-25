@@ -88,10 +88,11 @@ describe("prewarmActiveCampaignConfigs", () => {
     expect(loadLiveClickConfigMock).toHaveBeenCalledTimes(2);
     // 走 primary 读最新配置（预热必须拿权威值）
     expect(loadLiveClickConfigMock.mock.calls.every((c) => c[2] === "primary")).toBe(true);
-    expect(kv.store.has("livecfg:v2:vA:64")).toBe(true);
-    expect(kv.store.has("livecfg:v2:vA:61")).toBe(true);
-    expect(kv.store.has("livecfg:v2:latest:64")).toBe(true);
-    expect(kv.store.has("livecfg:v2:latest:61")).toBe(true);
+    expect(kv.store.has("livecfg:v3:global:vA")).toBe(true);
+    expect(kv.store.has("livecfg:v3:vA:64")).toBe(true);
+    expect(kv.store.has("livecfg:v3:vA:61")).toBe(true);
+    expect(kv.store.has("livecfg:v3:latest:64")).toBe(true);
+    expect(kv.store.has("livecfg:v3:latest:61")).toBe(true);
     expect(caches.store.has(l1SnapshotUrl("64", "https://p.isuyee.com"))).toBe(true);
     expect(caches.store.has(l1SnapshotUrl("61", "https://p.isuyee.com"))).toBe(true);
   });

@@ -13,11 +13,14 @@ import {
   readLiveConfigVersion,
   readCampaignEpoch,
   resetLiveConfigCacheMemos,
+  globalRulesApiUrl,
+  globalRulesCacheKey,
   liveConfigCacheKey,
   liveConfigEpochKey,
   landingHtmlCacheKey,
   liveConfigLatestKey,
   liveConfigVersionKey,
+  splitLiveConfigV3,
   type LiveConfig,
   type LiveConfigCacheSource,
   type LandingHtmlValue,
@@ -71,6 +74,12 @@ async function seedVersion(kv: MemKv, token: string): Promise<void> {
   await kv.cache.put(liveConfigVersionKey, token);
 }
 
+async function seedKvConfigV3(kv: MemKv, version: string, campaignId: string, config: LiveConfig): Promise<void> {
+  const split = splitLiveConfigV3(version, config!);
+  await kv.cache.put(globalRulesCacheKey(version), JSON.stringify(split.globalBlock));
+  await kv.cache.put(liveConfigCacheKey(version, campaignId), JSON.stringify(split.campaignBlock));
+}
+
 /** Cache API 注入/清理（globalThis.caches.open）。 */
 function fakeCaches() {
   const store = new Map<string, Response>();
@@ -103,7 +112,7 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
   it("命中 KV 不调用 loader、回报 kv", async () => {
     const { kv, env } = makeEnv();
     await seedVersion(kv, "vA");
-    await kv.cache.put(liveConfigCacheKey("vA", "1"), JSON.stringify(cfg()));
+    await seedKvConfigV3(kv, "vA", "1", cfg());
     const t = tracked();
     const loader = vi.fn(async () => {
       throw new Error("不应触发 D1 loader");
@@ -118,6 +127,7 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
     const { kv, env } = makeEnv();
     await seedVersion(kv, "vA");
     const value = cfg();
+    const expectedSplit = splitLiveConfigV3("vA", value!);
     const result = await readLiveClickConfigCached(
       env,
       "2",
@@ -126,8 +136,13 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
     );
     expect(result).toEqual(value);
     expect(kv.putMock).toHaveBeenCalledWith(
+      globalRulesCacheKey("vA"),
+      JSON.stringify(expectedSplit.globalBlock),
+      expect.objectContaining({ expirationTtl: 3600 }),
+    );
+    expect(kv.putMock).toHaveBeenCalledWith(
       liveConfigCacheKey("vA", "2"),
-      JSON.stringify(value),
+      JSON.stringify(expectedSplit.campaignBlock),
       expect.objectContaining({ expirationTtl: 3600 }),
     );
   });
@@ -255,7 +270,7 @@ describe("readLiveClickConfigCached（config 缓存）", () => {
   it("版本 bump 后旧 key 不再命中 → 新版本回源一次 → 再次命中", async () => {
     const { kv, env } = makeEnv();
     await seedVersion(kv, "v1");
-    await kv.cache.put(liveConfigCacheKey("v1", "11"), JSON.stringify(cfg()));
+    await seedKvConfigV3(kv, "v1", "11", cfg());
     const loader = vi.fn(async () => cfg());
     expect(await readLiveClickConfigCached(env, "11", "replica", loader)).toEqual(cfg()); // v1 命中
     expect(loader).not.toHaveBeenCalled();
@@ -414,9 +429,14 @@ describe("Cache API L1", () => {
     const { kv, env } = makeEnv();
     await seedVersion(kv, "vA");
     const { api } = fakeCaches();
+    const split = splitLiveConfigV3("vA", cfg()!);
     await api.put(
-      `https://livecfg.internal/__livecfg/v2/vA/C2`,
-      new Response(JSON.stringify(cfg()), { headers: { "cache-control": "max-age=60" } }),
+      globalRulesApiUrl("vA"),
+      new Response(JSON.stringify(split.globalBlock), { headers: { "cache-control": "max-age=60" } }),
+    );
+    await api.put(
+      `https://livecfg.internal/__livecfg/v3/vA/C2`,
+      new Response(JSON.stringify(split.campaignBlock), { headers: { "cache-control": "max-age=60" } }),
     );
     const loader = vi.fn(async () => {
       throw new Error("不应回源");
@@ -437,7 +457,7 @@ describe("Cache API L1", () => {
     await seedVersion(kv, "vA");
     const { api } = fakeCaches();
     await api.put(
-      `https://livecfg.internal/__livecfg/v2/vA/C3`,
+      `https://livecfg.internal/__livecfg/v3/vA/C3`,
       new Response("not-json", { headers: { "cache-control": "max-age=60" } }),
     );
     const value = cfg();
@@ -448,7 +468,7 @@ describe("Cache API L1", () => {
       vi.fn(async () => value),
     );
     expect(result).toEqual(value);
-    expect(api.delete).toHaveBeenCalledWith(`https://livecfg.internal/__livecfg/v2/vA/C3`);
+    expect(api.delete).toHaveBeenCalledWith(`https://livecfg.internal/__livecfg/v3/vA/C3`);
   });
 
   it("Cache API match 抛错 → 静默回源", async () => {
@@ -663,9 +683,7 @@ describe("#622 dependency classification: complete-empty / complete non-empty / 
     }),
   ];
   const seedThree = (kv: ReturnType<typeof memKv>, extra: string[] = []) =>
-    Promise.all(
-      ["A", "B", "C", ...extra].map((cid) => kv.cache.put(liveConfigCacheKey("v1", cid), JSON.stringify(cfg()))),
-    );
+    Promise.all(["A", "B", "C", ...extra].map((cid) => seedKvConfigV3(kv, "v1", cid, cfg())));
   /** seedVersion 也 put 版本键：物理版本写入一律用该计数差值与调用前快照核对，勿低估为零。 */
   const versionPutCount = (kv: ReturnType<typeof memKv>) =>
     kv.putMock.mock.calls.filter(([k]) => k === liveConfigVersionKey).length;
@@ -1154,7 +1172,7 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     return { source: t.sources.at(-1), defaultOfferId: campaign?.default_offer_id ?? null };
   };
   const epochOf = (kv: MemKv, campaignId: string) => (kv.store.get(liveConfigEpochKey(campaignId)) ?? "").trim();
-  const currentKvKey = (kv: MemKv, campaignId: string) => `livecfg:v2:v1:${epochOf(kv, campaignId)}:${campaignId}`;
+  const currentKvKey = (kv: MemKv, campaignId: string) => `livecfg:v3:v1:${epochOf(kv, campaignId)}:${campaignId}`;
 
   it("定向失效后受影响 Campaign 立即新值（旧热 Cache API 不再命中）；无关键保留 memo，版本不 bump", async () => {
     const { kv, env } = makeEnv({ DB: refs("A") });
@@ -1180,8 +1198,8 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     expect(kv.store.has(liveConfigCacheKey("v1", "C"))).toBe(true);
     expect(kv.store.get(liveConfigVersionKey)).toBe("v1");
     const newMatches = api.match.mock.calls.slice(apiMatchBefore).map(([u]) => String(u));
-    expect(newMatches.some((u) => u.includes(`/v2/v1/${epochOf(kv, "A")}/A`))).toBe(true);
-    expect(newMatches.some((u) => u.endsWith("/v2/v1/A"))).toBe(false);
+    expect(newMatches.some((u) => u.includes(`/v3/v1/${epochOf(kv, "A")}/A`))).toBe(true);
+    expect(newMatches.some((u) => u.endsWith("/v3/v1/A"))).toBe(false);
   });
 
   it("迟到旧 loader 回填后新请求不回退；当前代 KV 保持新值", async () => {
@@ -1295,7 +1313,7 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     const loader = async (_db: unknown, id: string) => snap(id, targets.get(id)!);
     await readAs(env, "A", loader as never);
     const urls = api.put.mock.calls.map(([u]) => String(u));
-    expect(urls.some((u) => u.startsWith("https://livecfg.internal/__livecfg/v2/v1/"))).toBe(true);
+    expect(urls.some((u) => u.startsWith("https://livecfg.internal/__livecfg/v3/v1/"))).toBe(true);
     // 真实轮换：保存 → 新代次；独立 isolate（清 memo/Cache）用另一个允许 origin 读取，必须命中新键而非旧热值。
     targets.set("A", "22");
     const { invalidateConfigForEntity } = await import("./live-config-cache");
@@ -1307,7 +1325,7 @@ describe("#630 定向失效代次化键（本地契约）", () => {
     const afterOrigin = await readAs(env, "A", loader as never, "https://allowed.invalid");
     expect(afterOrigin).toEqual({ source: "d1", defaultOfferId: "22" });
     const withOrigin = api.put.mock.calls.map(([u]) => String(u));
-    expect(withOrigin.some((u) => u.startsWith(`https://allowed.invalid/__livecfg/v2/v1/${epochOf(kv, "A")}/`))).toBe(
+    expect(withOrigin.some((u) => u.startsWith(`https://allowed.invalid/__livecfg/v3/v1/${epochOf(kv, "A")}/`))).toBe(
       true,
     );
   });

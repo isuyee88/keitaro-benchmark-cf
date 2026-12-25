@@ -7,29 +7,7 @@ import type { Env } from "../../types";
 import { contentKvCacheTtlSeconds } from "../env-tuning";
 import { readCacheJson, writeCacheJson } from "../livecfg-cache-store";
 import { getRuntimeTunablesSync } from "../runtime-tunables";
-import { DEFAULT_TTL_SECONDS, MAX_TTL_SECONDS, type LandingHtmlValue, type LiveConfig } from "./types";
-
-/**
- * 形状校验：只认完整的路由图；半成品/空对象视为无效 → 回源 D1。
- *
- * @param value - Unknown parsed JSON value.
- * @returns `true` if `value` is a valid {@link LiveConfig} object.
- */
-export function isLiveConfig(value: unknown): value is LiveConfig {
-  if (!value || typeof value !== "object") return false;
-  const o = value as Record<string, unknown>;
-  return (
-    !!o.campaign &&
-    typeof o.campaign === "object" &&
-    !!o.campaignConfig &&
-    typeof o.campaignConfig === "object" &&
-    Array.isArray(o.flows) &&
-    !!o.runtimeSettings &&
-    typeof o.runtimeSettings === "object" &&
-    !!o.sourceAliases &&
-    typeof o.sourceAliases === "object"
-  );
-}
+import { DEFAULT_TTL_SECONDS, MAX_TTL_SECONDS, type LandingHtmlValue } from "./types";
 
 /**
  * Type guard for {@link LandingHtmlValue} payloads.
@@ -41,23 +19,6 @@ export function isLandingValue(value: unknown): value is LandingHtmlValue {
   if (!value || typeof value !== "object") return false;
   const o = value as Record<string, unknown>;
   return typeof o.available === "boolean" && (typeof o.html === "string" || o.html === null);
-}
-
-/**
- * Parses and validates a serialized {@link LiveConfig} JSON string.
- *
- * @param raw - Raw JSON string from KV or cache.
- * @returns Validated {@link LiveConfig}, or `null` if missing or malformed.
- */
-export function parseConfig(raw: string | null | undefined): LiveConfig | null {
-  if (raw === null || raw === undefined || raw === "") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  return isLiveConfig(parsed) ? parsed : null;
 }
 
 /**
@@ -97,7 +58,7 @@ export function liveConfigCacheTtlSeconds(env: Pick<Env, "CLICK_CONFIG_CACHE_TTL
  * 读侧始终用 `contentKvCacheTtlSeconds(env)`（未显式配置时默认 3600s）作为 `cacheTtl`，
  * 写侧过期必须不短于它——否则「读侧按 24h 缓存、写侧 5 分钟就过期」，低流量 colo 仍会回中心 KV。
  * 只用于版本化键（换版本/代次即换 key，延长旧键过期不增加可见陈旧）；**不得用于无版本键**
- * （`livecfg:v2:latest:<campaignId>` 必须保持基础 config TTL）。同时夹住 KV expirationTtl 平台下限 60s。
+ * （`livecfg:v3:latest:<campaignId>` 必须保持基础 config TTL）。同时夹住 KV expirationTtl 平台下限 60s。
  *
  * @param env - Environment bindings with TTL configuration.
  * @returns KV `expirationTtl` in seconds (minimum 60s).
