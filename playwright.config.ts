@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// E2E 冒烟：对构建产物跑 `vite preview`（与生产同源的 Worker + SPA 路由）。
+// E2E 冒烟：对构建产物跑本地双 Worker 预览（Worker A + ADMIN_WORKER Worker B，与生产同源）。
 // FE1 起扩展为 shell/report/CRUD 全矩阵。
 // CI-4（#77）：设 PLAYWRIGHT_BASE_URL 环境变量 → e2e 直打 CF Preview URL（A4：route-mock/storageState
 // 跨 origin 可行性），此时不起本地 webServer；storageState 的 localStorage 注入 origin 跟随该 URL
@@ -120,7 +120,7 @@ export default defineConfig({
     : REMOTE
       ? undefined
       : {
-          command: "npm run preview -- --port 8787",
+          command: "node ops/scripts/dev/preview-dual-worker.mjs --port 8787",
           url: "http://localhost:8787/api/health",
           reuseExistingServer: !process.env.CI,
           timeout: 90_000,
