@@ -3,16 +3,24 @@ import { normalizeIpDbSettings } from "../../shared/ip-db-sources";
 import { readIpIndexStatus, rebuildIpReputationIndex } from "./ip-reputation-build";
 import { parseBucket } from "./ip-reputation-index";
 import { IPDB_FLAT_KEY, IPDB_FLAT_META_KEY, decodeFlatSnapshot } from "./ip-reputation-flat";
+import {
+  IPDB_FLAT_BINARY_KEY,
+  IPDB_FLAT_BINARY_VERSION_PREFIX,
+  decodeFlatSnapshotBinary,
+} from "./ip-reputation-flat-binary";
 import { readD1Bucket } from "./ip-index-d1";
 import { createTestD1 } from "./testing/sqlite-d1";
 
 class MemoryKV {
-  readonly values = new Map<string, string>();
+  readonly values = new Map<string, string | ArrayBuffer>();
   readonly ttls = new Map<string, number | undefined>();
-  async get(key: string): Promise<string | null> {
-    return this.values.get(key) ?? null;
+  async get(key: string, options?: { type?: string }): Promise<string | ArrayBuffer | null> {
+    const value = this.values.get(key);
+    if (value === undefined) return null;
+    if (options?.type === "arrayBuffer") return value instanceof ArrayBuffer ? value : null;
+    return typeof value === "string" ? value : null;
   }
-  async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
+  async put(key: string, value: string | ArrayBuffer, options?: { expirationTtl?: number }): Promise<void> {
     this.values.set(key, value);
     this.ttls.set(key, options?.expirationTtl);
   }
@@ -58,26 +66,37 @@ describe("rebuildIpReputationIndex", () => {
     expect(result.sources["iplogs-firehol-abusers"]).toBeUndefined();
 
     expect(kv.values.get("ipdb:idx:gen")).toBe("gen-test");
-    const tor = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:171"));
+    const tor = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:171") as string | undefined);
     expect(tor.map((entry) => [entry.n, entry.c, entry.r])).toEqual([["171.25.193.25", "tor", "tor:exit"]]);
-    const vpn = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:45"));
+    const vpn = parseBucket(kv.values.get("ipdb:idx:gen-test:v4:45") as string | undefined);
     expect(vpn.map((entry) => entry.r)).toEqual(["vpn:mullvad"]);
-    expect(JSON.parse(kv.values.get("ipdb:idx:gen-test:asn:hosting") ?? "[]")).toEqual([16509]);
+    expect(JSON.parse((kv.values.get("ipdb:idx:gen-test:asn:hosting") as string) ?? "[]")).toEqual([16509]);
     // #IPDB-Flat（方案 C）：周更 + keep-last-good，索引/快照 TTL 放宽到 30 天。
     expect(kv.ttls.get("ipdb:idx:gen-test:v4:171")).toBe(30 * 86_400);
-    // 扁平合并快照（固定键 + 版本化键 + 小 meta），供 L0 内存匹配与 Workers Caching/SWR 分层读取。
-    expect(result.flatKeysWritten).toBe(3);
+    // 扁平合并快照（v4 二进制 fixed/versioned + v3 JSON fixed/versioned + 小 meta = 5 键）。
+    expect(result.flatKeysWritten).toBe(5);
     expect(result.flatBytes).toBeGreaterThan(0);
-    const flat = decodeFlatSnapshot(kv.values.get(IPDB_FLAT_KEY));
+    const flatBin = decodeFlatSnapshotBinary(kv.values.get(IPDB_FLAT_BINARY_KEY) as ArrayBuffer | undefined);
+    expect(flatBin).not.toBeNull();
+    expect(flatBin?.v).toBe(4);
+    expect(flatBin?.generation).toBe("gen-test");
+    expect(flatBin?.asn).toEqual({ hosting: [16509], vpn: [] });
+    expect(flatBin?.v4Count).toBeGreaterThan(0);
+    expect(kv.ttls.get(IPDB_FLAT_BINARY_KEY)).toBe(30 * 86_400);
+    expect(
+      decodeFlatSnapshotBinary(kv.values.get(`${IPDB_FLAT_BINARY_VERSION_PREFIX}gen-test`) as ArrayBuffer | undefined),
+    ).not.toBeNull();
+    const flat = decodeFlatSnapshot(kv.values.get(IPDB_FLAT_KEY) as string | undefined);
     expect(flat).not.toBeNull();
     expect(flat?.generation).toBe("gen-test");
     expect(flat?.asn).toEqual({ hosting: [16509], vpn: [] });
     expect(flat?.v4.length).toBeGreaterThan(0);
     expect(kv.ttls.get(IPDB_FLAT_KEY)).toBe(30 * 86_400);
-    expect(JSON.parse(kv.values.get(IPDB_FLAT_META_KEY) ?? "{}")).toMatchObject({
+    expect(JSON.parse((kv.values.get(IPDB_FLAT_META_KEY) as string) ?? "{}")).toMatchObject({
       v: 3,
       generation: "gen-test",
       builtAt: "2026-11-25T08:00:00.000Z",
+      binBytes: result.flatBytes,
     });
     expect(result.d1Written).toBe(0); // 未传 DB → 不双写
   });
@@ -92,8 +111,8 @@ describe("rebuildIpReputationIndex", () => {
       generation: "empty",
     });
     expect(result.keysWritten).toBe(1); // 仅 meta
-    // 空索引仍写入空扁平快照（3 键：fixed/versioned/meta），读侧回退分桶/视为 unclassified。
-    expect(result.flatKeysWritten).toBe(3);
+    // 空索引仍写入空扁平快照（5 键：v4 bin fixed/versioned + v3 json fixed/versioned + meta），读侧回退分桶/视为 unclassified。
+    expect(result.flatKeysWritten).toBe(5);
     expect(result.buckets).toEqual({ v4: 0, v6: 0 });
     expect(kv.values.get("ipdb:idx:gen")).toBe("empty");
   });

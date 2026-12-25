@@ -192,7 +192,7 @@ async function prepareValidatedClickEntry(
   logSystem: (entry: ClickSystemLogEntry) => void,
 ) {
   const { c, header } = state;
-  const t0Handle = startT0IpPrefetch(state, ip);
+  const t0Handle = startT0IpPrefetch(state, ip, entryPayload.campaignId);
   const cfgPhase = await loadEntryConfigPhase(state, entryPayload, logSystem);
   if (!cfgPhase.ok) return { ok: false as const, response: cfgPhase.response };
   const { entryPayload: resolvedPayload, live, entryTokenOffer, entryCampaignCfg, entryFlows, runtime } = cfgPhase;

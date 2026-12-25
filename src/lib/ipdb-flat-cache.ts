@@ -4,7 +4,7 @@
 //   L0 isolate memo（本文件；SWR：过期先返回旧快照，后台刷新）
 //   → Workers Caching lower-tier（本 colo，自动）
 //   → Workers Caching upper-tier（全局共享，自动；冷 colo 不再直接回 KV 中心）
-//   → origin：IpdbSnapshot entrypoint（仅全层 miss 时运行，读 KV `ipdb:flat:v3`）
+//   → origin：IpdbSnapshot entrypoint（仅全层 miss 时运行，读 KV `ipdb:flat:v4` 二进制主路 / `ipdb:flat:v3` JSON 回退）
 //   → KV 兜底（ctx.exports 不可用/本地测试/entrypoint 失败时直读）
 //
 // SWR 由两处共同完成：
@@ -14,15 +14,16 @@
 // 周更（IPDB 更新频率=周，可接受陈旧窗口=周）：重建闸门默认 168h；快照 max-age 24h + SWR 7d；
 // 即更新后最多约 1 天自然可见（或重建后主动 purge），origin 故障时最多再陈旧 7 天。
 import type { Env } from "../types";
-import { readKvText, readKvTextStatus } from "../infra/cache";
+import { readKvArrayBufferStatus, readKvText, readKvTextStatus } from "../infra/cache";
 import { clickIpdbReadMode, contentKvCacheTtlSeconds } from "./env-tuning";
 import {
   IPDB_FLAT_KEY,
   IPDB_FLAT_META_KEY,
   decodeFlatSnapshot,
-  type FlatIpSnapshot,
+  type AnyFlatIpSnapshot,
   type FlatSnapshotMeta,
 } from "./ip-reputation-flat";
+import { IPDB_FLAT_BINARY_KEY, decodeFlatSnapshotBinary } from "./ip-reputation-flat-binary";
 
 export const IPDB_FLAT_L0_TTL_DEFAULT_SEC = 3_600;
 export const IPDB_FLAT_L0_SWR_DEFAULT_SEC = 7 * 86_400;
@@ -40,12 +41,22 @@ export interface FlatSnapshotExports {
 
 type FlatEnv = Pick<Env, "IP_DB_CACHE" | "CLICK_CONFIG_KV_CACHE_TTL_SEC"> & {
   CLICK_IPDB_READ_MODE?: string;
+  IPDB_FLAT_FORMAT?: string;
   IPDB_REBUILD_INTERVAL_HOURS?: string;
   IPDB_FLAT_L0_TTL_SEC?: string;
   IPDB_FLAT_L0_SWR_SEC?: string;
   IPDB_FLAT_CACHE_MAX_AGE_SEC?: string;
   IPDB_FLAT_CACHE_SWR_SEC?: string;
 };
+
+/** 扁平快照格式偏好：默认 bin（v4 二进制优先，缺键自动回退 v3 JSON）；设 json 一键回退旧路径。 */
+export function ipdbFlatFormat(env: Partial<Pick<FlatEnv, "IPDB_FLAT_FORMAT">> = {}): "bin" | "json" {
+  return String(env.IPDB_FLAT_FORMAT ?? "")
+    .trim()
+    .toLowerCase() === "json"
+    ? "json"
+    : "bin";
+}
 
 function intFrom(raw: unknown, fallback: number, min: number, max: number): number {
   const n = Number(raw);
@@ -80,7 +91,21 @@ export function ipdbFlatCacheHeaders(
   return { "cache-control": value };
 }
 
-/** 直读 KV 当前快照（entrypoint origin / 兜底路径共用）。 */
+/** 直读 KV 当前二进制快照（v4 ArrayBuffer；entrypoint origin / 兜底路径共用）。 */
+export async function readFlatSnapshotBinaryRaw(
+  env: Pick<FlatEnv, "IP_DB_CACHE" | "CLICK_CONFIG_KV_CACHE_TTL_SEC">,
+): Promise<ArrayBuffer | null> {
+  if (!env.IP_DB_CACHE || typeof env.IP_DB_CACHE.get !== "function") return null;
+  try {
+    const cacheTtl = Math.min(86_400, Math.max(60, contentKvCacheTtlSeconds(env as never)));
+    const res = await readKvArrayBufferStatus(env.IP_DB_CACHE, IPDB_FLAT_BINARY_KEY, { cacheTtl });
+    return res.status === "hit" ? res.value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 直读 KV 当前 JSON 快照（v3 兼容；entrypoint origin / 兜底路径共用）。 */
 export async function readFlatSnapshotRaw(
   env: Pick<FlatEnv, "IP_DB_CACHE" | "CLICK_CONFIG_KV_CACHE_TTL_SEC">,
 ): Promise<string | null> {
@@ -94,7 +119,7 @@ export async function readFlatSnapshotRaw(
   }
 }
 
-let snapshotMemo: { snapshot: FlatIpSnapshot; at: number } | null = null;
+let snapshotMemo: { snapshot: AnyFlatIpSnapshot; at: number } | null = null;
 let snapshotInFlight: Promise<FlatSnapshotLoadResult | null> | null = null;
 let lastSnapshotSource: FlatSnapshotSource = "miss";
 let metaMemo: { meta: FlatSnapshotMeta | null; at: number } | null = null;
@@ -107,28 +132,51 @@ export function resetFlatSnapshotMemo(): void {
   metaMemo = null;
 }
 
+async function fetchFromEntrypoint(
+  entrypoint: NonNullable<FlatSnapshotExports["IpdbSnapshot"]>,
+  path: "/__ipdb/flat-bin" | "/__ipdb/flat",
+): Promise<FlatSnapshotLoadResult | null> {
+  if (typeof entrypoint.fetch !== "function") return null;
+  try {
+    const response = await entrypoint.fetch(new Request(`https://ipdb.internal${path}`, { method: "GET" }));
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    const snapshot: AnyFlatIpSnapshot | null = contentType.includes("octet-stream")
+      ? decodeFlatSnapshotBinary(await response.arrayBuffer())
+      : decodeFlatSnapshot(await response.text());
+    if (!snapshot) return null;
+    const cacheStatus = response.headers.get("cf-cache-status") ?? undefined;
+    return { snapshot, source: "cache", ...(cacheStatus ? { cacheStatus } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchFlatSnapshot(
   env: FlatEnv,
   exports: FlatSnapshotExports | null | undefined,
 ): Promise<FlatSnapshotLoadResult | null> {
-  // 1) Workers Caching 入口（tiered lower→upper→origin；入口自身读 KV 并带 SWR 头）。
+  const preferBin = ipdbFlatFormat(env) === "bin";
+  // 1) Workers Caching 入口（tiered lower→upper→origin；v4 二进制优先，缺键平滑回退 v3 JSON）。
   // 保留 receiver（ctx.exports.IpdbSnapshot）调用，不裸取函数引用，避免原生代理方法丢失 this。
   const entrypoint = exports?.IpdbSnapshot;
   if (entrypoint && typeof entrypoint.fetch === "function") {
-    try {
-      const response = await entrypoint.fetch(new Request("https://ipdb.internal/__ipdb/flat", { method: "GET" }));
-      if (response.ok) {
-        const snapshot = decodeFlatSnapshot(await response.text());
-        if (snapshot) {
-          const cacheStatus = response.headers.get("cf-cache-status") ?? undefined;
-          return { snapshot, source: "cache", ...(cacheStatus ? { cacheStatus } : {}) };
-        }
-      }
-    } catch {
-      /* Workers Caching/loopback 不可用 → 直读 KV 兜底。 */
+    if (preferBin) {
+      const binHit = await fetchFromEntrypoint(entrypoint, "/__ipdb/flat-bin");
+      if (binHit) return binHit;
     }
+    const jsonHit = await fetchFromEntrypoint(entrypoint, "/__ipdb/flat");
+    if (jsonHit) return jsonHit;
   }
-  // 2) KV 兜底（本地/单测/入口失败）。
+  // 2) KV 兜底（本地/单测/入口失败；v4 二进制优先，缺失自动回退 v3 JSON）。
+  if (preferBin) {
+    const binRaw = await readFlatSnapshotBinaryRaw(env);
+    const binSnap = decodeFlatSnapshotBinary(binRaw);
+    if (binSnap) return { snapshot: binSnap, source: "kv" };
+  }
   const raw = await readFlatSnapshotRaw(env);
   const snapshot = decodeFlatSnapshot(raw);
   if (snapshot) return { snapshot, source: "kv" };
@@ -158,7 +206,7 @@ async function refreshFlatSnapshot(
 }
 
 export interface FlatSnapshotLoadResult {
-  snapshot: FlatIpSnapshot;
+  snapshot: AnyFlatIpSnapshot;
   source: FlatSnapshotSource;
   /** Workers Caching 的 `Cf-Cache-Status`（HIT/MISS/STALE/UPDATING…；仅 source=cache 时有）。 */
   cacheStatus?: string;

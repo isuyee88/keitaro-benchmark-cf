@@ -1,7 +1,7 @@
 // ip-reputation-build.ts —— 从 KV 原始文件重建 IP 信誉分桶索引（代际切换）。
 // 写序：先写全部数据键 → 最后写 ipdb:idx:gen 指针；旧代键靠 TTL 自动过期，不做显式删除。
 import type { Env } from "../types";
-import { readKvJson, readKvText, writeKvText } from "../infra/cache";
+import { readKvJson, readKvText, writeKvArrayBuffer, writeKvText } from "../infra/cache";
 import { writeD1Buckets, type IpBucketRow } from "./ip-index-d1";
 import type { DbLike } from "../infra/db";
 import type { IpDbSettings } from "../../shared/ip-db-sources";
@@ -15,6 +15,11 @@ import {
   flatSnapshotMeta,
   serializeFlatSnapshot,
 } from "./ip-reputation-flat";
+import {
+  IPDB_FLAT_BINARY_KEY,
+  IPDB_FLAT_BINARY_VERSION_PREFIX,
+  encodeFlatSnapshotBinary,
+} from "./ip-reputation-flat-binary";
 
 // #IPDB-Flat（方案 C）：周更 + 可接受陈旧窗口=周；索引/快照/指针 TTL 放宽到 30 天（keep-last-good），
 // 避免 7 天 TTL 与周更周期贴死导致重建稍延迟就整代失效。写序仍为「数据键 → 扁平快照 → 指针最后」。
@@ -148,7 +153,7 @@ async function dualWriteD1Buckets(
   }
 }
 
-/** #IPDB-Flat（方案 C）：写扁平合并快照（固定当前键 + 版本化键 + 小 meta）；失败抛错 → 指针不切换。 */
+/** #IPDB-Flat（#1899 Stage 1）：写 v4 二进制主快照 + v3 JSON 兼容快照 + 小 meta；失败抛错 → 指针不切换。 */
 async function publishFlatSnapshot(
   env: Pick<Env, "IP_DB_CACHE">,
   index: BuiltIpIndex,
@@ -157,18 +162,21 @@ async function publishFlatSnapshot(
 ): Promise<{ keys: number; bytes: number }> {
   const flatSnapshot = buildFlatSnapshot(index, { generation, builtAt });
   const flatRaw = serializeFlatSnapshot(flatSnapshot);
+  const flatBin = encodeFlatSnapshotBinary(flatSnapshot);
   const results = await Promise.all([
+    writeKvArrayBuffer(env.IP_DB_CACHE, IPDB_FLAT_BINARY_KEY, flatBin, INDEX_TTL_SECONDS),
+    writeKvArrayBuffer(env.IP_DB_CACHE, `${IPDB_FLAT_BINARY_VERSION_PREFIX}${generation}`, flatBin, INDEX_TTL_SECONDS),
     writeKvText(env.IP_DB_CACHE, IPDB_FLAT_KEY, flatRaw, INDEX_TTL_SECONDS),
     writeKvText(env.IP_DB_CACHE, `${IPDB_FLAT_VERSION_PREFIX}${generation}`, flatRaw, INDEX_TTL_SECONDS),
     writeKvText(
       env.IP_DB_CACHE,
       IPDB_FLAT_META_KEY,
-      JSON.stringify({ ...flatSnapshotMeta(flatSnapshot), bytes: flatRaw.length }),
+      JSON.stringify({ ...flatSnapshotMeta(flatSnapshot), bytes: flatRaw.length, binBytes: flatBin.byteLength }),
       INDEX_TTL_SECONDS,
     ),
   ]);
   if (results.some((ok) => !ok)) throw new Error("kv put failed: flat ip snapshot");
-  return { keys: 3, bytes: flatRaw.length };
+  return { keys: 5, bytes: flatBin.byteLength };
 }
 
 export async function rebuildIpReputationIndex(
