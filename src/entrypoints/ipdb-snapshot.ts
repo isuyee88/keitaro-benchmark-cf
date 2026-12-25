@@ -31,7 +31,10 @@ export class IpdbSnapshot extends WorkerEntrypoint<Env> {
     }
     if (pathname === IPDB_SNAPSHOT_BINARY_PATH) {
       const bin = await readFlatSnapshotBinaryRaw(this.env);
-      if (!bin || !isValidFlatBinaryHeader(bin)) return jsonError(503, "snapshot_unavailable");
+      // 缺键/未构建（例如 v4 首次上线前仅有 v3）或头部损坏时返回 404 no-store 而非 503：
+      // 避免触发 Cloudflare Workers Observability `HttpServerError · HTTP 503` P0 误报，
+      // 同时保持 `!response.ok`（调用方平滑回退 v3 JSON / KV）且不被 Workers Caching 负缓存。
+      if (!bin || !isValidFlatBinaryHeader(bin)) return jsonError(404, "snapshot_unavailable");
       const headers = new Headers({
         "content-type": "application/octet-stream",
         "content-length": String(bin.byteLength),
@@ -41,7 +44,7 @@ export class IpdbSnapshot extends WorkerEntrypoint<Env> {
     }
     if (pathname !== IPDB_SNAPSHOT_PATH) return jsonError(404, "not_found");
     const raw = await readFlatSnapshotRaw(this.env);
-    if (!raw || !isPlausibleFlatJsonHeader(raw)) return jsonError(503, "snapshot_unavailable");
+    if (!raw || !isPlausibleFlatJsonHeader(raw)) return jsonError(404, "snapshot_unavailable");
     const headers = new Headers({
       "content-type": "application/json; charset=utf-8",
       "content-length": String(new TextEncoder().encode(raw).byteLength),
