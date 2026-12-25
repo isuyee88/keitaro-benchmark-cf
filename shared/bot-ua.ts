@@ -123,6 +123,7 @@ export function matchesConfiguredUa(
 ): boolean {
   if (!settings.enableUserAgentList || !ua) return false;
   if (matchUaRule(ua, settings.uaRules)) return true;
+  if (!settings.extraSignatures.trim()) return false;
   const haystack = ua.toLowerCase();
   return settings.extraSignatures.split(/\r?\n/).some((line) => {
     const needle = line.trim().toLowerCase();

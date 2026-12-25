@@ -20,6 +20,13 @@ import {
   type IpReputationSettings,
 } from "../../shared/ip-reputation";
 import { normalizeIp, type BuiltIpIndex, type IpIndexEntry } from "./ip-reputation-index";
+import {
+  matchFlatBinarySnapshot,
+  type AnyFlatIpSnapshot,
+  type FlatIpBinarySnapshot,
+} from "./ip-reputation-flat-binary";
+
+export type { AnyFlatIpSnapshot, FlatIpBinarySnapshot };
 
 export const IPDB_FLAT_SCHEMA_VERSION = 3 as const;
 /** 固定当前快照键：快照自带 generation/builtAt；周更 + 分层缓存/SWR 以该键为 origin。 */
@@ -376,8 +383,9 @@ function maskToHits(snapshot: FlatIpSnapshot, mask: number): IpReputationHit[] {
   return hits;
 }
 
-/** 在快照里二分匹配一个 IP 的全部 CIDR 命中（不读 ASN）。 */
-export function matchFlatSnapshot(snapshot: FlatIpSnapshot, ip: string): IpReputationHit[] {
+/** 在快照里二分匹配一个 IP 的全部 CIDR 命中（不读 ASN；透明兼容 v3 JSON 与 v4 二进制）。 */
+export function matchFlatSnapshot(snapshot: AnyFlatIpSnapshot, ip: string): IpReputationHit[] {
+  if (snapshot.v === 4) return matchFlatBinarySnapshot(snapshot, ip);
   const normalized = normalizeIp(ip);
   if (!normalized) return [];
   if (!normalized.v6) {
@@ -417,7 +425,7 @@ function asnNumber(value: number | string | null | undefined): number | null {
 }
 
 export interface ClassifyFlatIpInput {
-  snapshot: FlatIpSnapshot;
+  snapshot: AnyFlatIpSnapshot;
   ip: string;
   asn?: number | string | null;
   settings: IpReputationSettings;

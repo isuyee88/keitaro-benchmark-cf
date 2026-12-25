@@ -17,8 +17,7 @@ import {
   type UniquenessCookieState,
 } from "../../lib/uniqueness-cookie";
 import { createGlobalUniqueChecker, preCheckNonIpBlockRule } from "./uniqueness-cookies";
-import { isLikelyBot } from "../../lib/dimensions";
-import { isConfiguredBot } from "../../lib/runtime-settings";
+import { isBaseClickBot } from "./bot-signals";
 import { collectClickSpan, timedClickPhase as timed } from "../../lib/click-telemetry";
 import type {
   ClickDimensions,
@@ -117,7 +116,7 @@ function computeCanSkipDo(
   ua: string,
 ): boolean {
   if (state.options.onDecision || entryHasV2) return false;
-  if ((isLikelyBot(ua) || isConfiguredBot(ua, ip, runtime)) && !entryUsesVisitorBinding) return true;
+  if (isBaseClickBot(state, ua, ip, runtime) && !entryUsesVisitorBinding) return true;
   const entryUsesUniqueness = activeFlows.some((flow) => flowUsesUniquenessFilter(flow));
   const entryHasTransfer = activeFlows.some((flow) => flow.actionType === "send_to_campaign");
   return tier !== "exact" && !entryUsesUniqueness && !entryUsesVisitorBinding && !entryHasTransfer;

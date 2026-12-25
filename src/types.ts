@@ -122,6 +122,8 @@ export interface Env {
   IPDB_BUCKET_CACHE_TTL_SEC?: string;
   /** #IPDB-Flat / #IP-Rep-Opt：IPDB 读取主路：flat（扁平快照，默认；未命中回退 D1→KV）| d1 | kv。 */
   CLICK_IPDB_READ_MODE?: string;
+  /** #1899 扁平快照格式偏好：bin（默认，v4 二进制优先、缺键回退 v3 JSON）| json（一键回退旧路径）。 */
+  IPDB_FLAT_FORMAT?: string;
   /** 周更重建闸门（小时，默认 168=7 天；meta 缺失或超窗才重建；手动重建不受限）。 */
   IPDB_REBUILD_INTERVAL_HOURS?: string;
   /** 扁平快照 L0 isolate memo TTL（秒，默认 3600）。 */
