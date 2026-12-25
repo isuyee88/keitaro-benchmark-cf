@@ -15,7 +15,18 @@ import {
   TIERED_CACHE_TTL_SEC,
   type LiveConfigTieredManifest,
 } from "./livecfg-serve-token";
-import { isCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./live-config-cache/shared-blocks";
+import {
+  isCampaignDecisionBlockV3,
+  isGlobalRulesBlockV3,
+  type CampaignDecisionBlockV3,
+  type GlobalRulesBlockV3,
+} from "./live-config-cache/shared-blocks";
+
+export const GLOBAL_RULES_LATEST_R2_SCOPE = "v3:global:latest";
+
+export function globalRulesLatestR2ObjectKey(token: string): string {
+  return `__livecfg/v3/global-latest-${token}.json`;
+}
 
 /**
  * Cold cross-continent Tiered Cache fills (e.g. SA/GRU -> WNAM cfg-us) can take 900-1300ms;
@@ -94,6 +105,32 @@ export async function fetchTieredLiveConfigManifest(
     const token = await liveConfigServeToken(secret, "__manifest__");
     const raw = await fetchTieredJson(buildLiveConfigManifestUrl(origin, token));
     return raw ? parseLiveConfigManifest(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Speculatively fetches the latest `GlobalRulesBlockV3` pointer from the nearest regional R2
+ * Smart Tiered Cache origin so cold colos overlap it in parallel with `CampaignDecisionBlockV3`
+ * (1 RTT instead of 2 serial RTTs). Callers MUST verify `block.version === snap.version`.
+ */
+export async function fetchTieredLatestGlobalRulesBlock(
+  env: Env,
+  continent?: string,
+  colo?: string,
+): Promise<GlobalRulesBlockV3 | null> {
+  const secret = env.CLICK_TOKEN_SECRET?.trim();
+  if (!secret || !resolveLiveConfigTieredOrigin(env, continent, colo)) return null;
+  try {
+    const tok = await liveConfigServeToken(secret, GLOBAL_RULES_LATEST_R2_SCOPE);
+    return await fetchTieredSharedBlockJson(
+      env,
+      globalRulesLatestR2ObjectKey(tok),
+      isGlobalRulesBlockV3,
+      continent,
+      colo,
+    );
   } catch {
     return null;
   }

@@ -6,11 +6,11 @@
 import type { Env } from "../../types";
 import { configSelectorMemoMs, configSelectorSwrSeconds, contentKvCacheTtlSeconds } from "../env-tuning";
 import { parseL1Snapshot, readL1Snapshot, type LiveConfigL1Snapshot } from "../live-config-l1";
-import { fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
+import { fetchTieredLatestGlobalRulesBlock, fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
 import { resolveLiveConfigTieredOrigin } from "../livecfg-serve-token";
 import { epochMemo, getEpochRevision, getVersionMemo } from "./memo-state";
 import { isCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./shared-blocks";
-import { hydrateCampaignBlockV3 } from "./shared-blocks-store";
+import { hydrateCampaignBlockV3, seedGlobalRulesBlockV3 } from "./shared-blocks-store";
 import { kv, liveConfigLatestKey, type DeferTask, type LiveConfig, type ObserveConfigCache } from "./types";
 
 export interface SelectorState {
@@ -142,10 +142,18 @@ async function tryTieredSnapshot(
   defer?: DeferTask,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
-  const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
+  // Overlap latest GlobalRulesBlockV3 fetch in parallel with CampaignDecisionBlockV3 so cold colos
+  // complete hydration in 1 cross-region RTT instead of 2 serial RTTs.
+  const [snap, latestGlobal] = await Promise.all([
+    fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo),
+    fetchTieredLatestGlobalRulesBlock(env, continent, colo),
+  ]);
   if (!snap || !isSnapshotUsable(state, snap)) {
     observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);
     return null;
+  }
+  if (latestGlobal && latestGlobal.version === snap.version) {
+    seedGlobalRulesBlockV3(env, latestGlobal, cacheBase, defer);
   }
   const candidate = await hydrateSnapshotCandidate(env, snap, "cache", cacheBase, continent, colo, defer);
   if (!candidate) {
