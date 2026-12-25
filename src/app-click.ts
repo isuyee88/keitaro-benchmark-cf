@@ -33,6 +33,12 @@ import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage"
 export type ClickAppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
 export const clickApp = new Hono<ClickAppEnv>();
 
+function isSpaOrAssetRequest(method: string, path: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  if (path === "/api" || path.startsWith("/api/") || path === "/t/e") return false;
+  return true;
+}
+
 async function forwardToAdminWorker(
   adminWorker: NonNullable<Env["ADMIN_WORKER"]>,
   rawRequest: Request,
@@ -48,6 +54,27 @@ async function forwardToAdminWorker(
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
+    headers,
+  });
+}
+
+async function serveFromAssets(
+  assets: NonNullable<Env["ASSETS"]>,
+  rawRequest: Request,
+  policy: HostPolicy | undefined,
+): Promise<Response> {
+  const assetReq = new Request(rawRequest.url, {
+    method: rawRequest.method,
+    headers: rawRequest.headers,
+  });
+  const assetRes = await assets.fetch(assetReq);
+  const headers = new Headers(assetRes.headers);
+  if (policy?.noindex && !headers.has("X-Robots-Tag")) {
+    headers.set("X-Robots-Tag", "noindex");
+  }
+  return new Response(assetRes.body, {
+    status: assetRes.status,
+    statusText: assetRes.statusText,
     headers,
   });
 }
@@ -131,7 +158,9 @@ clickApp.route("/__livecfg/serve", createLiveConfigServeRoute());
  * Fallback for non-data-plane paths (Admin API `/api/admin/*`, Reports `/api/report*`,
  * V1 API `/api/v1/*`, RUM `/api/rum`, Telemetry `/t/e`, Admin SPA `/`):
  * - Enforces probe-404 and tracking-domain `adminDashboardAllowed` host-policy gates first;
- * - Delegates legitimate control-plane traffic to Worker B via `env.ADMIN_WORKER` Service Binding.
+ * - Delegates legitimate control-plane traffic to Worker B via `env.ADMIN_WORKER` Service Binding;
+ * - Falls back to Worker A's `env.ASSETS` binding for GET/HEAD SPA/asset requests when
+ *   `ADMIN_WORKER` is unbound (CF Previews) or unavailable with 503 (local `vite preview` E2E).
  */
 clickApp.notFound(async (c) => {
   const url = new URL(c.req.url);
@@ -145,8 +174,24 @@ clickApp.notFound(async (c) => {
     return c.json({ ok: false, status: 404 }, 404);
   }
   const adminWorker = c.env.ADMIN_WORKER;
+  const assets = c.env.ASSETS;
+  const canFallbackToAssets = Boolean(assets && isSpaOrAssetRequest(c.req.method, path));
   if (!adminWorker) {
+    if (canFallbackToAssets && assets) {
+      return serveFromAssets(assets, c.req.raw, policy);
+    }
     return c.json({ ok: false, status: 404 }, 404);
   }
-  return forwardToAdminWorker(adminWorker, c.req.raw, policy);
+  try {
+    const res = await forwardToAdminWorker(adminWorker, c.req.raw, policy);
+    if (res.status === 503 && canFallbackToAssets && assets) {
+      return serveFromAssets(assets, c.req.raw, policy);
+    }
+    return res;
+  } catch (err) {
+    if (canFallbackToAssets && assets) {
+      return serveFromAssets(assets, c.req.raw, policy);
+    }
+    throw err;
+  }
 });
