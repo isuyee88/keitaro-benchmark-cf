@@ -1,5 +1,8 @@
 # 下一代自主盈利跟踪与三平面融合架构决策书（v2.1 · Strangler Fig）
 
+> [!NOTE]
+> **架构演进补充（2026-12-25）**：Tracker 平面已完成 Issue #1899 的**双 Worker 物理拆分**（Worker A `keitaro-benchmark-cf` 数据面 + Worker B `keitaro-benchmark-admin` 控制面）、**`livecfg:v3` 单轨解耦共享块**、**`ipdb:flat:v4` 紧凑二进制 IPDB** 与 **`ClickEventSink` 异步落盘接缝**。最新物理拓扑、参数/Secret 归属与防错配清单见 [**`docs/dual-worker-hot-path-architecture.md`**](../../dual-worker-hot-path-architecture.md)。
+
 > **日期**：2026-12-12（Asia/Shanghai）
 > **状态**：**已审批拍板（现阶段实施主线）**（融合目标态蓝图 + 反方架构评审 + 用户拍板的 3 项业务边界）
 > **配套演进方向**：[`2026-12-12-next-gen-tracker-design.md`](2026-12-12-next-gen-tracker-design.md)（作为中长期目标态与后续演进方向保留；执行节奏以本决策书的 Strangler Fig 五阶段门禁为准，不做一次性 Clean-Slate 分库重建，且严禁复用已被占用的 `keitaro-benchmark-v1-*` 资源）

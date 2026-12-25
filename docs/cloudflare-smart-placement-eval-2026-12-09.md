@@ -1,5 +1,8 @@
 # 启用 Cloudflare Smart Placement 的影响评估（2026-12-09）
 
+> [!NOTE]
+> **实施状态更新（2026-12-25）**：本文 TL;DR §4 推荐的**「拆双 Worker：边缘点击 Worker 不开 Smart Placement + 后端控制面 Worker 开 Smart Placement」**已于 Issue #1899（PR #1901 / #1903）正式上线生产——`keitaro-benchmark-cf`（Worker A）保持边缘就近，`keitaro-benchmark-admin`（Worker B）启用 `placement: { mode: "smart" }`。现行拓扑与防错配规则见 [**`docs/dual-worker-hot-path-architecture.md`**](dual-worker-hot-path-architecture.md)。
+
 > 需求原文：「如果启用 Cloudflare 对我们项目的影响，请评估？启用 Smart Placement 来查看 Cloudflare Smart Placement 决定的性能影响」。
 > 结论：项目**已全量运行在 Cloudflare Workers**，本题实际要启用的是平台能力 **Smart Placement**（对应 2026-12-09 steering brief「Smart Placement：管理端读路径」）。
 > 本文件给出官方语义、分路径影响、预期观测、启用/回滚手册与更优替代。引用数字均有出处；实测证据见 §7。

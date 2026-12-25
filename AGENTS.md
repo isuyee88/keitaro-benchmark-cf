@@ -10,7 +10,8 @@
 
 | 路径 | 职责 |
 |---|---|
-| `src/app.ts` · `src/routes/` · `src/entrypoints/` | Worker 入口与薄路由封装（`/c`、`/api/postback`、`/api/report`、`/api/admin/*`） |
+| `src/index-click.ts` · `src/app-click.ts` | Worker A 数据面瘦身入口（`wrangler.jsonc`，零 `zod`/管理路由/Cron；未命中控制面经 `ADMIN_WORKER` 转发） |
+| `src/index-admin.ts` · `src/app.ts` · `src/routes/` · `src/entrypoints/` | Worker B 控制面入口（`wrangler.admin.jsonc`，托管 `/api/admin/*`、`/api/report*`、SPA、Cron `*/5`）与命名入口（`IpdbSnapshot`） |
 | `src/core/` | 纯领域与点击热路径内核（`src/core/click-kernel/` 严禁耦合 D1 / `infra/db` / `live-click-config`） |
 | `src/lib/` · `src/modules/` | 领域服务、流量源/联盟连接器（复用统一归一化器）、Landing 渲染 |
 | `src/infra/db/` · `src/infra/cache/` | **D1 唯一入口** · **KV / 边缘缓存唯一入口** |
@@ -72,7 +73,7 @@
 
 - **异步交付**：本地快检通过后走 `node ops/scripts/dev/module-deliver.mjs autopilot ... --no-wait --auto-merge`（参数、收件箱 `npm run inbox` 与重试口径见 `track-delivery` skill）；husky 已配置 `pre-commit`=`lint-staged`、`pre-push`=`npm run lint`。
 - **CI 门禁真源**：阻塞与非阻塞门禁映射以 [`ops/scripts/dev/delivery-gates.mjs`](ops/scripts/dev/delivery-gates.mjs) 为唯一真相源，调整 CI 门禁必须同步更新该文件。
-- **生产自动发布（默认路径）**：PR 合入 `main` 且 GitHub Actions 主 CI 阻塞门禁（`quality` / `unit` / `ops-gate` / `qa` / `cloudflare`）验证合格后，由 `.github/workflows/deploy.yml` 自动触发 Cloudflare 生产部署（`node ops/run.mjs deploy prod --yes --bypass`）并完成 `/api/health` 与 `wrangler deployments status` 权威版本核验，无需再在本机手动处理部署上线；本机 `node ops/run.mjs deploy prod --yes` 仅保留作为应急或需本机 strict 收据时的兜底入口（QA 接收器用 `npm run deploy:qa -- --yes`；持 Git common-dir 锁，残留锁不抢占）。**严禁**裸 `wrangler deploy` / `versions upload` / 远端 `d1 migrations apply` / 直推 `main`。
+- **生产自动发布（默认路径）**：PR 合入 `main` 且 GitHub Actions 主 CI 阻塞门禁（`quality` / `unit` / `ops-gate` / `qa` / `cloudflare`）验证合格后，由 `.github/workflows/deploy.yml` 自动触发 Cloudflare 生产部署（`node ops/run.mjs deploy prod --yes --bypass`，Worker A 受保护发布通过后自动使用同一份 `dist/client` 同步发布 Worker B `keitaro-benchmark-admin` 防资产哈希漂移）并完成 `/api/health` 与 `wrangler deployments status` 权威版本核验，无需再在本机手动处理部署上线；本机 `node ops/run.mjs deploy prod --yes` 仅保留作为应急或需本机 strict 收据时的兜底入口（QA 接收器用 `npm run deploy:qa -- --yes`；持 Git common-dir 锁，残留锁不抢占）。**严禁**裸 `wrangler deploy` / `versions upload` / 远端 `d1 migrations apply` / 直推 `main`。
 
 ---
 
@@ -109,4 +110,4 @@
 ## 8 · 文档治理与核心索引
 
 - **防漂移与单一排期真源（SSOT）**：依赖任何机制断言前**先核源码**；**GitHub Issues 为唯一需求、评审与排期 SSOT**（本地 `.agents/agile-todo.md` 仅为当前 Sprint 执行指针，不得与 Issue 结论冲突），易变状态不硬编码进 `AGENTS.md`。新文档必入 [`docs/README.md`](docs/README.md)，删改清断链；旧文档顶置「已过时→新证据」横幅；评审入 `docs/reviews/<date>-<scope>/`（带 `文件:行号`）。
-- **核心入口**：[`README.md`](README.md) · [`docs/acceptance-contract.md`](docs/acceptance-contract.md) · [`ops/runbook/local-release.md`](ops/runbook/local-release.md) · [`docs/local-fixture-development.md`](docs/local-fixture-development.md) · [`docs/local-remote-development.md`](docs/local-remote-development.md) · [`docs/module-delivery-plan.md`](docs/module-delivery-plan.md) · [`docs/README.md`](docs/README.md)。
+- **核心入口**：[`README.md`](README.md) · [`docs/dual-worker-hot-path-architecture.md`](docs/dual-worker-hot-path-architecture.md) · [`docs/acceptance-contract.md`](docs/acceptance-contract.md) · [`ops/runbook/local-release.md`](ops/runbook/local-release.md) · [`docs/local-fixture-development.md`](docs/local-fixture-development.md) · [`docs/local-remote-development.md`](docs/local-remote-development.md) · [`docs/module-delivery-plan.md`](docs/module-delivery-plan.md) · [`docs/README.md`](docs/README.md)。
