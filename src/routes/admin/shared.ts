@@ -41,17 +41,20 @@ function nonEmptyId(raw: unknown): string | null {
 }
 
 async function autofillOfferName(db: D1Database, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const rawUrl = typeof body.url === "string" ? body.url.trim() : "";
+  const validHttpUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : "";
   const netId = nonEmptyId(body.network_id);
   const net = netId
     ? await queryOne<{ name: string }>(db, "SELECT name FROM networks WHERE id = ? AND archived_at IS NULL", [netId])
     : null;
+  if (!net?.name && !validHttpUrl) return body;
   const countries =
     typeof body.country === "string" || Array.isArray(body.country) ? (body.country as string | string[]) : null;
   return {
     ...body,
     name: buildOfferAutoName({
       networkName: net?.name,
-      url: typeof body.url === "string" ? body.url : "",
+      url: validHttpUrl,
       countries,
     }),
   };
