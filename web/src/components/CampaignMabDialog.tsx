@@ -5,9 +5,10 @@
  */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Button, Table } from "@mantine/core";
+import { Badge, Button, Table } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useTranslation } from "react-i18next";
+import { evaluateAbVariants, type AbVariantEvaluation } from "../../../shared/ab-significance";
 import { ApiError, apiFetch } from "../lib/api";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
@@ -34,13 +35,55 @@ interface MabResponse {
   byFlow: Array<{ flowId: string; flowName: string; offers: MabOfferRow[] }>;
 }
 
+function AbStatBadge({ stat }: { stat: AbVariantEvaluation | undefined }) {
+  if (!stat) return null;
+  const pct = `${(stat.winProbability * 100).toFixed(1)}%`;
+  if (stat.verdict === "insufficient_sample") {
+    return (
+      <Badge size="xs" variant="light" color="gray" data-testid={`mab-stat-${stat.id}`}>
+        样本不足 (&lt;100)
+      </Badge>
+    );
+  }
+  if (stat.verdict === "winner") {
+    return (
+      <Badge size="xs" variant="light" color="teal" data-testid={`mab-stat-${stat.id}`}>
+        胜率 {pct}
+      </Badge>
+    );
+  }
+  if (stat.verdict === "loser") {
+    return (
+      <Badge size="xs" variant="light" color="red" data-testid={`mab-stat-${stat.id}`}>
+        劣势 {pct}
+      </Badge>
+    );
+  }
+  return (
+    <Badge size="xs" variant="light" color="blue" data-testid={`mab-stat-${stat.id}`}>
+      待观察 {pct}
+    </Badge>
+  );
+}
+
 function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
   const { t } = useTranslation();
   const flowName = flow.flowName || t("mab.unnamed");
+  const evals = evaluateAbVariants(
+    flow.offers.map((o) => ({ id: o.offerId, clicks: o.clicks, conversions: o.conversions, revenue: o.revenue })),
+  );
+  const evalById = new Map(evals.map((e) => [e.id, e]));
+  const hasLowSample = evals.some((e) => e.verdict === "insufficient_sample");
+
   return (
     <div className="rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-2.5">
-      <div className="mb-1.5 text-xs font-medium text-[var(--tc-text-strong)]">
-        {t("mab.flowHeading", { id: flow.flowId, name: flowName })}
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-[var(--tc-text-strong)]">
+          {t("mab.flowHeading", { id: flow.flowId, name: flowName })}
+        </span>
+        {hasLowSample && (
+          <span className="text-xs text-[var(--tc-muted)]">部分变体点击不足 100，建议积累样本后再切量</span>
+        )}
       </div>
       <Table fz="xs" withRowBorders>
         <Table.Thead>
@@ -49,6 +92,7 @@ function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
             <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colClicks")}</Table.Th>
             <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colConv")}</Table.Th>
             <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colRev")}</Table.Th>
+            <Table.Th className="py-1 pr-2 text-right font-normal">P2BB 显著性</Table.Th>
             <Table.Th className="py-1 pr-2 text-right font-normal">{t("mab.colCurrent")}</Table.Th>
             <Table.Th className="py-1 text-right font-normal">{t("mab.colRecommended")}</Table.Th>
           </Table.Tr>
@@ -60,6 +104,9 @@ function MabFlowCard({ flow }: { flow: MabResponse["byFlow"][number] }) {
               <Table.Td className="py-1 pr-2 text-right tabular-nums">{o.clicks}</Table.Td>
               <Table.Td className="py-1 pr-2 text-right tabular-nums">{o.conversions}</Table.Td>
               <Table.Td className="py-1 pr-2 text-right tabular-nums">${o.revenue.toFixed(2)}</Table.Td>
+              <Table.Td className="py-1 pr-2 text-right">
+                <AbStatBadge stat={evalById.get(o.offerId)} />
+              </Table.Td>
               <Table.Td className="py-1 pr-2 text-right tabular-nums text-[var(--tc-muted)]">
                 {o.currentWeight}
               </Table.Td>
