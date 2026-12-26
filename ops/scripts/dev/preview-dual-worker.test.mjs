@@ -70,11 +70,12 @@ test("buildAdminPreviewConfig resolves relative paths and strips remote/cron blo
   assert.equal("previews" in config, false);
 });
 
-test("buildWranglerDevArgs wires both configs, port, and optional env-file", () => {
+test("buildWranglerDevArgs wires both configs, port, persist-to, and optional env-file", () => {
   const withEnv = buildWranglerDevArgs({
     primaryConfig: "dist/keitaro_benchmark_cf/preview-primary.wrangler.json",
     adminConfigPath: ".wrangler/preview-admin.wrangler.json",
     port: 8787,
+    persistTo: "/repo/.wrangler/state",
     envFile: "/repo/.dev.vars",
   });
   assert.deepEqual(withEnv, [
@@ -86,6 +87,8 @@ test("buildWranglerDevArgs wires both configs, port, and optional env-file", () 
     "--port",
     "8787",
     "--show-interactive-dev-session=false",
+    "--persist-to",
+    "/repo/.wrangler/state",
     "--env-file",
     "/repo/.dev.vars",
   ]);
@@ -95,6 +98,7 @@ test("buildWranglerDevArgs wires both configs, port, and optional env-file", () 
     adminConfigPath: "b.json",
     port: 8799,
   });
+  assert.equal(withoutEnv.includes("--persist-to"), false);
   assert.equal(withoutEnv.includes("--env-file"), false);
   assert.equal(withoutEnv.includes("8799"), true);
 });
