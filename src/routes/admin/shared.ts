@@ -4,7 +4,8 @@
  */
 import type { Context } from "hono";
 import type { Env } from "../../types";
-import { queryAll } from "../../infra/db";
+import { queryAll, queryOne } from "../../infra/db";
+import { buildCampaignAutoName, buildOfferAutoName } from "../../../shared/entity-naming";
 import { invalidateKvKey } from "../../infra/cache";
 import type { EntityName } from "../../lib/entities";
 import { syncNetworkOffers, syncOfferConfig } from "../../lib/offer-config";
@@ -19,6 +20,79 @@ import {
   extractLandingReferencedOfferIds,
   invalidateCompiledLandingsForOffer,
 } from "../../lib/landing-offer-inline";
+import { assembleBuiltInModularLandingHtml } from "../../lib/landing-template-assembler";
+
+/**
+ * When a `local` Landing carries `modular_content_json` without explicit `html`,
+ * compiles the built-in modular HTML with `{offer}` CTA placeholders so live delivery
+ * never silently degrades into a direct-offer redirect.
+ */
+export async function maybeCompileModularLandingHtml(name: EntityName, data: Record<string, unknown>): Promise<void> {
+  if (name !== "landings" || data.type !== "local" || !data.modular_content_json) return;
+  const existingHtml = typeof data.html === "string" ? data.html.trim() : "";
+  if (existingHtml.length > 0) return;
+  const compiled = await assembleBuiltInModularLandingHtml(data.modular_content_json, "{offer}");
+  if (compiled) data.html = compiled;
+}
+
+function nonEmptyId(raw: unknown): string | null {
+  const s = raw != null ? String(raw).trim() : "";
+  return s.length > 0 ? s : null;
+}
+
+async function autofillOfferName(db: D1Database, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const netId = nonEmptyId(body.network_id);
+  const net = netId
+    ? await queryOne<{ name: string }>(db, "SELECT name FROM networks WHERE id = ? AND archived_at IS NULL", [netId])
+    : null;
+  const countries =
+    typeof body.country === "string" || Array.isArray(body.country) ? (body.country as string | string[]) : null;
+  return {
+    ...body,
+    name: buildOfferAutoName({
+      networkName: net?.name,
+      url: typeof body.url === "string" ? body.url : "",
+      countries,
+    }),
+  };
+}
+
+async function autofillCampaignName(db: D1Database, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const offerId = nonEmptyId(body.default_offer_id);
+  const sourceId = nonEmptyId(body.default_source_id);
+  const [offer, source] = await Promise.all([
+    offerId
+      ? queryOne<{ name: string; country: string | null }>(
+          db,
+          "SELECT name, country FROM offers WHERE id = ? AND archived_at IS NULL",
+          [offerId],
+        )
+      : null,
+    sourceId
+      ? queryOne<{ name: string }>(db, "SELECT name FROM sources WHERE id = ? AND archived_at IS NULL", [sourceId])
+      : null,
+  ]);
+  return {
+    ...body,
+    name: buildCampaignAutoName({ offerName: offer?.name, sourceName: source?.name, countries: offer?.country }),
+  };
+}
+
+/**
+ * When `body.name` is omitted or blank on Offer/Campaign creation, derives a structured
+ * default name from referenced entities (Network/URL/Offer/Source/GEO) so operators can
+ * save directly without manual typing.
+ */
+export async function maybeAutofillEntityName(
+  db: D1Database,
+  name: EntityName,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  if (typeof body.name === "string" && body.name.trim().length > 0) return body;
+  if (name === "offers") return autofillOfferName(db, body);
+  if (name === "campaigns") return autofillCampaignName(db, body);
+  return body;
+}
 
 /** Default page size for admin entity list endpoints. */
 export const DEFAULT_LIMIT = 100;

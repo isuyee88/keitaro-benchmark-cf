@@ -45,12 +45,6 @@ async function buildStandardRedirectOrLanding(args: SignAndBuildArgs, outboundSu
   const { ctx, runtime, payload, campaignCfg, offer, offerId, resolvedFlowId, resolvedLandingId, landingHtml } = args;
   const { state, sourceId, subId, keyword, clickCost, normalizedInput, requestUrl } = ctx;
   const { header } = state;
-  if (landingHtml) {
-    const routeReadyMs = state.elapsedMs();
-    const response = rewriteLandingCta(landingHtml, null, offer);
-    response.headers.set("Cache-Control", "no-store");
-    return { response, targetUrl: undefined, routeReadyMs };
-  }
   const outboundParams = campaignOutboundParams(
     campaignCfg,
     requestUrl,
@@ -75,6 +69,12 @@ async function buildStandardRedirectOrLanding(args: SignAndBuildArgs, outboundSu
     cost: decimalClickCost(clickCost),
   });
   const targetUrl = buildOfferRedirectUrl(offer.url, outboundSubId, "subid", outboundParams, netParams);
+  if (landingHtml) {
+    const routeReadyMs = state.elapsedMs();
+    const response = rewriteLandingCta(landingHtml, targetUrl, offer);
+    response.headers.set("Cache-Control", "no-store");
+    return { response, targetUrl, routeReadyMs };
+  }
   const routeReadyMs = state.elapsedMs();
   return { response: await createOfferResponseAsync(targetUrl, offer.redirectType), targetUrl, routeReadyMs };
 }
