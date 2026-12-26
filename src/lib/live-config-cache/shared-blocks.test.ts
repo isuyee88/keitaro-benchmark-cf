@@ -16,6 +16,7 @@ import {
   splitLiveConfigV3,
   type LiveConfig,
 } from "../live-config-cache";
+import { publishSharedBlocksV3 } from "./shared-blocks-store";
 
 function makeFlow(over: Partial<FlowConfig> = {}): FlowConfig {
   return {
@@ -331,5 +332,38 @@ describe("livecfg:v3 multi-campaign deduplication, hydration, and invalidation",
     const nextVersion = kv.store.get(liveConfigVersionKey);
     expect(nextVersion).toBeTruthy();
     expect(nextVersion).not.toBe("v1");
+  });
+
+  it("caches immutable v3 shared blocks in Cache API for contentWriteTtlSeconds (24h) instead of 300s", async () => {
+    const kv = memKv();
+    const putHeaders: Array<{ url: string; cacheControl: string | null }> = [];
+    const fakeCache = {
+      match: async () => undefined,
+      put: async (req: RequestInfo | URL, res: Response) => {
+        const url = typeof req === "string" ? req : req instanceof URL ? req.toString() : req.url;
+        putHeaders.push({ url, cacheControl: res.headers.get("cache-control") });
+      },
+      delete: async () => false,
+    };
+    const origCaches = (globalThis as { caches?: unknown }).caches;
+    (globalThis as { caches?: unknown }).caches = { open: async () => fakeCache };
+    try {
+      const env = {
+        DB: {},
+        DOMAIN_CONFIG_CACHE: kv.cache,
+        CLICK_CONFIG_CACHE_TTL: "300",
+        CLICK_CONFIG_KV_CACHE_TTL_SEC: "86400",
+      } as unknown as Env;
+      const cfg = makeConfig("61", [makeBotGuardFavouriteFlow("61")]);
+      const { globalBlock, sharedFlows } = splitLiveConfigV3("v-ttl-check", cfg);
+      await publishSharedBlocksV3(env, "v-ttl-check", globalBlock, sharedFlows, "https://p.isuyee.com");
+      const sharedPuts = putHeaders.filter((p) => p.url.includes("/__livecfg/v3/"));
+      expect(sharedPuts.length).toBeGreaterThanOrEqual(2);
+      for (const entry of sharedPuts) {
+        expect(entry.cacheControl).toContain("max-age=86400");
+      }
+    } finally {
+      (globalThis as { caches?: unknown }).caches = origCaches;
+    }
   });
 });

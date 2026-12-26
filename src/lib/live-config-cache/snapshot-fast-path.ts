@@ -10,7 +10,7 @@ import { fetchTieredLiveConfigSnapshot } from "../livecfg-serve-fetch";
 import { resolveLiveConfigTieredOrigin } from "../livecfg-serve-token";
 import { epochMemo, getEpochRevision, getVersionMemo } from "./memo-state";
 import { isCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./shared-blocks";
-import { hydrateCampaignBlockV3 } from "./shared-blocks-store";
+import { hydrateCampaignBlockV3, prefetchGlobalRulesBlockV3 } from "./shared-blocks-store";
 import { kv, liveConfigLatestKey, type DeferTask, type LiveConfig, type ObserveConfigCache } from "./types";
 
 export interface SelectorState {
@@ -142,6 +142,9 @@ async function tryTieredSnapshot(
   defer?: DeferTask,
 ): Promise<SnapshotCandidate> {
   const started = observe ? performance.now() : 0;
+  if (state.versionValue) {
+    prefetchGlobalRulesBlockV3(env, state.versionValue, cacheBase, continent, colo, defer);
+  }
   const snap = await fetchTieredLiveConfigSnapshot(env, campaignId, continent, colo);
   if (!snap || !isSnapshotUsable(state, snap)) {
     observe?.("cache_api", snap ? "stale" : "miss", undefined, performance.now() - started);

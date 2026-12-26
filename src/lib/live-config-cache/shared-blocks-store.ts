@@ -108,6 +108,16 @@ function externalRenewWindowMs(env: Env): number {
   return Math.min(liveConfigCacheTtlSeconds(env), contentWriteTtlSeconds(env)) * 500;
 }
 
+/**
+ * Immutable v3 shared blocks (`GlobalRulesBlockV3` keyed by `version`, `SharedFlowBlockV3`
+ * keyed by 128-bit content hash `flowEpoch`) never mutate in place. Caching them in colo
+ * Cache API for `contentWriteTtlSeconds` (default 24h) prevents the 5-minute expiry cliff
+ * against 30-day L1 campaign snapshots while preserving instant invalidation on new versions.
+ */
+function sharedBlockApiTtlSeconds(env: Env): number {
+  return contentWriteTtlSeconds(env);
+}
+
 /** Returns true when `GlobalRulesBlockV3` and all referenced `SharedFlowBlockV3`s are already freshly published. */
 export function areSharedBlocksPublishedFresh(
   env: Env,
@@ -180,7 +190,7 @@ async function publishGlobalBlockOnce(
   cacheBase: string | undefined,
 ): Promise<void> {
   memoSetBounded(globalBlockMemo, version, block, GLOBAL_MEMO_MAX);
-  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  const ttlSeconds = sharedBlockApiTtlSeconds(env);
   const apiUrl = globalRulesApiUrl(version, cacheBase);
   const renewMs = externalRenewWindowMs(env);
 
@@ -209,7 +219,7 @@ async function publishSharedFlowBlockOnce(
 ): Promise<void> {
   const mKey = sharedFlowMemoKey(version, entry.flowEpoch, entry.flowId);
   memoSetBounded(sharedFlowMemo, mKey, entry.block, SHARED_FLOW_MEMO_MAX);
-  const ttlSeconds = liveConfigCacheTtlSeconds(env);
+  const ttlSeconds = sharedBlockApiTtlSeconds(env);
   const apiUrl = sharedFlowApiUrl(version, entry.flowEpoch, entry.flowId, cacheBase);
   const renewMs = externalRenewWindowMs(env);
 
@@ -276,7 +286,7 @@ async function readGlobalRulesBlockV3(
   if (memo) return memo;
 
   return singleflight(`v3:global:${version}`, async () => {
-    const ttlSeconds = liveConfigCacheTtlSeconds(env);
+    const ttlSeconds = sharedBlockApiTtlSeconds(env);
     const apiUrl = globalRulesApiUrl(version, cacheBase);
     const api = await readApiJson(apiUrl, isGlobalRulesBlockV3);
     if (api && api.version === version) {
@@ -336,7 +346,7 @@ async function readSharedFlowBlockV3(
   if (memo) return memo;
 
   return singleflight(`v3:sf:${mKey}`, async () => {
-    const ttlSeconds = liveConfigCacheTtlSeconds(env);
+    const ttlSeconds = sharedBlockApiTtlSeconds(env);
     const apiUrl = sharedFlowApiUrl(version, flowEpoch, flowId, cacheBase);
     const api = await readApiJson(apiUrl, isSharedFlowBlockV3);
     if (api && api.flowId === flowId) {
@@ -380,6 +390,22 @@ async function readSharedFlowBlockV3(
     publishedSharedApiUrls.delete(apiUrl);
     return null;
   });
+}
+
+/**
+ * Warms `GlobalRulesBlockV3` in parallel with a campaign snapshot fetch when the isolate
+ * already knows `version`, collapsing cold-PoP 2-RTT sequential hydration into 1 RTT via singleflight.
+ */
+export function prefetchGlobalRulesBlockV3(
+  env: Env,
+  version: string,
+  cacheBase: string | undefined,
+  continent?: string,
+  colo?: string,
+  defer?: DeferTask,
+): void {
+  if (!version) return;
+  void readGlobalRulesBlockV3(env, version, cacheBase, continent, colo, defer).catch(() => {});
 }
 
 /**

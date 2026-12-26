@@ -12,20 +12,15 @@ export const TIERED_CACHE_SWR_SEC = 86400;
 const TIERED_CACHE_CONTROL = `public, max-age=${TIERED_CACHE_TTL_SEC}, s-maxage=${TIERED_CACHE_TTL_SEC}, stale-while-revalidate=${TIERED_CACHE_SWR_SEC}`;
 const MANIFEST_SCOPE = "__manifest__";
 
-const EU_COLOS = new Set(
-  "AMS ARN ATH BCN BEG BER BGW BOD BRU BTS BUD CAI CDG CPH CPT DAR DKR DME DOH DUB DUR DUS DXB EDI FCO FRA GOT GVA HAM HEL IST JED JNB KBP KEF KWI LCA LED LHR LIS LOS LUX LYS MAD MAN MCT MRS MUC MXP NBO OSL OTP PMO PRG RIX RUH SKG SOF STR TIA TLL TLV TUN VIE VNO WAW ZAG ZRH".split(
-    " ",
-  ),
+const splitColos = (s: string) => new Set(s.split(" "));
+const EU_COLOS = splitColos(
+  "AMS ARN ATH BCN BEG BER BGW BOD BRU BTS BUD CAI CDG CPH CPT DAR DKR DME DOH DUB DUR DUS DXB EDI FCO FRA GOT GVA HAM HEL IST JED JNB KBP KEF KWI LCA LED LHR LIS LOS LUX LYS MAD MAN MCT MRS MUC MXP NBO OSL OTP PMO PRG RIX RUH SKG SOF STR TIA TLL TLV TUN VIE VNO WAW ZAG ZRH",
 );
-const AP_COLOS = new Set(
-  "AKL AMD BKK BLR BNE BOM CAN CBR CCU CEB CGK CHC CMB CNX CSX CTU DAC DEL DPS FUK HAN HKG HND HYD ICN ISB JHB KCH KHH KHI KIX KUL LHE MAA MEL MFM MNL NAG NRT OKA PEK PER PNH PVG REP SGN SHA SIN SYD SZX TPE TSN ULN VTE WUH XIY".split(
-    " ",
-  ),
+const AP_COLOS = splitColos(
+  "AKL AMD BKK BLR BNE BOM CAN CBR CCU CEB CGK CHC CMB CNX CSX CTU DAC DEL DPS FUK HAN HKG HND HYD ICN ISB JHB KCH KHH KHI KIX KUL LHE MAA MEL MFM MNL NAG NRT OKA PEK PER PNH PVG REP SGN SHA SIN SYD SZX TPE TSN ULN VTE WUH XIY",
 );
-const US_COLOS = new Set(
-  "ABQ ANC ATL AUS BNA BOG BOS BSB BUF BZE CLE CLT CMH CNF COR CWB DEN DFW DTW EWR EZE FLL FOR GDL GIG GRU GUA GYE HNL IAD IAH IND JAX JFK KIN LAS LAX LGA LIM MCI MCO MDE MEM MEX MIA MKE MSP MVD OMA ORD ORF PDX PHL PHX PIT POA PTY QRO RDU RIC SAN SAT SCL SDQ SEA SFO SJC SJO SJU SLC SMF SSA STL TPA UIO YHZ YOW YUL YVR YWG YYC YYZ".split(
-    " ",
-  ),
+const US_COLOS = splitColos(
+  "ABQ ANC ATL AUS BNA BOG BOS BSB BUF BZE CLE CLT CMH CNF COR CWB DEN DFW DTW EWR EZE FLL FOR GDL GIG GRU GUA GYE HNL IAD IAH IND JAX JFK KIN LAS LAX LGA LIM MCI MCO MDE MEM MEX MIA MKE MSP MVD OMA ORD ORF PDX PHL PHX PIT POA PTY QRO RDU RIC SAN SAT SCL SDQ SEA SFO SJC SJO SJU SLC SMF SSA STL TPA UIO YHZ YOW YUL YVR YWG YYC YYZ",
 );
 
 export interface LiveConfigTieredManifest {
@@ -41,13 +36,21 @@ function b64url(bytes: Uint8Array): string {
     .replace(/=+$/, "");
 }
 
+const serveTokenMemo = new Map<string, string>();
+
 export async function liveConfigServeToken(secret: string, campaignId: string): Promise<string> {
+  const memoKey = `${secret}\0${campaignId}`;
+  const cached = serveTokenMemo.get(memoKey);
+  if (cached !== undefined) return cached;
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
     "sign",
   ]);
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`livecfg-serve:${campaignId}`)));
-  return b64url(sig.slice(0, 16));
+  const token = b64url(sig.slice(0, 16));
+  if (serveTokenMemo.size >= 512) serveTokenMemo.delete(serveTokenMemo.keys().next().value!);
+  serveTokenMemo.set(memoKey, token);
+  return token;
 }
 
 export function buildLiveConfigServeUrl(

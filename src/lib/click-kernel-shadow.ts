@@ -37,7 +37,9 @@ export function isClickKernelShadowEnabled(env: ClickKernelShadowEnv | undefined
   const mode = String(env?.CLICK_KERNEL_MODE ?? "off")
     .trim()
     .toLowerCase();
-  return mode === "shadow" || mode === "canary";
+  // Only run dual-engine shadow comparison when explicitly in `shadow` mode;
+  // in `canary` mode, non-whitelisted campaigns must incur zero extra bundle-compile / double-eval CPU.
+  return mode === "shadow";
 }
 
 export interface RunClickKernelShadowInput {
