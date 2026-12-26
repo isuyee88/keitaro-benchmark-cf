@@ -179,6 +179,7 @@ export async function loadDomainForHostPolicy(env: Env, host: string): Promise<H
  *  - 同 isolate 内统一复用 TieredCache（300s TTL，LRU 上限 256，自带 Singleflight 与写栅栏）。 */
 const hostPolicyCacheKey = (host: string) => `hostpolicy:v1:${host}`;
 const HOST_POLICY_MEMO_TTL_MS = 300_000;
+const HOST_POLICY_KV_EDGE_TTL_SEC = 3600;
 const HOST_POLICY_NEGATIVE_KV_TTL_SEC = 3600;
 const hostPolicyL0 = new WeakMap<object, TieredCache<string, HostTrackingDomainRow | null>>();
 type HostPolicyCache = {
@@ -222,7 +223,7 @@ export async function loadHostPolicyCached(
   const key = hostPolicyCacheKey(host);
   return getHostPolicyCache(cache).get(key, async () => {
     try {
-      const hit = await cache.get(key, { cacheTtl: 300 });
+      const hit = await cache.get(key, { cacheTtl: HOST_POLICY_KV_EDGE_TTL_SEC });
       if (hit !== null && hit !== undefined) {
         return hit === "" ? null : (JSON.parse(hit) as HostTrackingDomainRow);
       }

@@ -286,11 +286,17 @@ export function serveL1Snapshot(
     token: snapshot.token,
     config: block,
   };
+  const isFreshRemoteFill = source === "kv" || source === "cache";
   const commitSnapshot = (): Promise<void> | null =>
-    source === "kv" || source === "cache"
+    isFreshRemoteFill
       ? l1SeedTask(env, campaignId, cacheBase, snapshot.version, snapshot.token, block)
       : refreshL1SnapshotTtl(env, campaignId, cacheBase, blockSnap);
-  if (revalidation) {
+  if (isFreshRemoteFill) {
+    // Seed L1 immediately so the very next click in this colo hits L1 without waiting for
+    // background manifest revalidation; if revalidation detects a newer version it overwrites L1.
+    const immediateSeed = commitSnapshot();
+    if (immediateSeed) defer(immediateSeed);
+  } else if (revalidation) {
     defer(
       revalidation
         .then(async (outcome) => {
