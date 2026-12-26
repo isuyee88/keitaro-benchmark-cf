@@ -7,7 +7,7 @@ import { isClickIdIdentity } from "./click-id";
 /** Server-side attribution facts resolved from a short click reference. Never contains IP/UA/fingerprint. */
 export const CLICK_ATTRIBUTION_VERSION = 1;
 /** 默认归因窗口（7 天）。#930：窗口可配置，上限见 MAX。 */
-export const CLICK_ATTRIBUTION_TTL_MS = 7 * 86400_000;
+export const CLICK_ATTRIBUTION_TTL_MS = 30 * 86400_000;
 /** #930：归因窗口上限 90 天（Settings → Main attributionWindowMinutes 最大 129600）。 */
 export const CLICK_ATTRIBUTION_MAX_WINDOW_MS = 90 * 86400_000;
 /** 归因窗口下限（避免 0/负窗口产生永不过期记录）。 */

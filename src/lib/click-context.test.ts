@@ -119,7 +119,7 @@ describe("immutable click context", () => {
     expect(context.subIds).toEqual(Array.from({ length: 10 }, (_, i) => `slot-${i + 1}`));
     expect(context.campaignIds).toEqual(["1", "2"]);
     expect(context.client).not.toHaveProperty("clickContextStatus");
-    expect(context.expiresAt).toBe(now + 7 * 86400_000);
+    expect(context.expiresAt).toBe(now + 30 * 86400_000);
     expect(await clickContextShardName(context.clickId)).toMatch(/^click-context:v1:[0-9a-f]{2}$/);
   });
   it("records raw oversize instead of claiming truncation is a complete archive", async () => {
