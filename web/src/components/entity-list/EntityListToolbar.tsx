@@ -2,9 +2,11 @@
  * @module web/src/components/entity-list/EntityListToolbar
  * Single-row PageHeader with inline search, filter controls, date range picker, column popover, and actions.
  */
+import { useState } from "react";
 import { Link } from "react-router";
 import { ActionIcon, Button, Checkbox, Group, TextInput, Tooltip } from "@mantine/core";
 
+import CampaignQuickLaunchModal from "../../components/CampaignQuickLaunchModal";
 import DateRange, { type DateRangeValue } from "../../components/DateRange";
 import FlowFavouriteFilter from "../../components/FlowFavouriteFilter";
 import { useHelp } from "../../components/HelpPanel";
@@ -105,6 +107,7 @@ function EntityHeaderRightTools(props: EntityListToolbarProps) {
   const { name, config, ui, writable, importBusy, onImportCsvClick, refreshing, onRefresh, columnsPopoverProps } =
     props;
   const help = useHelp();
+  const [quickLaunchOpen, setQuickLaunchOpen] = useState(false);
   return (
     <Group gap="xs" align="center" wrap="wrap" justify="flex-end" className="tc-entity-tools">
       {writable && (
@@ -113,6 +116,19 @@ function EntityHeaderRightTools(props: EntityListToolbarProps) {
             {L(ui.createLabel)}
           </Button>
         </span>
+      )}
+      {name === "campaigns" && writable && (
+        <>
+          <Button
+            size="sm"
+            variant="light"
+            data-testid="campaigns-quick-launch"
+            onClick={() => setQuickLaunchOpen(true)}
+          >
+            快速开跑
+          </Button>
+          <CampaignQuickLaunchModal open={quickLaunchOpen} onClose={() => setQuickLaunchOpen(false)} />
+        </>
       )}
       {ui.range && <EntityDateRangeControl {...props} />}
       {name === "offers" && writable && (

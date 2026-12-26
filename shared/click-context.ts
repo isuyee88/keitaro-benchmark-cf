@@ -4,16 +4,14 @@
  */
 /** Server-captured entry facts, independent of the later Offer/CTA attribution. */
 export const CLICK_CONTEXT_VERSION = 1;
-// #545 物理硬边界：归因/上下文记录在 DO 内保留 7 天。可配置归因窗口（settings max 43200 分钟 =
-// 30 天）超过该边界时，DO 记录到期返回 expired；入站侧经 D1 派生归因（conversion_attribution，
-// 仅已转化过的点击有行）在配置窗口内继续兜底，未转化过的点击返回显式 missing（attribution_
-// context_expired）。首次转化超过 7 天的点击在物理上无法归因——属平台硬限制，不静默丢转化。
-/** Hard 7-day retention TTL in milliseconds for Durable Object click context records. */
-export const CLICK_CONTEXT_TTL_MS = 7 * 86400_000;
+// #545 + PartnerBoost 长尾归因对齐：DO 点击上下文保留期升级至 30 天（与系统可配置归因窗口上限
+// 43200 分钟 = 30 天一致），完整覆盖 Amazon Attribution 14 天与 DTC 30 天 Cookie 首次转化归因。
+/** Hard 30-day retention TTL in milliseconds for Durable Object click context records. */
+export const CLICK_CONTEXT_TTL_MS = 30 * 86400_000;
 /** Maximum serialized byte size (64 KiB) for a single click context record. */
 export const CLICK_CONTEXT_MAX_BYTES = 64 * 1024;
-/** Safety cap for the seven-day online window; production throughput/capacity still need calibration. */
-export const CLICK_CONTEXT_MAX_RECORDS_PER_SHARD = 1024;
+/** Safety cap for the 30-day online window per shard. */
+export const CLICK_CONTEXT_MAX_RECORDS_PER_SHARD = 4096;
 /** Primitive scalar value allowed in projected click context maps. */
 export type ContextScalar = string | number | boolean;
 /** Metadata describing a context field omitted during projection. */
