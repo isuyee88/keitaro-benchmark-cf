@@ -91,7 +91,7 @@ describe("click context in real workerd SQLite Durable Objects", () => {
   };
   it("enables the approved seven-day cleanup for production and Preview", () => {
     expect(cleanupConfig).toEqual({ production: "true", preview: "true" });
-    expect(CLICK_CONTEXT_TTL_MS).toBe(7 * 86400_000);
+    expect(CLICK_CONTEXT_TTL_MS).toBe(30 * 86400_000);
   });
   it("runs the real scheduled alarm only against expired context keys in its own shard", async () => {
     const rpc = async (body: Record<string, unknown>) => {

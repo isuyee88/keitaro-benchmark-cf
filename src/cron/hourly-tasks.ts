@@ -15,6 +15,7 @@ import { runFlowClickLedger } from "../lib/flow-click-ledger-schedule";
 import { syncCfRumVitals } from "../lib/cf-rum-sync";
 import { checkRecentHourlyConversionAnomalies, recordNetworkAnomalyPauses } from "../lib/postback-anomaly";
 import { runDueNetworkOfferSyncs } from "./network-offer-sync";
+import { runScheduledOfferDeadLinkProbes } from "./offer-dead-link-probe";
 
 export interface HourlyCronDeps {
   runWithTimeout: <T>(
@@ -245,6 +246,32 @@ async function runPostbackAnomalyCheckTask(
   }
 }
 
+async function runOfferDeadLinkProbeTask(
+  controller: ScheduledController,
+  env: Env,
+  nowMs: number,
+  deps: HourlyCronDeps,
+): Promise<void> {
+  try {
+    const summary = await deps.runWithTimeout(
+      runScheduledOfferDeadLinkProbes(env, { now: () => new Date(nowMs) }),
+      cronTaskTimeoutMs(env),
+      "offer-dead-link-probe",
+    );
+    if (summary.probed > 0) {
+      console.log(JSON.stringify({ event: "offer-dead-link-probe", cron: controller.cron, ...summary }));
+    }
+  } catch (e) {
+    console.warn(
+      JSON.stringify({
+        event: "offer-dead-link-probe-failed",
+        cron: controller.cron,
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  }
+}
+
 /**
  * Runs all independent hourly Cron jobs concurrently with per-task timeout and error isolation.
  */
@@ -259,6 +286,7 @@ export async function runHourlyCronTasks(
     runRollupTask(controller, env, nowMs, deps),
     runDomainCheckTask(controller, env, nowMs, deps),
     runNetworkSyncTask(controller, env, deps),
+    runOfferDeadLinkProbeTask(controller, env, nowMs, deps),
     runCfRumTask(controller, env, nowMs, deps),
     runPostbackAnomalyCheckTask(controller, env, nowMs, deps),
   ]);
