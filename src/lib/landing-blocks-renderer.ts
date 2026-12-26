@@ -131,10 +131,15 @@ function renderHeroBlock(props: Record<string, unknown>, target: string, subIds:
   const subtitle = str(props, "subtitle") ? `<p>${escapeHtmlText(str(props, "subtitle"))}</p>` : "";
   const imgUrl = str(props, "image");
   const img =
-    imgUrl && isSafeDisplayUrl(imgUrl) ? `<img src="${escapeHtmlText(imgUrl)}" alt="${title}" loading="lazy" />` : "";
+    imgUrl && isSafeDisplayUrl(imgUrl)
+      ? `<img src="${escapeHtmlText(imgUrl)}" alt="${title}" fetchpriority="high" decoding="async" />`
+      : "";
   const ctaHref = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, "hero"));
-  const ctaText = escapeHtmlText(str(props, "ctaText", "Continue"));
-  return `<section class="mod-block mod-hero">${badge}<h1>${title}</h1>${subtitle}${img}<a class="mod-cta" data-lp-cta="hero" href="${ctaHref}" rel="noreferrer noopener">${ctaText}</a></section>`;
+  const ctaHtml =
+    props.hideCta === true
+      ? ""
+      : `<a class="mod-cta" data-lp-cta="hero" href="${ctaHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "ctaText", "Continue"))}</a>`;
+  return `<section class="mod-block mod-hero">${badge}<h1>${title}</h1>${subtitle}${img}${ctaHtml}</section>`;
 }
 
 function renderOfferBoxBlock(
@@ -147,6 +152,11 @@ function renderOfferBoxBlock(
   const discount = str(props, "discountTag");
   const corner = discount ? `<span class="mod-offer-corner">${escapeHtmlText(discount)}</span>` : "";
   const rating = str(props, "rating") ? `<span class="mod-score">${escapeHtmlText(str(props, "rating"))}</span>` : "";
+  const imgUrl = str(props, "image");
+  const imgHtml =
+    imgUrl && isSafeDisplayUrl(imgUrl)
+      ? `<img class="mod-offer-img" src="${escapeHtmlText(imgUrl)}" alt="${title}" loading="lazy" decoding="async" />`
+      : "";
   const oldP = str(props, "oldPrice")
     ? `<span class="mod-price-old">${escapeHtmlText(str(props, "oldPrice"))}</span>`
     : "";
@@ -166,8 +176,10 @@ function renderOfferBoxBlock(
   const prosCons = prosHtml || consHtml ? `<div class="mod-pros-cons">${prosHtml}${consHtml}</div>` : "";
   const summary = str(props, "summary") ? `<p>${escapeHtmlText(str(props, "summary"))}</p>` : "";
   const href = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, `offer_${idx}`));
-  const ctaText = escapeHtmlText(str(props, "ctaText", "Claim Offer"));
-  return `<section class="mod-block mod-offer" id="offer-${idx}">${corner}<div class="mod-offer-head"><h2>${title}</h2>${rating}</div><div class="mod-price-row">${oldP}${nowP}${couponBtn}</div>${summary}${prosCons}<a class="mod-cta" data-lp-cta="offer_${idx}" href="${href}" rel="noreferrer noopener">${ctaText}</a></section>`;
+  const trustMicro = str(props, "trustMicroCopy")
+    ? `<p class="mod-trust-micro">${escapeHtmlText(str(props, "trustMicroCopy"))}</p>`
+    : "";
+  return `<section class="mod-block mod-offer" id="offer-${idx}">${corner}<div class="mod-offer-head"><h2>${title}</h2>${rating}</div>${imgHtml}<div class="mod-price-row">${oldP}${nowP}${couponBtn}</div>${summary}${prosCons}<a class="mod-cta" data-lp-cta="offer_${idx}" href="${href}" rel="noreferrer noopener">${escapeHtmlText(str(props, "ctaText", "Claim Offer"))}</a>${trustMicro}</section>`;
 }
 
 function renderSingleTopListItem(
@@ -236,7 +248,10 @@ function renderVersusBoxBlock(props: Record<string, unknown>, target: string, su
         `<tr><td>${escapeHtmlText(str(s, "leftValue"))}</td><th>${escapeHtmlText(str(s, "label"))}</th><td>${escapeHtmlText(str(s, "rightValue"))}</td></tr>`,
     )
     .join("");
-  return `<section class="mod-block" id="versus">${heading}<div class="mod-vs-grid"><div><h3>${escapeHtmlText(str(props, "leftName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "leftScore"))}</div></div><div class="mod-vs-badge">VS</div><div><h3>${escapeHtmlText(str(props, "rightName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "rightScore"))}</div></div></div><table class="mod-table"><tbody>${specsHtml}</tbody></table><div class="mod-pros-cons"><a class="mod-cta" data-lp-cta="vs_left" href="${lHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "leftCtaText", "Choose A"))}</a><a class="mod-cta" data-lp-cta="vs_right" href="${rHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "rightCtaText", "Choose B"))}</a></div></section>`;
+  const winner = str(props, "winnerSide") === "right" ? "right" : "left";
+  const lCls = winner === "left" ? "mod-cta" : "mod-cta mod-cta-secondary";
+  const rCls = winner === "right" ? "mod-cta" : "mod-cta mod-cta-secondary";
+  return `<section class="mod-block" id="versus">${heading}<div class="mod-vs-grid"><div><h3>${escapeHtmlText(str(props, "leftName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "leftScore"))}</div></div><div class="mod-vs-badge">VS</div><div><h3>${escapeHtmlText(str(props, "rightName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "rightScore"))}</div></div></div><table class="mod-table"><tbody>${specsHtml}</tbody></table><div class="mod-pros-cons"><a class="${lCls}" data-lp-cta="vs_left" href="${lHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "leftCtaText", "Choose A"))}</a><a class="${rCls}" data-lp-cta="vs_right" href="${rHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "rightCtaText", "Choose B"))}</a></div></section>`;
 }
 
 function renderQuizBlock(props: Record<string, unknown>, target: string, subIds: Record<string, string>): string {
@@ -373,7 +388,7 @@ export function renderFloatingParts(
     bottomHtml = `<div class="mod-sticky-bar"${hiddenAttr}><span>${escapeHtmlText(floating.stickyBarText || "")}${price}</span><a class="mod-cta" data-lp-cta="sticky_bar" href="${href}" rel="noreferrer noopener">${escapeHtmlText(floating.stickyBarCtaText || "Claim Offer")}</a></div>`;
   }
 
-  const interactiveJs = `<script>(function(){document.querySelectorAll('[data-copy-code]').forEach(function(b){b.addEventListener('click',function(){var c=b.getAttribute('data-copy-code')||'';if(navigator.clipboard)navigator.clipboard.writeText(c);b.textContent='Copied: '+c;});});document.querySelectorAll('[data-quiz] .mod-quiz-btn').forEach(function(b){b.addEventListener('click',function(){var q=b.closest('[data-quiz]');var r=q&&q.querySelector('[data-quiz-result]');if(r)r.style.display='block';});});var bar=document.querySelector('.mod-sticky-bar[data-scroll-hidden="1"]');if(bar){window.addEventListener('scroll',function(){bar.setAttribute('data-scroll-hidden',window.scrollY>240?'0':'1');},{passive:true});}var clk=document.querySelector('[data-countdown-clock]');if(clk){var sec=(parseInt(clk.getAttribute('data-countdown-clock')||'15',10))*60;setInterval(function(){if(sec>0)sec--;var m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');clk.textContent=m+':'+s;},1000);}})();</script>`;
+  const interactiveJs = `<script>(function(){document.querySelectorAll('[data-copy-code]').forEach(function(b){b.addEventListener('click',function(){var c=b.getAttribute('data-copy-code')||'';if(navigator.clipboard)navigator.clipboard.writeText(c);b.textContent='Copied: '+c;});});document.querySelectorAll('[data-quiz] .mod-quiz-btn').forEach(function(b){b.addEventListener('click',function(){var q=b.closest('[data-quiz]');var r=q&&q.querySelector('[data-quiz-result]');if(r)r.style.display='block';});});var bar=document.querySelector('.mod-sticky-bar[data-scroll-hidden="1"]');if(bar){window.addEventListener('scroll',function(){bar.setAttribute('data-scroll-hidden',window.scrollY>520?'0':'1');},{passive:true});}var clk=document.querySelector('[data-countdown-clock]');if(clk){var sec=(parseInt(clk.getAttribute('data-countdown-clock')||'15',10))*60;setInterval(function(){if(sec>0)sec--;var m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');clk.textContent=m+':'+s;},1000);}})();</script>`;
   return {
     topHtml: topParts.join(""),
     bottomHtml: `${bottomHtml}${interactiveJs}`,
