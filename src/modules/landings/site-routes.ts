@@ -24,6 +24,7 @@ import {
   buildEdgeCacheKey,
   formatQuotedEtag,
   getEdgeCache,
+  matchEdgeCache,
   matchesIfNoneMatch,
   scheduleEdgeCachePut,
 } from "../../lib/landing-site/edge-cache";
@@ -102,10 +103,8 @@ async function serveSiteAsset(
     c.req.url,
     `/__edge_cache/lp-site/${encodeURIComponent(id)}/${encodeURIComponent(ver)}/${meta.path}`,
   );
-  if (edgeCache) {
-    const cached = await edgeCache.match(cacheKey).catch(() => undefined);
-    if (cached) return cached;
-  }
+  const cached = await matchEdgeCache(edgeCache, cacheKey);
+  if (cached) return cached;
 
   const bytes = await readSiteFile(c.env, id, meta.path, index);
   if (!bytes) return notFound();

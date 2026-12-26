@@ -1,4 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { Hono } from "hono";
+import { timing } from "hono/timing";
 
 import { createLandingSiteRouter } from "./site-routes";
 import { renderSmartOfferDemoLanding } from "./smart-demo";
@@ -26,12 +28,35 @@ function makeKv() {
   } as unknown as Env["LANDING_PAGE_CACHE"] & { __store: Map<string, string>; __getCalls: string[] };
 }
 
-function makeMemoryCache() {
+function withImmutableHeaders(res: Response): Response {
+  const immutableHeaders = new Proxy(res.headers, {
+    get(target, prop) {
+      if (prop === "append" || prop === "set" || prop === "delete") {
+        return () => {
+          throw new TypeError("Can't modify immutable headers.");
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(res, {
+    get(target, prop) {
+      if (prop === "headers") return immutableHeaders;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function makeMemoryCache(opts: { immutable?: boolean } = {}) {
   const map = new Map<string, Response>();
   return {
     match: vi.fn(async (req: Request) => {
       const hit = map.get(req.url);
-      return hit ? hit.clone() : undefined;
+      if (!hit) return undefined;
+      const cloned = hit.clone();
+      return opts.immutable ? withImmutableHeaders(cloned) : cloned;
     }),
     put: vi.fn(async (req: Request, res: Response) => {
       map.set(req.url, res.clone());
@@ -142,6 +167,29 @@ describe("landing site store + serve (createLandingSiteRouter)", () => {
     expect(await cachedRes.text()).toBe("body{color:green}");
     const fileGetsAfterHit = kv.__getCalls.filter((k) => k.includes(":file:")).length;
     expect(fileGetsAfterHit).toBe(fileGetsBefore);
+  });
+
+  it("clones immutable caches.default site asset responses for Hono timing() middleware", async () => {
+    const cache = makeMemoryCache({ immutable: true });
+    (globalThis as { caches?: unknown }).caches = { default: cache };
+
+    const kv = makeKv();
+    const { id } = await seedSite(kv, [
+      { path: "index.html", content: "<h1>Hi</h1>" },
+      { path: "css/app.css", content: "body{color:blue}" },
+    ]);
+    const app = new Hono<{ Bindings: Env }>();
+    app.use("*", timing());
+    app.route("/lp", createLandingSiteRouter());
+
+    const first = await app.request(`http://tracker.example/lp/site/${id}/css/app.css`, {}, env(kv));
+    expect(first.status).toBe(200);
+    expect(first.headers.get("server-timing")).toBeTruthy();
+
+    const second = await app.request(`http://tracker.example/lp/site/${id}/css/app.css`, {}, env(kv));
+    expect(second.status).toBe(200);
+    expect(second.headers.get("server-timing")).toBeTruthy();
+    expect(await second.text()).toBe("body{color:blue}");
   });
 
   it("rejects path traversal on serve (both bare and URL-encoded)", async () => {

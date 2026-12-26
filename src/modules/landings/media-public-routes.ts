@@ -3,6 +3,7 @@ import type { Env } from "../../types";
 import { isValidMediaKey } from "../../infra/media/r2-media";
 import {
   buildEdgeCacheKey,
+  cloneMutableResponse,
   formatQuotedEtag,
   getEdgeCache,
   matchesIfNoneMatch,
@@ -35,7 +36,7 @@ async function tryMatchEdgeMedia(
   if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
     return notModifiedResponse(cachedEtag, cached.headers.get("cache-control") || IMMUTABLE_CACHE_CONTROL);
   }
-  return cached;
+  return cloneMutableResponse(cached);
 }
 
 async function serveMediaFromOrigin(
