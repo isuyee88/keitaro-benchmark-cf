@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sanitizeRichHtml } from "../../shared/landing-modular";
-import { assembleModularLandingHtml, fetchTemplateSkeleton, isAllowedTemplateUrl } from "./landing-template-assembler";
+import {
+  assembleBuiltInModularLandingHtml,
+  assembleModularLandingHtml,
+  fetchTemplateSkeleton,
+  isAllowedTemplateUrl,
+} from "./landing-template-assembler";
 
 describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () => {
   afterEach(() => {
@@ -141,5 +146,66 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
       "{offer}",
     );
     expect(assembled).toContain("Paying $350+ upfront vs $10/mo and $299 one-time.");
+  });
+
+  it("renders CRO/LCP upgrades: hero fetchpriority=high, offer_box image + trustMicroCopy, versus winner CTA, mobile CSS", async () => {
+    const html = await assembleBuiltInModularLandingHtml(
+      JSON.stringify({
+        theme: "rehub-green",
+        title: "RingConn Review",
+        blocks: [
+          {
+            id: "h1",
+            type: "hero",
+            props: {
+              title: "RingConn Gen 3 Review",
+              image: "/lp/media/landings/ringconn.webp",
+              hideCta: true,
+            },
+          },
+          {
+            id: "o1",
+            type: "offer_box",
+            props: {
+              title: "RingConn Gen 3",
+              image: "/lp/media/landings/ringconn-box.webp",
+              price: "$299",
+              ctaText: "Check Availability & Save 15% →",
+              trustMicroCopy: "✓ $0/Mo Subscription · ✓ 30-Day Trial",
+            },
+          },
+          {
+            id: "v1",
+            type: "versus_box",
+            props: {
+              leftName: "RingConn",
+              rightName: "Oura Ring",
+              leftScore: "9.8",
+              rightScore: "8.9",
+              winnerSide: "left",
+              leftCtaText: "Check RingConn Deal →",
+              rightCtaText: "Visit Oura",
+            },
+          },
+        ],
+        floating: {
+          stickyBarEnabled: true,
+          showAfterScroll: true,
+          stickyBarText: "RingConn Gen 3",
+          stickyBarCtaText: "Check Deal →",
+        },
+      }),
+      "{offer}",
+    );
+
+    expect(html).toContain('fetchpriority="high"');
+    expect(html).not.toContain('src="/lp/media/landings/ringconn.webp" alt="RingConn Gen 3 Review" loading="lazy"');
+    expect(html).not.toContain('data-lp-cta="hero"');
+    expect(html).toContain('class="mod-offer-img" src="/lp/media/landings/ringconn-box.webp"');
+    expect(html).toContain('<p class="mod-trust-micro">✓ $0/Mo Subscription · ✓ 30-Day Trial</p>');
+    expect(html).toContain('class="mod-cta" data-lp-cta="vs_left"');
+    expect(html).toContain('class="mod-cta mod-cta-secondary" data-lp-cta="vs_right"');
+    expect(html).toContain("window.scrollY>520");
+    expect(html).toContain("env(safe-area-inset-bottom)");
   });
 });
