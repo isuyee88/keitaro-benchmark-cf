@@ -5,11 +5,27 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { parseJsonc } from "./check-dual-worker-config.mjs";
 
 function toPosixRelative(fromDir, targetPath) {
   return relative(fromDir, targetPath).replaceAll("\\", "/");
+}
+
+/** Strip remote-only and deploy-only blocks from Worker A's built Wrangler JSON for offline local preview. */
+export function buildPrimaryPreviewConfig(primaryConfig) {
+  const {
+    $schema: _schema,
+    triggers: _triggers,
+    placement: _placement,
+    previews: _previews,
+    flagship: _flagship,
+    analytics: _analytics,
+    routes: _routes,
+    ...rest
+  } = primaryConfig;
+
+  return rest;
 }
 
 /** Build a local-preview Wrangler JSON config for Worker B pointing at the built `dist/client` assets. */
@@ -74,11 +90,16 @@ function parsePort(argv) {
 function main() {
   const root = process.cwd();
   const port = parsePort(process.argv.slice(2));
-  const primaryConfig = join(root, "dist/keitaro_benchmark_cf/wrangler.json");
-  if (!existsSync(primaryConfig)) {
-    console.error(`[preview-dual-worker] Missing ${primaryConfig}; run "npm run build" first.`);
+  const primarySourcePath = join(root, "dist/keitaro_benchmark_cf/wrangler.json");
+  if (!existsSync(primarySourcePath)) {
+    console.error(`[preview-dual-worker] Missing ${primarySourcePath}; run "npm run build" first.`);
     process.exit(2);
   }
+  const primaryRaw = JSON.parse(readFileSync(primarySourcePath, "utf8"));
+  const primaryConfigPath = join(dirname(primarySourcePath), "preview-primary.wrangler.json");
+  const primaryPreviewConfig = buildPrimaryPreviewConfig(primaryRaw);
+  writeFileSync(primaryConfigPath, JSON.stringify(primaryPreviewConfig, null, 2) + "\n", "utf8");
+
   const adminSourcePath = join(root, "wrangler.admin.jsonc");
   const adminRaw = parseJsonc(readFileSync(adminSourcePath, "utf8"));
   const outDir = join(root, ".wrangler");
@@ -90,7 +111,7 @@ function main() {
   const dotDevVars = join(root, ".dev.vars");
   const wranglerBin = join(root, "node_modules/wrangler/bin/wrangler.js");
   const args = buildWranglerDevArgs({
-    primaryConfig,
+    primaryConfig: primaryConfigPath,
     adminConfigPath,
     port,
     envFile: existsSync(dotDevVars) ? dotDevVars : null,
