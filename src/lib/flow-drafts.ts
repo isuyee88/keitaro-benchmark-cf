@@ -21,6 +21,8 @@ import {
   flowRoutingAssociationQuery,
   type CampaignFlowPatch,
 } from "./campaign-flows";
+import { buildFlowAutoName } from "../../shared/entity-naming";
+import { parseFlowFilters } from "../../shared/flow-filters";
 import { inspectFlowSchema, validFlowDirectUrl } from "../../shared/flow-schema";
 import { independentActivationError, independentLandingGuard } from "./independent-activation";
 import { validateCampaignTransferTarget } from "./campaign-transfer";
@@ -127,26 +129,83 @@ async function validTargets(c: C, key: "landing_pool" | "offer_pool", rows: Row[
   return found.length === ids.length;
 }
 
+function extractFlowFilterCountries(rawFilters: unknown): string[] {
+  if (!rawFilters) return [];
+  const parsed = parseFlowFilters(typeof rawFilters === "string" ? rawFilters : JSON.stringify(rawFilters));
+  if (!parsed.ok) return [];
+  const out: string[] = [];
+  for (const row of parsed.config.rows) {
+    if (row.type === "country" && row.mode === "IS" && Array.isArray(row.values)) {
+      for (const v of row.values) out.push(String(v));
+    }
+  }
+  return out;
+}
+
+async function resolveFlowAutoNameIfBlank(db: D1Database, body: Row): Promise<Row> {
+  if (typeof body.name === "string" && body.name.trim().length > 0) return body;
+  const rowsList = Array.isArray(body.rows) ? body.rows : Array.isArray(body.schema_rows) ? body.schema_rows : [];
+  const offerPool = Array.isArray(body.offer_pool) ? body.offer_pool : [];
+  const landingPool = Array.isArray(body.landing_pool) ? body.landing_pool : [];
+  const firstOfferId =
+    (body.offer_id != null && String(body.offer_id).trim()) ||
+    (rowsList[0] && (rowsList[0] as Row).offer_id != null && String((rowsList[0] as Row).offer_id).trim()) ||
+    (offerPool[0] && (offerPool[0] as Row).offer_id != null && String((offerPool[0] as Row).offer_id).trim()) ||
+    null;
+  const firstLandingId =
+    (body.landing_id != null && String(body.landing_id).trim()) ||
+    (rowsList[0] && (rowsList[0] as Row).landing_id != null && String((rowsList[0] as Row).landing_id).trim()) ||
+    (landingPool[0] &&
+      (landingPool[0] as Row).landing_id != null &&
+      String((landingPool[0] as Row).landing_id).trim()) ||
+    null;
+  const [offer, landing] = await Promise.all([
+    firstOfferId
+      ? queryOne<{ name: string; country: string | null }>(
+          db,
+          "SELECT name, country FROM offers WHERE id = ? AND archived_at IS NULL",
+          [firstOfferId],
+        )
+      : null,
+    firstLandingId
+      ? queryOne<{ name: string }>(db, "SELECT name FROM landings WHERE id = ? AND archived_at IS NULL", [
+          firstLandingId,
+        ])
+      : null,
+  ]);
+  const generated = buildFlowAutoName({
+    offerName: offer?.name,
+    landingName: landing?.name,
+    flowCountries: extractFlowFilterCountries(body.filters),
+    offerCountries: offer?.country,
+    isDefault: Number(body.is_default) === 1,
+  });
+  return { ...body, name: generated };
+}
+
 /** The only writer for Flow parents and all three child collections. */
 export async function writeFlow(c: C, body: Row, id?: string): Promise<Response> {
-  const envelope = parseFlowCreation(body, id !== undefined);
+  const effectiveBody = id ? body : await resolveFlowAutoNameIfBlank(c.env.DB, body);
+  const envelope = parseFlowCreation(effectiveBody, id !== undefined);
   if (!envelope.success) return issues(c, "", envelope.issues);
   const creation = envelope.creation;
   const before = id ? await loadFlowDetail(c.env.DB, id) : null;
   if (id && !before) return invalid(c, "not found", 404);
-  if (!id && owns(body, "schema_revision")) return invalid(c, "schema_revision is generated for each new Flow");
-  if (!id && owns(body, "runtime_revision")) return invalid(c, "runtime_revision is generated for each new Flow");
-  if (before && owns(body, "runtime_revision") && body.runtime_revision !== before.runtime_revision)
+  if (!id && owns(effectiveBody, "schema_revision"))
+    return invalid(c, "schema_revision is generated for each new Flow");
+  if (!id && owns(effectiveBody, "runtime_revision"))
+    return invalid(c, "runtime_revision is generated for each new Flow");
+  if (before && owns(effectiveBody, "runtime_revision") && effectiveBody.runtime_revision !== before.runtime_revision)
     return invalid(c, "runtime_revision is stale; reload the Flow", 409);
   if (
     before &&
     (before.landing_offer_mode === "independent" ||
-      body.landing_offer_mode === "independent" ||
-      owns(body, "schema_revision")) &&
-    body.schema_revision !== before.schema_revision
+      effectiveBody.landing_offer_mode === "independent" ||
+      owns(effectiveBody, "schema_revision")) &&
+    effectiveBody.schema_revision !== before.schema_revision
   )
     return invalid(c, "schema_revision is missing or stale; reload the Flow", 409);
-  const parsed = flowSchema.safeParse({ ...before, ...body });
+  const parsed = flowSchema.safeParse({ ...before, ...effectiveBody });
   if (!parsed.success) return issues(c, "", parsed.error.issues);
   const botPatterns = parsed.data.custom_bot_ua_patterns;
   if (
@@ -165,7 +224,13 @@ export async function writeFlow(c: C, body: Row, id?: string): Promise<Response>
   const poolSchemas = { rows: flowRowsSchema, landing_pool: flowLandingPoolSchema, offer_pool: flowOfferPoolSchema };
   const children: Record<string, Row[]> = {};
   for (const collection of collections) {
-    const raw = owns(body, collection.key) ? body[collection.key] : (before?.[collection.result] ?? []);
+    const hasKey = owns(body, collection.key);
+    const hasResultAlias = collection.result !== collection.key && owns(body, collection.result);
+    const raw = hasKey
+      ? body[collection.key]
+      : hasResultAlias
+        ? body[collection.result]
+        : (before?.[collection.result] ?? []);
     const child = poolSchemas[collection.key].safeParse(raw);
     if (!child.success) return issues(c, collection.key, child.error.issues);
     children[collection.key] = child.data as Row[];

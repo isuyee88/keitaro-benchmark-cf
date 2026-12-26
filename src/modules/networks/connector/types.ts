@@ -73,6 +73,12 @@ export interface ConnectorOffer {
   currency?: string;
   /** 联盟侧 offer id（用于对账/回填，可选）。 */
   networkOfferId?: string;
+  /** 商家/品牌名（用于智能自动命名，可选）。 */
+  merchantName?: string;
+  /** 商家域名（用于智能自动命名，可选）。 */
+  domain?: string;
+  /** 目标国家代码列表（用于智能自动命名，可选）。 */
+  countries?: string[];
 }
 
 /** 联盟侧转化归一化结果（conversionId 必须稳定，充当幂等键）。 */

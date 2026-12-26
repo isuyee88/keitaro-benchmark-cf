@@ -2,7 +2,8 @@
  * offer-sync.ts —— 联盟 Offer 同步执行器（HTTP 路由与 Cron 定时调度共用单一实现）。
  */
 import type { Env } from "../../../types";
-import { executeBatch, prepareStmt, queryAll } from "../../../infra/db";
+import { executeBatch, prepareStmt, queryAll, queryOne } from "../../../infra/db";
+import { buildOfferAutoName } from "../../../../shared/entity-naming";
 import {
   hasZeroOfferCircuitTrip,
   parseOfferLockedFields,
@@ -308,6 +309,36 @@ function buildEffectiveOfferPlan(
     : { ...rawPlan, staleLocalOnly };
 }
 
+async function enrichSyncedOfferNames(
+  env: Env,
+  networkId: string,
+  incoming: Parameters<typeof planOfferSync>[0],
+): Promise<Parameters<typeof planOfferSync>[0]> {
+  const hasRichNamingMeta = incoming.some((o) => Boolean(o.merchantName || o.domain || o.networkOfferId));
+  if (!hasRichNamingMeta) return incoming;
+  const netRow = env.DB
+    ? await queryOne<{ name: string }>(env.DB, "SELECT name FROM networks WHERE id = ? AND archived_at IS NULL", [
+        networkId,
+      ]).catch(() => null)
+    : null;
+  return incoming.map((o) =>
+    o.merchantName || o.domain || o.networkOfferId
+      ? {
+          ...o,
+          name: buildOfferAutoName({
+            networkName: netRow?.name,
+            merchantName: o.merchantName,
+            offerTitle: o.name,
+            domain: o.domain,
+            url: o.url,
+            externalId: o.networkOfferId,
+            countries: o.countries,
+          }),
+        }
+      : o,
+  );
+}
+
 export async function runNetworkOfferSync(
   env: Env,
   networkId: string,
@@ -343,6 +374,7 @@ export async function runNetworkOfferSync(
     }).catch(() => {});
     return { ok: false, status: 502, error };
   }
+  incoming = await enrichSyncedOfferNames(env, networkId, incoming);
   const { page: pageIncoming, nextCursor } = sliceOffersPage(incoming, opts.cursor, opts.pageSize);
   const existing = await loadExistingOffers(env.DB, networkId);
   const shouldApply = opts.apply === true && cfg.updatePolicy !== "preview_only";

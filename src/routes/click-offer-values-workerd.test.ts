@@ -117,7 +117,11 @@ describe("paired Landing Offer macros through the production click route in work
       events: { blobs: string[] }[];
     }>;
   }
-  function headersAndAttribution(result: Awaited<ReturnType<typeof request>>, offerId: string) {
+  function headersAndAttribution(
+    result: Awaited<ReturnType<typeof request>>,
+    offerId: string,
+    expectedOfferOrigin: string,
+  ) {
     expect(result.status).toBe(200);
     expect(result.headers["set-cookie"]).toMatch(/ct=[^;]+; Max-Age=31536000/);
     expect(result.headers["server-timing"]).toMatch(/^worker;dur=/);
@@ -126,23 +130,24 @@ describe("paired Landing Offer macros through the production click route in work
     expect(result.events).toHaveLength(1);
     expect(result.events[0].blobs[0]).toMatch(/^[a-f0-9-]{36}$/);
     expect(result.events[0].blobs.slice(1, 4)).toEqual([offerId, "10", "20"]);
-    expect(result.html).toContain('href="{offer}"');
+    expect(result.html).not.toContain('href="{offer}"');
+    expect(result.html).toContain(`href="${expectedOfferOrigin}/?subid=`);
   }
   it("renders published legacy KV metadata and preserves click cookies and timing headers", async () => {
     const result = await request({ useDb: false });
-    headersAndAttribution(result, "1");
+    headersAndAttribution(result, "1", "https://offer.example");
     expect(result.html).toContain("<h1>Published</h1><p>Snapshot</p>");
   });
   it("renders actual capacity fallback metadata without mixing another Offer, then refreshes renamed/cleared Values", async () => {
     const fallback = await request({ useDb: true });
-    headersAndAttribution(fallback, "2");
+    headersAndAttribution(fallback, "2", "https://actual.example");
     expect(fallback.html).toContain("<h1>Actual</h1><p>Current</p>");
     const other = await request({ useDb: true, offerId: "3" });
-    headersAndAttribution(other, "3");
+    headersAndAttribution(other, "3", "https://other.example");
     expect(other.html).toContain("<h1>Other</h1><p>Separate</p>");
     await DB.prepare("UPDATE offers SET name='Renamed',values_json=NULL WHERE id=2").run();
     const updated = await request({ useDb: true });
-    headersAndAttribution(updated, "2");
+    headersAndAttribution(updated, "2", "https://actual.example");
     expect(updated.html).toContain("<h1>Renamed</h1><p>{offer_value:brand}</p>");
   });
 });
