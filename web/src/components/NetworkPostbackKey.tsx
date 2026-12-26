@@ -4,17 +4,23 @@
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "@mantine/core";
+import { Badge, Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { generateNetworkPostbackKey, revokeNetworkPostbackKey } from "../lib/entities";
-import { fetchSettings, type PostbackAliases } from "../lib/settings";
+import {
+  buildNetworkPostbackUrl,
+  getNetworkTemplateExtraMacros,
+  type NetworkMacroChip,
+} from "../lib/network-postback-url";
+import { fetchSettings } from "../lib/settings";
 import { settingsRetryOptions } from "../lib/settings-retry";
 import ConfirmDialog from "./ConfirmDialog";
 import { TcCopyButton } from "./ui-blocks/barrel";
 
 interface Props {
-  networkId: string;
+  networkId?: string;
   prefix: string | null;
+  templateId?: string;
   onChanged: () => void;
 }
 
@@ -40,27 +46,26 @@ const MACROS: Array<{ param: string; token: string; label: string }> = [
   { param: "datetime", token: "{datetime}", label: "Datetime" },
 ];
 
-function q(n: string[] | undefined, fb: string): string {
-  return encodeURIComponent(n?.[0] ?? fb);
-}
-
-function buildUrl(origin: string, key: string, aliases: PostbackAliases | undefined, extra: string[]): string {
-  const core = [
-    key ? `key=${encodeURIComponent(key)}` : "",
-    `${q(aliases?.subid, "subid")}={click_id}`,
-    `${q(aliases?.tid, "transaction_id")}={transaction_id}`,
-    `${q(aliases?.status, "status")}={status}`,
-    `${q(aliases?.payout, "payout")}={payout}`,
-    `${q(aliases?.date, "date")}={date}`,
-  ].filter(Boolean);
-  return `${origin}/api/postback?${core.join("&")}` + (extra.length ? "&" + extra.join("&") : "");
-}
-
-function UrlInfo({ url }: { url: string }) {
+function UrlInfo({
+  url,
+  templateName,
+  setupHint,
+}: {
+  url: string;
+  templateName: string | null;
+  setupHint: string | null;
+}) {
   const { t } = useTranslation();
   return (
     <>
-      <span className="block text-sm text-[var(--tc-text)]">{t("networkPostback.shareTitle")}</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-[var(--tc-text)]">{t("networkPostback.shareTitle")}</span>
+        {templateName && (
+          <Badge size="xs" variant="light" color="teal" data-testid="network-s2s-template-badge">
+            {templateName} 宏已自动套用
+          </Badge>
+        )}
+      </div>
       <code
         className="block break-all rounded border border-[var(--tc-border)] bg-[var(--tc-surface-muted)] p-2 font-mono text-xs"
         data-testid="network-s2s-url"
@@ -70,26 +75,29 @@ function UrlInfo({ url }: { url: string }) {
       <TcCopyButton
         value={url}
         size="sm"
-        disabled={!url.includes("{click_id}")}
+        disabled={!url}
         label={t("networkPostback.copyUrl")}
         copiedLabel={t("networkPostback.copied")}
         testId="network-s2s-url-copy"
       />
-      <p className="text-xs text-[var(--tc-muted)]">{t("networkPostback.pasteHint")}</p>
+      <p className="text-xs text-[var(--tc-muted)]">{setupHint ?? t("networkPostback.pasteHint")}</p>
     </>
   );
 }
 
 function MacroPicker({
   extra,
+  templateMacros,
   onToggle,
   onReset,
 }: {
   extra: string[];
+  templateMacros: readonly NetworkMacroChip[];
   onToggle: (a: string, b: string) => void;
   onReset: () => void;
 }) {
   const { t } = useTranslation();
+  const chips = templateMacros.length > 0 ? [...templateMacros, ...MACROS] : MACROS;
   return (
     <div className="rounded-md border border-[var(--tc-border)] p-2">
       <div className="mb-1 flex items-center justify-between">
@@ -101,17 +109,17 @@ function MacroPicker({
         )}
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {MACROS.map((m) => {
+        {chips.map((m) => {
           const active = extra.some((x) => x.startsWith(`${m.param}=`));
           return (
             <Button
-              key={m.param}
+              key={`${m.param}:${m.token}`}
               variant={active ? "light" : "default"}
               size="compact-xs"
               aria-pressed={active}
               onClick={() => onToggle(m.param, m.token)}
               data-testid={`s2s-macro-${m.label.toLowerCase().replace(/\s+/g, "-")}`}
-              title={m.token}
+              title={`${m.label}: ${m.token}`}
             >
               {m.token}
             </Button>
@@ -209,10 +217,49 @@ function Extras({
   );
 }
 
+function KeySection(props: {
+  networkId?: string;
+  busy: boolean;
+  prefix: string | null;
+  plain: string | null;
+  error: string | null;
+  pending: "generate" | "revoke" | null;
+  onRequest: (action: "generate" | "revoke") => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  if (!props.networkId) {
+    return (
+      <p className="text-xs text-[var(--tc-muted)]">
+        保存联盟后可在此一键生成该联盟专属独立 Postback Key（保存前默认预览全局 Postback Key）。
+      </p>
+    );
+  }
+  return (
+    <>
+      <KeyActions
+        busy={props.busy}
+        hasKey={!!props.prefix}
+        onGenerate={() => props.onRequest("generate")}
+        onRevoke={() => props.onRequest("revoke")}
+      />
+      <Extras
+        prefix={props.prefix}
+        plain={props.plain}
+        error={props.error}
+        pending={props.pending}
+        busy={props.busy}
+        onCancel={props.onCancel}
+        onConfirm={props.onConfirm}
+      />
+    </>
+  );
+}
+
 /**
  * 联盟 S2S 回传密钥面板：生成/吊销密钥、复制完整回传 URL 与按需追加宏参数。
  */
-export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Props) {
+export default function NetworkPostbackKey({ networkId, prefix, templateId, onChanged }: Props) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [plain, setPlain] = useState<string | null>(null);
@@ -222,10 +269,18 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
 
   const settingsQ = useQuery({ queryKey: ["settings"], queryFn: fetchSettings, ...settingsRetryOptions });
   const aliases = settingsQ.data?.settings.postback.aliases;
+  const networkTemplate = useMemo(
+    () => settingsQ.data?.settings.templates?.networks?.find((item) => item.id === templateId),
+    [settingsQ.data?.settings.templates?.networks, templateId],
+  );
+  const templateMacros = useMemo(() => getNetworkTemplateExtraMacros(templateId), [templateId]);
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const effectiveKey =
     plain ?? (prefix ? t("networkPostback.keyPlaceholder") : settingsQ.data?.postback.key || "<POSTBACK_KEY>");
-  const url = useMemo(() => buildUrl(origin, effectiveKey, aliases, extra), [origin, effectiveKey, aliases, extra]);
+  const built = useMemo(
+    () => buildNetworkPostbackUrl({ origin, key: effectiveKey, aliases, template: networkTemplate, extra }),
+    [origin, effectiveKey, aliases, networkTemplate, extra],
+  );
 
   const toggle = (param: string, token: string) =>
     setExtra((cur) =>
@@ -235,6 +290,7 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
     );
 
   const execute = async (action: "generate" | "revoke") => {
+    if (!networkId) return;
     setBusy(true);
     setError(null);
     try {
@@ -262,20 +318,16 @@ export default function NetworkPostbackKey({ networkId, prefix, onChanged }: Pro
 
   return (
     <div className="space-y-2" data-testid="network-postback-key">
-      <UrlInfo url={url} />
-      <MacroPicker extra={extra} onToggle={toggle} onReset={() => setExtra([])} />
-      <KeyActions
+      <UrlInfo url={built.url} templateName={built.templateName} setupHint={built.setupHint} />
+      <MacroPicker extra={extra} templateMacros={templateMacros} onToggle={toggle} onReset={() => setExtra([])} />
+      <KeySection
+        networkId={networkId}
         busy={busy}
-        hasKey={!!prefix}
-        onGenerate={() => request("generate")}
-        onRevoke={() => request("revoke")}
-      />
-      <Extras
         prefix={prefix}
         plain={plain}
         error={error}
         pending={pending}
-        busy={busy}
+        onRequest={request}
         onCancel={() => setPending(null)}
         onConfirm={confirmNow}
       />

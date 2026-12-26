@@ -132,10 +132,15 @@ describe("模板 → 参数行", () => {
     expect(sourceTemplateRows(undefined)).toBeNull();
   });
 
-  it("联盟模板只取 autoClickId；未启用或缺 clidParam/suffix → null", () => {
+  it("联盟模板只取 autoClickId 并剥离重复参数名前缀；未启用或缺 clidParam/suffix → null", () => {
     expect(
       networkTemplateRows(net("mobipium", "MOBIPIUM", { enable: true, suffix: "trk={mc}", clidParam: "trk" })),
-    ).toBe(JSON.stringify([{ name: "trk", value: "trk={mc}" }]));
+    ).toBe(JSON.stringify([{ name: "trk", value: "{mc}" }]));
+    expect(
+      networkTemplateRows(
+        net("partnerboost", "PartnerBoost", { enable: true, suffix: "uid={click_id}", clidParam: "uid" }),
+      ),
+    ).toBe(JSON.stringify([{ name: "uid", value: "{click_id}" }]));
     expect(networkTemplateRows(net("n", "N", { enable: false, suffix: "trk={mc}", clidParam: "trk" }))).toBeNull();
     expect(networkTemplateRows(net("n", "N", { enable: true, suffix: "", clidParam: "" }))).toBeNull();
     expect(networkTemplateRows(undefined)).toBeNull();

@@ -261,20 +261,21 @@ function renderSourceOrCampaignSpecialField(params: SpecialEntityFieldParams): R
  * or `undefined` when the field should fall through to standard label + control rendering.
  */
 export function renderSpecialEntityField(params: SpecialEntityFieldParams): ReactNode | undefined {
-  const { name, key, f, id, isNew, qData, qc } = params;
+  const { name, key, f, id, isNew, form, qData, qc } = params;
   if (name === "networks" && key === "postback_key") {
-    if (isNew || !id) return null;
     return (
       <div key={key} className="space-y-4">
         <NetworkPostbackKey
-          networkId={id}
+          networkId={isNew ? undefined : id}
           prefix={typeof qData?.postback_key_prefix === "string" ? qData.postback_key_prefix : null}
+          templateId={String(form.template ?? "")}
           onChanged={async () => {
+            if (!id) return;
             await refreshEntityCache(qc, "networks", [id]);
             await qc.refetchQueries({ queryKey: ["entity", "networks", id], exact: true, type: "active" });
           }}
         />
-        <NetworkSyncHub networkId={id} />
+        {!isNew && id && <NetworkSyncHub networkId={id} />}
       </div>
     );
   }
