@@ -4,7 +4,7 @@
  */
 import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { buildAutoCampaignName } from "../../lib/campaign-auto-name";
+import { applySubmitAutoName, isMissingRequiredEntityName, resolveFlowAutoName } from "./editorAutoName";
 import {
   createEntity,
   createTrackingLink,
@@ -14,7 +14,7 @@ import {
   type EntityConfig,
   type EntityName,
 } from "../../lib/entities";
-import { readEntityDetail, refreshEntityCache } from "../../lib/entity-cache";
+import { refreshEntityCache } from "../../lib/entity-cache";
 import { editorSubmitBlocked } from "../../lib/entity-editor-submit";
 import type { EntityEditorFeedback } from "../../lib/entity-feedback";
 import type { FlowPoolEntry } from "../../lib/flow-pools";
@@ -85,26 +85,6 @@ export interface UseEntityMutationsOptions {
   setEditorConfirm: (next: EditorConfirmState | null) => void;
 }
 
-function resolveCampaignAutoName(
-  form: Record<string, string | number>,
-  setForm: Dispatch<SetStateAction<Record<string, string | number>>>,
-  campaignFlows: Array<Record<string, unknown>>,
-  qc: ReturnType<typeof useQueryClient>,
-): string | undefined {
-  const srcId = String(form.default_source_id ?? "").trim();
-  const offId = String(form.default_offer_id ?? "").trim();
-  const srcRow = srcId ? readEntityDetail<Record<string, unknown>>(qc, "sources", srcId) : undefined;
-  const offRow = offId ? readEntityDetail<Record<string, unknown>>(qc, "offers", offId, sessionIdentity()) : undefined;
-  const autoName = buildAutoCampaignName({
-    sourceName: typeof srcRow?.name === "string" ? srcRow.name : undefined,
-    offerName: typeof offRow?.name === "string" ? offRow.name : undefined,
-    groupName: typeof form.group_name === "string" ? form.group_name : undefined,
-    flowNames: campaignFlows.map((fl) => (typeof fl.name === "string" ? fl.name : "")),
-  });
-  if (autoName) setForm((s) => (String(s.name ?? "").trim() ? s : { ...s, name: autoName }));
-  return autoName;
-}
-
 function collectConfiguredFields(
   config: EntityConfig,
   name: EntityName,
@@ -130,13 +110,20 @@ function buildEntitySubmitBody(
   if (validationMsg) throw new Error(validationMsg);
 
   const out = collectConfiguredFields(config, name, isNew, form);
+  applySubmitAutoName({
+    name,
+    out,
+    form,
+    setForm,
+    schemaRows: opts.schemaRows,
+    offerPool: opts.poolDraft.offerPool,
+    landingPool: opts.poolDraft.landingPool,
+    campaignFlows: opts.campaignFlows,
+    qc,
+  });
   if (name === "flows") {
     if (opts.schemaLoadError) throw new Error(opts.schemaLoadError);
     return { ...out, ...flowSchemaPayload(form, flowRowsToJson(opts.schemaRows), opts.schemaMode, opts.poolDraft) };
-  }
-  if (name === "campaigns" && !String(out.name ?? "").trim()) {
-    const autoName = resolveCampaignAutoName(form, setForm, opts.campaignFlows, qc);
-    if (autoName) out.name = autoName;
   }
   return name === "landings" ? landingVariantPayload(form, out) : out;
 }
@@ -255,10 +242,19 @@ function navigateAfterCreate(
   opts.navigate(opts.leaveTo);
 }
 
-function buildInlineFlowPayload(opts: UseEntityMutationsOptions) {
+function buildInlineFlowPayload(opts: UseEntityMutationsOptions, qc: ReturnType<typeof useQueryClient>) {
+  const effectiveName =
+    opts.flowForm.name.trim() ||
+    resolveFlowAutoName(
+      opts.flowForm as unknown as Record<string, string | number>,
+      opts.newFlowRows,
+      opts.newOfferPool,
+      opts.newLandingPool,
+      qc,
+    );
   return {
     campaign_id: opts.id,
-    name: opts.flowForm.name,
+    name: effectiveName,
     state: opts.flowForm.state,
     is_default: opts.flowForm.is_default,
     position: opts.flowForm.position,
@@ -363,7 +359,7 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
   const { batchBusy, batchResult, batchSave } = useDomainBatchMutation(opts, qc, triggerSave);
   const createFlow = () => {
     if (opts.newFlowRulesError || !opts.validateTaskDrafts()) return;
-    void opts.creation.submit(() => buildInlineFlowPayload(opts));
+    void opts.creation.submit(() => buildInlineFlowPayload(opts, qc));
   };
   const saveDisabled = editorSubmitBlocked({
     savePending: save.isPending,
@@ -376,8 +372,7 @@ export function useEntityMutations(opts: UseEntityMutationsOptions) {
     selectorCatalogBlocked: opts.selectorCatalogBlocked,
     offersBlocked: opts.offersBlocked,
     listsInvalid: opts.listsInvalid,
-    missingRequiredName:
-      (opts.name === "campaigns" || opts.name === "landings") && !String(opts.form.name ?? "").trim(),
+    missingRequiredName: isMissingRequiredEntityName(opts.name, opts.form, opts.campaignFlows),
   });
   const requestSave = () => {
     if (saveDisabled || saveGateRef.current) return;

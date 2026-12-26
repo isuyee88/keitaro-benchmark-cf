@@ -37,7 +37,13 @@ import {
   prepareIndependentTargetEdit,
 } from "../../lib/independent-offer-targets";
 import { isUniqueError } from "../../modules/shared/db-util";
-import { GROUP_REF_TABLES, syncOfferCache, targetLifecycleConflict, validationError } from "./shared";
+import {
+  GROUP_REF_TABLES,
+  maybeCompileModularLandingHtml,
+  syncOfferCache,
+  targetLifecycleConflict,
+  validationError,
+} from "./shared";
 
 function isExternalRedirectValid(c: Context<{ Bindings: Env }>, rawUrl: unknown): boolean {
   const origins = [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])];
@@ -358,6 +364,7 @@ export async function updateEntityObject(
   const def: EntityDef = ENTITIES[name];
   const parsed = def.schema.safeParse(body);
   if (!parsed.success) return validationError(c, parsed.error.issues);
+  await maybeCompileModularLandingHtml(name, parsed.data as Record<string, unknown>);
   if (name === "landings" && parsed.data.type === "redirect" && !isExternalRedirectValid(c, parsed.data.url))
     return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
   if (name === "groups") return updateGroupWithCascade(c, def, id, parsed.data);

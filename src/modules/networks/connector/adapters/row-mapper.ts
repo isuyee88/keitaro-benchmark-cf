@@ -1,6 +1,7 @@
 /**
  * connector/adapters/row-mapper.ts —— CSV / JSON 适配器共享的联盟字段归一化映射。
  */
+import { normalizeCountryCodes } from "../../../../../shared/entity-naming";
 import type { ConnectorConversion, ConnectorOffer, TimeRange } from "../types";
 import { num, pick } from "../csv";
 
@@ -15,6 +16,9 @@ export function mapOffer(row: Record<string, string>): ConnectorOffer | null {
   const payout = num(pick(row, "payout", "price", "rate"));
   const currency = pick(row, "currency", "curr").toUpperCase() || undefined;
   const networkOfferId = pick(row, "offer_id", "id", "external_id") || undefined;
+  const merchantName = pick(row, "merchant_name", "merchant", "brand_name", "brand", "advertiser") || undefined;
+  const domain = pick(row, "domain", "merchant_domain", "site_domain") || undefined;
+  const countries = normalizeCountryCodes(pick(row, "countries", "country", "geo", "region"));
   return {
     name,
     url,
@@ -22,6 +26,9 @@ export function mapOffer(row: Record<string, string>): ConnectorOffer | null {
     ...(payout !== undefined ? { payout } : {}),
     ...(currency ? { currency } : {}),
     ...(networkOfferId ? { networkOfferId } : {}),
+    ...(merchantName ? { merchantName } : {}),
+    ...(domain ? { domain } : {}),
+    ...(countries.length > 0 ? { countries } : {}),
   };
 }
 

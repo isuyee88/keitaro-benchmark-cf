@@ -4,10 +4,13 @@
  * 自动拼出可读且不超长的 Campaign 名称（如 `Trillion - US Loan Offer`）。
  */
 
+import { formatGeoPrefix } from "../../../shared/entity-naming";
+
 export interface CampaignAutoNameInput {
   sourceName?: string | null;
   offerName?: string | null;
   groupName?: string | null;
+  countries?: readonly string[] | string | null;
   flowNames?: readonly (string | null | undefined)[];
 }
 
@@ -17,11 +20,15 @@ function cleanPart(raw: string | null | undefined): string {
 
 export function buildAutoCampaignName(input: CampaignAutoNameInput): string {
   const parts: string[] = [];
+  const geo = formatGeoPrefix(input.countries);
   const source = cleanPart(input.sourceName);
   const offer = cleanPart(input.offerName);
   const group = cleanPart(input.groupName);
   const firstFlow = (input.flowNames ?? []).map(cleanPart).find(Boolean) ?? "";
 
+  if (geo && !offer.toUpperCase().startsWith(`[${geo}]`) && !offer.toUpperCase().startsWith(`${geo} `)) {
+    parts.push(`[${geo}]`);
+  }
   if (source) parts.push(source);
   if (offer) parts.push(offer);
   else if (firstFlow) parts.push(firstFlow);

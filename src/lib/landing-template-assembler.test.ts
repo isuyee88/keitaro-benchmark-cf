@@ -129,4 +129,17 @@ describe("PR-2: Pages 静态骨架拉取与 HTMLRewriter 模块化组装", () =>
     expect(assembled).toContain("Affiliate disclosure");
     expect(assembled).toContain('var keep="{target}";');
   });
+
+  it("preserves literal dollar amounts like $350+ and $10 without regex capture-group corruption", async () => {
+    const skeleton = `<!doctype html><html><body><section data-slot="rich.body"></section></body></html>`;
+    const assembled = await assembleModularLandingHtml(
+      skeleton,
+      JSON.stringify({
+        title: "Pricing Test",
+        richBodyHtml: "<p>Paying $350+ upfront vs $10/mo and $299 one-time.</p>",
+      }),
+      "{offer}",
+    );
+    expect(assembled).toContain("Paying $350+ upfront vs $10/mo and $299 one-time.");
+  });
 });

@@ -209,13 +209,19 @@ export async function assembleModularLandingHtml(
     const escapedSlot = slotName.replaceAll(".", "\\.");
     if (slotName === "hero.image" && entry.attrUrl) {
       const imgPattern = new RegExp(`(<img\\b[^>]*\\bdata-slot=["']${escapedSlot}["'][^>]*)(>)`, "gi");
-      assembled = assembled.replace(imgPattern, `$1 src="${escapeHtmlText(entry.attrUrl)}"$2`);
+      const escapedUrl = escapeHtmlText(entry.attrUrl);
+      assembled = assembled.replace(
+        imgPattern,
+        (_m, open: string, close: string) => `${open} src="${escapedUrl}"${close}`,
+      );
     }
     if (slotName === "hero.cta" && entry.attrUrl) {
       const aPattern = new RegExp(`(<a\\b[^>]*\\bdata-slot=["']${escapedSlot}["'][^>]*)(>)([\\s\\S]*?)(<\\/a>)`, "gi");
+      const escapedUrl = escapeHtmlText(entry.attrUrl);
       assembled = assembled.replace(
         aPattern,
-        `$1 href="${escapeHtmlText(entry.attrUrl)}" rel="noreferrer noopener"$2${entry.html}$4`,
+        (_m, open: string, gt: string, _inner: string, close: string) =>
+          `${open} href="${escapedUrl}" rel="noreferrer noopener"${gt}${entry.html}${close}`,
       );
       continue;
     }
@@ -224,7 +230,10 @@ export async function assembleModularLandingHtml(
         `(<([a-zA-Z0-9-]+)\\b[^>]*\\bdata-slot=["']${escapedSlot}["'][^>]*>)([\\s\\S]*?)(<\\/\\2>)`,
         "gi",
       );
-      assembled = assembled.replace(blockPattern, `$1${entry.html}$4`);
+      assembled = assembled.replace(
+        blockPattern,
+        (_m, openTag: string, _tag: string, _inner: string, closeTag: string) => `${openTag}${entry.html}${closeTag}`,
+      );
     }
   }
   return injectTargetIntoMiddlewareHtml(injectTrackingPixels(assembled, content), checkedTargetUrl);

@@ -32,7 +32,14 @@ import { isLandingRedirectTemplate } from "../../lib/click-response";
 import { guardIndependentOfferLifecycle, independentOfferIsReferenced } from "../../lib/independent-offer-targets";
 import { isUniqueError } from "../../modules/shared/db-util";
 import { compiledLandingKey, invalidateCompiledLandingsForOffer } from "../../lib/landing-offer-inline";
-import { GROUP_REF_TABLES, syncOfferCache, targetLifecycleConflict, validationError } from "./shared";
+import {
+  GROUP_REF_TABLES,
+  maybeAutofillEntityName,
+  maybeCompileModularLandingHtml,
+  syncOfferCache,
+  targetLifecycleConflict,
+  validationError,
+} from "./shared";
 
 function isExternalRedirectValid(c: Context<{ Bindings: Env }>, rawUrl: unknown): boolean {
   const origins = [new URL(c.req.url).origin, ...(c.env.TRACKER_ORIGIN ? [new URL(c.env.TRACKER_ORIGIN).origin] : [])];
@@ -129,8 +136,10 @@ export async function createEntityObject(
 ): Promise<Response> {
   if (name === "flows") return writeFlow(c, body);
   const def: EntityDef = ENTITIES[name];
-  const parsed = def.schema.safeParse(body);
+  const enrichedBody = await maybeAutofillEntityName(c.env.DB, name, body);
+  const parsed = def.schema.safeParse(enrichedBody);
   if (!parsed.success) return validationError(c, parsed.error.issues);
+  await maybeCompileModularLandingHtml(name, parsed.data as Record<string, unknown>);
   if (name === "landings" && parsed.data.type === "redirect" && !isExternalRedirectValid(c, parsed.data.url))
     return c.json({ ok: false, status: 400, error: "Landing Redirect URL must be external to the tracker" }, 400);
   const activation =
