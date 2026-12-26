@@ -61,7 +61,13 @@ export function buildAdminPreviewConfig(adminConfig, { root = process.cwd(), out
 }
 
 /** Build the multi-config `wrangler dev` CLI arguments for Worker A + Worker B. */
-export function buildWranglerDevArgs({ primaryConfig, adminConfigPath, port = 8787, envFile = null }) {
+export function buildWranglerDevArgs({
+  primaryConfig,
+  adminConfigPath,
+  port = 8787,
+  persistTo = null,
+  envFile = null,
+}) {
   const args = [
     "dev",
     "--config",
@@ -72,6 +78,9 @@ export function buildWranglerDevArgs({ primaryConfig, adminConfigPath, port = 87
     String(port),
     "--show-interactive-dev-session=false",
   ];
+  if (persistTo) {
+    args.push("--persist-to", persistTo);
+  }
   if (envFile) {
     args.push("--env-file", envFile);
   }
@@ -114,6 +123,7 @@ function main() {
     primaryConfig: primaryConfigPath,
     adminConfigPath,
     port,
+    persistTo: join(outDir, "state"),
     envFile: existsSync(dotDevVars) ? dotDevVars : null,
   });
 
