@@ -52,12 +52,12 @@ function makeLiveConfig(): LiveConfig {
 }
 
 describe("click-kernel-shadow (Phase 3 zero-side-effect shadow adapter)", () => {
-  it("stays off by default and enables only when CLICK_KERNEL_MODE=shadow or canary", () => {
+  it("stays off by default and enables only when CLICK_KERNEL_MODE=shadow (not canary)", () => {
     expect(isClickKernelShadowEnabled({})).toBe(false);
     expect(isClickKernelShadowEnabled({ CLICK_KERNEL_MODE: "off" })).toBe(false);
     expect(isClickKernelShadowEnabled({ CLICK_KERNEL_MODE: "shadow" })).toBe(true);
     expect(isClickKernelShadowEnabled({ CLICK_KERNEL_MODE: "SHADOW" })).toBe(true);
-    expect(isClickKernelShadowEnabled({ CLICK_KERNEL_MODE: "canary" })).toBe(true);
+    expect(isClickKernelShadowEnabled({ CLICK_KERNEL_MODE: "canary" })).toBe(false);
   });
 
   it("compares legacy decision against compiled click-kernel bundle and emits structured diff telemetry", () => {
