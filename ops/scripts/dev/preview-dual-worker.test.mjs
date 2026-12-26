@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  buildAdminPreviewConfig,
-  buildPrimaryPreviewConfig,
-  buildWranglerDevArgs,
-} from "./preview-dual-worker.mjs";
+import { buildAdminPreviewConfig, buildPrimaryPreviewConfig, buildWranglerDevArgs } from "./preview-dual-worker.mjs";
 
 test("buildPrimaryPreviewConfig strips remote-only and deploy-only blocks while preserving local bindings", () => {
   const config = buildPrimaryPreviewConfig({
