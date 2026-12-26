@@ -270,11 +270,10 @@ export const BUILTIN_NETWORK_TEMPLATES: readonly NetworkTemplate[] = [
     status: "{State}",
   }),
   buildNetwork("partnerboost", "PartnerBoost", "uid", "uid={click_id}", {
-    clid: "{uid}",
-    payout: "{commission}",
-    currency: "{currency}",
-    txid: "{order_id}",
-    status: "{status}",
+    clid: "[[uid]]",
+    payout: "[[sale_comm]]",
+    txid: "[[order_id]]",
+    status: "[[status]]",
   }),
   buildNetwork("hasoffers-tune", "HasOffers / TUNE", "aff_sub", "aff_sub={click_id}", {
     clid: "{aff_sub}",

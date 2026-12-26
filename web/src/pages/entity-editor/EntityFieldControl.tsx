@@ -4,6 +4,7 @@
  */
 import type { Dispatch, SetStateAction } from "react";
 import { Checkbox, NativeSelect, TextInput, Textarea, UnstyledButton } from "@mantine/core";
+import OfferUrlAssistCard from "../../components/OfferUrlAssistCard";
 import RelationSelect from "../../components/RelationSelect";
 import TemplateCombobox from "../../components/TemplateCombobox";
 import TimezoneSelect from "../../components/TimezoneSelect";
@@ -260,6 +261,18 @@ export function EntityFieldControl(props: EntityFieldControlProps) {
         testId={testId}
         placeholder="UTC (search IANA timezone…)"
       />
+    );
+  }
+  if (name === "offers" && f.key === "url") {
+    return (
+      <>
+        <DefaultTextInputControl {...props} testId={testId} errorAria={errorAria} />
+        <OfferUrlAssistCard
+          url={String(form.url ?? "")}
+          networkId={String(form.network_id ?? "")}
+          onSelectNetwork={(id) => setForm((s) => ({ ...s, network_id: id }))}
+        />
+      </>
     );
   }
   return <DefaultTextInputControl {...props} testId={testId} errorAria={errorAria} />;

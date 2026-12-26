@@ -73,5 +73,10 @@ export function networkTemplateRows(template: NetworkTemplate | undefined): stri
   const ac = template?.autoClickId;
   if (!ac?.enable) return null;
   if (!ac.clidParam && !ac.suffix) return null;
-  return JSON.stringify([{ name: ac.clidParam || "", value: ac.suffix || "" }]);
+  const param = (ac.clidParam || "").trim();
+  let value = (ac.suffix || "").trim();
+  if (param && value.toLowerCase().startsWith(`${param.toLowerCase()}=`)) {
+    value = value.slice(param.length + 1);
+  }
+  return JSON.stringify([{ name: param, value }]);
 }
