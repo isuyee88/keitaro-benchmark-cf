@@ -1,14 +1,39 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { Hono } from "hono";
+import { timing } from "hono/timing";
 
 import { createLandingMediaPublicRouter } from "./media-public-routes";
 import type { Env } from "../../types";
 
-function makeMemoryCache() {
+function withImmutableHeaders(res: Response): Response {
+  const immutableHeaders = new Proxy(res.headers, {
+    get(target, prop) {
+      if (prop === "append" || prop === "set" || prop === "delete") {
+        return () => {
+          throw new TypeError("Can't modify immutable headers.");
+        };
+      }
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return new Proxy(res, {
+    get(target, prop) {
+      if (prop === "headers") return immutableHeaders;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function makeMemoryCache(opts: { immutable?: boolean } = {}) {
   const map = new Map<string, Response>();
   return {
     match: vi.fn(async (req: Request) => {
       const hit = map.get(req.url);
-      return hit ? hit.clone() : undefined;
+      if (!hit) return undefined;
+      const cloned = hit.clone();
+      return opts.immutable ? withImmutableHeaders(cloned) : cloned;
     }),
     put: vi.fn(async (req: Request, res: Response) => {
       map.set(req.url, res.clone());
@@ -72,6 +97,28 @@ describe("createLandingMediaPublicRouter edge cache & ETag/304", () => {
       env,
     );
     expect(notMod.status).toBe(304);
+    expect(bucket.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("clones immutable caches.default responses so Hono timing() middleware can append Server-Timing", async () => {
+    const cache = makeMemoryCache({ immutable: true });
+    (globalThis as { caches?: unknown }).caches = { default: cache };
+
+    const bucket = makeMediaBucket(new Uint8Array([9, 8, 7]), "v2-etag");
+    const env = { LANDING_MEDIA: bucket } as unknown as Env;
+    const app = new Hono<{ Bindings: Env }>();
+    app.use("*", timing());
+    app.route("/lp/media", createLandingMediaPublicRouter());
+
+    const first = await app.request("https://p.isuyee.com/lp/media/landings/hero.webp", {}, env);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("server-timing")).toBeTruthy();
+
+    const second = await app.request("https://p.isuyee.com/lp/media/landings/hero.webp", {}, env);
+    expect(second.status).toBe(200);
+    expect(second.headers.get("server-timing")).toBeTruthy();
+    expect(second.headers.get("content-type")).toBe("image/webp");
+    expect(Array.from(new Uint8Array(await second.arrayBuffer()))).toEqual([9, 8, 7]);
     expect(bucket.get).toHaveBeenCalledTimes(1);
   });
 

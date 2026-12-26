@@ -11,6 +11,25 @@ export function getEdgeCache(): Cache | null {
   return candidate && typeof candidate.match === "function" && typeof candidate.put === "function" ? candidate : null;
 }
 
+/**
+ * 将 Workers Cache API (`caches.default.match`) 返回的只读响应包装为可写 Headers 的新 Response，
+ * 避免上游 Hono `timing()` 等中间件追加 `Server-Timing` 等响应头时触发
+ * `TypeError: Can't modify immutable headers.`。
+ */
+export function cloneMutableResponse(response: Response): Response {
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers),
+  });
+}
+
+export async function matchEdgeCache(cache: Cache | null, cacheKey: Request): Promise<Response | undefined> {
+  if (!cache) return undefined;
+  const cached = await cache.match(cacheKey).catch(() => undefined);
+  return cached ? cloneMutableResponse(cached) : undefined;
+}
+
 export function formatQuotedEtag(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
