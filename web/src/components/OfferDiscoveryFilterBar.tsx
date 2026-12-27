@@ -59,8 +59,8 @@ function PrimaryFilterRow({
       />
       <TextInput
         size="xs"
-        label="关键词 / ID"
-        placeholder="如 RingConn / Roborock"
+        label="关键词 / Brand ID（逗号分隔直查）"
+        placeholder="如 136976, 107127 或品牌名"
         data-testid="offer-discovery-query"
         value={filters.query}
         onChange={(e) => onPatch({ query: e.currentTarget.value })}
@@ -128,6 +128,16 @@ function MetricThresholdRow({ filters, busy, onPatch, onPreview }: OfferDiscover
         onChange={(v) => onPatch({ minPayout: numOrNull(v) })}
       />
       <div className="flex items-end justify-between gap-2 pb-0.5">
+        <NumberInput
+          size="xs"
+          label="起始页"
+          min={1}
+          max={200}
+          w={68}
+          data-testid="offer-discovery-page"
+          value={filters.page ?? 1}
+          onChange={(v) => onPatch({ page: Math.max(1, numOrNull(v) ?? 1) })}
+        />
         <Checkbox
           size="xs"
           label="仅已获批"
