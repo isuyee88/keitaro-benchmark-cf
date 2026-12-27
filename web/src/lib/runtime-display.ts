@@ -7,12 +7,22 @@ export interface RuntimeDisplay {
   moneyDecimals?: number;
 }
 
+type RuntimeDisplayListener = (value: RuntimeDisplay) => void;
+
 let pending: Promise<RuntimeDisplay> | null = null;
+const listeners = new Set<RuntimeDisplayListener>();
+
+/** Subscribe to subsequent `seedRuntimeDisplay` updates (e.g. `/api/admin/bootstrap` refreshing edge-inlined defaults). */
+export function onRuntimeDisplaySeeded(listener: RuntimeDisplayListener): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 /** #881 Phase 3：由 /api/admin/bootstrap 预热展示配置，避免二次请求 /api/runtime/currency。 */
 export function seedRuntimeDisplay(value: RuntimeDisplay): void {
-  if (value.currency || value.timezone) {
+  if (value.currency || value.timezone || value.moneyDecimals !== undefined) {
     pending = Promise.resolve(value);
+    for (const listener of listeners) listener(value);
   }
 }
 

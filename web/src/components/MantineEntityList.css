@@ -54,3 +54,13 @@
 .tc-col-drag .tc-col-drag-handle:focus-visible {
   opacity: 1;
 }
+
+/* Keep row/header selection cells at >= 44px touch target width on narrow/coarse viewports. */
+@media (max-width: 40em), (pointer: coarse) {
+  .tc-mantine-table .mantine-datatable-row-selector-cell,
+  .tc-mantine-table .mantine-datatable-header-selector-cell {
+    width: 48px;
+    min-width: 48px;
+    text-align: center;
+  }
+}

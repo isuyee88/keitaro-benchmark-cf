@@ -141,7 +141,7 @@ test.describe("Settings desktop layout", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   for (const section of settings) {
-    const expectedControlWidth = section.path === "branding" ? 374 : 560;
+    const expectedControlWidth = 560;
     test(`${section.path} retains the 211px label and ${expectedControlWidth}px control columns`, async ({
       page,
       baseURL,

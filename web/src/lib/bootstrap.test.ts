@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hydrateEdgeBootstrap, resetBootstrapWarmup, warmAdminBootstrap } from "./bootstrap";
-import { loadRuntimeDisplay } from "./runtime-display";
+import { loadRuntimeDisplay, onRuntimeDisplaySeeded, type RuntimeDisplay } from "./runtime-display";
 import { queryClient } from "./query";
 
 afterEach(() => {
@@ -26,6 +26,28 @@ describe("warmAdminBootstrap (#881 Phase 3)", () => {
       cache: "no-store",
       headers: { authorization: "Bearer tok-1" },
     });
+  });
+
+  it("hydrateEdgeBootstrap 后再执行 warmAdminBootstrap 时，通知已订阅的展示配置监听者", async () => {
+    vi.stubGlobal("window", {
+      __DSH_INITIAL__: { currency: "USD", timezone: "Asia/Shanghai" },
+    });
+    vi.stubGlobal("localStorage", { getItem: () => "tok-2" });
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, currency: "EUR", timezone: "Asia/Shanghai", customMetrics: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(hydrateEdgeBootstrap()).toBe(true);
+    const updates: RuntimeDisplay[] = [];
+    const unsubscribe = onRuntimeDisplaySeeded((value) => updates.push(value));
+    try {
+      await warmAdminBootstrap();
+      expect(updates.at(-1)).toEqual({ currency: "EUR", timezone: "Asia/Shanghai", moneyDecimals: undefined });
+    } finally {
+      unsubscribe();
+    }
   });
 });
 
