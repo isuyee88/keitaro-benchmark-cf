@@ -375,6 +375,7 @@ export const ENTITY_CONFIGS: Record<EntityName, EntityConfig> = {
         defaultValue: "403",
       },
       { key: "gate_fallback_url", label: "门禁兜底跳转 URL", type: "text", placeholder: "https://..." },
+      { key: "gate_safe_html", label: "门禁安全页 HTML", type: "textarea" },
       { key: "gate_ttl_seconds", label: "门禁会话 TTL (秒)", type: "number", defaultValue: 900 },
       { key: "html", label: "HTML", type: "textarea" },
       { key: "url", label: "Landing URL", type: "text", placeholder: "https://landing.example/page?keyword={keyword}" },
