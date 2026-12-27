@@ -2,6 +2,7 @@ import { Suspense, lazy, type ReactNode } from "react";
 import { Badge, Button, Tabs } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import LandingHmacGatePanel from "./LandingHmacGatePanel";
 import LandingRoutingPanel from "./LandingRoutingPanel";
 
 const ModularTemplateForm = lazy(() => import("./ModularTemplateForm"));
@@ -294,19 +295,16 @@ function LandingWorkspaceTabs({
 
 function LandingTopSettingsBody({
   isNew,
+  form,
   metaFieldsNode,
   linkedRefs,
   routingRuleCount,
   routingRules,
   onFormPatch,
-}: {
-  isNew: boolean;
-  metaFieldsNode: ReactNode;
-  linkedRefs?: LandingFlowRefItem[];
-  routingRuleCount: number;
-  routingRules: string;
-  onFormPatch: (patch: Record<string, string | number>) => void;
-}) {
+}: Pick<
+  LandingEditorWorkspaceProps,
+  "isNew" | "form" | "metaFieldsNode" | "linkedRefs" | "routingRuleCount" | "onFormPatch"
+> & { routingRules: string }) {
   const { t } = useTranslation();
   return (
     <div className="border-t border-[var(--tc-border)] p-4">
@@ -341,6 +339,7 @@ function LandingTopSettingsBody({
             {routingRuleCount > 0 ? ` (${routingRuleCount})` : ""}
           </h3>
           <LandingRoutingPanel value={routingRules} onChange={(next) => onFormPatch({ routing_rules: next ?? "" })} />
+          <LandingHmacGatePanel form={form} onFormPatch={onFormPatch} />
         </div>
       </div>
     </div>
@@ -391,6 +390,7 @@ export default function LandingEditorWorkspace({
         {!metaCollapsed && (
           <LandingTopSettingsBody
             isNew={isNew}
+            form={form}
             metaFieldsNode={metaFieldsNode}
             linkedRefs={linkedRefs}
             routingRuleCount={routingRuleCount}
