@@ -1,10 +1,9 @@
 /**
  * @module web/src/components/RouteErrorBoundary
- * 路由级错误边界组件，区分 chunk 加载失败与常规路由异常。
+ * 路由级错误边界组件，零 MantineProvider 依赖，区分 chunk 加载失败与常规路由异常并支持防循环自动恢复。
  */
 import { useEffect } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router";
-import { Button, MantineProvider } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "./icons";
@@ -39,66 +38,41 @@ export default function RouteErrorBoundary() {
     if (chunkFailure) tryAutoReloadOnChunkError();
   }, [chunkFailure]);
 
-  if (chunkFailure) {
-    return (
-      <MantineProvider>
-        <main
-          className="grid min-h-screen place-items-center p-6 text-[var(--tc-text)]"
-          role="alert"
-          data-testid="route-error-boundary"
-        >
-          <section className="w-full max-w-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
-            <h1 className="text-lg font-semibold">{t("errorBoundary.chunkTitle")}</h1>
-            <p className="mt-2 text-sm text-[var(--tc-text-muted)]">{t("errorBoundary.chunkDescription")}</p>
-            <Button
-              variant="filled"
-              mt="md"
-              leftSection={<Icon name="refresh" width={18} height={18} />}
-              onClick={() => window.location.reload()}
-              type="button"
-            >
-              {t("errorBoundary.reload")}
-            </Button>
-            <a className="tc-link mt-5 ml-4 inline-block text-sm font-medium" href="/">
-              {t("errorBoundary.home")}
-            </a>
-          </section>
-        </main>
-      </MantineProvider>
-    );
-  }
-
-  const detail = isRouteErrorResponse(error)
-    ? `${error.status} ${error.statusText || t("errorBoundary.title")}`
-    : error instanceof Error
-      ? error.message
-      : null;
+  const title = chunkFailure ? t("errorBoundary.chunkTitle") : t("errorBoundary.title");
+  const description = chunkFailure ? t("errorBoundary.chunkDescription") : t("errorBoundary.description");
+  const buttonLabel = chunkFailure ? t("errorBoundary.reload") : t("errorBoundary.retry");
+  const detail = chunkFailure
+    ? null
+    : isRouteErrorResponse(error)
+      ? `${error.status} ${error.statusText || t("errorBoundary.title")}`
+      : error instanceof Error
+        ? error.message
+        : null;
 
   return (
-    <MantineProvider>
-      <main
-        className="grid min-h-screen place-items-center p-6 text-[var(--tc-text)]"
-        role="alert"
-        data-testid="route-error-boundary"
-      >
-        <section className="w-full max-w-lg border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
-          <h1 className="text-lg font-semibold">{t("errorBoundary.title")}</h1>
-          {detail ? <p className="mt-2 break-words text-sm text-[var(--tc-text)]">{detail}</p> : null}
-          <p className="mt-2 text-sm text-[var(--tc-text-muted)]">{t("errorBoundary.description")}</p>
-          <Button
-            variant="default"
-            mt="md"
-            leftSection={<Icon name="refresh" width={18} height={18} />}
-            onClick={() => window.location.reload()}
+    <main
+      className="grid min-h-screen place-items-center p-6 text-[var(--tc-text)]"
+      role="alert"
+      data-testid="route-error-boundary"
+    >
+      <section className="w-full max-w-lg rounded border border-[var(--tc-border)] bg-[var(--tc-surface)] p-6 shadow-sm">
+        <h1 className="text-lg font-semibold">{title}</h1>
+        {detail ? <p className="mt-2 break-words text-sm text-[var(--tc-text)]">{detail}</p> : null}
+        <p className="mt-2 text-sm text-[var(--tc-text-muted)]">{description}</p>
+        <div className="mt-4 flex items-center gap-4">
+          <button
             type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded bg-[var(--tc-accent)] px-4 py-2 text-sm font-medium text-white hover:opacity-90"
           >
-            {t("errorBoundary.retry")}
-          </Button>
-          <a className="tc-link mt-5 ml-4 inline-block text-sm font-medium" href="/">
+            <Icon name="refresh" width={18} height={18} />
+            {buttonLabel}
+          </button>
+          <a className="tc-link inline-block text-sm font-medium" href="/">
             {t("errorBoundary.home")}
           </a>
-        </section>
-      </main>
-    </MantineProvider>
+        </div>
+      </section>
+    </main>
   );
 }
