@@ -45,7 +45,12 @@ describe("fetchPartnerBoostOffers (official api.php & legacy JSON)", () => {
     const [reqUrl, reqInit] = fetchMock.mock.calls[0];
     expect(reqUrl).toBe("https://app.partnerboost.com/api.php?mod=medium&op=monetization_api");
     expect(reqInit?.method).toBe("POST");
-    expect(JSON.parse(String(reqInit?.body))).toEqual({ token: "test-pb-token-123", page: 1, page_size: 100 });
+    expect(JSON.parse(String(reqInit?.body))).toEqual({
+      token: "test-pb-token-123",
+      relationship: "Joined",
+      page: 1,
+      limit: 50,
+    });
 
     expect(offers).toHaveLength(1);
     expect(offers[0]).toMatchObject({

@@ -29,7 +29,7 @@ async function fetchAdapterRecords(
   if (apiUrl && !isAllowedOutboundPostbackDestination(apiUrl)) {
     throw new Error("blocked outbound sync url");
   }
-  if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl, maxPages: 5 });
+  if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl, maxPages: 2 });
   if (adapter === "impact") return fetchImpactOffers({ apiUrl, apiKey, fetchImpl, maxPages: 5 });
   return [];
 }

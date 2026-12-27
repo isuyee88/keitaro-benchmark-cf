@@ -157,7 +157,7 @@ function hasMorePartnerBoostPages(body: PartnerBoostPage, page: number, rawLen: 
   const hasMore = body.has_more ?? body.data?.has_more;
   if (hasMore === false) return false;
   if (typeof totalPages === "number" && page >= totalPages) return false;
-  return hasMore === true || rawLen >= 100;
+  return hasMore === true || rawLen >= 50;
 }
 
 function isOfficialApiPhpEndpoint(base: string): boolean {
@@ -174,13 +174,13 @@ async function fetchPartnerBoostPage(
     ? await fetchFn(base, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ token: apiKey, page, page_size: 100 }),
-        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ token: apiKey, relationship: "Joined", page, limit: 50 }),
+        signal: AbortSignal.timeout(15_000),
       })
     : await fetchFn(`${base}${base.includes("?") ? "&" : "?"}page=${page}&page_size=100`, {
         method: "GET",
         headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
       });
   if (!res.ok) throw new Error(`PartnerBoost API HTTP ${res.status}`);
   const body = (await res.json()) as PartnerBoostPage;
