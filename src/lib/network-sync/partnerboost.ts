@@ -39,7 +39,8 @@ interface PartnerBoostItem {
   merchant_status?: string;
   country?: string;
   countries?: string | string[];
-  post_area_list?: string;
+  post_area_list?: string | string[];
+  support_region?: string;
   price?: string | number;
   old_price?: string | number;
   coupon_code?: string;
@@ -115,11 +116,24 @@ function parsePayoutValue(item: PartnerBoostItem): number {
   return 0;
 }
 
+function joinCountryField(v: string | string[] | null | undefined): string {
+  if (!v) return "";
+  return Array.isArray(v)
+    ? v
+        .map((x) => String(x).trim())
+        .filter(Boolean)
+        .join(",")
+    : String(v).trim();
+}
+
 function resolveCountry(item: PartnerBoostItem): string | null {
-  const raw = Array.isArray(item.countries)
-    ? item.countries.join(",")
-    : firstStr(item.country, item.countries, item.post_area_list);
-  return strOrNull(raw);
+  const targetArea = firstStr(
+    joinCountryField(item.post_area_list),
+    item.support_region,
+    joinCountryField(item.countries),
+    item.country,
+  );
+  return strOrNull(targetArea);
 }
 
 function mapPartnerBoostItem(item: PartnerBoostItem): ExternalOfferRecord | null {
@@ -191,14 +205,53 @@ async function fetchPartnerBoostPage(
   return { body, rawList };
 }
 
+async function fetchPartnerBoostByBrandIds(
+  fetchFn: typeof fetch,
+  base: string,
+  apiKey: string,
+  brandIds: readonly string[],
+): Promise<ExternalOfferRecord[]> {
+  const uniqueIds = [...new Set(brandIds.map((x) => x.trim()).filter(Boolean))].slice(0, 20);
+  const batches = await Promise.all(
+    uniqueIds.map(async (brandId) => {
+      const res = await fetchFn(base, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ token: apiKey, brand_id: brandId, page: 1, limit: 10 }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`PartnerBoost API HTTP ${res.status}`);
+      const body = (await res.json()) as PartnerBoostPage;
+      if (body.status && body.status.code !== undefined && Number(body.status.code) !== 0) {
+        throw new Error(`PartnerBoost API error ${body.status.code}: ${body.status.msg ?? "unknown"}`);
+      }
+      return body.items ?? body.data?.items ?? body.data?.list ?? [];
+    }),
+  );
+  const out: ExternalOfferRecord[] = [];
+  for (const list of batches) {
+    for (const item of list) {
+      const mapped = mapPartnerBoostItem(item);
+      if (mapped) out.push(mapped);
+    }
+  }
+  return out;
+}
+
 export async function fetchPartnerBoostOffers(opts: NetworkAdapterFetchOptions): Promise<ExternalOfferRecord[]> {
   const fetchFn = opts.fetchImpl ?? fetch;
-  const maxPages = Math.max(1, Math.min(20, opts.maxPages ?? 10));
-  const out: ExternalOfferRecord[] = [];
   const base = opts.apiUrl.trim();
   if (!base || !opts.apiKey.trim()) throw new Error("PartnerBoost apiUrl and apiKey required");
 
-  for (let page = 1; page <= maxPages; page++) {
+  if (opts.brandIds && opts.brandIds.length > 0 && isOfficialApiPhpEndpoint(base)) {
+    return fetchPartnerBoostByBrandIds(fetchFn, base, opts.apiKey, opts.brandIds);
+  }
+
+  const maxPages = Math.max(1, Math.min(20, opts.maxPages ?? 10));
+  const startPage = Math.max(1, Math.min(200, opts.startPage ?? 1));
+  const out: ExternalOfferRecord[] = [];
+  for (let offset = 0; offset < maxPages; offset++) {
+    const page = startPage + offset;
     const { body, rawList } = await fetchPartnerBoostPage(fetchFn, base, opts.apiKey, page);
     for (const item of rawList) {
       const mapped = mapPartnerBoostItem(item);

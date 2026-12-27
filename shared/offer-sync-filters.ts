@@ -10,7 +10,7 @@ export const OFFER_SYNC_SORT_KEYS = ["epc", "cr", "payout", "commissionRate", "n
 export type OfferSyncSortKey = (typeof OFFER_SYNC_SORT_KEYS)[number];
 
 export const offerSyncFiltersSchema = z.object({
-  query: z.string().trim().max(120).optional().default(""),
+  query: z.string().trim().max(240).optional().default(""),
   onlyApproved: z.boolean().optional().default(true),
   minEpc: z.number().min(0).max(100_000).nullable().optional(),
   minCr: z.number().min(0).max(100).nullable().optional(),
@@ -18,7 +18,8 @@ export const offerSyncFiltersSchema = z.object({
   minCommissionRate: z.number().min(0).max(100).nullable().optional(),
   minApprovalRate: z.number().min(0).max(100).nullable().optional(),
   countries: z.array(z.string().trim().min(2).max(4)).max(50).optional().default([]),
-  sortBy: z.enum(OFFER_SYNC_SORT_KEYS).optional().default("epc"),
+  sortBy: z.enum(OFFER_SYNC_SORT_KEYS).optional().default("commissionRate"),
+  page: z.number().int().min(1).max(200).optional().default(1),
 });
 
 export type OfferSyncFilters = z.infer<typeof offerSyncFiltersSchema>;
@@ -60,12 +61,13 @@ export const OFFER_SYNC_FILTER_PRESETS: readonly OfferSyncFilterPreset[] = [
       minApprovalRate: 95,
       countries: ["US"],
       sortBy: "epc",
+      page: 1,
     },
   },
   {
     id: "high_ticket_dtc",
-    label: "高客单 / 高佣金精选",
-    description: "已获批 + 佣金率 ≥ 10%（按佣金率降序）",
+    label: "高客单 / 高佣金精选（≥ 10%）",
+    description: "已获批 + 佣金率 ≥ 10%（按佣金率降序，适配 PartnerBoost 等 Revshare 联盟）",
     filters: {
       query: "",
       onlyApproved: true,
@@ -76,12 +78,13 @@ export const OFFER_SYNC_FILTER_PRESETS: readonly OfferSyncFilterPreset[] = [
       minApprovalRate: null,
       countries: [],
       sortBy: "commissionRate",
+      page: 1,
     },
   },
   {
     id: "all_approved",
-    label: "全部已获批（自搜挑选）",
-    description: "仅过滤未获批项目，按 EPC 降序便于按关键词挑选",
+    label: "全部已获批（自搜 / Brand ID 精准查）",
+    description: "仅过滤未获批项目，支持输入逗号分隔的 Brand ID（如 136976, 107127）直查",
     filters: {
       query: "",
       onlyApproved: true,
@@ -91,7 +94,8 @@ export const OFFER_SYNC_FILTER_PRESETS: readonly OfferSyncFilterPreset[] = [
       minCommissionRate: null,
       minApprovalRate: null,
       countries: [],
-      sortBy: "epc",
+      sortBy: "commissionRate",
+      page: 1,
     },
   },
 ];
@@ -113,7 +117,12 @@ function meetsMinMetric(value: number | null | undefined, min: number | null | u
 function matchesKeyword(item: FilterableOfferCandidate, q: string): boolean {
   if (!q) return true;
   const hay = [item.externalOfferId, item.name, item.merchantName ?? "", item.category ?? ""].join(" ").toLowerCase();
-  return hay.includes(q);
+  const tokens = q
+    .split(/[,，;\n]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length <= 1) return hay.includes(q);
+  return tokens.some((tok) => hay.includes(tok));
 }
 
 function matchesCountries(item: FilterableOfferCandidate, wanted: readonly string[]): boolean {

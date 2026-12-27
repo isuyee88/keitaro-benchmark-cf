@@ -40,6 +40,7 @@ export interface NetworkSyncPreviewResult {
   adapter: NetworkSyncAdapter;
   totalFetched: number;
   matchedCount: number;
+  hasEpcOrCrMetrics?: boolean;
   items: PreviewExternalOffer[];
   error?: string;
 }
@@ -49,6 +50,8 @@ export interface NetworkAdapterFetchOptions {
   apiKey: string;
   fetchImpl?: typeof fetch;
   maxPages?: number;
+  startPage?: number;
+  brandIds?: readonly string[];
 }
 
 export interface NetworkSyncResult {

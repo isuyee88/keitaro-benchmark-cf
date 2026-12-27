@@ -7,7 +7,7 @@
  */
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Checkbox, Group, Stack, Table, Text } from "@mantine/core";
+import { Alert, Badge, Button, Checkbox, Group, Stack, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { OFFER_SYNC_FILTER_PRESETS, type OfferSyncFilters } from "../../../shared/offer-sync-filters";
 import { apiFetch } from "../lib/api";
@@ -32,6 +32,7 @@ interface PreviewResponse {
   ok: boolean;
   totalFetched: number;
   matchedCount: number;
+  hasEpcOrCrMetrics?: boolean;
   items: PreviewOfferItem[];
   error?: string;
 }
@@ -253,6 +254,16 @@ export default function OfferDiscoveryModal({
             {s.preview.matchedCount > s.preview.items.length ? `（展示前 ${s.preview.items.length} 条）` : ""}。
           </Text>
         )}
+        {s.preview &&
+          s.preview.totalFetched > 0 &&
+          s.preview.matchedCount === 0 &&
+          s.preview.hasEpcOrCrMetrics === false &&
+          (s.filters.minEpc != null || s.filters.minCr != null) && (
+            <Alert color="yellow" variant="light" py="xs">
+              当前联盟 API 未返回 EPC / CR 字段，请清空「最低 EPC / 最低 CR」，改用「最低佣金率 / 国家 / Brand ID（如
+              136976, 107127）」筛选。
+            </Alert>
+          )}
         {s.preview && s.preview.items.length > 0 ? (
           <CandidatesTable
             items={s.preview.items}

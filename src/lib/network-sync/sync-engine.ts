@@ -125,11 +125,12 @@ async function fetchByAdapter(
   apiUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch,
+  brandIds?: readonly string[],
 ): Promise<ExternalOfferRecord[]> {
   if (apiUrl && !isAllowedOutboundPostbackDestination(apiUrl)) {
     throw new Error("blocked outbound sync url");
   }
-  if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl });
+  if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl, brandIds });
   if (adapter === "impact") return fetchImpactOffers({ apiUrl, apiKey, fetchImpl });
   return [];
 }
@@ -227,11 +228,12 @@ async function fetchOffersWithBreaker(
   apiKey: string,
   fetchImpl: typeof fetch,
   nowIso: string,
+  brandIds?: readonly string[],
 ): Promise<{ ok: true; records: ExternalOfferRecord[] } | { ok: false; result: NetworkSyncResult }> {
   const networkId = String(network.id);
   let records: ExternalOfferRecord[];
   try {
-    records = await fetchByAdapter(adapter, network.api_url ?? "", apiKey, fetchImpl);
+    records = await fetchByAdapter(adapter, network.api_url ?? "", apiKey, fetchImpl, brandIds);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await recordSyncLog(db, networkId, "circuit_open", `API error: ${msg}`, nowIso);
@@ -335,7 +337,16 @@ export async function syncNetworkOffersFromAdapter(
     return emptySyncResult(networkId, adapter, "error", "Failed to decrypt API key");
   }
 
-  const fetched = await fetchOffersWithBreaker(env, db, network, adapter, apiKey, fetchImpl, nowIso);
+  const fetched = await fetchOffersWithBreaker(
+    env,
+    db,
+    network,
+    adapter,
+    apiKey,
+    fetchImpl,
+    nowIso,
+    opts.selectedExternalIds,
+  );
   if (!fetched.ok) return fetched.result;
 
   const records = selectRecordsForSync(fetched.records, opts);

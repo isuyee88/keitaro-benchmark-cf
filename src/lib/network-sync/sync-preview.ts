@@ -20,16 +20,31 @@ interface NetworkCredRow {
   api_key_encrypted?: string | null;
 }
 
+function extractNumericBrandIds(query: string | undefined): string[] {
+  if (!query) return [];
+  const parts = query
+    .split(/[\s,，;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0 || !parts.every((p) => /^\d{3,12}$/.test(p))) return [];
+  return [...new Set(parts)].slice(0, 20);
+}
+
 async function fetchAdapterRecords(
   adapter: NetworkSyncAdapter,
   apiUrl: string,
   apiKey: string,
   fetchImpl: typeof fetch,
+  filters?: Partial<OfferSyncFilters>,
 ): Promise<ExternalOfferRecord[]> {
   if (apiUrl && !isAllowedOutboundPostbackDestination(apiUrl)) {
     throw new Error("blocked outbound sync url");
   }
-  if (adapter === "partnerboost") return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl, maxPages: 2 });
+  const brandIds = extractNumericBrandIds(filters?.query);
+  const startPage = Math.max(1, filters?.page ?? 1);
+  if (adapter === "partnerboost") {
+    return fetchPartnerBoostOffers({ apiUrl, apiKey, fetchImpl, maxPages: 2, startPage, brandIds });
+  }
   if (adapter === "impact") return fetchImpactOffers({ apiUrl, apiKey, fetchImpl, maxPages: 5 });
   return [];
 }
@@ -78,17 +93,26 @@ export async function previewNetworkOffersFromAdapter(
 
   let fetched: ExternalOfferRecord[];
   try {
-    fetched = await fetchAdapterRecords(adapter, network.api_url, apiKey, opts.fetchImpl ?? fetch);
+    fetched = await fetchAdapterRecords(adapter, network.api_url, apiKey, opts.fetchImpl ?? fetch, opts.filters);
   } catch (err) {
     return previewError(networkId, adapter, err instanceof Error ? err.message : "远端联盟 API 请求失败");
   }
 
   const existingMap = await loadExistingOfferMap(db, networkId);
   const filtered = filterAndSortExternalOffers(fetched, opts.filters);
+  const hasEpcOrCrMetrics = fetched.some((r) => r.epc != null || r.conversionRate != null);
   const items = filtered.slice(0, 200).map((rec) => {
     const localId = existingMap.get(rec.externalOfferId) ?? null;
     return { ...rec, alreadySynced: localId !== null, localOfferId: localId };
   });
 
-  return { ok: true, networkId, adapter, totalFetched: fetched.length, matchedCount: filtered.length, items };
+  return {
+    ok: true,
+    networkId,
+    adapter,
+    totalFetched: fetched.length,
+    matchedCount: filtered.length,
+    hasEpcOrCrMetrics,
+    items,
+  };
 }
