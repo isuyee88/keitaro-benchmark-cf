@@ -31,7 +31,7 @@ async function tryMatchEdgeMedia(
 ): Promise<Response | null> {
   if (!edgeCache) return null;
   const cached = await edgeCache.match(cacheKey).catch(() => undefined);
-  if (!cached) return null;
+  if (!cached || cached.status !== 200) return null;
   const cachedEtag = cached.headers.get("etag");
   if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
     return notModifiedResponse(cachedEtag, cached.headers.get("cache-control") || IMMUTABLE_CACHE_CONTROL);
@@ -65,7 +65,13 @@ async function serveMediaFromOrigin(
   headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   if (etag) headers.set("ETag", etag);
 
-  const response = new Response(obj.body as BodyInit, { status: 200, headers });
+  // Buffer into ArrayBuffer before cloning for caches.default.put so workerd never hits
+  // R2 ReadableStream tee/clone errors that could poison CDN edge cache with 500 + immutable.
+  const payload: BodyInit =
+    typeof (obj as { arrayBuffer?: () => Promise<ArrayBuffer> }).arrayBuffer === "function"
+      ? await (obj as { arrayBuffer: () => Promise<ArrayBuffer> }).arrayBuffer()
+      : (obj.body as BodyInit);
+  const response = new Response(payload, { status: 200, headers });
   scheduleEdgeCachePut(c, edgeCache, cacheKey, response);
   return response;
 }
