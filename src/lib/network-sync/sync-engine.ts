@@ -4,6 +4,7 @@ import { decryptCredential } from "../credential-vault";
 import { isAllowedOutboundPostbackDestination } from "../outbound-url";
 import { validOfferUrl } from "../offer-url";
 import { sendFeishuAlarmCard, type FeishuAlarmCard } from "../feishu-alarm";
+import { filterAndSortExternalOffers, type OfferSyncFilters } from "../../../shared/offer-sync-filters";
 import { fetchImpactOffers } from "./impact";
 import { hasZeroOfferCircuitTrip, parseOfferLockedFields, resolveSyncedOfferFields } from "./offer-lock-policy";
 import { fetchPartnerBoostOffers } from "./partnerboost";
@@ -84,6 +85,10 @@ function mergeOfferValuesJson(
   for (const [key, val, allowed] of candidateFields) {
     if (allowed && val) next[key] = val;
   }
+  if (typeof rec.epc === "number") next.epc = rec.epc;
+  if (typeof rec.conversionRate === "number") next.conversionRate = rec.conversionRate;
+  if (typeof rec.commissionRate === "number") next.commissionRate = rec.commissionRate;
+  if (typeof rec.approvalRate === "number") next.approvalRate = rec.approvalRate;
   return JSON.stringify(next);
 }
 
@@ -286,11 +291,28 @@ async function applySyncedOffersBatch(
   };
 }
 
+function selectRecordsForSync(
+  records: readonly ExternalOfferRecord[],
+  opts: { filters?: Partial<OfferSyncFilters>; selectedExternalIds?: readonly string[] },
+): ExternalOfferRecord[] {
+  let result = opts.filters ? filterAndSortExternalOffers(records, opts.filters) : [...records];
+  if (opts.selectedExternalIds && opts.selectedExternalIds.length > 0) {
+    const selectedSet = new Set(opts.selectedExternalIds.map((x) => x.trim()).filter(Boolean));
+    result = result.filter((rec) => selectedSet.has(rec.externalOfferId));
+  }
+  return result;
+}
+
 export async function syncNetworkOffersFromAdapter(
   env: Partial<Env>,
   db: DbLike,
   networkId: string,
-  opts: { fetchImpl?: typeof fetch; now?: Date } = {},
+  opts: {
+    fetchImpl?: typeof fetch;
+    now?: Date;
+    filters?: Partial<OfferSyncFilters>;
+    selectedExternalIds?: readonly string[];
+  } = {},
 ): Promise<NetworkSyncResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const nowIso = (opts.now ?? new Date()).toISOString();
@@ -315,5 +337,7 @@ export async function syncNetworkOffersFromAdapter(
 
   const fetched = await fetchOffersWithBreaker(env, db, network, adapter, apiKey, fetchImpl, nowIso);
   if (!fetched.ok) return fetched.result;
-  return applySyncedOffersBatch(db, networkId, adapter, fetched.records, nowIso);
+
+  const records = selectRecordsForSync(fetched.records, opts);
+  return applySyncedOffersBatch(db, networkId, adapter, records, nowIso);
 }

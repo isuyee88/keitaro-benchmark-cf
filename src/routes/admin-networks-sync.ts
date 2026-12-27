@@ -4,7 +4,9 @@ import type { Env } from "../types";
 import { executeSql, queryOne } from "../infra/db";
 import { encryptCredential } from "../lib/credential-vault";
 import { isAllowedOutboundPostbackDestination } from "../lib/outbound-url";
+import { offerSyncFiltersSchema } from "../../shared/offer-sync-filters";
 import { syncNetworkOffersFromAdapter } from "../lib/network-sync/sync-engine";
+import { previewNetworkOffersFromAdapter } from "../lib/network-sync/sync-preview";
 import { invalidateNetworkOfferSyncCaches } from "../lib/network-sync/post-sync-invalidate";
 
 const networkSyncPutSchema = z.object({
@@ -125,10 +127,39 @@ adminNetworksSync.put("/:id/sync", async (c) => {
   });
 });
 
+const syncPreviewBodySchema = z.object({
+  filters: offerSyncFiltersSchema.partial().optional(),
+});
+
+const syncRunBodySchema = z.object({
+  filters: offerSyncFiltersSchema.partial().optional(),
+  selectedExternalIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+});
+
+adminNetworksSync.post("/:id/sync/preview", async (c) => {
+  if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
+  const id = c.req.param("id");
+  const rawBody = await c.req.json().catch(() => ({}));
+  const parsed = syncPreviewBodySchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    return c.json({ ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "Invalid filters" }, 400);
+  }
+  const result = await previewNetworkOffersFromAdapter(c.env, c.env.DB, id, { filters: parsed.data.filters });
+  return c.json(result, result.ok ? 200 : 400);
+});
+
 adminNetworksSync.post("/:id/sync/run", async (c) => {
   if (!c.env.DB) return c.json({ ok: false, status: 503, error: "database unavailable" }, 503);
   const id = c.req.param("id");
-  const result = await syncNetworkOffersFromAdapter(c.env, c.env.DB, id);
+  const rawBody = await c.req.json().catch(() => ({}));
+  const parsed = syncRunBodySchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    return c.json({ ok: false, status: 400, error: parsed.error.issues[0]?.message ?? "Invalid sync payload" }, 400);
+  }
+  const result = await syncNetworkOffersFromAdapter(c.env, c.env.DB, id, {
+    filters: parsed.data.filters,
+    selectedExternalIds: parsed.data.selectedExternalIds,
+  });
   if (result.ok) {
     await invalidateNetworkOfferSyncCaches(c.env, id, result.affectedOfferIds, { kvSyncMode: "network" });
   }
