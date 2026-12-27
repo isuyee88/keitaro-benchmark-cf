@@ -259,7 +259,7 @@ function renderNameCell(row: EntityRow, ctx: CellRenderContext) {
         duplicateBusy={ctx.duplicateBusyId === String(row.id)}
         entityLabel={config.singular}
         reportDim={REPORT_DIM[name]}
-        allowCopyLink={name === "campaigns"}
+        allowCopyLink={name === "campaigns" || name === "landings"}
         allowDuplicate={writable}
         narrow={narrow}
       />

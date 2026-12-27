@@ -137,6 +137,7 @@ export function CampaignEditorTopBar({
         active={String(qData?.state ?? "") === "active"}
         sourceId={String(form.default_source_id ?? "")}
         domainId={String(form.domain_id ?? "")}
+        alias={String(form.alias ?? "")}
         inboundParameters={form.inbound_parameters}
       />
       <TopBarActions

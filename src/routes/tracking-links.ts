@@ -10,6 +10,7 @@ import { createCt3 } from "../lib/ct3";
 import { resolveFlowTarget } from "../../shared/flow-schema";
 import { trackingReadiness } from "../lib/tracking-readiness";
 import { flowVisibleForCampaignSql } from "../lib/flow-visibility";
+import { normalizeEntityAlias } from "../../shared/entity-alias";
 import { renderOutboundTrackingLink, validateOutboundMacros } from "../../shared/outbound-macros";
 
 const ct3 = createCt3();
@@ -27,6 +28,7 @@ const createSchema = z.object({
 
 interface CampaignRow {
   id: number; // #60：INTEGER 自增；出 API/token 前统一 String() 归一。
+  alias?: string | null;
   default_offer_id: string | null;
   domain_id: string | null;
   state: string;
@@ -101,7 +103,7 @@ async function resolveActiveCampaign(db: D1Database, campaignId: string): Promis
   if (!db) return { ok: false, status: 404, body: { ok: false, error: "campaign not found" } };
   const campaign = await queryOne<CampaignRow>(
     db,
-    "SELECT id, default_offer_id, domain_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
+    "SELECT id, alias, default_offer_id, domain_id, state FROM campaigns WHERE id = ? AND archived_at IS NULL",
     [campaignId],
   );
   if (!campaign || campaign.state !== "active")
@@ -248,7 +250,9 @@ trackingLinks.post("/", async (c) => {
       )
     : null;
   const origin = await resolveSigningOrigin(c.env.DB, campaignRes.campaign, c.req.url);
-  const url = renderOutboundTrackingLink(`${origin}/c/${token ?? campaignRes.campaignId}`, macros);
+  const cleanAlias = normalizeEntityAlias(campaignRes.campaign.alias);
+  const publicSegment = token ?? (cleanAlias ? encodeURIComponent(cleanAlias) : campaignRes.campaignId);
+  const url = renderOutboundTrackingLink(`${origin}/c/${publicSegment}`, macros);
 
   return c.json({
     ok: true,
@@ -256,6 +260,7 @@ trackingLinks.post("/", async (c) => {
     url,
     token,
     campaignId: campaignRes.campaignId,
+    ...(cleanAlias ? { alias: cleanAlias } : {}),
     offerId: offerRes.offerId,
     campaignState: campaignRes.campaign.state,
     issuedAt,

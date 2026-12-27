@@ -15,7 +15,7 @@
  */
 import { escapeHtmlAttribute, escapeJavaScriptString } from "./output-escaping";
 import type { Env } from "../types";
-import { queryAll, queryOne } from "../infra/db";
+import { queryAll } from "../infra/db";
 import { buildMiddlewareRedirectUrl } from "./redirection-middleware";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { parseFlowFilters } from "../../shared/flow-filters";
@@ -34,6 +34,9 @@ import { resolveCampaignDefaultOfferId, resolveLandingDirectTarget } from "./lan
 import { loadAliasRuntimeSettings, recordAliasClickAe } from "./landing-alias-ae";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 import { evaluateLandingGate } from "./landing-hmac-gate";
+import { isValidLandingAlias, resolveLandingByAlias } from "./landing-alias-lookup";
+
+export { isValidLandingAlias, resolveLandingByAlias };
 import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
 
 export interface LandingAliasRow {
@@ -58,7 +61,6 @@ export interface LandingAliasRow {
   state: string;
 }
 
-const ALIAS_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 const ALIAS_INDEX_MEMO_TTL_MS = 60_000;
 const ALIAS_INDEX_KV_TTL_SEC = 300;
 const aliasIndexKey = (host: string) => `landing-aliases:v1:${host.toLowerCase().trim() || "_global"}`;
@@ -79,9 +81,7 @@ function getAliasIndexCache(kv: object): TieredCache<string, ReadonlySet<string>
   return store;
 }
 
-export function isValidLandingAlias(raw: string): boolean {
-  return ALIAS_PATTERN.test(raw);
-}
+// `isValidLandingAlias` & `resolveLandingByAlias` live in `./landing-alias-lookup` (re-exported above).
 
 /** 主动失效域名有效别名索引（Landing 创建/编辑/归档/删除或域变更时调用）。 */
 export async function invalidateLandingAliasIndex(env: Env, host?: string | null): Promise<void> {
@@ -149,37 +149,7 @@ export async function loadActiveAliasesForHostCached(env: Env, host: string): Pr
   });
 }
 
-/** 按请求 Host 与 alias 解析激活态着陆页（绑定当前域名的记录优先，其次全局未绑定域名的 alias）。 */
-export async function resolveLandingByAlias(
-  db: D1Database | undefined,
-  alias: string,
-  host: string,
-): Promise<LandingAliasRow | null> {
-  if (!db || !isValidLandingAlias(alias)) return null;
-  const cleanHost = host.toLowerCase().trim();
-  if (cleanHost) {
-    const domainBound = await queryOne<LandingAliasRow>(
-      db,
-      `SELECT l.id, l.campaign_id, l.name, l.type, l.html, l.url, l.redirect_type, l.action_type, l.action_payload, l.domain_id, l.alias, l.routing_rules, l.gate_enabled, l.gate_mode, l.gate_block_action, l.gate_fallback_url, l.gate_safe_html, l.gate_ttl_seconds, l.state
-         FROM landings l
-         JOIN domains d ON CAST(d.id AS TEXT) = CAST(l.domain_id AS TEXT)
-        WHERE l.alias = ? AND l.state = 'active' AND l.archived_at IS NULL
-          AND d.hostname = ? AND d.archived_at IS NULL
-        LIMIT 1`,
-      [alias, cleanHost],
-    );
-    if (domainBound) return domainBound;
-  }
-  return queryOne<LandingAliasRow>(
-    db,
-    `SELECT id, campaign_id, name, type, html, url, redirect_type, action_type, action_payload, domain_id, alias, routing_rules, gate_enabled, gate_mode, gate_block_action, gate_fallback_url, gate_safe_html, gate_ttl_seconds, state
-       FROM landings
-      WHERE alias = ? AND (domain_id IS NULL OR domain_id = '')
-        AND state = 'active' AND archived_at IS NULL
-      LIMIT 1`,
-    [alias],
-  );
-}
+// `resolveLandingByAlias` is re-exported from `./landing-alias-lookup`.
 
 function escapeHtmlAttr(value: string): string {
   return escapeHtmlAttribute(value);

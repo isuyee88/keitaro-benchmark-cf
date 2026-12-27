@@ -6,7 +6,9 @@
 
 import { Hono } from "hono";
 import type { Ct3TokenPayload, Env } from "../types";
+import { normalizeEntityAlias } from "../../shared/entity-alias";
 import { createCt3 } from "../lib/ct3";
+import { resolveCampaignIdByAlias } from "../lib/campaign-alias";
 import { liveConfigCacheTtlSeconds } from "../lib/live-config-cache";
 import { getRuntimeTunablesDebug, preloadRuntimeTunables } from "../lib/runtime-tunables";
 import { resolveClickCost, resolvePrivacyCollectionAllowed } from "../lib/click-route-helpers";
@@ -93,6 +95,29 @@ click.get("/:token", async (c) => {
       },
       { publicCampaignEntry: true },
     );
+  }
+
+  if (!token.startsWith("ct3.") && normalizeEntityAlias(token) && env.DB) {
+    const reqHost = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
+    const resolvedId = await resolveCampaignIdByAlias(env.DB, token, reqHost, {
+      allowAnyDomainFallback: true,
+    }).catch(() => null);
+    if (resolvedId) {
+      return executeClick(
+        c,
+        {
+          clickId: crypto.randomUUID(),
+          campaignId: resolvedId,
+          offerId: "",
+          sourceId: "",
+          flowId: "",
+          landingId: "",
+          variant: "",
+          issuedAt: new Date().toISOString(),
+        },
+        { publicCampaignEntry: true },
+      );
+    }
   }
 
   const entryPayload: Ct3TokenPayload | null = await ct3.verify(
