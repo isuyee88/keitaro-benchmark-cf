@@ -6,6 +6,7 @@
  */
 import type { Env } from "../../types";
 import { filterAndSortExternalOffers, type OfferSyncFilters } from "../../../shared/offer-sync-filters";
+import { edgeCache, readThroughEdgeJson } from "../../infra/cache";
 import { queryAll, queryOne, type DbLike } from "../../infra/db";
 import { decryptCredential } from "../credential-vault";
 import { isAllowedOutboundPostbackDestination } from "../outbound-url";
@@ -53,6 +54,20 @@ function previewError(networkId: string, adapter: NetworkSyncAdapter, error: str
   return { ok: false, networkId, adapter, totalFetched: 0, matchedCount: 0, items: [], error };
 }
 
+const PREVIEW_CACHE_TTL_SEC = 120;
+
+function buildPreviewCacheKey(
+  env: Partial<Env>,
+  networkId: string,
+  adapter: NetworkSyncAdapter,
+  filters?: Partial<OfferSyncFilters>,
+): string {
+  const envTag = env.ENVIRONMENT ?? "default";
+  const brandIds = extractNumericBrandIds(filters?.query).sort().join(",");
+  const page = Math.max(1, filters?.page ?? 1);
+  return `net-sync-preview:v1:${envTag}:${networkId}:${adapter}:p${page}:b${brandIds}`;
+}
+
 async function loadExistingOfferMap(db: DbLike, networkId: string): Promise<Map<string, string>> {
   const rows = await queryAll<{ id: string | number; external_offer_id: string | null }>(
     db,
@@ -93,7 +108,11 @@ export async function previewNetworkOffersFromAdapter(
 
   let fetched: ExternalOfferRecord[];
   try {
-    fetched = await fetchAdapterRecords(adapter, network.api_url, apiKey, opts.fetchImpl ?? fetch, opts.filters);
+    const cacheKey = buildPreviewCacheKey(env, networkId, adapter, opts.filters);
+    const cache = opts.fetchImpl ? undefined : edgeCache();
+    fetched = await readThroughEdgeJson(cache, cacheKey, PREVIEW_CACHE_TTL_SEC, () =>
+      fetchAdapterRecords(adapter, network.api_url!, apiKey, opts.fetchImpl ?? fetch, opts.filters),
+    );
   } catch (err) {
     return previewError(networkId, adapter, err instanceof Error ? err.message : "远端联盟 API 请求失败");
   }
@@ -101,6 +120,7 @@ export async function previewNetworkOffersFromAdapter(
   const existingMap = await loadExistingOfferMap(db, networkId);
   const filtered = filterAndSortExternalOffers(fetched, opts.filters);
   const hasEpcOrCrMetrics = fetched.some((r) => r.epc != null || r.conversionRate != null);
+  const hasFixedPayout = fetched.some((r) => r.payout > 0);
   const items = filtered.slice(0, 200).map((rec) => {
     const localId = existingMap.get(rec.externalOfferId) ?? null;
     return { ...rec, alreadySynced: localId !== null, localOfferId: localId };
@@ -113,6 +133,7 @@ export async function previewNetworkOffersFromAdapter(
     totalFetched: fetched.length,
     matchedCount: filtered.length,
     hasEpcOrCrMetrics,
+    hasFixedPayout,
     items,
   };
 }

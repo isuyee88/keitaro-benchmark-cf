@@ -238,6 +238,55 @@ async function fetchPartnerBoostByBrandIds(
   return out;
 }
 
+async function fetchPartnerBoostPagesParallel(
+  fetchFn: typeof fetch,
+  base: string,
+  apiKey: string,
+  startPage: number,
+  pageCount: number,
+): Promise<ExternalOfferRecord[]> {
+  const pages = Array.from({ length: pageCount }, (_, i) => startPage + i);
+  const results = await Promise.all(
+    pages.map((p) =>
+      fetchPartnerBoostPage(fetchFn, base, apiKey, p).catch((err) => {
+        if (p === startPage) throw err;
+        return { body: {}, rawList: [] as PartnerBoostItem[] };
+      }),
+    ),
+  );
+  const seen = new Set<string>();
+  const out: ExternalOfferRecord[] = [];
+  for (const { rawList } of results) {
+    for (const item of rawList) {
+      const mapped = mapPartnerBoostItem(item);
+      if (!mapped || seen.has(mapped.externalOfferId)) continue;
+      seen.add(mapped.externalOfferId);
+      out.push(mapped);
+    }
+  }
+  return out;
+}
+
+async function fetchPartnerBoostPagesSequential(
+  fetchFn: typeof fetch,
+  base: string,
+  apiKey: string,
+  startPage: number,
+  maxPages: number,
+): Promise<ExternalOfferRecord[]> {
+  const out: ExternalOfferRecord[] = [];
+  for (let offset = 0; offset < maxPages; offset++) {
+    const page = startPage + offset;
+    const { body, rawList } = await fetchPartnerBoostPage(fetchFn, base, apiKey, page);
+    for (const item of rawList) {
+      const mapped = mapPartnerBoostItem(item);
+      if (mapped) out.push(mapped);
+    }
+    if (!hasMorePartnerBoostPages(body, page, rawList.length)) break;
+  }
+  return out;
+}
+
 export async function fetchPartnerBoostOffers(opts: NetworkAdapterFetchOptions): Promise<ExternalOfferRecord[]> {
   const fetchFn = opts.fetchImpl ?? fetch;
   const base = opts.apiUrl.trim();
@@ -249,15 +298,8 @@ export async function fetchPartnerBoostOffers(opts: NetworkAdapterFetchOptions):
 
   const maxPages = Math.max(1, Math.min(20, opts.maxPages ?? 10));
   const startPage = Math.max(1, Math.min(200, opts.startPage ?? 1));
-  const out: ExternalOfferRecord[] = [];
-  for (let offset = 0; offset < maxPages; offset++) {
-    const page = startPage + offset;
-    const { body, rawList } = await fetchPartnerBoostPage(fetchFn, base, opts.apiKey, page);
-    for (const item of rawList) {
-      const mapped = mapPartnerBoostItem(item);
-      if (mapped) out.push(mapped);
-    }
-    if (!hasMorePartnerBoostPages(body, page, rawList.length)) break;
+  if (isOfficialApiPhpEndpoint(base) && maxPages > 1 && maxPages <= 4) {
+    return fetchPartnerBoostPagesParallel(fetchFn, base, opts.apiKey, startPage, maxPages);
   }
-  return out;
+  return fetchPartnerBoostPagesSequential(fetchFn, base, opts.apiKey, startPage, maxPages);
 }

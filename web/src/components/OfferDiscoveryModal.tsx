@@ -33,6 +33,7 @@ interface PreviewResponse {
   totalFetched: number;
   matchedCount: number;
   hasEpcOrCrMetrics?: boolean;
+  hasFixedPayout?: boolean;
   items: PreviewOfferItem[];
   error?: string;
 }
@@ -223,6 +224,28 @@ function useOfferDiscoveryState(networkId: string, onClose: () => void) {
   };
 }
 
+function EmptyMatchHints({ preview, filters }: { preview: PreviewResponse | null; filters: OfferSyncFilters }) {
+  if (!preview || preview.totalFetched === 0 || preview.matchedCount > 0) return null;
+  const missingEpcCr = preview.hasEpcOrCrMetrics === false && (filters.minEpc != null || filters.minCr != null);
+  const missingPayout = preview.hasFixedPayout === false && filters.minPayout != null && filters.minPayout > 0;
+  return (
+    <>
+      {missingEpcCr && (
+        <Alert color="yellow" variant="light" py="xs">
+          当前联盟 API 未返回 EPC / CR 字段，请清空「最低 EPC / 最低 CR」，改用「最低佣金率 / 国家 / Brand ID（如
+          136976, 107127）」筛选。
+        </Alert>
+      )}
+      {missingPayout && (
+        <Alert color="yellow" variant="light" py="xs">
+          当前拉取的均为百分比分佣（CPS）Offer，无固定美元 Payout（均为 $0）。请清空「最低 Payout」，改用「最低佣金率
+          (%)」筛选。
+        </Alert>
+      )}
+    </>
+  );
+}
+
 export default function OfferDiscoveryModal({
   open,
   networkId,
@@ -254,16 +277,7 @@ export default function OfferDiscoveryModal({
             {s.preview.matchedCount > s.preview.items.length ? `（展示前 ${s.preview.items.length} 条）` : ""}。
           </Text>
         )}
-        {s.preview &&
-          s.preview.totalFetched > 0 &&
-          s.preview.matchedCount === 0 &&
-          s.preview.hasEpcOrCrMetrics === false &&
-          (s.filters.minEpc != null || s.filters.minCr != null) && (
-            <Alert color="yellow" variant="light" py="xs">
-              当前联盟 API 未返回 EPC / CR 字段，请清空「最低 EPC / 最低 CR」，改用「最低佣金率 / 国家 / Brand ID（如
-              136976, 107127）」筛选。
-            </Alert>
-          )}
+        <EmptyMatchHints preview={s.preview} filters={s.filters} />
         {s.preview && s.preview.items.length > 0 ? (
           <CandidatesTable
             items={s.preview.items}

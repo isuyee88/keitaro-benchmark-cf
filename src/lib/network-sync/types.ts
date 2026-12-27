@@ -41,6 +41,7 @@ export interface NetworkSyncPreviewResult {
   totalFetched: number;
   matchedCount: number;
   hasEpcOrCrMetrics?: boolean;
+  hasFixedPayout?: boolean;
   items: PreviewExternalOffer[];
   error?: string;
 }
