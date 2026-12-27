@@ -4,15 +4,31 @@ interface PartnerBoostItem {
   id?: string | number;
   offer_id?: string | number;
   product_id?: string | number;
+  brand_id?: string | number;
   name?: string;
   title?: string;
+  brand_name?: string;
+  merchant_name?: string;
+  category?: string;
   tracking_url?: string;
+  tracking_link?: string;
   url?: string;
   payout?: number | string;
   commission?: number | string;
+  commission_rate?: number | string;
+  epc?: number | string;
+  epc_30d?: number | string;
+  cr?: number | string;
+  conversion_rate?: number | string;
+  approval_rate?: number | string;
+  relationship?: string;
+  approval_status?: string;
+  cookie_days?: number | string;
+  hold_days?: number | string;
   currency?: string;
   status?: string;
   country?: string;
+  countries?: string | string[];
   price?: string | number;
   old_price?: string | number;
   coupon_code?: string;
@@ -46,25 +62,50 @@ function normalizeStatus(raw: string | undefined): "active" | "paused" {
   return s === "paused" || s === "inactive" || s === "disabled" ? "paused" : "active";
 }
 
+function parseMetricNumber(v: string | number | null | undefined): number | null {
+  if (v === undefined || v === null || v === "") return null;
+  const cleaned = typeof v === "string" ? v.replace(/[$%,\s]/g, "") : String(v);
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+function normalizeRelationship(raw: string | undefined): ExternalOfferRecord["relationship"] {
+  const s = (raw ?? "").toLowerCase().trim();
+  if (!s) return "unknown";
+  if (s.includes("approv") || s.includes("join") || s === "active") return "approved";
+  if (s.includes("pend")) return "pending";
+  return "not_joined";
+}
+
 function mapPartnerBoostItem(item: PartnerBoostItem): ExternalOfferRecord | null {
-  const extId = firstStr(item.offer_id, item.product_id, item.id);
-  const url = firstStr(item.tracking_url, item.url);
+  const extId = firstStr(item.offer_id, item.product_id, item.brand_id, item.id);
+  const url = firstStr(item.tracking_url, item.tracking_link, item.url);
   if (!extId || !url) return null;
-  const payout = Number(item.payout ?? item.commission ?? 0);
+  const payout = parseMetricNumber(item.payout ?? item.commission) ?? 0;
+  const rawCountry = Array.isArray(item.countries) ? item.countries.join(",") : firstStr(item.country, item.countries);
   return {
     externalOfferId: extId,
-    name: firstStr(item.name, item.title) || `PB #${extId}`,
+    name: firstStr(item.name, item.title, item.brand_name, item.merchant_name) || `PB #${extId}`,
     url,
-    payout: Number.isFinite(payout) ? payout : 0,
+    payout,
     currency: (firstStr(item.currency) || "USD").toUpperCase(),
     status: normalizeStatus(item.status),
-    country: strOrNull(item.country),
+    country: strOrNull(rawCountry),
     productTitle: strOrNull(item.title),
     price: strOrNull(item.price),
     oldPrice: strOrNull(item.old_price),
     couponCode: strOrNull(item.coupon_code),
     rating: strOrNull(item.rating),
     imageUrl: strOrNull(item.image_url) ?? strOrNull(item.image),
+    epc: parseMetricNumber(item.epc ?? item.epc_30d),
+    conversionRate: parseMetricNumber(item.conversion_rate ?? item.cr),
+    approvalRate: parseMetricNumber(item.approval_rate),
+    commissionRate: parseMetricNumber(item.commission_rate),
+    relationship: normalizeRelationship(item.relationship ?? item.approval_status),
+    cookieDays: parseMetricNumber(item.cookie_days),
+    holdDays: parseMetricNumber(item.hold_days),
+    category: strOrNull(item.category),
+    merchantName: strOrNull(item.merchant_name ?? item.brand_name),
   };
 }
 

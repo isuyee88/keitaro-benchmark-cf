@@ -3,6 +3,7 @@ import { Badge, Button, PasswordInput, Select, Switch, TextInput } from "@mantin
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api";
 import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
+import OfferDiscoveryModal from "./OfferDiscoveryModal";
 
 interface NetworkSyncState {
   ok: boolean;
@@ -21,6 +22,7 @@ function NetworkSyncHeader(props: {
   curAdapter: string;
   running: boolean;
   saving: boolean;
+  onDiscover: () => void;
   onRun: () => void;
   onSave: () => void;
 }) {
@@ -34,7 +36,17 @@ function NetworkSyncHeader(props: {
           </Badge>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="xs"
+          variant="light"
+          disabled={props.curAdapter === "none"}
+          data-testid="network-sync-discover-btn"
+          onClick={props.onDiscover}
+        >
+          筛选并挑选导入
+        </Button>
         <Button
           type="button"
           size="xs"
@@ -44,7 +56,7 @@ function NetworkSyncHeader(props: {
           data-testid="network-sync-run-btn"
           onClick={props.onRun}
         >
-          立即同步
+          全量同步
         </Button>
         <Button
           type="button"
@@ -138,6 +150,7 @@ export default function NetworkSyncPanel({ networkId }: { networkId: string }) {
   const [apiUrl, setApiUrl] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState("");
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
 
   const { curAdapter, curUrl, curEnabled } = resolveSyncValues(syncQ.data, adapter, apiUrl, enabled);
 
@@ -173,9 +186,11 @@ export default function NetworkSyncPanel({ networkId }: { networkId: string }) {
         curAdapter={curAdapter}
         running={runMut.isPending}
         saving={saveMut.isPending}
+        onDiscover={() => setDiscoverOpen(true)}
         onRun={() => runMut.mutate()}
         onSave={() => saveMut.mutate()}
       />
+      <OfferDiscoveryModal open={discoverOpen} networkId={networkId} onClose={() => setDiscoverOpen(false)} />
       <NetworkSyncFields
         curAdapter={curAdapter}
         curUrl={curUrl}
