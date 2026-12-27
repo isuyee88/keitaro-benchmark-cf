@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockEditorApi } from "./entity-editor-helpers";
+import { seedLocale } from "./helpers";
 
 // #610（B05）→ #1540/F-MODAL-04：整页编辑器（#1148 起）的提交操作栏必须固化，长表单滚到底后
 // Save/Cancel 仍在视口内且可操作。旧断言以 data-testid="entity-modal" 为锚点，但 offers/landings/
@@ -38,6 +39,10 @@ const SEED = {
   sources: [{ id: "s1", name: "Source One", type: "other", status: "active" }],
   campaigns: [{ id: "1", name: "Campaign One", state: "active", default_offer_id: "", default_source_id: "" }],
 };
+
+test.beforeEach(async ({ page }) => {
+  await seedLocale(page);
+});
 
 function fullyInside(box: { x: number; y: number; width: number; height: number }, width: number, height: number) {
   return box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1;

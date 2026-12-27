@@ -142,7 +142,7 @@ export function EntityListTable(props: EntityListTableProps) {
     props.widths,
     props.columnWidth,
   );
-  const hideEmpty = props.listLoading || props.listFetching || props.listError;
+  const hideEmpty = props.listLoading || props.listFetching || props.listError || rows.length > 0;
 
   return (
     <>

@@ -2,21 +2,24 @@
 // 独立成模块：只有报表/列表等懒加载 chunk import 它，entry 不承担设置读取与 store 代码。
 import { useSyncExternalStore } from "react";
 
-import { loadRuntimeDisplay } from "./runtime-display";
+import { loadRuntimeDisplay, onRuntimeDisplaySeeded, type RuntimeDisplay } from "./runtime-display";
 
 let displayCurrency = "USD";
 let displayMoneyDecimals = 2;
 const listeners = new Set<() => void>();
 let loadStarted = false;
 
+function applyRuntimeDisplay(data: RuntimeDisplay): void {
+  setDisplayCurrency(data.currency);
+  if (data.moneyDecimals !== undefined) setDisplayMoneyDecimals(data.moneyDecimals);
+}
+
 /** 首次订阅时静默拉取公开展示投影；失败保持 USD / 2 位小数，不清 token、不跳登录。 */
 function ensureLoaded(): void {
   if (loadStarted) return;
   loadStarted = true;
-  void loadRuntimeDisplay().then((data) => {
-    setDisplayCurrency(data.currency);
-    if (data.moneyDecimals !== undefined) setDisplayMoneyDecimals(data.moneyDecimals);
-  });
+  onRuntimeDisplaySeeded(applyRuntimeDisplay);
+  void loadRuntimeDisplay().then(applyRuntimeDisplay);
 }
 
 export function setDisplayCurrency(code: string | null | undefined): void {
