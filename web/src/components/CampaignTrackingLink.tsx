@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
 
+import { applyCampaignAliasToUrl } from "../../../shared/entity-alias";
 import i18n from "../lib/i18n";
 import { createTrackingLink, getEntity } from "../lib/entities";
 import { appendSourceParams, sourceParamRows, sourceParamMapping } from "../lib/source-tracking-params";
@@ -20,17 +21,19 @@ export default function CampaignTrackingLink({
   active,
   sourceId,
   domainId = "",
+  alias = "",
   inboundParameters,
 }: {
   campaignId: string | null;
   active: boolean;
   sourceId: string;
   domainId?: string;
+  alias?: string;
   inboundParameters?: unknown;
 }) {
   const [copied, setCopied] = useState<"ok" | "error" | null>(null);
   const base = useQuery({
-    queryKey: ["campaign", campaignId, "tracking-link-base", sourceId, domainId],
+    queryKey: ["campaign", campaignId, "tracking-link-base", sourceId, domainId, alias],
     queryFn: () => createTrackingLink(campaignId!),
     enabled: Boolean(campaignId) && active,
     retry: false,
@@ -52,17 +55,8 @@ export default function CampaignTrackingLink({
   });
 
   const rows = sourceParamRows(source.data?.api_config);
-  let resolvedBaseUrl = base.data?.url ?? "";
   const selectedHost = typeof domain.data?.hostname === "string" ? domain.data.hostname.trim().toLowerCase() : "";
-  if (resolvedBaseUrl && selectedHost && /^[a-z0-9.-]+$/.test(selectedHost)) {
-    try {
-      const parsedUrl = new URL(resolvedBaseUrl);
-      parsedUrl.host = selectedHost;
-      resolvedBaseUrl = parsedUrl.toString();
-    } catch {
-      /* 保持原 URL */
-    }
-  }
+  const resolvedBaseUrl = applyCampaignAliasToUrl(base.data?.url ?? "", alias, selectedHost);
   const link = resolvedBaseUrl ? appendSourceParams(resolvedBaseUrl, rows) : "";
   const mapping = sourceParamMapping(rows, inboundParameters);
 

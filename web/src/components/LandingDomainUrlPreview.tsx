@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { UnstyledButton } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
+import { buildLandingAccessUrl } from "../../../shared/entity-alias";
 import { getEntity } from "../lib/entities";
 
 /**
@@ -32,14 +33,12 @@ export default function LandingDomainUrlPreview({
   if (!cleanAlias && !domainId) return null;
 
   const host = typeof domain.data?.hostname === "string" ? domain.data.hostname.trim().toLowerCase() : "";
-  const origin = host && /^[a-z0-9.-]+$/.test(host) ? `https://${host}` : window.location.origin;
-  const previewUrl = cleanAlias
-    ? domainId
-      ? `${origin}/${cleanAlias}`
-      : `${origin}/lp/${cleanAlias}`
-    : landingId
-      ? `${origin}/lp/site/${landingId}`
-      : "";
+  const previewUrl = buildLandingAccessUrl({
+    origin: window.location.origin,
+    landingId,
+    alias: cleanAlias,
+    boundHost: host,
+  });
 
   if (!previewUrl) return null;
 

@@ -9,6 +9,7 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { queryOne } from "../infra/db";
+import { resolveCampaignIdByAlias } from "./campaign-alias";
 import {
   deliverLandingByAlias,
   invalidateLandingAliasIndex,
@@ -297,6 +298,11 @@ async function serveTrackedHostPath(
   const alias = await resolveLandingAliasResponse(c, path, host);
   if (alias) return alias;
   if (policy.adminDashboardAllowed) return "next";
+  const seg = path.startsWith("/") ? path.slice(1) : path;
+  if (seg && !seg.includes("/") && isValidLandingAlias(seg)) {
+    const campId = await resolveCampaignIdByAlias(c.env.DB, seg, host).catch(() => null);
+    if (campId) return c.redirect(`/c/${encodeURIComponent(seg)}${url.search}`, 302);
+  }
   if (policy.catchEnabled) {
     if (policy.catchNotFoundCampaignId) return c.redirect(`/c/${policy.catchNotFoundCampaignId}${url.search}`, 302);
     // 1 但缺 default_campaign_id：显式回退 404（不放流量），并给出可操作文案。

@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { ActionIcon, Group, Tooltip } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 
+import { buildLandingAccessUrl } from "../../../../shared/entity-alias";
 import { Icon } from "../../components/icons";
 import { createTrackingLink, type EntityName, type EntityRow } from "../../lib/entities";
 import i18n from "../../lib/i18n";
@@ -18,15 +19,25 @@ import { entityTr } from "./types";
 /**
  * Renders inline quick-actions (copy tracking link, open report, duplicate) next to an entity's name cell.
  */
-function CopyLinkButton({ id, active, iconSize }: { id: string; active: boolean; iconSize: "md" | "sm" }) {
+function CopyLinkButton({
+  id,
+  active,
+  iconSize,
+  directUrl,
+}: {
+  id: string;
+  active: boolean;
+  iconSize: "md" | "sm";
+  directUrl?: string;
+}) {
   const clipboard = useClipboard({ timeout: 1500 });
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyLink = async () => {
     setCopyError(null);
     try {
-      const link = await createTrackingLink(id);
-      await navigator.clipboard.writeText(link.url);
-      clipboard.copy(link.url);
+      const targetUrl = directUrl || (await createTrackingLink(id)).url;
+      await navigator.clipboard.writeText(targetUrl);
+      clipboard.copy(targetUrl);
     } catch (error) {
       setCopyError((error as Error).message);
     }
@@ -76,7 +87,18 @@ export function EntityNameActions({
   const iconSize = narrow ? "md" : "sm";
   return (
     <Group gap={2} wrap="nowrap" className="tc-name-actions">
-      {allowCopyLink && <CopyLinkButton id={id} active={row.state === "active"} iconSize={iconSize} />}
+      {allowCopyLink && (
+        <CopyLinkButton
+          id={id}
+          active={row.state === "active"}
+          iconSize={iconSize}
+          directUrl={
+            reportDim === "landingId"
+              ? buildLandingAccessUrl({ origin: window.location.origin, landingId: id, alias: row.alias })
+              : undefined
+          }
+        />
+      )}
       {reportDim && (
         <Tooltip withinPortal label={L("View report")}>
           <ActionIcon

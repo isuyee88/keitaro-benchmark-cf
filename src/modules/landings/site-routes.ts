@@ -173,7 +173,7 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
     const alias = c.req.param("alias") ?? "";
     if (!isValidLandingAlias(alias)) return notFound();
     const host = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
-    const row = await resolveLandingByAlias(c.env.DB, alias, host);
+    const row = await resolveLandingByAlias(c.env.DB, alias, host, { allowAnyDomainFallback: true });
     if (!row) return notFound();
     return deliverLandingByAlias(c.env, row, c.req.raw);
   });
