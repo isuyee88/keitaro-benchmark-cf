@@ -3,6 +3,7 @@ import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantin
 import type { ModularBlock } from "../../../shared/landing-modular";
 import { FaqAccordionEditor, MethodologyAuthorEditor } from "./BlockAffiliateEditors";
 import { ComparisonTableEditor, SocialProofEditor, TopListEditor, VersusBoxEditor } from "./BlockListEditors";
+import { QuizBlockEditor } from "./QuizBlockEditor";
 import { DialogDepth, popupZIndex } from "../lib/dialog-layer";
 
 const LazyRichMediaEditor = lazy(() => import("./RichMediaEditor"));
@@ -231,53 +232,6 @@ function OfferBoxEditor({
         <TextInput
           size="sm"
           label="CTA URL ({target})"
-          value={strProp(props, "ctaUrl", "{target}")}
-          onChange={(e) => onChange({ ...props, ctaUrl: e.currentTarget.value })}
-        />
-      </div>
-    </Stack>
-  );
-}
-
-function QuizBlockEditor({
-  props,
-  onChange,
-}: {
-  props: Record<string, unknown>;
-  onChange: (p: Record<string, unknown>) => void;
-}) {
-  return (
-    <Stack gap="xs">
-      <TextInput
-        size="sm"
-        label="Quiz Heading"
-        value={strProp(props, "heading")}
-        onChange={(e) => onChange({ ...props, heading: e.currentTarget.value })}
-      />
-      <TextInput
-        size="sm"
-        label="Question"
-        value={strProp(props, "question")}
-        onChange={(e) => onChange({ ...props, question: e.currentTarget.value })}
-      />
-      <Textarea
-        size="sm"
-        minRows={3}
-        autosize
-        label="Options (one per line)"
-        value={arrProp<string>(props, "options").join("\n")}
-        onChange={(e) => onChange({ ...props, options: splitLines(e.currentTarget.value) })}
-      />
-      <div className="grid gap-2 sm:grid-cols-2">
-        <TextInput
-          size="sm"
-          label="Result Title"
-          value={strProp(props, "resultTitle")}
-          onChange={(e) => onChange({ ...props, resultTitle: e.currentTarget.value })}
-        />
-        <TextInput
-          size="sm"
-          label="Result CTA URL"
           value={strProp(props, "ctaUrl", "{target}")}
           onChange={(e) => onChange({ ...props, ctaUrl: e.currentTarget.value })}
         />
