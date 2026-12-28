@@ -304,6 +304,7 @@ for (const kind of ["clicks", "conversions"] as const) {
     await page.getByTestId("col-toggle-cost").check();
     await expect(table.locator('[data-col-key="cost"]')).toBeVisible();
     await expect(table.locator("tbody tr").first()).toContainText("$7.00");
+    await expect.poll(() => new URL(page.url()).searchParams.get("cols")).toContain("cost");
     await page.goBack();
     await expect(table.locator('[data-col-key="cost"]')).toHaveCount(0);
     await expect(page.getByTestId("page-range")).toHaveText("26–31");
