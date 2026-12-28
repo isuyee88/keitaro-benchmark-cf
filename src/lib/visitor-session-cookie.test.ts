@@ -99,7 +99,11 @@ describe("src/lib/visitor-session-cookie", () => {
     expect(verified?.trail.at(-1)?.lid).toBe("L12");
 
     // Secret rotation: signed by previous secret still verifies
-    const prevCookie = await mintVisitorAttrCookie({ CLICK_TOKEN_SECRET: ENV.CLICK_TOKEN_SECRET_PREVIOUS }, state, true);
+    const prevCookie = await mintVisitorAttrCookie(
+      { CLICK_TOKEN_SECRET: ENV.CLICK_TOKEN_SECRET_PREVIOUS },
+      state,
+      true,
+    );
     const rotReq = new Request("https://p.isuyee.com/lp/d", { headers: { Cookie: prevCookie!.split(";")[0] } });
     expect((await readVisitorAttrCookie(ENV, rotReq))?.entry.gclid).toBe("G".repeat(80));
 

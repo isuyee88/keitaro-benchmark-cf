@@ -127,42 +127,52 @@ export function newVisitorId(): string {
 
 /** Builds a host-only `Set-Cookie` header for `_tc_vid` (30-day TTL, HttpOnly, SameSite=Lax). */
 export function mintVisitorIdCookie(vid: string, isHttps: boolean): string {
-  const parts = [`${VISITOR_COOKIE_NAME}=${vid}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${COOKIE_MAX_AGE_SEC}`];
+  const parts = [
+    `${VISITOR_COOKIE_NAME}=${vid}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${COOKIE_MAX_AGE_SEC}`,
+  ];
   if (isHttps) parts.push("Secure");
   return parts.join("; ");
 }
+
+const ENTRY_PARAM_MAP: ReadonlyArray<[Exclude<keyof VisitorEntryParams, "entryTs">, readonly string[]]> = [
+  ["gclid", ["gclid"]],
+  ["fbclid", ["fbclid"]],
+  ["ttclid", ["ttclid"]],
+  ["externalId", ["external_id", "ext_id", "click_id"]],
+  ["sourceId", ["source", "source_id"]],
+  ["sub1", ["sub_id_1", "sub1"]],
+  ["sub2", ["sub_id_2", "sub2"]],
+  ["sub3", ["sub_id_3", "sub3"]],
+  ["sub4", ["sub_id_4", "sub4"]],
+  ["sub5", ["sub_id_5", "sub5"]],
+];
 
 /** Extracts explicit inbound ad-platform click parameters from an incoming URL; returns null if none present. */
 export function extractEntryAdParams(
   url: URL,
   extras?: { landingId?: string; campaignId?: string; sourceId?: string; nowSec?: number },
 ): VisitorEntryParams | null {
-  const gclid = trimParam(url, "gclid");
-  const fbclid = trimParam(url, "fbclid");
-  const ttclid = trimParam(url, "ttclid");
-  const externalId = trimParam(url, "external_id", "ext_id", "click_id");
-  const sourceId = extras?.sourceId || trimParam(url, "source", "source_id");
-  const sub1 = trimParam(url, "sub_id_1", "sub1");
-  const sub2 = trimParam(url, "sub_id_2", "sub2");
-  const sub3 = trimParam(url, "sub_id_3", "sub3");
-  const sub4 = trimParam(url, "sub_id_4", "sub4");
-  const sub5 = trimParam(url, "sub_id_5", "sub5");
-  if (!gclid && !fbclid && !ttclid && !externalId && !sourceId && !sub1 && !sub2 && !sub3 && !sub4 && !sub5) {
-    return null;
+  const entry: VisitorEntryParams = {};
+  let hasAny = false;
+  for (const [field, keys] of ENTRY_PARAM_MAP) {
+    const val = trimParam(url, ...keys);
+    if (val) {
+      entry[field] = val;
+      hasAny = true;
+    }
   }
-  const entry: VisitorEntryParams = { entryTs: extras?.nowSec ?? Math.floor(Date.now() / 1000) };
-  if (gclid) entry.gclid = gclid;
-  if (fbclid) entry.fbclid = fbclid;
-  if (ttclid) entry.ttclid = ttclid;
-  if (externalId) entry.externalId = externalId;
-  if (sourceId) entry.sourceId = sourceId;
+  if (extras?.sourceId && !entry.sourceId) {
+    entry.sourceId = extras.sourceId;
+    hasAny = true;
+  }
+  if (!hasAny) return null;
+  entry.entryTs = extras?.nowSec ?? Math.floor(Date.now() / 1000);
   if (extras?.campaignId) entry.campaignId = extras.campaignId;
   if (extras?.landingId) entry.entryLandingId = extras.landingId;
-  if (sub1) entry.sub1 = sub1;
-  if (sub2) entry.sub2 = sub2;
-  if (sub3) entry.sub3 = sub3;
-  if (sub4) entry.sub4 = sub4;
-  if (sub5) entry.sub5 = sub5;
   return entry;
 }
 

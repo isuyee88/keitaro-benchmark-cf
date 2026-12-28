@@ -232,6 +232,12 @@ function readCookieValue(cookieHeader: string | null, name: string): string | nu
   return null;
 }
 
+function matchesSessionScope(payload: LandingSessionPayload, expectedLandingId: string, requestUrl: string): boolean {
+  if (String(payload.lid) === String(expectedLandingId)) return true;
+  const reqHost = new URL(requestUrl).hostname.toLowerCase();
+  return payload.scope === "domain" && Boolean(payload.host) && payload.host === reqHost;
+}
+
 export async function verifyLandingSessionCookie(
   env: Partial<Env> | undefined,
   request: Request,
@@ -249,10 +255,7 @@ export async function verifyLandingSessionCookie(
   try {
     const payload = JSON.parse(decoder.decode(bytes)) as LandingSessionPayload;
     if (typeof payload?.exp !== "number" || payload.exp <= nowSec) return { valid: false };
-    const reqHost = new URL(request.url).hostname.toLowerCase();
-    const landingMatch = String(payload.lid) === String(expectedLandingId);
-    const domainMatch = payload.scope === "domain" && Boolean(payload.host) && payload.host === reqHost;
-    if (!landingMatch && !domainMatch) return { valid: false };
+    if (!matchesSessionScope(payload, expectedLandingId, request.url)) return { valid: false };
     return { valid: true, clickId: payload.clk };
   } catch {
     return { valid: false };

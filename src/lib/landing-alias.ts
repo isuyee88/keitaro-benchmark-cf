@@ -31,7 +31,12 @@ import { isProbeAllowedUrl } from "./offer-link-probe";
 import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
 import { resolveCampaignDefaultOfferId, resolveLandingDirectTarget } from "./landing-site/direct-target";
-import { loadAliasRuntimeSettings, recordAliasClickAe } from "./landing-alias-ae";
+import {
+  appendSessionCookies,
+  injectEdgeBootstrapScript,
+  prepareLandingEdgeSession,
+  recordLandingSessionView,
+} from "./landing-edge-session";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 import { evaluateLandingGate } from "./landing-hmac-gate";
 import { isValidLandingAlias, resolveLandingByAlias } from "./landing-alias-lookup";
@@ -375,6 +380,16 @@ async function loadEffectiveHtml(effective: LandingAliasRow): Promise<string | n
   return effective.html ?? "";
 }
 
+function extractReqHostAndSearch(request: Request | undefined): { host: string | null; search: string } {
+  if (!request) return { host: null, search: "" };
+  const parsed = new URL(request.url);
+  return { host: request.headers.get("host") ?? parsed.hostname, search: parsed.search };
+}
+
+function explicitOfferOverride(value: string | null | undefined): string | null {
+  return value && value !== "__none__" ? value : null;
+}
+
 export async function deliverLandingByAlias(
   env: Env,
   row: LandingAliasRow,
@@ -398,8 +413,14 @@ export async function deliverLandingByAlias(
   if (!gate.allow) return gate.response;
   // 2. [Routing Rules: FNV-1a A/B, single-hop Preload maxDepth=1, Offer override]
   const { effective, variantName, offerIdOverride, hideRefererOverride } = resolveVariantOverride(row, request, rand);
+  const session = await prepareLandingEdgeSession(env, request, {
+    landingId: String(row.id),
+    campaignId: effective.campaign_id,
+    offerId: explicitOfferOverride(offerIdOverride),
+    gateClickId: gate.clickId,
+  });
   if (shouldRecordAliasClick(effective)) {
-    await recordAliasClickAe(env, row, variantName, request, loadAliasRuntimeSettings(env));
+    await recordLandingSessionView(env, row, session, variantName, request);
   }
   if (effective.type === "action") return deliverActionLanding(effective);
   if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
@@ -413,17 +434,21 @@ export async function deliverLandingByAlias(
   const { target, offerMap, effectiveOffer } = await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
 
   // 4. [Phase 1 injectLandingRenderHooks() — preconnect 始终指向最终生效的 Offer]
+  const { host, search } = extractReqHostAndSearch(request);
   const res = renderLandingForDirectVisit(rawHtml, {
     campaignId: target?.campaignId ?? null,
-    search: request ? new URL(request.url).search : "",
-    host: request ? (request.headers.get("host") ?? new URL(request.url).hostname) : null,
+    search,
+    host,
     offer: target?.offer ?? null,
     transformHtml: (html) =>
-      injectLandingRenderHooks(
-        inlineOfferPlaceholders(html, offerMap),
-        buildRenderHookOptions(effectiveOffer, target?.campaignId, String(row.id), hideRefererOverride),
+      injectEdgeBootstrapScript(
+        injectLandingRenderHooks(
+          inlineOfferPlaceholders(html, offerMap),
+          buildRenderHookOptions(effectiveOffer, target?.campaignId, String(row.id), hideRefererOverride),
+        ),
+        session.clickId,
+        session.ctaSig,
       ),
   });
-  if (gate.setCookie) res.headers.append("Set-Cookie", gate.setCookie);
-  return res;
+  return appendSessionCookies(res, session.setCookies, gate.setCookie);
 }

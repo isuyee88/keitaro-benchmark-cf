@@ -4,10 +4,13 @@
  * with smart affiliate Sub ID detection and Offer-ID-anchored click injection.
  * Technical Sub ID inspector is hidden by default and only rendered when `?debug=1`.
  */
+import type { Env } from "../../types";
 import { BUILTIN_LANDING_PRESETS } from "../../../shared/landing-presets";
 import { injectSubIdAfterOfferId } from "../../../shared/smart-subid";
 import { assembleBuiltInModularLandingHtml } from "../../lib/landing-template-assembler";
 import { applyDomainLegalMacros } from "../../lib/legal-pages";
+import { injectEdgeBootstrapScript, prepareLandingEdgeSession } from "../../lib/landing-edge-session";
+import { loadAliasRuntimeSettings, recordAliasClickAe } from "../../lib/landing-alias-ae";
 
 const DEMO_PRESET_ID = "preset-smart-offer-showcase";
 const SAFE_CLICK_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -46,7 +49,11 @@ function buildInteractiveInspectorSnippet(): string {
  * Renders the live modular review landing page with smart affiliate Sub ID injection.
  * Only appends the interactive Sub ID debug panel when `?debug=1` is requested.
  */
-export async function renderSmartOfferDemoLanding(requestUrl: string): Promise<Response> {
+export async function renderSmartOfferDemoLanding(
+  requestUrl: string,
+  env?: Partial<Env>,
+  request?: Request,
+): Promise<Response> {
   const preset = BUILTIN_LANDING_PRESETS.find((p) => p.id === DEMO_PRESET_ID);
   if (!preset) {
     return new Response("demo preset unavailable", { status: 404 });
@@ -59,19 +66,44 @@ export async function renderSmartOfferDemoLanding(requestUrl: string): Promise<R
   if (!assembled) {
     return new Response("failed to assemble demo landing", { status: 500 });
   }
+  const session = await prepareLandingEdgeSession(env, request, {
+    landingId: "smart-offer-demo",
+    campaignId: null,
+  });
+  const effectiveClickId = inboundClickId ?? session.clickId;
+  if (env?.CLICK_AE && request) {
+    const entry = session.attr.entry;
+    await recordAliasClickAe(
+      env as Env,
+      {
+        id: "smart-offer-demo",
+        campaign_id: entry.campaignId ?? null,
+        alias: "smart-offer-demo",
+        clickId: effectiveClickId,
+        vid: session.vid,
+        trail: session.attr.trail.map((h) => h.lid),
+        inheritedCampaignId: entry.campaignId,
+        inheritedSourceId: entry.sourceId,
+        inheritedSubIds: [entry.sub1 ?? "", entry.sub2 ?? "", entry.sub3 ?? ""],
+      },
+      "demo",
+      request,
+      loadAliasRuntimeSettings(env as Env),
+    );
+  }
   let html = inboundClickId ? prehydrateOfferLinksWithSubId(assembled, inboundClickId) : assembled;
   html = applyDomainLegalMacros(html, parsedUrl.host);
+  html = injectEdgeBootstrapScript(html, effectiveClickId, session.ctaSig);
   if (showDebugInspector) {
     const inspector = buildInteractiveInspectorSnippet();
     html = /<\/main>/i.test(html) ? html.replace(/<\/main>/i, `${inspector}</main>`) : `${html}${inspector}`;
   }
-  return new Response(html, {
-    status: 200,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-    },
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
   });
+  for (const cookie of session.setCookies) headers.append("Set-Cookie", cookie);
+  return new Response(html, { status: 200, headers });
 }

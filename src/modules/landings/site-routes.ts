@@ -42,7 +42,7 @@ export interface LandingSiteRouterOptions {
    */
   resolveOffer?: (env: Env, landingId: string) => Promise<OfferLandingMetadata | null>;
   /** 可选演示路由处理器（`/lp/smart-offer-demo`）；仅控制面挂载，避免 Worker A 引入预设演示包。 */
-  demoHandler?: (requestUrl: string) => Response | Promise<Response>;
+  demoHandler?: (requestUrl: string, env?: Env, request?: Request) => Response | Promise<Response>;
 }
 
 function notFound(): Response {
@@ -166,7 +166,7 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
   const router = new Hono<{ Bindings: Env }>();
   if (opts.demoHandler) {
     const handleDemo = opts.demoHandler;
-    router.get("/smart-offer-demo", (c) => handleDemo(c.req.url));
+    router.get("/smart-offer-demo", (c) => handleDemo(c.req.url, c.env, c.req.raw));
   }
   router.get("/site/:landingId", (c) => serveSite(c, opts));
   router.get("/site/:landingId/*", (c) => serveSite(c, opts));

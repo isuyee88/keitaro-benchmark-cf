@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { createCtaRouter, createHostedMiddlewareRouter } from "./cta";
+import { mintCtaBeaconToken } from "../lib/cta-beacon-token";
+import { mergeVisitorAttr, mintVisitorAttrCookie, VISITOR_COOKIE_NAME } from "../lib/visitor-session-cookie";
 import { deleteKvKey, resetKvCacheL0 } from "../infra/cache";
 import { runtimeSettingsKey } from "../lib/runtime-settings";
 import { signCtaToken } from "../lib/cta-token";
@@ -242,6 +244,71 @@ describe("POST /cta/beacon", () => {
     }
     await Promise.resolve();
     expect(f.writeProgression).not.toHaveBeenCalled();
+  });
+
+  it("writes CLICK_AE outbound_click with inherited _tc_attr and clientBotFlags only when sig is valid", async () => {
+    const { f, app } = await setup();
+    const clickWrite = vi.fn();
+    const env = { ...f.env, CLICK_AE: { writeDataPoint: clickWrite } };
+    const clickId = "a1b2c3d4e5.m1abc2def3xyz987654";
+    const sig = await mintCtaBeaconToken(env, {
+      clickId,
+      campaignId: "59",
+      landingId: "42",
+      offerId: "77",
+      fromC: false,
+    });
+    const attrState = mergeVisitorAttr(null, {
+      entry: { gclid: "G_AD_1", externalId: "EXT_1", sourceId: "9", sub1: "kw1", campaignId: "59" },
+      landingId: "A",
+      nowSec: 100,
+    });
+    const attrCookie = (await mintVisitorAttrCookie(
+      env,
+      mergeVisitorAttr(attrState, { landingId: "D", nowSec: 120 }),
+      true,
+    ))!.split(";")[0];
+
+    // 1. Unsigned beacon must NOT write to CLICK_AE
+    const pending1: Promise<unknown>[] = [];
+    const ctx1 = { waitUntil: (p: Promise<unknown>) => void pending1.push(p) } as unknown as ExecutionContext;
+    await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      { method: "POST", body: JSON.stringify({ click_id: clickId, offer_id: "77", campaign_id: "59" }) },
+      env,
+      ctx1,
+    );
+    await Promise.all(pending1);
+    expect(clickWrite).not.toHaveBeenCalled();
+
+    // 2. Signed beacon writes CLICK_AE with inherited params, trail, and mark-only clientBotFlags
+    const pending2: Promise<unknown>[] = [];
+    const ctx2 = { waitUntil: (p: Promise<unknown>) => void pending2.push(p) } as unknown as ExecutionContext;
+    const res = await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      {
+        method: "POST",
+        headers: { Cookie: `${VISITOR_COOKIE_NAME}=vid_test99; ${attrCookie}` },
+        body: JSON.stringify({
+          click_id: clickId,
+          sig,
+          offer_id: "77",
+          bot: { wd: true, hl: false, dwellMs: 50, hasPointer: false, fastClick: true },
+        }),
+      },
+      env,
+      ctx2,
+    );
+    expect(res.status).toBe(204);
+    await Promise.all(pending2);
+    expect(clickWrite).toHaveBeenCalledTimes(1);
+    const point = clickWrite.mock.calls[0][0];
+    expect(point.indexes[0]).toBe("59");
+    expect(point.blobs[0]).toBe(clickId);
+    expect(point.blobs[4]).toBe("9"); // inherited sourceId
+    expect(point.blobs[19]).toContain("outbound_click");
+    expect(point.blobs[19]).toContain("vid_test99");
+    expect(point.blobs[19]).toContain("webdriver");
   });
 });
 

@@ -8,6 +8,12 @@ export interface AliasAeContext {
   id: number | string;
   campaign_id?: string | null;
   alias: string | null;
+  clickId?: string;
+  vid?: string | null;
+  trail?: string[];
+  inheritedCampaignId?: string;
+  inheritedSourceId?: string;
+  inheritedSubIds?: readonly string[];
 }
 
 function queryParam(url: URL, ...keys: string[]): string {
@@ -45,30 +51,47 @@ async function resolveAllowCollectingData(env: Env, runtime: RuntimeSettings | n
   return runtime?.privacy.allowCollectingData ?? true;
 }
 
-function buildAliasClickRow(
-  row: AliasAeContext,
-  variantName: string,
-  request: Request,
-  runtime: RuntimeSettings | null,
-) {
+function resolveAliasSubIds(parsedUrl: URL, inherited?: readonly string[]): [string, string, string] {
+  return [
+    queryParam(parsedUrl, "sub_id_1", "sub1") || inherited?.[0] || "",
+    queryParam(parsedUrl, "sub_id_2", "sub2") || inherited?.[1] || "",
+    queryParam(parsedUrl, "sub_id_3", "sub3") || inherited?.[2] || "",
+  ];
+}
+
+function buildAliasContext(row: AliasAeContext): Record<string, unknown> {
+  const ctx: Record<string, unknown> = { eventType: "lp_view" };
+  if (row.vid) ctx.vid = row.vid;
+  if (row.trail?.length) ctx.trail = row.trail;
+  return ctx;
+}
+
+function extractAliasRequestMeta(request: Request) {
   const parsedUrl = new URL(request.url);
   const cf = (request as Request & { cf?: Record<string, unknown> }).cf;
   const ua = request.headers.get("user-agent") ?? "";
   const ip = request.headers.get("cf-connecting-ip") ?? "";
   const referrer = request.headers.get("referer") ?? "";
   const countryRaw = (cf?.country as string | undefined) ?? request.headers.get("cf-ipcountry") ?? "";
-  const dims = extractDimensions(ua, countryRaw, parsedUrl, referrer);
+  return { parsedUrl, ua, ip, dims: extractDimensions(ua, countryRaw, parsedUrl, referrer) };
+}
+
+function buildAliasClickRow(
+  row: AliasAeContext,
+  variantName: string,
+  request: Request,
+  runtime: RuntimeSettings | null,
+) {
+  const { parsedUrl, ua, ip, dims } = extractAliasRequestMeta(request);
   const isBot = isLikelyBot(ua) || (runtime ? isConfiguredBot(ua, ip, runtime) : false);
-  const subId1 = queryParam(parsedUrl, "sub_id_1", "sub1");
-  const subId2 = queryParam(parsedUrl, "sub_id_2", "sub2");
-  const subId3 = queryParam(parsedUrl, "sub_id_3", "sub3");
+  const [subId1, subId2, subId3] = resolveAliasSubIds(parsedUrl, row.inheritedSubIds);
   return {
-    campaignId: row.campaign_id ? String(row.campaign_id) : "0",
-    clickId: `direct:${crypto.randomUUID()}`,
+    campaignId: row.campaign_id ? String(row.campaign_id) : row.inheritedCampaignId || "0",
+    clickId: row.clickId || `direct:${crypto.randomUUID()}`,
     offerId: "",
     flowId: "",
     landingId: String(row.id),
-    sourceId: queryParam(parsedUrl, "source"),
+    sourceId: queryParam(parsedUrl, "source") || row.inheritedSourceId || "",
     subId: subId1,
     country: dims.country,
     device: isBot ? "bot" : dims.device,
@@ -77,11 +100,12 @@ function buildAliasClickRow(
     isBot: isBot ? "1" : "0",
     referrer: dims.referrer,
     ts: new Date().toISOString(),
-    // 直访无点击上下文与 DO 判重，不得伪造 isUnique=1；显式标为 0 并注明 attribution="none"。
     isUnique: 0,
     cost: 0,
     revenue: 0,
     subIds: [subId1, subId2, subId3, "", variantName],
+    outboundAction: "lp_view",
+    context: buildAliasContext(row),
     requestContext: {
       path: parsedUrl.pathname,
       attribution: "none",
