@@ -3,6 +3,7 @@
  * @description Zod schemas for core traffic-routing entities: offers, campaigns, and flows.
  */
 import { z } from "zod";
+import { isReservedLegalAlias } from "../../../shared/legal-paths";
 import {
   offerOnDeadLinkSchema,
   offerOutboundModeSchema,
@@ -109,7 +110,16 @@ export const campaignSchema = z.object({
     .default(null)
     .refine((v) => v == null || v === "" || safeBlockRedirect(v) !== null, "block_redirect must be an http(s) URL"),
   domain_id: idRef,
-  alias: z.string().trim().max(128).nullable().default(null),
+  alias: z
+    .string()
+    .trim()
+    .max(128)
+    .nullable()
+    .default(null)
+    .refine(
+      (v) => v == null || v === "" || !isReservedLegalAlias(v),
+      "alias conflicts with a reserved legal page path (/privacy, /terms, /tc, /disclaimer, /contact, etc.)",
+    ),
   group_name: z.string().trim().max(200).nullable().default(null),
   flow_rotation: z.enum(["weighted", "sequential", "random"]).default("weighted"),
   cost_model: z.enum(["cpc", "cpm", "cpv", "cpa", "fixed"]).default("cpc"),

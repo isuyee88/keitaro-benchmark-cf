@@ -3,6 +3,7 @@
  * @description Zod schemas for monitoring tasks, landings, sources, networks, groups, and domains.
  */
 import { z } from "zod";
+import { isReservedLegalAlias } from "../../../shared/legal-paths";
 import { MODULAR_LANDING_MAX_BYTES, modularContentSchema } from "../../../shared/landing-modular";
 import { FLOW_ACTION_TYPES } from "../../../shared/flow-schema";
 import { landingRoutingRulesSchema } from "../../../shared/landing-routing";
@@ -162,6 +163,10 @@ export const landingSchema = z
       .trim()
       .max(128)
       .refine((v) => v === "" || /^[A-Za-z0-9._-]+$/.test(v), "alias may contain letters, digits, . _ -")
+      .refine(
+        (v) => v === "" || !isReservedLegalAlias(v),
+        "alias conflicts with a reserved legal page path (/privacy, /terms, /tc, /disclaimer, /contact, etc.)",
+      )
       .transform((v) => (v === "" ? null : v))
       .nullable()
       .default(null),
