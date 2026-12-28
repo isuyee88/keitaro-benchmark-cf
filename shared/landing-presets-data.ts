@@ -5,7 +5,7 @@
  * to have 0 blockers and 0 warnings across Google Ads, Meta Ads, Native, Push, and FTC/GDPR rules.
  */
 import type { LandingThemeId, ModularBlock, ModularContentInput, TrafficChannelId } from "./landing-modular";
-import { createDefaultBlock, DEFAULT_COMPLIANCE_POLICIES } from "./landing-block-defaults";
+import { createDefaultBlock } from "./landing-block-defaults";
 import { SMART_OFFER_SHOWCASE_PRESET } from "./landing-preset-smart-showcase";
 import { INTERACTIVE_LANDING_PRESETS } from "./landing-presets-interactive";
 
@@ -313,13 +313,14 @@ export const BUILTIN_LANDING_PRESETS: readonly BuiltinPreset[] = [
           props: {
             presetRegion: "us_ftc",
             disclaimer:
-              "Risk & Non-Advice Disclosure: Content on FinTech Benchmark Lab is for informational purposes only and is not financial, investment, legal, or tax advice. All financial products carry risk, capital is at risk, and fees, spreads, or eligibility rules vary by jurisdiction. We may earn affiliate compensation through partner links.",
-            copyright: "© 2026 FinTech Benchmark Lab. All rights reserved. Contact: editorial@fintechlab.example",
-            policies: DEFAULT_COMPLIANCE_POLICIES.map((p) => ({ ...p })),
+              "Risk & Non-Advice Disclosure: Content on {site_name} is for informational purposes only and is not financial, investment, legal, or tax advice. All financial products carry risk, capital is at risk, and fees, spreads, or eligibility rules vary by jurisdiction. We may earn affiliate compensation through partner links.",
+            copyright: "© {year} {site_name}. All rights reserved. Contact: {contact_email}",
+            policies: [],
             links: [
-              { label: "Privacy Policy", url: "#policy-privacy" },
-              { label: "Terms of Use", url: "#policy-terms" },
-              { label: "Contact", url: "#policy-contact" },
+              { label: "Privacy Policy", url: "/privacy" },
+              { label: "Terms & Conditions", url: "/terms" },
+              { label: "Affiliate Disclosure", url: "/disclaimer" },
+              { label: "Contact", url: "/contact" },
             ],
           },
         }),

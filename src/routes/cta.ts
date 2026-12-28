@@ -28,6 +28,7 @@ import {
   fetchTemplateSkeleton,
 } from "../lib/landing-template-assembler";
 import { validateMiddlewareTarget } from "../lib/redirection-middleware";
+import { applyDomainLegalMacros } from "../lib/legal-pages";
 import { queryAll, queryOne } from "../infra/db";
 import { readThroughKvJson } from "../infra/cache";
 
@@ -318,7 +319,9 @@ export function createHostedMiddlewareRouter() {
         if (matched.variant.mode === "landing_page" && !matched.variant.html && matched.variant.landingId) {
           const checked = validateMiddlewareTarget(target, allowedHosts);
           if (checked.ok) {
-            resolvedLandingHtml = await resolveMiddlewareLandingHtml(c.env, matched.variant.landingId, checked.url);
+            const rawHtml = await resolveMiddlewareLandingHtml(c.env, matched.variant.landingId, checked.url);
+            const host = c.req.header("host") ?? new URL(c.req.url).hostname;
+            resolvedLandingHtml = rawHtml ? applyDomainLegalMacros(rawHtml, host) : null;
           }
         }
         return renderMiddlewareVariantResponse(matched.variant, target, allowedHosts, resolvedLandingHtml);

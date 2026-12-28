@@ -15,6 +15,7 @@ import {
 } from "../cta-token";
 import { safeIndependentOfferUrl } from "../independent-offer-url";
 import { rewriteLandingCta } from "../landing-cta";
+import { applyDomainLegalMacros } from "../legal-pages";
 import { buildGateHandoffResponse } from "../landing-gate-handoff";
 import { isGateEnabled } from "../landing-hmac-gate";
 import { fetchPreloadLandingHtml, injectBaseHref } from "../landing-preload";
@@ -193,8 +194,13 @@ async function renderLandingEntryResponse(
 ): Promise<RenderedLandingResponse | null> {
   if (landing.delivery.kind === "local") {
     const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
+    const host = new URL(input.audience).hostname;
     return {
-      response: rewriteLandingCta(landing.delivery.html, `${input.audience}/cta/${token}`, actual),
+      response: rewriteLandingCta(
+        applyDomainLegalMacros(landing.delivery.html, host),
+        `${input.audience}/cta/${token}`,
+        actual,
+      ),
       responseKind: "html",
       suppressObserve: false,
     };
@@ -205,7 +211,8 @@ async function renderLandingEntryResponse(
     });
     if (fetchedHtml === null) return null;
     const token = await signCtaDeliveryToken(payload, env.CLICK_TOKEN_SECRET);
-    const withBase = injectBaseHref(fetchedHtml, landing.delivery.url);
+    const host = new URL(input.audience).hostname;
+    const withBase = injectBaseHref(applyDomainLegalMacros(fetchedHtml, host), landing.delivery.url);
     return {
       response: rewriteLandingCta(withBase, `${input.audience}/cta/${token}`, actual),
       responseKind: "html",

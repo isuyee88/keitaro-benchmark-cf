@@ -137,6 +137,7 @@ async function serveSiteHtml(
   const res = renderLandingForDirectVisit(decoder.decode(bytes), {
     campaignId: target?.campaignId ?? null,
     search: new URL(c.req.url).search,
+    host: c.req.header("host") ?? new URL(c.req.url).hostname,
     offer,
   });
   res.headers.set("Cache-Control", "private, no-store");

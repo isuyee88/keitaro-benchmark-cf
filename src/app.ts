@@ -68,6 +68,7 @@ import { createLandingTemplatesRouter } from "./modules/landings/template-routes
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
 import { renderSmartOfferDemoLanding } from "./modules/landings/smart-demo";
 import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
+import { mountLegalPages } from "./routes/legal-pages";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 // src/app.ts：new Hono，可测（测试直接 import 本实例 + app.request()）。
@@ -241,6 +242,7 @@ app.route("/lp-gate", landingGate);
 // 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
 app.route("/lp/media", createLandingMediaPublicRouter());
 app.route("/lp", createLandingSiteRouter({ demoHandler: renderSmartOfferDemoLanding }));
+mountLegalPages(app);
 app.route(
   "/cta",
   createCtaRouter({

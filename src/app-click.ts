@@ -28,6 +28,7 @@ import { createHostPolicyMiddleware, isAssetPath, isServicePath, type HostPolicy
 import { isLikelyProbeNotFoundPath, isLocalViteDevModuleRequest } from "./lib/probe-guard";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
 import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
+import { mountLegalPages } from "./routes/legal-pages";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 export type ClickAppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
@@ -164,6 +165,7 @@ clickApp.get("/lp/smart-offer-demo", async (c) =>
     : c.json({ ok: false, status: 404 }, 404),
 );
 clickApp.route("/lp", createLandingSiteRouter());
+mountLegalPages(clickApp);
 clickApp.route(
   "/cta",
   createCtaRouter({

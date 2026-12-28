@@ -16,6 +16,7 @@
  */
 import { applyLandingMacros } from "./macros";
 import { rewriteLandingCta } from "../landing-cta";
+import { applyDomainLegalMacros } from "../legal-pages";
 import type { OfferLandingMetadata } from "../offer-landing-metadata";
 
 /** 公开点击入口 `/c/:token` 只把正整数视为 Campaign ID（见 routes/click.ts 的入口判定）。 */
@@ -28,6 +29,8 @@ export interface LandingDirectVisitInput {
   search?: string | null;
   /** 解析到的 Offer 元数据；null 时 `{offer_name}` / `{offer_value:*}` 保留字面量。 */
   offer?: OfferLandingMetadata | null;
+  /** 可选请求 Host（用于展开 {domain}/{site_name}/{contact_email}/{year} 合规宏）。 */
+  host?: string | null;
   /** 可选 HTML 后处理钩子（用于 Phase 2 Offer 占位符内联与 Phase 1 预连接/UUID 脚本注入）。 */
   transformHtml?: (html: string) => string;
 }
@@ -74,7 +77,8 @@ export function renderLandingForDirectVisit(html: string, input: LandingDirectVi
     offerName: input.offer?.offerName,
     offerValues: input.offer?.offerValues,
   }).html;
-  const finalHtml = input.transformHtml ? input.transformHtml(expanded) : expanded;
+  const domainExpanded = input.host ? applyDomainLegalMacros(expanded, input.host) : expanded;
+  const finalHtml = input.transformHtml ? input.transformHtml(domainExpanded) : domainExpanded;
   const ctaUrl = directVisitCtaPath(input.campaignId, input.search);
   return rewriteLandingCta(finalHtml, ctaUrl, null, ctaUrl === null ? { unconfiguredCta: true } : {});
 }

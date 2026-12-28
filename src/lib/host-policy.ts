@@ -18,6 +18,7 @@ import {
   resolveLandingByAlias,
 } from "./landing-alias";
 import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
+import { isLegalPagePath } from "../../shared/legal-paths";
 
 export interface HostTrackingDomainRow {
   hostname: string;
@@ -108,7 +109,7 @@ export function isAdminEntryPath(path: string): boolean {
 /** 已知服务路径（由本 app 既有路由消费，tracking 域上也不例外）。 */
 export function isServicePath(path: string): boolean {
   const p = path || "/";
-  return SERVICE_EXACT.has(p) || SERVICE_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
+  return isLegalPagePath(p) || SERVICE_EXACT.has(p) || SERVICE_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
 }
 
 /** 静态资产路径：只认 `/assets/*` 与显式白名单（防止扩展名路径绕过管理入口 gate）。 */
