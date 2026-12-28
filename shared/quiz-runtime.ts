@@ -162,7 +162,7 @@ function normalizeOption(raw: unknown, stepIdx: number, optIdx: number): QuizOpt
     id: asText(rec.id, `s${stepIdx + 1}_o${optIdx + 1}`, 64),
     label,
     value: asText(rec.value, slugToken(label, `opt${optIdx + 1}`), 40),
-    resultKey: asText(rec.resultKey, "", 48),
+    resultKey: slugToken(asText(rec.resultKey, "", 48), ""),
     weight: asWeight(rec.weight),
   };
 }
@@ -202,8 +202,8 @@ function normalizeResults(raw: unknown): QuizResult[] {
     const rec = item as Record<string, unknown>;
     const title = asText(rec.title, "", 200);
     if (!title) continue;
-    let key = slugToken(asText(rec.key, `result_${i + 1}`, 48), `result_${i + 1}`);
-    if (seenKeys.has(key)) key = `${key}_${i + 1}`;
+    let key = slugToken(asText(rec.key, `result-${i + 1}`, 48), `result-${i + 1}`);
+    if (seenKeys.has(key)) key = `${key}-${i + 1}`;
     seenKeys.add(key);
     const rawOfferId = rec.offerId != null ? String(rec.offerId).trim() : "";
     out.push({
@@ -230,9 +230,7 @@ function hasLegacyFlatFields(props: Record<string, unknown>): boolean {
 
 function liftLegacyQuizProps(props: Record<string, unknown>): QuizConfig {
   const rawOptions = Array.isArray(props.options) ? props.options : DEFAULT_QUIZ_CONFIG.steps[0].options;
-  const options = rawOptions
-    .map((o, idx) => normalizeOption(o, 0, idx))
-    .filter((o): o is QuizOption => o !== null);
+  const options = rawOptions.map((o, idx) => normalizeOption(o, 0, idx)).filter((o): o is QuizOption => o !== null);
   const binding = props.offerBinding as { offerId?: string | number; mode?: string } | undefined;
   const rawOfferId = binding?.offerId != null ? String(binding.offerId).trim() : "";
 
@@ -266,19 +264,20 @@ function liftLegacyQuizProps(props: Record<string, unknown>): QuizConfig {
 }
 
 /** Normalizes multi-step or legacy single-question Quiz block props into a valid QuizConfig. */
-export function normalizeQuizProps(props: Record<string, unknown> | null | undefined): QuizConfig {
+export function normalizeQuizProps(props: Record<string, unknown> | QuizConfig | null | undefined): QuizConfig {
   if (!props || Object.keys(props).length === 0) return DEFAULT_QUIZ_CONFIG;
-  const steps = normalizeSteps(props.steps);
-  if (steps.length === 0 && !Array.isArray(props.steps) && hasLegacyFlatFields(props)) {
-    return liftLegacyQuizProps(props);
+  const rec = props as Record<string, unknown>;
+  const steps = normalizeSteps(rec.steps);
+  if (steps.length === 0 && !Array.isArray(rec.steps) && hasLegacyFlatFields(rec)) {
+    return liftLegacyQuizProps(rec);
   }
-  const results = normalizeResults(props.results);
+  const results = normalizeResults(rec.results);
   return {
-    heading: asText(props.heading, DEFAULT_QUIZ_CONFIG.heading, 160),
-    showProgress: typeof props.showProgress === "boolean" ? props.showProgress : true,
-    matchingDelayMs: clampDelay(props.matchingDelayMs),
-    matchingText: asText(props.matchingText, DEFAULT_QUIZ_CONFIG.matchingText, 120),
-    trackParam: normalizeTrackParam(props.trackParam),
+    heading: asText(rec.heading, DEFAULT_QUIZ_CONFIG.heading, 160),
+    showProgress: typeof rec.showProgress === "boolean" ? rec.showProgress : true,
+    matchingDelayMs: clampDelay(rec.matchingDelayMs),
+    matchingText: asText(rec.matchingText, DEFAULT_QUIZ_CONFIG.matchingText, 120),
+    trackParam: normalizeTrackParam(rec.trackParam),
     steps: steps.length > 0 ? steps : DEFAULT_QUIZ_CONFIG.steps,
     results: results.length > 0 ? results : DEFAULT_QUIZ_CONFIG.results,
   };

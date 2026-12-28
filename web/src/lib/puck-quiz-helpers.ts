@@ -77,7 +77,7 @@ export function addQuizResult(results: readonly QuizResult[]): QuizResult[] {
   return [
     ...results,
     {
-      key: `match_${n}`,
+      key: `match-${n}`,
       badge: "",
       title: `Recommended Match #${n}`,
       subtitle: "Tailored recommendation based on your answers.",

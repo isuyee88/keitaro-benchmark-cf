@@ -253,5 +253,7 @@ describe("landing-blocks-renderer & inline tracking", () => {
     expect(bottomHtml).toContain("data-quiz-back");
     expect(bottomHtml).toContain("data-quiz-retake");
     expect(bottomHtml).toContain("data-quiz-track-param");
+    // weight=0 must not be coerced to 1 via `|| 1`
+    expect(bottomHtml).not.toContain("parseInt(b.getAttribute('data-quiz-weight')||'1',10)||1");
   });
 });

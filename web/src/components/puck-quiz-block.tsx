@@ -40,13 +40,7 @@ function normalizeOptionList(value: unknown): QuizOption[] {
   return out.length > 0 ? out : DEFAULT_QUIZ_CONFIG.steps[0].options;
 }
 
-function QuizOptionsEditor({
-  value,
-  onChange,
-}: {
-  value: unknown;
-  onChange: (next: QuizOption[]) => void;
-}) {
+function QuizOptionsEditor({ value, onChange }: { value: unknown; onChange: (next: QuizOption[]) => void }) {
   const options = normalizeOptionList(value);
   return (
     <Stack gap="xs">
@@ -87,9 +81,7 @@ function QuizOptionsEditor({
                 min={0}
                 max={10}
                 value={opt.weight}
-                onChange={(v) =>
-                  onChange(updateQuizOptionField(options, idx, "weight", typeof v === "number" ? v : 1))
-                }
+                onChange={(v) => onChange(updateQuizOptionField(options, idx, "weight", typeof v === "number" ? v : 1))}
               />
             </Group>
             <TextInput
@@ -114,13 +106,7 @@ function QuizOptionsEditor({
   );
 }
 
-function QuizCanvasPreview({
-  props,
-  accent,
-}: {
-  props: Record<string, unknown>;
-  accent: string;
-}) {
+function QuizCanvasPreview({ props, accent }: { props: Record<string, unknown>; accent: string }) {
   const cfg = normalizeQuizProps(props);
   const firstStep = cfg.steps[0];
   const progressPct = Math.round(100 / Math.max(1, cfg.steps.length));
@@ -182,70 +168,91 @@ function QuizCanvasPreview({
   );
 }
 
+const QUIZ_FIELDS: ComponentConfig["fields"] = {
+  enabled: ENABLED_FIELD,
+  deviceVisibility: DEVICE_VISIBILITY_FIELD,
+  anchorId: ANCHOR_ID_FIELD,
+  offerBinding: OFFER_BINDING_FIELD,
+  heading: { type: "text", label: "漏斗标题" },
+  showProgress: {
+    type: "radio",
+    label: "显示进度条",
+    options: [
+      { label: "显示", value: true },
+      { label: "隐藏", value: false },
+    ],
+  },
+  matchingDelayMs: { type: "number", label: "匹配过渡延迟 (ms，0-2000)", min: 0, max: 2000 },
+  matchingText: { type: "text", label: "匹配过渡文案" },
+  trackParam: { type: "text", label: "答案追踪参数名（如 sub_id_4，留空关闭）" },
+  steps: {
+    type: "array",
+    label: "问答步骤 (Steps)",
+    defaultItemProps: {
+      id: "step_new",
+      question: "New Question",
+      subtitle: "",
+      options: [
+        { id: "o_1", label: "Option A", value: "opt-a", resultKey: "pro", weight: 1 },
+        { id: "o_2", label: "Option B", value: "opt-b", resultKey: "value", weight: 1 },
+      ],
+    },
+    getItemSummary: (item: Record<string, unknown>, idx) =>
+      typeof item?.question === "string" && item.question ? item.question : `步骤 ${(idx ?? 0) + 1}`,
+    arrayFields: {
+      question: { type: "text", label: "问题标题" },
+      subtitle: { type: "text", label: "问题副标题" },
+      options: {
+        type: "custom",
+        label: "选项列表",
+        render: ({ value, onChange }: { value: unknown; onChange: (val: QuizOption[]) => void }) => (
+          <QuizOptionsEditor value={value} onChange={onChange} />
+        ),
+      },
+    },
+  },
+  results: {
+    type: "array",
+    label: "匹配结果与 Offer (Results)",
+    defaultItemProps: {
+      key: "match-new",
+      badge: "",
+      title: "Recommended Match",
+      subtitle: "Matched based on your quiz answers.",
+      ctaText: "View Match",
+      ctaUrl: "{target}",
+      offerId: "",
+      offerMode: "dynamic",
+    },
+    getItemSummary: (item: Record<string, unknown>, idx) =>
+      typeof item?.title === "string" && item.title
+        ? `${String(item.key || `#${(idx ?? 0) + 1}`)} · ${item.title}`
+        : `结果 ${(idx ?? 0) + 1}`,
+    arrayFields: {
+      key: { type: "text", label: "结果标识 Key（供选项指向）" },
+      badge: { type: "text", label: "顶部徽章（可选）" },
+      title: { type: "text", label: "结果标题" },
+      subtitle: { type: "textarea", label: "结果说明" },
+      ctaText: { type: "text", label: "CTA 按钮文案" },
+      ctaUrl: { type: "text", label: "CTA 链接（默认 {target}）" },
+      offerId: { type: "text", label: "绑定 Offer ID（可选数字，动态占位）" },
+      offerMode: {
+        type: "select",
+        label: "Offer 绑定模式",
+        options: [
+          { label: "动态同步 ({{offer:ID:url}})", value: "dynamic" },
+          { label: "静态链接 (ctaUrl)", value: "snapshot" },
+        ],
+      },
+    },
+  },
+};
+
 export function buildQuizBlock(accent: string): ComponentConfig {
   return {
     label: labelFor("quiz"),
     defaultProps: defaultsFor("quiz"),
-    fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
-      offerBinding: OFFER_BINDING_FIELD,
-      heading: { type: "text", label: "漏斗标题" },
-      showProgress: {
-        type: "radio",
-        label: "显示进度条",
-        options: [
-          { label: "显示", value: true },
-          { label: "隐藏", value: false },
-        ],
-      },
-      matchingDelayMs: { type: "number", label: "匹配过渡延迟 (ms，0-2000)", min: 0, max: 2000 },
-      matchingText: { type: "text", label: "匹配过渡文案" },
-      trackParam: { type: "text", label: "答案追踪参数名（如 sub_id_4，留空关闭）" },
-      steps: {
-        type: "array",
-        label: "问答步骤 (Steps)",
-        getItemSummary: (item: Record<string, unknown>, idx) =>
-          typeof item?.question === "string" && item.question ? item.question : `步骤 ${(idx ?? 0) + 1}`,
-        arrayFields: {
-          question: { type: "text", label: "问题标题" },
-          subtitle: { type: "text", label: "问题副标题" },
-          options: {
-            type: "custom",
-            label: "选项列表",
-            render: ({ value, onChange }: { value: unknown; onChange: (val: QuizOption[]) => void }) => (
-              <QuizOptionsEditor value={value} onChange={onChange} />
-            ),
-          },
-        },
-      },
-      results: {
-        type: "array",
-        label: "匹配结果与 Offer (Results)",
-        getItemSummary: (item: Record<string, unknown>, idx) =>
-          typeof item?.title === "string" && item.title
-            ? `${String(item.key || `#${(idx ?? 0) + 1}`)} · ${item.title}`
-            : `结果 ${(idx ?? 0) + 1}`,
-        arrayFields: {
-          key: { type: "text", label: "结果标识 Key（供选项指向）" },
-          badge: { type: "text", label: "顶部徽章（可选）" },
-          title: { type: "text", label: "结果标题" },
-          subtitle: { type: "textarea", label: "结果说明" },
-          ctaText: { type: "text", label: "CTA 按钮文案" },
-          ctaUrl: { type: "text", label: "CTA 链接（默认 {target}）" },
-          offerId: { type: "text", label: "绑定 Offer ID（可选数字，动态占位）" },
-          offerMode: {
-            type: "select",
-            label: "Offer 绑定模式",
-            options: [
-              { label: "动态同步 ({{offer:ID:url}})", value: "dynamic" },
-              { label: "静态链接 (ctaUrl)", value: "snapshot" },
-            ],
-          },
-        },
-      },
-    },
+    fields: QUIZ_FIELDS,
     render: (props: Record<string, unknown>) => <QuizCanvasPreview props={props} accent={accent} />,
   };
 }

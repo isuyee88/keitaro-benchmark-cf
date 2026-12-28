@@ -255,19 +255,6 @@ function renderVersusBoxBlock(props: Record<string, unknown>, target: string, su
   return `<section class="mod-block" id="versus">${heading}<div class="mod-vs-grid"><div><h3>${escapeHtmlText(str(props, "leftName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "leftScore"))}</div></div><div class="mod-vs-badge">VS</div><div><h3>${escapeHtmlText(str(props, "rightName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "rightScore"))}</div></div></div><table class="mod-table"><tbody>${specsHtml}</tbody></table><div class="mod-pros-cons"><a class="${lCls}" data-lp-cta="vs_left" href="${lHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "leftCtaText", "Choose A"))}</a><a class="${rCls}" data-lp-cta="vs_right" href="${rHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "rightCtaText", "Choose B"))}</a></div></section>`;
 }
 
-function renderQuizBlockWithTarget(
-  props: Record<string, unknown>,
-  target: string,
-  subIds: Record<string, string>,
-): string {
-  return renderQuizBlock(props, (result, fallbackOfferBinding) => {
-    const offerBinding = result.offerId
-      ? { offerId: result.offerId, mode: result.offerMode }
-      : fallbackOfferBinding;
-    return resolveBlockCtaUrl({ ctaUrl: result.ctaUrl, offerBinding }, target, subIds, `quiz_${result.key}`);
-  });
-}
-
 function renderSocialProofBlock(props: Record<string, unknown>): string {
   const heading = str(props, "heading") ? `<h2>${escapeHtmlText(str(props, "heading"))}</h2>` : "";
   const reviews = Array.isArray(props.reviews) ? (props.reviews as Array<Record<string, unknown>>) : [];
@@ -342,7 +329,14 @@ function renderSingleBlock(
     case "rich_media":
       return `<section class="mod-block mod-rich">${sanitizeRichHtml(str(block.props, "html"))}</section>`;
     case "quiz":
-      return renderQuizBlockWithTarget(block.props, checkedTargetUrl, subIdParams);
+      return renderQuizBlock(block.props, (r, fb) =>
+        resolveBlockCtaUrl(
+          { ctaUrl: r.ctaUrl, offerBinding: r.offerId ? { offerId: r.offerId, mode: r.offerMode } : fb },
+          checkedTargetUrl,
+          subIdParams,
+          `quiz_${r.key}`,
+        ),
+      );
     case "smart_form":
       return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
     case "social_proof":

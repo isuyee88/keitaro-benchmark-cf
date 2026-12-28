@@ -128,13 +128,19 @@ describe("shared/quiz-schema", () => {
     const cfg = normalizeQuizProps(DEFAULT_QUIZ_CONFIG);
     const [first, second] = cfg.results;
 
-    expect(scoreQuizAnswers(cfg, [{ resultKey: second.key, weight: 2 }, { resultKey: first.key, weight: 1 }]).key).toBe(
-      second.key,
-    );
+    expect(
+      scoreQuizAnswers(cfg, [
+        { resultKey: second.key, weight: 2 },
+        { resultKey: first.key, weight: 1 },
+      ]).key,
+    ).toBe(second.key);
     // Tie -> earlier result wins
-    expect(scoreQuizAnswers(cfg, [{ resultKey: second.key, weight: 1 }, { resultKey: first.key, weight: 1 }]).key).toBe(
-      first.key,
-    );
+    expect(
+      scoreQuizAnswers(cfg, [
+        { resultKey: second.key, weight: 1 },
+        { resultKey: first.key, weight: 1 },
+      ]).key,
+    ).toBe(first.key);
     // Unknown resultKey -> fallback to results[0]
     expect(scoreQuizAnswers(cfg, [{ resultKey: "nonexistent", weight: 5 }]).key).toBe(first.key);
   });
@@ -142,5 +148,28 @@ describe("shared/quiz-schema", () => {
   it("formats compact sanitized quiz tracking value within max length", () => {
     expect(formatQuizTrackValue(["Low Price!", "5+ devices", "  US / EU  "])).toBe("low-price|5-devices|us-eu");
     expect(formatQuizTrackValue(["a".repeat(50), "b".repeat(50)], 32).length).toBeLessThanOrEqual(32);
+  });
+
+  it("normalizes option.resultKey symmetrically with result.key and stays idempotent on duplicate keys", () => {
+    const firstPass = normalizeQuizProps({
+      heading: "Symmetry",
+      steps: [
+        {
+          id: "s1",
+          question: "Pick",
+          options: [{ id: "o1", label: "Match 3", value: "m3", resultKey: "Match_3", weight: 2 }],
+        },
+      ],
+      results: [
+        { key: "dup", title: "First", ctaText: "Go", ctaUrl: "{target}" },
+        { key: "dup", title: "Second", ctaText: "Go", ctaUrl: "{target}" },
+        { key: "Match_3", title: "Third", ctaText: "Go", ctaUrl: "{target}" },
+      ],
+    });
+    expect(firstPass.steps[0].options[0].resultKey).toBe("match-3");
+    expect(firstPass.results[2].key).toBe("match-3");
+    expect(scoreQuizAnswers(firstPass, [firstPass.steps[0].options[0]]).key).toBe("match-3");
+    // Second pass must be 100% idempotent
+    expect(normalizeQuizProps(firstPass)).toEqual(firstPass);
   });
 });

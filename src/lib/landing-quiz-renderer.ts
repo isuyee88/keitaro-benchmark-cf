@@ -3,7 +3,15 @@
  * Renders multi-step Quiz funnel HTML and provides the zero-dependency inline runtime script.
  */
 import { normalizeQuizProps, type QuizResult, type QuizStep } from "../../shared/quiz-runtime";
-import { escapeHtmlText } from "./landing-offer-inline";
+
+function escapeHtmlText(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
 export type QuizResultHrefResolver = (result: QuizResult, fallbackOfferBinding: unknown) => string;
 
@@ -25,11 +33,7 @@ function renderQuizStepHtml(step: QuizStep, index: number, total: number): strin
   return `<div class="mod-quiz-step" data-quiz-step="${index}"${hiddenAttr}><p class="mod-quiz-q">${escapeHtmlText(step.question)}</p>${subtitleHtml}<div class="mod-quiz-opts">${optsHtml}</div>${backHtml}</div>`;
 }
 
-function renderQuizResultHtml(
-  result: QuizResult,
-  href: string,
-  showRetake: boolean,
-): string {
+function renderQuizResultHtml(result: QuizResult, href: string, showRetake: boolean): string {
   const badgeHtml = result.badge ? `<span class="mod-quiz-badge">${escapeHtmlText(result.badge)}</span>` : "";
   const subHtml = result.subtitle ? `<p>${escapeHtmlText(result.subtitle)}</p>` : "";
   const safeHref = escapeHtmlText(href);
@@ -81,7 +85,7 @@ export const QUIZ_INTERACTIVE_JS = [
   "function appendParam(raw,k,v){if(!raw||!k||!v||raw.charAt(0)==='#')return raw;try{var u=new URL(raw,window.location.href);u.searchParams.set(k,v);return /^https?:/i.test(raw)?u.toString():(u.pathname+u.search+u.hash);}catch(_){var parts=raw.split('#');var base=parts[0];var sep=base.indexOf('?')===-1?'?':'&';return base+sep+encodeURIComponent(k)+'='+encodeURIComponent(v)+(parts[1]?('#'+parts[1]):'');}}",
   "function pickWinner(){var scores={};results.forEach(function(r){scores[r.getAttribute('data-quiz-result-key')||'']=0;});answers.forEach(function(a){if(a.rk&&Object.prototype.hasOwnProperty.call(scores,a.rk)){scores[a.rk]+=a.wt;}});var best=results[0],bestScore=scores[best.getAttribute('data-quiz-result-key')||'']||0;results.forEach(function(r){var sc=scores[r.getAttribute('data-quiz-result-key')||'']||0;if(sc>bestScore){best=r;bestScore=sc;}});return best;}",
   "function finish(){steps.forEach(function(s){s.hidden=true;});if(fill)fill.style.width='100%';var reveal=function(){if(matching)matching.hidden=true;var win=pickWinner();results.forEach(function(r){r.hidden=r!==win;});if(trackParam&&win){var a=win.querySelector('a[data-lp-cta=\"quiz\"]');if(a){var base=a.getAttribute('data-quiz-base-href')||a.getAttribute('href')||'';var val=answers.map(function(x){return x.val;}).filter(Boolean).join('|').slice(0,64);if(val){var next=appendParam(base,trackParam,val);a.setAttribute('href',next);if(a.hasAttribute('data-offer-raw'))a.setAttribute('data-offer-raw',next);}}}};if(delay>0&&matching){matching.hidden=false;timer=setTimeout(reveal,delay);}else{reveal();}}",
-  "steps.forEach(function(s,si){s.querySelectorAll('.mod-quiz-btn').forEach(function(b){b.addEventListener('click',function(){answers[si]={val:b.getAttribute('data-quiz-val')||'',rk:b.getAttribute('data-quiz-result-key')||'',wt:parseInt(b.getAttribute('data-quiz-weight')||'1',10)||1};answers.length=si+1;if(si+1<steps.length){showStep(si+1);}else{finish();}});});});",
+  "steps.forEach(function(s,si){s.querySelectorAll('.mod-quiz-btn').forEach(function(b){b.addEventListener('click',function(){var rw=parseInt(b.getAttribute('data-quiz-weight'),10);var wt=(isFinite(rw)&&rw>=0)?rw:1;answers[si]={val:b.getAttribute('data-quiz-val')||'',rk:b.getAttribute('data-quiz-result-key')||'',wt:wt};answers.length=si+1;if(si+1<steps.length){showStep(si+1);}else{finish();}});});});",
   "q.querySelectorAll('[data-quiz-back]').forEach(function(b){b.addEventListener('click',function(){if(idx>0){answers.length=Math.max(0,idx-1);showStep(idx-1);}});});",
   "q.querySelectorAll('[data-quiz-retake]').forEach(function(b){b.addEventListener('click',function(){answers=[];showStep(0);});});",
   "});",

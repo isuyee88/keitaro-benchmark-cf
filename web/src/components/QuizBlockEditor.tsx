@@ -5,6 +5,7 @@ import {
   MAX_QUIZ_STEPS,
   normalizeQuizProps,
   type QuizConfig,
+  type QuizOption,
   type QuizResult,
   type QuizStep,
 } from "../../../shared/quiz-schema";
@@ -16,9 +17,77 @@ import {
   removeQuizResult,
   removeQuizStep,
   updateQuizOptionField,
-  updateQuizResultField,
-  updateQuizStepField,
 } from "../lib/puck-quiz-helpers";
+
+function readDraftQuizConfig(props: Record<string, unknown>): QuizConfig {
+  const base = normalizeQuizProps(props);
+  return {
+    ...base,
+    heading: typeof props.heading === "string" ? props.heading : base.heading,
+    trackParam: typeof props.trackParam === "string" ? props.trackParam : base.trackParam,
+    steps: Array.isArray(props.steps) && props.steps.length > 0 ? (props.steps as QuizStep[]) : base.steps,
+    results: Array.isArray(props.results) && props.results.length > 0 ? (props.results as QuizResult[]) : base.results,
+  };
+}
+
+function QuizOptionRow({
+  opt,
+  optIdx,
+  canRemove,
+  onPatch,
+  onRemove,
+}: {
+  opt: QuizOption;
+  optIdx: number;
+  canRemove: boolean;
+  onPatch: <K extends keyof QuizOption>(field: K, value: QuizOption[K]) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="grid gap-2 sm:grid-cols-4">
+      <TextInput
+        size="sm"
+        label={`Option ${optIdx + 1}`}
+        value={opt.label}
+        onChange={(e) => onPatch("label", e.currentTarget.value)}
+      />
+      <TextInput
+        size="sm"
+        label="Result Key"
+        placeholder="pro"
+        value={opt.resultKey}
+        onChange={(e) => onPatch("resultKey", e.currentTarget.value)}
+      />
+      <NumberInput
+        size="sm"
+        label="Weight"
+        min={0}
+        max={10}
+        value={opt.weight}
+        onChange={(v) => onPatch("weight", typeof v === "number" ? v : 1)}
+      />
+      <Group align="flex-end" gap="xs">
+        <TextInput
+          size="sm"
+          label="Track Value"
+          style={{ flex: 1 }}
+          value={opt.value}
+          onChange={(e) => onPatch("value", e.currentTarget.value)}
+        />
+        <Button
+          size="sm"
+          variant="subtle"
+          color="red"
+          aria-label="Remove option"
+          disabled={!canRemove}
+          onClick={onRemove}
+        >
+          ×
+        </Button>
+      </Group>
+    </div>
+  );
+}
 
 function QuizStepCard({
   step,
@@ -35,6 +104,7 @@ function QuizStepCard({
   onChangeStep: (next: QuizStep) => void;
   onRemoveStep: () => void;
 }) {
+  const options = Array.isArray(step.options) ? step.options : [];
   return (
     <Paper withBorder p="xs" radius="sm">
       <Stack gap="xs">
@@ -58,74 +128,23 @@ function QuizStepCard({
           value={step.subtitle}
           onChange={(e) => onChangeStep({ ...step, subtitle: e.currentTarget.value })}
         />
-        {step.options.map((opt, optIdx) => (
-          <div key={opt.id || optIdx} className="grid gap-2 sm:grid-cols-4">
-            <TextInput
-              size="sm"
-              label={`Option ${optIdx + 1}`}
-              value={opt.label}
-              onChange={(e) =>
-                onChangeStep({
-                  ...step,
-                  options: updateQuizOptionField(step.options, optIdx, "label", e.currentTarget.value),
-                })
-              }
-            />
-            <TextInput
-              size="sm"
-              label="Result Key"
-              placeholder="pro"
-              value={opt.resultKey}
-              onChange={(e) =>
-                onChangeStep({
-                  ...step,
-                  options: updateQuizOptionField(step.options, optIdx, "resultKey", e.currentTarget.value),
-                })
-              }
-            />
-            <NumberInput
-              size="sm"
-              label="Weight"
-              min={0}
-              max={10}
-              value={opt.weight}
-              onChange={(v) =>
-                onChangeStep({
-                  ...step,
-                  options: updateQuizOptionField(step.options, optIdx, "weight", typeof v === "number" ? v : 1),
-                })
-              }
-            />
-            <Group align="flex-end" gap="xs">
-              <TextInput
-                size="sm"
-                label="Track Value"
-                style={{ flex: 1 }}
-                value={opt.value}
-                onChange={(e) =>
-                  onChangeStep({
-                    ...step,
-                    options: updateQuizOptionField(step.options, optIdx, "value", e.currentTarget.value),
-                  })
-                }
-              />
-              <Button
-                size="sm"
-                variant="subtle"
-                color="red"
-                disabled={step.options.length <= 1}
-                onClick={() => onChangeStep({ ...step, options: removeQuizOption(step.options, optIdx) })}
-              >
-                ×
-              </Button>
-            </Group>
-          </div>
+        {options.map((opt, optIdx) => (
+          <QuizOptionRow
+            key={optIdx}
+            opt={opt}
+            optIdx={optIdx}
+            canRemove={options.length > 1}
+            onPatch={(field, value) =>
+              onChangeStep({ ...step, options: updateQuizOptionField(options, optIdx, field, value) })
+            }
+            onRemove={() => onChangeStep({ ...step, options: removeQuizOption(options, optIdx) })}
+          />
         ))}
         <Button
           size="sm"
           variant="light"
-          disabled={step.options.length >= MAX_QUIZ_OPTIONS}
-          onClick={() => onChangeStep({ ...step, options: addQuizOption(step.options, index, defaultResultKey) })}
+          disabled={options.length >= MAX_QUIZ_OPTIONS}
+          onClick={() => onChangeStep({ ...step, options: addQuizOption(options, index, defaultResultKey) })}
         >
           + Add Option
         </Button>
@@ -152,7 +171,7 @@ function QuizResultCard({
       <Stack gap="xs">
         <Group justify="space-between" align="center">
           <Text size="xs" fw={700}>
-            Result {index + 1} ({result.key})
+            Result {index + 1} ({result.key || "unnamed"})
           </Text>
           <Button size="sm" variant="subtle" color="red" disabled={!canRemove} onClick={onRemoveResult}>
             Remove Result
@@ -212,31 +231,21 @@ function QuizResultCard({
   );
 }
 
-export function QuizBlockEditor({
-  props,
-  onChange,
-}: {
-  props: Record<string, unknown>;
-  onChange: (p: Record<string, unknown>) => void;
-}) {
-  const cfg = normalizeQuizProps(props);
-  const patch = (next: Partial<QuizConfig>) => onChange({ ...props, ...cfg, ...next });
-  const defaultKey = cfg.results[0]?.key ?? "";
-
+function QuizSettingsRow({ cfg, onPatch }: { cfg: QuizConfig; onPatch: (next: Partial<QuizConfig>) => void }) {
   return (
-    <Stack gap="sm">
+    <Stack gap="xs">
       <TextInput
         size="sm"
         label="Quiz Heading"
         value={cfg.heading}
-        onChange={(e) => patch({ heading: e.currentTarget.value })}
+        onChange={(e) => onPatch({ heading: e.currentTarget.value })}
       />
       <div className="grid gap-2 sm:grid-cols-3">
         <Switch
           size="sm"
           label="Show Progress Bar"
           checked={cfg.showProgress}
-          onChange={(e) => patch({ showProgress: e.currentTarget.checked })}
+          onChange={(e) => onPatch({ showProgress: e.currentTarget.checked })}
         />
         <NumberInput
           size="sm"
@@ -244,28 +253,46 @@ export function QuizBlockEditor({
           min={0}
           max={2000}
           value={cfg.matchingDelayMs}
-          onChange={(v) => patch({ matchingDelayMs: typeof v === "number" ? v : 0 })}
+          onChange={(v) => onPatch({ matchingDelayMs: typeof v === "number" ? v : 0 })}
         />
         <TextInput
           size="sm"
           label="Answer Track Param"
           placeholder="sub_id_4"
           value={cfg.trackParam}
-          onChange={(e) => patch({ trackParam: e.currentTarget.value })}
+          onChange={(e) => onPatch({ trackParam: e.currentTarget.value })}
         />
       </div>
+    </Stack>
+  );
+}
+
+export function QuizBlockEditor({
+  props,
+  onChange,
+}: {
+  props: Record<string, unknown>;
+  onChange: (p: Record<string, unknown>) => void;
+}) {
+  const cfg = readDraftQuizConfig(props);
+  const patch = (next: Partial<QuizConfig>) => onChange({ ...props, ...cfg, ...next });
+  const defaultKey = cfg.results[0]?.key ?? "";
+
+  return (
+    <Stack gap="sm">
+      <QuizSettingsRow cfg={cfg} onPatch={patch} />
       <Stack gap="xs">
         <Text size="xs" fw={700}>
           Questions ({cfg.steps.length})
         </Text>
         {cfg.steps.map((step, i) => (
           <QuizStepCard
-            key={step.id || i}
+            key={i}
             step={step}
             index={i}
             canRemove={cfg.steps.length > 1}
             defaultResultKey={defaultKey}
-            onChangeStep={(nextStep) => patch({ steps: updateQuizStepField(cfg.steps, i, "question", nextStep.question).map((s, idx) => (idx === i ? nextStep : s)) })}
+            onChangeStep={(nextStep) => patch({ steps: cfg.steps.map((s, idx) => (idx === i ? nextStep : s)) })}
             onRemoveStep={() => patch({ steps: removeQuizStep(cfg.steps, i) })}
           />
         ))}
@@ -284,13 +311,11 @@ export function QuizBlockEditor({
         </Text>
         {cfg.results.map((res, i) => (
           <QuizResultCard
-            key={res.key || i}
+            key={i}
             result={res}
             index={i}
             canRemove={cfg.results.length > 1}
-            onChangeResult={(nextRes) =>
-              patch({ results: updateQuizResultField(cfg.results, i, "title", nextRes.title).map((r, idx) => (idx === i ? nextRes : r)) })
-            }
+            onChangeResult={(nextRes) => patch({ results: cfg.results.map((r, idx) => (idx === i ? nextRes : r)) })}
             onRemoveResult={() => patch({ results: removeQuizResult(cfg.results, i) })}
           />
         ))}

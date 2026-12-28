@@ -10,7 +10,6 @@ import {
   ENABLED_FIELD,
   labelFor,
 } from "./puck-block-shared";
-import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
 export { buildQuizBlock } from "./puck-quiz-block";
 
 const LazyRichMediaEditor = lazy(() => import("./RichMediaEditor"));
