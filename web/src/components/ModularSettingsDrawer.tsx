@@ -12,9 +12,9 @@ import {
   type LandingThemeId,
   type ModularContent,
 } from "../../../shared/landing-modular";
-import { THEME_CATALOG } from "../../../shared/landing-presets";
 import { DialogDepth, layerZIndex } from "../lib/dialog-layer";
 import { FloatingSettingsSection, TrackingSettingsSection } from "./ModularSettingsPanels";
+import ModularThemeSwatchGrid from "./ModularThemeSwatchGrid";
 import StackedSelect from "./StackedSelect";
 import { DrawerLayer } from "./TcDetailDrawer";
 
@@ -47,14 +47,7 @@ function TemplatesTabPanel({
         searchable
         clearable
       />
-      <StackedSelect
-        size="sm"
-        label="视觉风格皮肤 (Theme Skin)"
-        data-testid="modular-theme-select"
-        value={theme}
-        data={THEME_CATALOG.map((th) => ({ value: th.id, label: `${th.name} (${th.channel.toUpperCase()})` }))}
-        onChange={(val) => val && onChangeTheme(val as LandingThemeId)}
-      />
+      <ModularThemeSwatchGrid value={theme} onChange={onChangeTheme} />
       <TextInput
         size="sm"
         label="外部 Cloudflare Pages 骨架 URL (留空则使用内置皮肤渲染)"
