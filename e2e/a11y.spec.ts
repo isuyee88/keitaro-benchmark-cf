@@ -95,6 +95,20 @@ for (const p of PAGES) {
       await expect(page.getByRole("heading", { name: p.heading, exact: true })).toBeVisible();
     }
 
+    // Wait for table/page loading states and finite CSS transitions (e.g. mantine-datatable emptyState
+    // opacity fade-in) to settle before axe measures computed color contrast.
+    await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+    await page.evaluate(async () => {
+      const finite = document
+        .getAnimations({ subtree: true })
+        .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
+      if (finite.length === 0) return;
+      await Promise.race([
+        Promise.allSettled(finite.map((a) => a.finished)),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+    });
+
     const results = await new AxeBuilder({ page }).analyze();
     const blocking = results.violations.filter((v) => v.impact === "critical" || v.impact === "serious");
     expect(
