@@ -34,3 +34,9 @@ export function resolveLegalPageKind(pathname: string): LegalPageKind | null {
 export function isLegalPagePath(pathname: string): boolean {
   return resolveLegalPageKind(pathname) !== null;
 }
+
+export function isReservedLegalAlias(alias: string | null | undefined): boolean {
+  if (!alias) return false;
+  const trimmed = alias.trim().replace(/^\/+/, "");
+  return trimmed.length > 0 && isLegalPagePath(`/${trimmed}`);
+}

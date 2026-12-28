@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isLegalPagePath, resolveLegalPageKind } from "../../shared/legal-paths";
+import { isLegalPagePath, isReservedLegalAlias, resolveLegalPageKind } from "../../shared/legal-paths";
 import { applyDomainLegalMacros, renderLegalPageHtml, resolveDomainLegalIdentity } from "./legal-pages";
 import { isServicePath } from "./host-policy";
+import { landingSchema } from "./entities/schemas-infra";
+import { campaignSchema } from "./entities/schemas-traffic";
 import { app } from "../app";
 import { clickApp } from "../app-click";
 import { renderSmartOfferDemoLanding } from "../modules/landings/smart-demo";
@@ -116,5 +118,18 @@ describe("domain-adaptive standalone legal pages", () => {
     expect(html).toContain('href="/disclaimer" target="_blank" rel="noopener noreferrer"');
     expect(html).toContain('href="/contact" target="_blank" rel="noopener noreferrer"');
     expect(html).toContain('href="#top-picks">Top Picks</a>');
+  });
+
+  it("rejects reserved legal paths as Landing or Campaign aliases (case-insensitive)", () => {
+    for (const bad of ["privacy", "Privacy", "terms", "TC", "disclaimer", "contact", "about"]) {
+      expect(isReservedLegalAlias(bad)).toBe(true);
+      const lpRes = landingSchema.safeParse({ name: "LP", alias: bad });
+      expect(lpRes.success).toBe(false);
+      const campRes = campaignSchema.safeParse({ name: "Camp", alias: bad });
+      expect(campRes.success).toBe(false);
+    }
+    expect(isReservedLegalAlias("spring-promo")).toBe(false);
+    expect(landingSchema.parse({ name: "LP", alias: "spring-promo" }).alias).toBe("spring-promo");
+    expect(campaignSchema.parse({ name: "Camp", alias: "spring-promo" }).alias).toBe("spring-promo");
   });
 });
