@@ -2,7 +2,7 @@
 import type { Context } from "hono";
 import type { Env } from "../types";
 import { PROGRESSION_SCHEMA } from "../../shared/progression-contract";
-import { extractDimensions } from "./dimensions";
+import { extractDimensions, isLikelyBot } from "./dimensions";
 import { encodeProgressionEvent } from "./progression-ae";
 import { writeClickDataPoint } from "./ae";
 import {
@@ -124,7 +124,7 @@ function entrySubIds(entry: VisitorAttrPayload["entry"]): string[] {
 
 function resolveBeaconContext(
   clickId: string,
-  parsed: BeaconPayload,
+  _parsed: BeaconPayload,
   token: CtaBeaconTokenPayload,
   vid: string | null,
   attr: VisitorAttrPayload | null,
@@ -132,9 +132,10 @@ function resolveBeaconContext(
   const entry = attr?.entry ?? {};
   return {
     clickId,
-    campaignId: token.cid || entry.campaignId || trimField(parsed.campaign_id) || "0",
-    landingId: token.lid || trimField(parsed.landing_id),
-    offerId: token.oid || trimField(parsed.offer_id),
+    // 严格只信已签名令牌与签名 _tc_attr Cookie，绝不信任客户端未签名 campaign_id/offer_id 防伪造
+    campaignId: token.cid || entry.campaignId || "0",
+    landingId: token.lid || "",
+    offerId: token.oid || "",
     sourceId: entry.sourceId || "",
     subIds: entrySubIds(entry),
     vid,
@@ -152,12 +153,8 @@ function writeBeaconClickAe(
 ): void {
   if (ctx.fromC || !c.env.CLICK_AE) return;
   const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
-  const dims = extractDimensions(
-    c.req.header("user-agent") || "",
-    cf?.country as string | undefined,
-    new URL(c.req.url),
-    "",
-  );
+  const ua = c.req.header("user-agent") || "";
+  const dims = extractDimensions(ua, cf?.country as string | undefined, new URL(c.req.url), "");
   const clientBot = evaluateClientBotSignals(botInput, cf?.timezone as string | undefined);
   writeClickDataPoint(c.env.CLICK_AE, {
     campaignId: ctx.campaignId,
@@ -171,7 +168,8 @@ function writeBeaconClickAe(
     device: dims.device,
     os: dims.os,
     browser: dims.browser,
-    isBot: clientBot.score >= 60 ? "1" : "0",
+    // 客户端探针严格纯打标（不翻转规范 isBot，防止伪造与误杀）
+    isBot: isLikelyBot(ua) ? "1" : "0",
     referrer: c.req.header("referer") ?? "",
     ts: ctx.nowIso,
     isUnique: 0,
@@ -182,6 +180,7 @@ function writeBeaconClickAe(
     botScore: clientBot.score > 0 ? clientBot.score : undefined,
     context: {
       eventType: "outbound_click",
+      outboundAction: "outbound_click",
       ...(ctx.vid ? { vid: ctx.vid } : {}),
       ...(ctx.trail.length ? { trail: ctx.trail } : {}),
       ...(clientBot.flags.length ? { clientBotFlags: clientBot.flags, clientBotScore: clientBot.score } : {}),
@@ -191,20 +190,21 @@ function writeBeaconClickAe(
 }
 
 async function writeBeaconDoRecords(c: Context<{ Bindings: Env }>, ctx: ResolvedBeaconContext): Promise<void> {
-  if (!c.env.CLICK_CONTEXT_DO || !ctx.campaignId || ctx.campaignId === "0") return;
-  if (!ctx.fromC) {
-    const stub = await acquireClickAttributionStub(c.env, ctx.clickId);
-    const record = buildClickAttribution({
-      clickId: ctx.clickId,
-      campaignId: ctx.campaignId,
-      offerId: ctx.offerId,
-      landingId: ctx.landingId,
-      sourceId: ctx.sourceId,
-      capturedAt: ctx.nowIso,
-    });
-    if (record) await writeClickAttribution(stub, record);
-  }
-  const client: Record<string, unknown> = {};
+  if (ctx.fromC || !c.env.CLICK_CONTEXT_DO || !ctx.campaignId || ctx.campaignId === "0") return;
+  const stub = await acquireClickAttributionStub(c.env, ctx.clickId);
+  const record = buildClickAttribution({
+    clickId: ctx.clickId,
+    campaignId: ctx.campaignId,
+    offerId: ctx.offerId,
+    landingId: ctx.landingId,
+    sourceId: ctx.sourceId,
+    capturedAt: ctx.nowIso,
+  });
+  await writeClickAttribution(stub, record);
+  const client: Record<string, unknown> = {
+    userAgent: c.req.header("user-agent") ?? "",
+    eventSourceUrl: c.req.header("referer") ?? "",
+  };
   if (ctx.entry.gclid) client.gclid = ctx.entry.gclid;
   if (ctx.entry.fbclid) client.fbclid = ctx.entry.fbclid;
   if (ctx.entry.ttclid) client.ttclid = ctx.entry.ttclid;
@@ -215,7 +215,7 @@ async function writeBeaconDoRecords(c: Context<{ Bindings: Env }>, ctx: Resolved
     clickId: ctx.clickId,
     campaignIds: [ctx.campaignId],
     capturedAt: ctx.nowIso,
-    network: {},
+    network: { ip: c.req.header("cf-connecting-ip") ?? "" },
     client,
     dimensions: { landingId: ctx.landingId, offerId: ctx.offerId, sourceId: ctx.sourceId },
     subIds: ctx.subIds,

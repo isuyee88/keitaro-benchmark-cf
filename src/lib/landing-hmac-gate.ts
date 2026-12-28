@@ -248,7 +248,9 @@ export async function verifyLandingSessionCookie(
   if (!rawCookie || !rawCookie.includes(".")) return { valid: false };
   const secrets = resolveGateSecrets(env);
   if (!secrets.length) return { valid: false };
-  const [encoded, sig] = rawCookie.split(".");
+  const parts = rawCookie.split(".");
+  if (parts.length !== 2) return { valid: false };
+  const [encoded, sig] = parts;
   if (!encoded || !sig || !(await verifyHmacWithSecrets(secrets, `sess:${encoded}`, sig))) return { valid: false };
   const bytes = fromBase64Url(encoded);
   if (!bytes) return { valid: false };
@@ -298,13 +300,16 @@ async function tryWashUrlGateToken(
   policy: LandingGatePolicy,
   request: Request,
 ): Promise<Response | null> {
+  if (request.method !== "GET") return null;
   const parsedUrl = new URL(request.url);
   const urlToken = parsedUrl.searchParams.get("_lp_gate");
   if (!urlToken) return null;
   const verified = await verifyLandingGateToken(env, urlToken, policy.landingId);
   if (!verified.ok) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const remainingTtl = Math.max(MIN_GATE_TTL_SEC, verified.payload.exp - nowSec);
   const ttl = clampGateTtl(policy.gate_ttl_seconds);
-  const consumed = await consumeGateJti(env?.DOMAIN_CONFIG_CACHE, verified.payload.jti, ttl);
+  const consumed = await consumeGateJti(env?.DOMAIN_CONFIG_CACHE, verified.payload.jti, remainingTtl);
   if (!consumed) return null;
   const setCookie = await mintLandingSessionCookie(env, {
     landingId: policy.landingId,

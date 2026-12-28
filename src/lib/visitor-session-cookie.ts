@@ -142,7 +142,7 @@ const ENTRY_PARAM_MAP: ReadonlyArray<[Exclude<keyof VisitorEntryParams, "entryTs
   ["gclid", ["gclid"]],
   ["fbclid", ["fbclid"]],
   ["ttclid", ["ttclid"]],
-  ["externalId", ["external_id", "ext_id", "click_id"]],
+  ["externalId", ["external_id", "ext_id"]],
   ["sourceId", ["source", "source_id"]],
   ["sub1", ["sub_id_1", "sub1"]],
   ["sub2", ["sub_id_2", "sub2"]],
@@ -176,13 +176,22 @@ export function extractEntryAdParams(
   return entry;
 }
 
+function hasPrimaryAdClickId(entry: VisitorEntryParams): boolean {
+  return Boolean(entry.gclid || entry.fbclid || entry.ttclid || entry.externalId);
+}
+
 /** Merges new entry ad params and/or a landing hop into existing `_tc_attr` state (deduplicating reloads). */
 export function mergeVisitorAttr(
   existing: VisitorAttrPayload | null,
   update: { entry?: VisitorEntryParams | null; landingId?: string; activeClickId?: string; nowSec?: number },
 ): VisitorAttrPayload {
   const nowSec = update.nowSec ?? Math.floor(Date.now() / 1000);
-  const entry: VisitorEntryParams = update.entry ? { ...update.entry } : { ...(existing?.entry ?? {}) };
+  const prevEntry = existing?.entry ?? {};
+  const entry: VisitorEntryParams = update.entry
+    ? hasPrimaryAdClickId(update.entry)
+      ? { ...update.entry }
+      : { ...prevEntry, ...update.entry }
+    : { ...prevEntry };
   const trail: VisitorTrailHop[] = existing?.trail ? existing.trail.map((h) => ({ ...h })) : [];
   if (update.landingId) {
     const last = trail[trail.length - 1];
@@ -199,17 +208,7 @@ export function mergeVisitorAttr(
   };
 }
 
-/** Verifies and decodes the HMAC-signed `_tc_attr` cookie; fails closed to null on tamper or error. */
-export async function readVisitorAttrCookie(
-  env: Partial<Env> | undefined,
-  request: Request,
-): Promise<VisitorAttrPayload | null> {
-  const raw = readCookie(request.headers.get("cookie"), ATTR_COOKIE_NAME);
-  if (!raw || !raw.includes(".")) return null;
-  const secrets = resolveCookieSecrets(env);
-  if (!secrets.length) return null;
-  const [encoded, sig] = raw.split(".");
-  if (!encoded || !sig || !(await verifyAttrSig(secrets, encoded, sig))) return null;
+function decodeAttrPayload(encoded: string): VisitorAttrPayload | null {
   const bytes = fromBase64Url(encoded);
   if (!bytes) return null;
   try {
@@ -223,6 +222,21 @@ export async function readVisitorAttrCookie(
   } catch {
     return null;
   }
+}
+
+/** Verifies and decodes the HMAC-signed `_tc_attr` cookie; fails closed to null on tamper or error. */
+export async function readVisitorAttrCookie(
+  env: Partial<Env> | undefined,
+  request: Request,
+): Promise<VisitorAttrPayload | null> {
+  const raw = readCookie(request.headers.get("cookie"), ATTR_COOKIE_NAME);
+  if (!raw) return null;
+  const secrets = resolveCookieSecrets(env);
+  if (!secrets.length) return null;
+  const parts = raw.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
+  if (!(await verifyAttrSig(secrets, parts[0], parts[1]))) return null;
+  return decodeAttrPayload(parts[0]);
 }
 
 /** Signs and builds the `_tc_attr` Set-Cookie header, trimming oldest trail hops to stay <= 1024 bytes. */

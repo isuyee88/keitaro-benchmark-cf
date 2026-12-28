@@ -1,10 +1,4 @@
-// @ts-ignore Worker typecheck excludes Node types; vitest runs this in Node.
-import { webcrypto } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-
-if (!("crypto" in globalThis)) {
-  Object.defineProperty(globalThis, "crypto", { value: webcrypto });
-}
 import type { Env } from "../types";
 import { app } from "../app";
 import { landingSchema } from "./entities";

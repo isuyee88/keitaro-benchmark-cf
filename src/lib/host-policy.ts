@@ -285,7 +285,15 @@ async function resolveLandingAliasResponse(
   const activeAliases = await loadActiveAliasesForHostCached(c.env, host).catch(() => null);
   if (activeAliases && !activeAliases.has(seg)) return null;
   const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
-  return aliasRow ? deliverLandingByAlias(c.env, aliasRow, c.req.raw) : null;
+  if (!aliasRow) return null;
+  let defer: ((p: Promise<unknown>) => void) | undefined;
+  try {
+    const ctx = c.executionCtx;
+    if (ctx && typeof ctx.waitUntil === "function") defer = (p) => ctx.waitUntil(p);
+  } catch {
+    defer = undefined;
+  }
+  return deliverLandingByAlias(c.env, aliasRow, c.req.raw, undefined, defer);
 }
 
 /** 非资产路径的后继裁决：别名 → 管理 gate → catch → 404；全部放行 → "next"。 */

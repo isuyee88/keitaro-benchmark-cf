@@ -30,6 +30,13 @@ import {
 } from "../../lib/landing-site/edge-cache";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
 import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
+import {
+  appendSessionCookies,
+  injectEdgeBootstrapScript,
+  prepareLandingEdgeSession,
+  recordLandingSessionView,
+  runDeferredOrAwait,
+} from "../../lib/landing-edge-session";
 
 const LANDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const ASSET_CACHE_CONTROL = "public, max-age=3600";
@@ -42,7 +49,21 @@ export interface LandingSiteRouterOptions {
    */
   resolveOffer?: (env: Env, landingId: string) => Promise<OfferLandingMetadata | null>;
   /** 可选演示路由处理器（`/lp/smart-offer-demo`）；仅控制面挂载，避免 Worker A 引入预设演示包。 */
-  demoHandler?: (requestUrl: string, env?: Env, request?: Request) => Response | Promise<Response>;
+  demoHandler?: (
+    requestUrl: string,
+    env?: Env,
+    request?: Request,
+    defer?: (p: Promise<unknown>) => void,
+  ) => Response | Promise<Response>;
+}
+
+function contextDefer(c: Context<{ Bindings: Env }>): ((p: Promise<unknown>) => void) | undefined {
+  try {
+    const ctx = c.executionCtx;
+    return ctx && typeof ctx.waitUntil === "function" ? (p) => ctx.waitUntil(p) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function notFound(): Response {
@@ -134,14 +155,32 @@ async function serveSiteHtml(
 ): Promise<Response> {
   const target = await resolveLandingDirectTarget(c.env.DB, { landingId: id }).catch(() => null);
   const offer = opts.resolveOffer ? await opts.resolveOffer(c.env, id) : (target?.offer ?? null);
+  const session = await prepareLandingEdgeSession(c.env, c.req.raw, {
+    landingId: id,
+    campaignId: target?.campaignId ?? null,
+    offerId: null,
+  });
   const res = renderLandingForDirectVisit(decoder.decode(bytes), {
     campaignId: target?.campaignId ?? null,
     search: new URL(c.req.url).search,
     host: c.req.header("host") ?? new URL(c.req.url).hostname,
     offer,
   });
-  res.headers.set("Cache-Control", "private, no-store");
-  return res;
+  const html = injectEdgeBootstrapScript(await res.text(), session.clickId, session.ctaSig);
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", "private, no-store");
+  const out = appendSessionCookies(new Response(html, { status: res.status, headers }), session.setCookies);
+  await runDeferredOrAwait(
+    recordLandingSessionView(
+      c.env,
+      { id, campaign_id: target?.campaignId ?? null, alias: id },
+      session,
+      "site",
+      c.req.raw,
+    ),
+    contextDefer(c),
+  );
+  return out;
 }
 
 async function serveSite(c: Context<{ Bindings: Env }>, opts: LandingSiteRouterOptions) {
@@ -166,7 +205,7 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
   const router = new Hono<{ Bindings: Env }>();
   if (opts.demoHandler) {
     const handleDemo = opts.demoHandler;
-    router.get("/smart-offer-demo", (c) => handleDemo(c.req.url, c.env, c.req.raw));
+    router.get("/smart-offer-demo", (c) => handleDemo(c.req.url, c.env, c.req.raw, contextDefer(c)));
   }
   router.get("/site/:landingId", (c) => serveSite(c, opts));
   router.get("/site/:landingId/*", (c) => serveSite(c, opts));
@@ -176,7 +215,7 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
     const host = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
     const row = await resolveLandingByAlias(c.env.DB, alias, host, { allowAnyDomainFallback: true });
     if (!row) return notFound();
-    return deliverLandingByAlias(c.env, row, c.req.raw);
+    return deliverLandingByAlias(c.env, row, c.req.raw, undefined, contextDefer(c));
   });
   return router;
 }

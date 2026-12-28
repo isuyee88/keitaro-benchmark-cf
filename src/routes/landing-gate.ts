@@ -72,12 +72,14 @@ landingGate.post("/enter", async (c) => {
   const consumed = await consumeGateJti(c.env.DOMAIN_CONFIG_CACHE, verified.payload.jti, ttl);
   if (!consumed) return c.text("Replay detected", 403);
 
-  const isHttps = new URL(c.req.url).protocol === "https:";
+  const parsedReqUrl = new URL(c.req.url);
   const cookie = await mintLandingSessionCookie(c.env, {
     landingId: verified.payload.lid,
     clickId: verified.payload.clk,
+    scope: "domain",
+    host: parsedReqUrl.hostname,
     ttlSec: ttl,
-    isHttps,
+    isHttps: parsedReqUrl.protocol === "https:",
   });
   const headers: Record<string, string> = {
     "Cache-Control": "private, no-store",

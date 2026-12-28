@@ -288,11 +288,15 @@ describe("POST /cta/beacon", () => {
       `${runtimeOrigin}/cta/beacon`,
       {
         method: "POST",
-        headers: { Cookie: `${VISITOR_COOKIE_NAME}=vid_test99; ${attrCookie}` },
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Safari/537.36",
+          Cookie: `${VISITOR_COOKIE_NAME}=vid_test99; ${attrCookie}`,
+        },
         body: JSON.stringify({
           click_id: clickId,
           sig,
-          offer_id: "77",
+          campaign_id: "999",
+          offer_id: "888",
           bot: { wd: true, hl: false, dwellMs: 50, hasPointer: false, fastClick: true },
         }),
       },
@@ -303,9 +307,15 @@ describe("POST /cta/beacon", () => {
     await Promise.all(pending2);
     expect(clickWrite).toHaveBeenCalledTimes(1);
     const point = clickWrite.mock.calls[0][0];
+    // Signed token campaignId/offerId/landingId win over forged body fields
     expect(point.indexes[0]).toBe("59");
     expect(point.blobs[0]).toBe(clickId);
+    expect(point.blobs[1]).toBe("77");
+    expect(point.blobs[3]).toBe("42");
     expect(point.blobs[4]).toBe("9"); // inherited sourceId
+    // Client bot probe is strictly mark-only: canonical blob10 isBot stays "0"
+    expect(point.blobs[9]).toBe("0");
+    expect(point.doubles[12]).toBe(11); // OUTBOUND_ACTION_CODES.outbound_click
     expect(point.blobs[19]).toContain("outbound_click");
     expect(point.blobs[19]).toContain("vid_test99");
     expect(point.blobs[19]).toContain("webdriver");

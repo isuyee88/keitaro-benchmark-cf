@@ -46,9 +46,12 @@ describe("src/lib/visitor-session-cookie", () => {
 
     const clean = extractEntryAdParams(new URL("https://p.isuyee.com/lp/b"));
     expect(clean).toBeNull();
+
+    // Inbound ?click_id= is our own tracker ID, not an ad-platform externalId
+    expect(extractEntryAdParams(new URL("https://p.isuyee.com/lp/b?click_id=abc123"))).toBeNull();
   });
 
-  it("preserves A entry params across B -> C -> D, deduplicates reloads, and overwrites on fresh ad click", () => {
+  it("preserves A entry params across B -> C -> D, partial-merges sub params, and overwrites on fresh ad click", () => {
     const stepA = mergeVisitorAttr(null, {
       entry: { gclid: "OLD_G", externalId: "EXT1", campaignId: "59", entryLandingId: "A", entryTs: 100 },
       landingId: "A",
@@ -57,7 +60,12 @@ describe("src/lib/visitor-session-cookie", () => {
     const reloadA = mergeVisitorAttr(stepA, { landingId: "A", nowSec: 105 });
     expect(reloadA.trail.map((t) => t.lid)).toEqual(["A"]);
 
-    const stepB = mergeVisitorAttr(reloadA, { landingId: "B", nowSec: 110 });
+    // Internal link with only ?sub_id_1= must partial-merge without wiping gclid/externalId
+    const stepB = mergeVisitorAttr(reloadA, { entry: { sub1: "kw2" }, landingId: "B", nowSec: 110 });
+    expect(stepB.entry.gclid).toBe("OLD_G");
+    expect(stepB.entry.externalId).toBe("EXT1");
+    expect(stepB.entry.sub1).toBe("kw2");
+
     const stepC = mergeVisitorAttr(stepB, { landingId: "C", nowSec: 120 });
     const stepD = mergeVisitorAttr(stepC, { landingId: "D", activeClickId: "clk.123", nowSec: 130 });
     expect(stepD.entry.gclid).toBe("OLD_G");

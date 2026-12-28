@@ -33,6 +33,7 @@ export async function loadAliasRuntimeSettings(env: Env): Promise<RuntimeSetting
 }
 
 async function resolveAllowCollectingData(env: Env, runtime: RuntimeSettings | null): Promise<boolean> {
+  if (runtime) return runtime.privacy.allowCollectingData ?? true;
   if (env.DB) {
     const row = await queryOne<{ value: string }>(env.DB, "SELECT value FROM app_settings WHERE key = 'privacy'").catch(
       () => null,
@@ -44,11 +45,11 @@ async function resolveAllowCollectingData(env: Env, runtime: RuntimeSettings | n
           return parsed.allowCollectingData;
         }
       } catch {
-        // Malformed stored privacy row falls back to runtime settings/default.
+        // Malformed stored privacy row falls back to default.
       }
     }
   }
-  return runtime?.privacy.allowCollectingData ?? true;
+  return true;
 }
 
 function resolveAliasSubIds(parsedUrl: URL, inherited?: readonly string[]): [string, string, string] {

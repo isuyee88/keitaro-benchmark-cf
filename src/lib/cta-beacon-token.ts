@@ -116,18 +116,11 @@ export async function mintCtaBeaconToken(
   return `${encoded}.${sig}`;
 }
 
-/** Verifies a signed CTA beacon token and confirms it matches the claimed clickId. */
-export async function verifyCtaBeaconToken(
-  env: Partial<Env> | undefined,
-  token: string | null | undefined,
+function decodeCtaPayload(
+  encoded: string,
   expectedClickId: string,
-  nowSec = Math.floor(Date.now() / 1000),
-): Promise<{ ok: true; payload: CtaBeaconTokenPayload } | { ok: false }> {
-  if (!token || !token.includes(".")) return { ok: false };
-  const secrets = resolveSecrets(env);
-  if (!secrets.length) return { ok: false };
-  const [encoded, sig] = token.split(".");
-  if (!encoded || !sig || !(await verifySig(secrets, encoded, sig))) return { ok: false };
+  nowSec: number,
+): { ok: true; payload: CtaBeaconTokenPayload } | { ok: false } {
   const bytes = fromBase64Url(encoded);
   if (!bytes) return { ok: false };
   try {
@@ -138,6 +131,22 @@ export async function verifyCtaBeaconToken(
   } catch {
     return { ok: false };
   }
+}
+
+/** Verifies a signed CTA beacon token and confirms it matches the claimed clickId. */
+export async function verifyCtaBeaconToken(
+  env: Partial<Env> | undefined,
+  token: string | null | undefined,
+  expectedClickId: string,
+  nowSec = Math.floor(Date.now() / 1000),
+): Promise<{ ok: true; payload: CtaBeaconTokenPayload } | { ok: false }> {
+  if (!token) return { ok: false };
+  const secrets = resolveSecrets(env);
+  if (!secrets.length) return { ok: false };
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return { ok: false };
+  if (!(await verifySig(secrets, parts[0], parts[1]))) return { ok: false };
+  return decodeCtaPayload(parts[0], expectedClickId, nowSec);
 }
 
 function isFastClickSignal(signals: ClientBotSignals): boolean {

@@ -36,6 +36,7 @@ import {
   injectEdgeBootstrapScript,
   prepareLandingEdgeSession,
   recordLandingSessionView,
+  runDeferredOrAwait,
 } from "./landing-edge-session";
 import { renderLandingForDirectVisit } from "./landing-site/direct-render";
 import { evaluateLandingGate } from "./landing-hmac-gate";
@@ -369,6 +370,10 @@ function buildRenderHookOptions(
   };
 }
 
+function isNonHtmlLanding(effective: LandingAliasRow): boolean {
+  return effective.type === "action" || effective.type === "redirect";
+}
+
 function shouldRecordAliasClick(effective: LandingAliasRow): boolean {
   return (
     effective.type !== "action" || (effective.action_type !== "show_404" && effective.action_type !== "do_nothing")
@@ -376,8 +381,8 @@ function shouldRecordAliasClick(effective: LandingAliasRow): boolean {
 }
 
 async function loadEffectiveHtml(effective: LandingAliasRow): Promise<string | null> {
-  if (effective.type === "preload" && effective.url) return fetchPreloadHtml(effective.url);
-  return effective.html ?? "";
+  if (isNonHtmlLanding(effective)) return "";
+  return effective.type === "preload" && effective.url ? fetchPreloadHtml(effective.url) : (effective.html ?? "");
 }
 
 function extractReqHostAndSearch(request: Request | undefined): { host: string | null; search: string } {
@@ -390,65 +395,63 @@ function explicitOfferOverride(value: string | null | undefined): string | null 
   return value && value !== "__none__" ? value : null;
 }
 
+async function deliverNonHtmlLanding(env: Env, effective: LandingAliasRow): Promise<Response> {
+  return effective.type === "action" ? deliverActionLanding(effective) : deliverRedirectLanding(env, effective);
+}
+
+function renderAliasHtmlResponse(
+  rawHtml: string,
+  request: Request | undefined,
+  rowId: string,
+  offerCtx: Awaited<ReturnType<typeof resolveAliasOfferContext>>,
+  session: { clickId: string; ctaSig: string | null },
+  hideRefererOverride: boolean | undefined,
+): Response {
+  const { host, search } = extractReqHostAndSearch(request);
+  const campaignId = offerCtx.target?.campaignId ?? null;
+  const hooks = buildRenderHookOptions(offerCtx.effectiveOffer, campaignId, rowId, hideRefererOverride);
+  return renderLandingForDirectVisit(rawHtml, {
+    campaignId,
+    search,
+    host,
+    offer: offerCtx.target?.offer ?? null,
+    transformHtml: (html) =>
+      injectEdgeBootstrapScript(
+        injectLandingRenderHooks(inlineOfferPlaceholders(html, offerCtx.offerMap), hooks),
+        session.clickId,
+        session.ctaSig,
+      ),
+  });
+}
+
 export async function deliverLandingByAlias(
   env: Env,
   row: LandingAliasRow,
   request?: Request,
   rand?: number,
+  defer?: (p: Promise<unknown>) => void,
 ): Promise<Response> {
-  // 1. [Phase 3 Gate Hook Point]
-  const gate = await evaluateLandingGate(
-    env,
-    {
-      landingId: String(row.id),
-      gate_enabled: row.gate_enabled,
-      gate_mode: row.gate_mode,
-      gate_block_action: row.gate_block_action,
-      gate_fallback_url: row.gate_fallback_url,
-      gate_safe_html: row.gate_safe_html,
-      gate_ttl_seconds: row.gate_ttl_seconds,
-    },
-    request,
-  );
+  const gate = await evaluateLandingGate(env, { ...row, landingId: String(row.id) }, request);
   if (!gate.allow) return gate.response;
-  // 2. [Routing Rules: FNV-1a A/B, single-hop Preload maxDepth=1, Offer override]
   const { effective, variantName, offerIdOverride, hideRefererOverride } = resolveVariantOverride(row, request, rand);
-  const session = await prepareLandingEdgeSession(env, request, {
-    landingId: String(row.id),
-    campaignId: effective.campaign_id,
-    offerId: explicitOfferOverride(offerIdOverride),
-    gateClickId: gate.clickId,
-  });
-  if (shouldRecordAliasClick(effective)) {
-    await recordLandingSessionView(env, row, session, variantName, request);
-  }
-  if (effective.type === "action") return deliverActionLanding(effective);
-  if (effective.type === "redirect") return deliverRedirectLanding(env, effective);
-
   const rawHtml = await loadEffectiveHtml(effective);
   if (rawHtml === null) {
     return new Response("Preload upstream unavailable", { status: 502, headers: NO_STORE_HEADERS });
   }
-
-  // 3. [Offer Resolution & Escaped Metadata Inline]
-  const { target, offerMap, effectiveOffer } = await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
-
-  // 4. [Phase 1 injectLandingRenderHooks() — preconnect 始终指向最终生效的 Offer]
-  const { host, search } = extractReqHostAndSearch(request);
-  const res = renderLandingForDirectVisit(rawHtml, {
-    campaignId: target?.campaignId ?? null,
-    search,
-    host,
-    offer: target?.offer ?? null,
-    transformHtml: (html) =>
-      injectEdgeBootstrapScript(
-        injectLandingRenderHooks(
-          inlineOfferPlaceholders(html, offerMap),
-          buildRenderHookOptions(effectiveOffer, target?.campaignId, String(row.id), hideRefererOverride),
-        ),
-        session.clickId,
-        session.ctaSig,
-      ),
+  const offerCtx = isNonHtmlLanding(effective)
+    ? null
+    : await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
+  const session = await prepareLandingEdgeSession(env, request, {
+    landingId: String(row.id),
+    campaignId: offerCtx?.target?.campaignId ?? effective.campaign_id,
+    offerId: offerCtx?.effectiveOffer?.offerId ?? explicitOfferOverride(offerIdOverride),
+    gateClickId: gate.clickId,
   });
+  if (shouldRecordAliasClick(effective)) {
+    await runDeferredOrAwait(recordLandingSessionView(env, row, session, variantName, request), defer);
+  }
+  const res = offerCtx
+    ? renderAliasHtmlResponse(rawHtml, request, String(row.id), offerCtx, session, hideRefererOverride)
+    : await deliverNonHtmlLanding(env, effective);
   return appendSessionCookies(res, session.setCookies, gate.setCookie);
 }
