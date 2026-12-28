@@ -100,7 +100,7 @@ for (const p of PAGES) {
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
     await page.evaluate(async () => {
       const finite = document
-        .getAnimations({ subtree: true })
+        .getAnimations()
         .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity);
       if (finite.length === 0) return;
       await Promise.race([
