@@ -28,6 +28,7 @@ import { createHostPolicyMiddleware, isAssetPath, isServicePath, type HostPolicy
 import { isLikelyProbeNotFoundPath, isLocalViteDevModuleRequest } from "./lib/probe-guard";
 import { createLandingSiteRouter } from "./modules/landings/site-routes";
 import { createLandingMediaPublicRouter } from "./modules/landings/media-public-routes";
+import { mountLegalPages } from "./routes/legal-pages";
 import { createDbUsage, formatDbUsage, wrapDbWithUsage } from "./infra/db/usage";
 
 export type ClickAppEnv = { Bindings: Env; Variables: { hostPolicy: HostPolicy } };
@@ -120,6 +121,8 @@ clickApp.use("*", async (c, next) => {
 });
 
 clickApp.use("*", createHostPolicyMiddleware());
+// Mount `*` legal pages middleware BEFORE specific routes so `routePath(c, -1)` in requestLogger resolves route templates.
+mountLegalPages(clickApp);
 
 clickApp.use("/api/*", async (c, next) => {
   await next();

@@ -15,6 +15,7 @@ import { createOfferResponseAsync } from "../../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../../lib/runtime-outbound";
 import { networkOfferOutboundParams } from "../../lib/network-offer-parameters";
 import { rewriteLandingCta } from "../../lib/landing-cta";
+import { applyDomainLegalMacros } from "../../lib/legal-pages";
 import {
   clickPhaseSegments,
   collectClickSpan,
@@ -71,7 +72,8 @@ async function buildStandardRedirectOrLanding(args: SignAndBuildArgs, outboundSu
   const targetUrl = buildOfferRedirectUrl(offer.url, outboundSubId, "subid", outboundParams, netParams);
   if (landingHtml) {
     const routeReadyMs = state.elapsedMs();
-    const response = rewriteLandingCta(landingHtml, targetUrl, offer);
+    const host = header("host") || new URL(state.c.req.url).hostname;
+    const response = rewriteLandingCta(applyDomainLegalMacros(landingHtml, host), targetUrl, offer);
     response.headers.set("Cache-Control", "no-store");
     return { response, targetUrl, routeReadyMs };
   }

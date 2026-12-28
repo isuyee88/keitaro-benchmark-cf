@@ -21,11 +21,11 @@ describe("landing-compliance-audit: built-in presets & ad-platform guardrails", 
     }
   });
 
-  it("createDefaultBlock('compliance_footer') includes working privacy, terms, and contact drawers", () => {
+  it("createDefaultBlock('compliance_footer') includes standalone domain-adaptive legal links", () => {
     const footer = createDefaultBlock("compliance_footer");
-    const policies = footer.props.policies as Array<{ id: string; title: string; body: string }>;
-    expect(Array.isArray(policies)).toBe(true);
-    expect(policies.map((p) => p.id)).toEqual(["policy-privacy", "policy-terms", "policy-contact"]);
+    const links = footer.props.links as Array<{ label: string; url: string }>;
+    expect(links.map((l) => l.url)).toEqual(["/privacy", "/terms", "/disclaimer", "/contact"]);
+    expect(String(footer.props.copyright)).toContain("{contact_email}");
   });
 
   it("blocks fake countdown dark patterns and immediate sticky bars", () => {
@@ -48,6 +48,11 @@ describe("landing-compliance-audit: built-in presets & ad-platform guardrails", 
 
   it("blocks dead #policy-* links when compliance_footer.policies is missing", () => {
     const badFooter = createDefaultBlock("compliance_footer", "blk_f");
+    badFooter.props.links = [
+      { label: "Privacy Policy", url: "#policy-privacy" },
+      { label: "Terms of Use", url: "#policy-terms" },
+      { label: "Contact", url: "#policy-contact" },
+    ];
     delete badFooter.props.policies;
     const report = auditModularLandingCompliance(
       {

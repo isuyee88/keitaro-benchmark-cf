@@ -416,6 +416,7 @@ export async function deliverLandingByAlias(
   const res = renderLandingForDirectVisit(rawHtml, {
     campaignId: target?.campaignId ?? null,
     search: request ? new URL(request.url).search : "",
+    host: request ? (request.headers.get("host") ?? new URL(request.url).hostname) : null,
     offer: target?.offer ?? null,
     transformHtml: (html) =>
       injectLandingRenderHooks(

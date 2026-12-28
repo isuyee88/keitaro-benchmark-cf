@@ -349,31 +349,16 @@ export const SMART_OFFER_SHOWCASE_PRESET: BuiltinPreset = {
         props: {
           presetRegion: "us_ftc",
           disclaimer:
-            "FTC & GDPR Material Connection Disclosure: CloudBench Independent Reviews is an independent comparison publication and is not an official website of any vendor listed above. All trademarks belong to their respective owners. Clicking partner links may generate an affiliate commission at no extra cost to you.",
-          copyright: "© 2026 CloudBench Independent Reviews. Editorial contact: editorial@cloudbench-reviews.example",
-          policies: [
-            {
-              id: "policy-privacy",
-              title: "Privacy & Cookie Policy",
-              body: "This page uses zero third-party advertising trackers or invasive behavioral cookies. Clicking an outbound partner link attaches an anonymous random session identifier strictly for affiliate attribution in compliance with GDPR and CCPA.",
-            },
-            {
-              id: "policy-terms",
-              title: "Terms of Use & Editorial Policy",
-              body: "All benchmark data, pricing, and refund timelines are verified periodically for informational purposes. Always confirm final checkout totals, taxes, and renewal terms directly on the provider's official checkout page.",
-            },
-            {
-              id: "policy-contact",
-              title: "About Us & Editorial Contact",
-              body: "CloudBench Independent Reviews is operated by an independent cloud benchmarking editorial desk. To report a pricing change, request a correction, or contact our reviewers, email editorial@cloudbench-reviews.example.",
-            },
-          ],
+            "FTC & GDPR Material Connection Disclosure: {site_name} is an independent comparison publication and is not an official website of any vendor listed above. All trademarks belong to their respective owners. Clicking partner links may generate an affiliate commission at no extra cost to you.",
+          copyright: "© {year} {site_name}. All rights reserved. Editorial contact: {contact_email}",
+          policies: [],
           links: [
             { label: "Top Picks", url: "#top-picks" },
             { label: "Methodology", url: "#methodology" },
-            { label: "Privacy Policy", url: "#policy-privacy" },
-            { label: "Terms of Use", url: "#policy-terms" },
-            { label: "Contact Us", url: "#policy-contact" },
+            { label: "Privacy Policy", url: "/privacy" },
+            { label: "Terms & Conditions", url: "/terms" },
+            { label: "Affiliate Disclosure", url: "/disclaimer" },
+            { label: "Contact Us", url: "/contact" },
           ],
         },
       },

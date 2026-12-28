@@ -6,10 +6,11 @@ import {
   type TrackingConfig,
 } from "../../shared/landing-modular-runtime";
 import { normalizeSmartFormProps } from "../../shared/smart-form-runtime";
+import { isLegalPagePath } from "../../shared/legal-paths";
 import { QUIZ_INTERACTIVE_JS, renderQuizBlock } from "./landing-quiz-renderer";
 import {
   buildDynamicStickyTocHtml,
-  renderCompliancePoliciesHtml,
+  renderComplianceFooterBlock,
   renderFaqAccordionBlock,
   renderMethodologyAuthorBlock,
   renderTopListItemExtras,
@@ -31,7 +32,8 @@ export function isSafeDisplayUrl(raw: string): boolean {
     trimmed.startsWith("/lp/media/") ||
     trimmed.startsWith("{target}") ||
     trimmed.startsWith("{{offer:") ||
-    trimmed.startsWith("#")
+    trimmed.startsWith("#") ||
+    isLegalPagePath(trimmed)
   ) {
     return true;
   }
@@ -267,18 +269,6 @@ function renderSocialProofBlock(props: Record<string, unknown>): string {
   return `<section class="mod-block">${heading}<div class="mod-reviews">${cards}</div></section>`;
 }
 
-function renderComplianceFooter(props: Record<string, unknown>): string {
-  const disclaimer = escapeHtmlText(str(props, "disclaimer"));
-  const copyright = escapeHtmlText(str(props, "copyright"));
-  const policiesHtml = renderCompliancePoliciesHtml(props);
-  const links = Array.isArray(props.links) ? (props.links as Array<Record<string, unknown>>) : [];
-  const linksHtml = links
-    .filter((l) => str(l, "label") && isSafeDisplayUrl(str(l, "url")))
-    .map((l) => `<a href="${escapeHtmlText(str(l, "url"))}">${escapeHtmlText(str(l, "label"))}</a>`)
-    .join("");
-  return `<footer class="mod-block mod-footer">${policiesHtml}<p>${disclaimer}</p><p>${copyright}</p><div class="mod-footer-links">${linksHtml}</div></footer>`;
-}
-
 function renderSmartFormBlock(
   props: Record<string, unknown>,
   checkedTargetUrl: string,
@@ -344,7 +334,7 @@ function renderSingleBlock(
     case "faq_accordion":
       return renderFaqAccordionBlock(block.props);
     case "compliance_footer":
-      return renderComplianceFooter(block.props);
+      return renderComplianceFooterBlock(block.props, isSafeDisplayUrl);
   }
 }
 

@@ -205,13 +205,14 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
   compliance_footer: {
     presetRegion: "us_ftc",
     disclaimer:
-      "FTC & GDPR Material Connection Disclosure: Independent Review Hub is an independent comparison publication and is not an official website of any brand listed above. Trademarks belong to their respective owners. We may earn a commission when you purchase through partner links at no extra cost to you.",
-    copyright: "© 2026 Independent Review Hub. All rights reserved. Contact: editorial@reviewhub.example",
-    policies: DEFAULT_COMPLIANCE_POLICIES.map((p) => ({ ...p })),
+      "FTC & GDPR Material Connection Disclosure: {site_name} is an independent comparison publication and is not an official website of any brand listed above. Trademarks belong to their respective owners. We may earn a commission when you purchase through partner links at no extra cost to you.",
+    copyright: "© {year} {site_name}. All rights reserved. Contact: {contact_email}",
+    policies: [],
     links: [
-      { label: "Privacy Policy", url: "#policy-privacy" },
-      { label: "Terms of Use", url: "#policy-terms" },
-      { label: "Contact", url: "#policy-contact" },
+      { label: "Privacy Policy", url: "/privacy" },
+      { label: "Terms & Conditions", url: "/terms" },
+      { label: "Affiliate Disclosure", url: "/disclaimer" },
+      { label: "Contact", url: "/contact" },
     ],
   },
 };

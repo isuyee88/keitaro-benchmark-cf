@@ -9,6 +9,7 @@ import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponseAsync } from "./click-response";
 import { resolveCapacityOfferCached } from "./offer-capacity-cache";
 import { rewriteLandingCta } from "./landing-cta";
+import { applyDomainLegalMacros } from "./legal-pages";
 import type { ProgressionEvent } from "../../shared/progression-contract";
 import { emitRuntimeProgressionEvent, primary, unavailable, validateDeliveryMacros } from "./landing-delivery/helpers";
 import { campaignSignedOutboundParams } from "./runtime-outbound";
@@ -428,7 +429,12 @@ export async function prepareIndependentEntry(
       },
       env.CLICK_TOKEN_SECRET,
     );
-    const response = rewriteLandingCta(landing.html, `${input.audience}/cta/${token}`, actual);
+    const host = new URL(input.audience).hostname;
+    const response = rewriteLandingCta(
+      applyDomainLegalMacros(landing.html, host),
+      `${input.audience}/cta/${token}`,
+      actual,
+    );
     observe(env, input, version, input.root.clickId, input.root.sourceId || "", landingId, "", "html", enabled, nowMs);
     return {
       ok: true,

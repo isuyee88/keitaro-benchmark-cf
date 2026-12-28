@@ -132,6 +132,25 @@ export function renderCompliancePoliciesHtml(props: Record<string, unknown>): st
   return `<div class="mod-policy-grid">${cards}</div>`;
 }
 
+export function renderComplianceFooterBlock(
+  props: Record<string, unknown>,
+  isSafeUrl: (raw: string) => boolean,
+): string {
+  const disclaimer = esc(propStr(props, "disclaimer"));
+  const copyright = esc(propStr(props, "copyright"));
+  const policiesHtml = renderCompliancePoliciesHtml(props);
+  const links = Array.isArray(props.links) ? (props.links as Array<Record<string, unknown>>) : [];
+  const linksHtml = links
+    .filter((l) => propStr(l, "label") && isSafeUrl(propStr(l, "url")))
+    .map((l) => {
+      const url = propStr(l, "url").trim();
+      const targetAttr = url.startsWith("#") ? "" : ' target="_blank" rel="noopener noreferrer"';
+      return `<a href="${esc(url)}"${targetAttr}>${esc(propStr(l, "label"))}</a>`;
+    })
+    .join("");
+  return `<footer class="mod-block mod-footer">${policiesHtml}<p>${disclaimer}</p><p>${copyright}</p><div class="mod-footer-links">${linksHtml}</div></footer>`;
+}
+
 export function buildDynamicStickyTocHtml(blocks: readonly ModularBlock[] | undefined): string {
   const anchors = (blocks ?? [])
     .filter((b) => b.enabled !== false && typeof b.anchorId === "string" && SAFE_ANCHOR_ID_RE.test(b.anchorId.trim()))

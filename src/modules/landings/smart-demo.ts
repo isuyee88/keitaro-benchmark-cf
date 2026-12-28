@@ -7,6 +7,7 @@
 import { BUILTIN_LANDING_PRESETS } from "../../../shared/landing-presets";
 import { injectSubIdAfterOfferId } from "../../../shared/smart-subid";
 import { assembleBuiltInModularLandingHtml } from "../../lib/landing-template-assembler";
+import { applyDomainLegalMacros } from "../../lib/legal-pages";
 
 const DEMO_PRESET_ID = "preset-smart-offer-showcase";
 const SAFE_CLICK_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -59,6 +60,7 @@ export async function renderSmartOfferDemoLanding(requestUrl: string): Promise<R
     return new Response("failed to assemble demo landing", { status: 500 });
   }
   let html = inboundClickId ? prehydrateOfferLinksWithSubId(assembled, inboundClickId) : assembled;
+  html = applyDomainLegalMacros(html, parsedUrl.host);
   if (showDebugInspector) {
     const inspector = buildInteractiveInspectorSnippet();
     html = /<\/main>/i.test(html) ? html.replace(/<\/main>/i, `${inspector}</main>`) : `${html}${inspector}`;
