@@ -10,7 +10,7 @@ import {
   ENABLED_FIELD,
   labelFor,
 } from "./puck-block-shared";
-import { OFFER_BINDING_FIELD } from "./puck-offer-binding";
+export { buildQuizBlock } from "./puck-quiz-block";
 
 const LazyRichMediaEditor = lazy(() => import("./RichMediaEditor"));
 
@@ -120,43 +120,6 @@ export function buildRichMediaBlock(accent: string): ComponentConfig {
           style={{ fontSize: 13, lineHeight: 1.5 }}
           dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(String(html ?? "")) }}
         />
-      </BlockShell>
-    ),
-  };
-}
-
-export function buildQuizBlock(accent: string): ComponentConfig {
-  return {
-    label: labelFor("quiz"),
-    defaultProps: defaultsFor("quiz"),
-    fields: {
-      enabled: ENABLED_FIELD,
-      deviceVisibility: DEVICE_VISIBILITY_FIELD,
-      anchorId: ANCHOR_ID_FIELD,
-      offerBinding: OFFER_BINDING_FIELD,
-      heading: { type: "text", label: "漏斗标题" },
-      question: { type: "text", label: "核心问题" },
-      resultTitle: { type: "text", label: "匹配结果标题" },
-      resultSubtitle: { type: "textarea", label: "匹配结果说明" },
-      ctaText: { type: "text", label: "结果 CTA 文案" },
-      ctaUrl: { type: "text", label: "结果 CTA 链接" },
-    },
-    render: ({ enabled, deviceVisibility, heading, question, ctaText }: Record<string, unknown>) => (
-      <BlockShell
-        type="quiz"
-        enabled={enabled as boolean}
-        deviceVisibility={deviceVisibility as BlockDeviceVisibility}
-        accent={accent}
-      >
-        <Text fw={700} size="sm">
-          {String(heading ?? "")}
-        </Text>
-        <Text size="xs" c="dimmed" mt={4}>
-          {String(question ?? "")}
-        </Text>
-        <Text size="xs" fw={600} mt={8} style={{ color: accent }}>
-          → {String(ctaText ?? "")}
-        </Text>
       </BlockShell>
     ),
   };

@@ -6,6 +6,7 @@ import {
   type TrackingConfig,
 } from "../../shared/landing-modular-runtime";
 import { normalizeSmartFormProps } from "../../shared/smart-form-runtime";
+import { QUIZ_INTERACTIVE_JS, renderQuizBlock } from "./landing-quiz-renderer";
 import {
   buildDynamicStickyTocHtml,
   renderCompliancePoliciesHtml,
@@ -254,15 +255,6 @@ function renderVersusBoxBlock(props: Record<string, unknown>, target: string, su
   return `<section class="mod-block" id="versus">${heading}<div class="mod-vs-grid"><div><h3>${escapeHtmlText(str(props, "leftName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "leftScore"))}</div></div><div class="mod-vs-badge">VS</div><div><h3>${escapeHtmlText(str(props, "rightName"))}</h3><div class="mod-score">${escapeHtmlText(str(props, "rightScore"))}</div></div></div><table class="mod-table"><tbody>${specsHtml}</tbody></table><div class="mod-pros-cons"><a class="${lCls}" data-lp-cta="vs_left" href="${lHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "leftCtaText", "Choose A"))}</a><a class="${rCls}" data-lp-cta="vs_right" href="${rHref}" rel="noreferrer noopener">${escapeHtmlText(str(props, "rightCtaText", "Choose B"))}</a></div></section>`;
 }
 
-function renderQuizBlock(props: Record<string, unknown>, target: string, subIds: Record<string, string>): string {
-  const heading = escapeHtmlText(str(props, "heading", "Find Your Match"));
-  const question = escapeHtmlText(str(props, "question"));
-  const opts = strList(props, "options");
-  const optsHtml = opts.map((o) => `<button type="button" class="mod-quiz-btn">${escapeHtmlText(o)}</button>`).join("");
-  const href = escapeHtmlText(resolveBlockCtaUrl(props, target, subIds, "quiz_result"));
-  return `<section class="mod-block" data-quiz="1"><h2>${heading}</h2><p>${question}</p><div class="mod-quiz-opts">${optsHtml}</div><div data-quiz-result="1" style="display:none;margin-top:12px"><h3>${escapeHtmlText(str(props, "resultTitle"))}</h3><p>${escapeHtmlText(str(props, "resultSubtitle"))}</p><a class="mod-cta" data-lp-cta="quiz" href="${href}" rel="noreferrer noopener">${escapeHtmlText(str(props, "ctaText", "Continue"))}</a></div></section>`;
-}
-
 function renderSocialProofBlock(props: Record<string, unknown>): string {
   const heading = str(props, "heading") ? `<h2>${escapeHtmlText(str(props, "heading"))}</h2>` : "";
   const reviews = Array.isArray(props.reviews) ? (props.reviews as Array<Record<string, unknown>>) : [];
@@ -337,7 +329,14 @@ function renderSingleBlock(
     case "rich_media":
       return `<section class="mod-block mod-rich">${sanitizeRichHtml(str(block.props, "html"))}</section>`;
     case "quiz":
-      return renderQuizBlock(block.props, checkedTargetUrl, subIdParams);
+      return renderQuizBlock(block.props, (r, fb) =>
+        resolveBlockCtaUrl(
+          { ctaUrl: r.ctaUrl, offerBinding: r.offerId ? { offerId: r.offerId, mode: r.offerMode } : fb },
+          checkedTargetUrl,
+          subIdParams,
+          `quiz_${r.key}`,
+        ),
+      );
     case "smart_form":
       return renderSmartFormBlock(block.props, checkedTargetUrl, subIdParams);
     case "social_proof":
@@ -366,20 +365,19 @@ export function renderFloatingParts(
   subIdParams: Record<string, string> = {},
   blocks?: readonly ModularBlock[],
 ): { topHtml: string; bottomHtml: string } {
-  if (!floating) return { topHtml: "", bottomHtml: "" };
   const topParts: string[] = [];
-  if (floating.countdownEnabled) {
+  if (floating?.countdownEnabled) {
     const mins = Math.max(1, Math.min(1440, floating.countdownMinutes ?? 15));
     topParts.push(
       `<div class="mod-countdown" data-countdown-mins="${mins}">${escapeHtmlText(floating.countdownText || "Offer Ends In")} <span data-countdown-clock="${mins}">${String(mins).padStart(2, "0")}:00</span></div>`,
     );
   }
-  if (floating.stickyTocEnabled) {
+  if (floating?.stickyTocEnabled) {
     topParts.push(buildDynamicStickyTocHtml(blocks));
   }
 
   let bottomHtml = "";
-  if (floating.stickyBarEnabled) {
+  if (floating?.stickyBarEnabled) {
     const href = escapeHtmlText(
       resolveTrackingUrl(floating.stickyBarCtaUrl, checkedTargetUrl, subIdParams, "sticky_bar"),
     );
@@ -388,7 +386,7 @@ export function renderFloatingParts(
     bottomHtml = `<div class="mod-sticky-bar"${hiddenAttr}><span>${escapeHtmlText(floating.stickyBarText || "")}${price}</span><a class="mod-cta" data-lp-cta="sticky_bar" href="${href}" rel="noreferrer noopener">${escapeHtmlText(floating.stickyBarCtaText || "Claim Offer")}</a></div>`;
   }
 
-  const interactiveJs = `<script>(function(){document.querySelectorAll('[data-copy-code]').forEach(function(b){b.addEventListener('click',function(){var c=b.getAttribute('data-copy-code')||'';if(navigator.clipboard)navigator.clipboard.writeText(c);b.textContent='Copied: '+c;});});document.querySelectorAll('[data-quiz] .mod-quiz-btn').forEach(function(b){b.addEventListener('click',function(){var q=b.closest('[data-quiz]');var r=q&&q.querySelector('[data-quiz-result]');if(r)r.style.display='block';});});var bar=document.querySelector('.mod-sticky-bar[data-scroll-hidden="1"]');if(bar){window.addEventListener('scroll',function(){bar.setAttribute('data-scroll-hidden',window.scrollY>520?'0':'1');},{passive:true});}var clk=document.querySelector('[data-countdown-clock]');if(clk){var sec=(parseInt(clk.getAttribute('data-countdown-clock')||'15',10))*60;setInterval(function(){if(sec>0)sec--;var m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');clk.textContent=m+':'+s;},1000);}})();</script>`;
+  const interactiveJs = `<script>(function(){document.querySelectorAll('[data-copy-code]').forEach(function(b){b.addEventListener('click',function(){var c=b.getAttribute('data-copy-code')||'';if(navigator.clipboard)navigator.clipboard.writeText(c);b.textContent='Copied: '+c;});});${QUIZ_INTERACTIVE_JS}var bar=document.querySelector('.mod-sticky-bar[data-scroll-hidden="1"]');if(bar){window.addEventListener('scroll',function(){bar.setAttribute('data-scroll-hidden',window.scrollY>520?'0':'1');},{passive:true});}var clk=document.querySelector('[data-countdown-clock]');if(clk){var sec=(parseInt(clk.getAttribute('data-countdown-clock')||'15',10))*60;setInterval(function(){if(sec>0)sec--;var m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0');clk.textContent=m+':'+s;},1000);}})();</script>`;
   return {
     topHtml: topParts.join(""),
     bottomHtml: `${bottomHtml}${interactiveJs}`,

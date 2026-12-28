@@ -160,4 +160,100 @@ describe("landing-blocks-renderer & inline tracking", () => {
     expect(html).toContain("mod-sticky-bar");
     expect(html).toContain("subid=abc");
   });
+
+  it("renders multi-step quiz funnel with progress, per-result offerBinding, XSS escaping, and legacy compat", () => {
+    const parsed = modularContentSchema.parse({
+      blocks: [
+        {
+          id: "q-multi",
+          type: "quiz",
+          enabled: true,
+          props: {
+            heading: "Find <script>x</script> Plan",
+            showProgress: true,
+            matchingDelayMs: 500,
+            matchingText: "Matching...",
+            trackParam: "sub_id_4",
+            steps: [
+              {
+                id: "s1",
+                question: "Priority?",
+                subtitle: "Pick one",
+                options: [
+                  { id: "o1", label: "Speed", value: "speed", resultKey: "pro", weight: 2 },
+                  { id: "o2", label: "Budget", value: "budget", resultKey: "starter", weight: 1 },
+                ],
+              },
+              {
+                id: "s2",
+                question: "Seats?",
+                subtitle: "",
+                options: [{ id: "o3", label: "Team", value: "team", resultKey: "pro", weight: 2 }],
+              },
+            ],
+            results: [
+              {
+                key: "pro",
+                badge: "BEST",
+                title: "Pro Tier",
+                subtitle: "Fast",
+                ctaText: "Go Pro",
+                ctaUrl: "{target}",
+                offerId: "77",
+                offerMode: "dynamic",
+              },
+              {
+                key: "starter",
+                badge: "",
+                title: "Starter Tier",
+                subtitle: "Cheap",
+                ctaText: "Go Starter",
+                ctaUrl: "javascript:alert(1)",
+                offerId: "",
+                offerMode: "dynamic",
+              },
+            ],
+          },
+        },
+        {
+          id: "q-legacy",
+          type: "quiz",
+          enabled: true,
+          props: {
+            heading: "Legacy Quiz",
+            question: "Single Q?",
+            options: ["Opt A", "Opt B"],
+            resultTitle: "Legacy Winner",
+            resultSubtitle: "Sub",
+            ctaText: "Continue",
+            ctaUrl: "{target}",
+          },
+        },
+      ],
+    });
+
+    const html = renderModularBlocksHtml(parsed.blocks, "https://trk.example.com/?click_id=c9", {});
+    expect(html).toContain('data-quiz="1"');
+    expect(html).toContain('data-quiz-track-param="sub_id_4"');
+    expect(html).toContain('data-quiz-delay="500"');
+    expect(html).toContain("data-quiz-progress");
+    expect(html).toContain('data-quiz-step="0"');
+    expect(html).toContain('data-quiz-step="1" hidden');
+    expect(html).toContain("data-quiz-back");
+    expect(html).toContain('data-quiz-result-key="pro"');
+    expect(html).toContain('href="{{offer:77:url}}"');
+    expect(html).toContain('data-lp-cta="quiz"');
+    expect(html).not.toContain("<script>x</script>");
+    expect(html).not.toContain("javascript:alert(1)");
+    expect(html).toContain("Legacy Winner");
+    expect(html).toContain("Opt A");
+
+    const { bottomHtml } = renderFloatingParts(undefined, "https://trk.example.com/go", {});
+    expect(bottomHtml).toContain("data-quiz-step");
+    expect(bottomHtml).toContain("data-quiz-back");
+    expect(bottomHtml).toContain("data-quiz-retake");
+    expect(bottomHtml).toContain("data-quiz-track-param");
+    // weight=0 must not be coerced to 1 via `|| 1`
+    expect(bottomHtml).not.toContain("parseInt(b.getAttribute('data-quiz-weight')||'1',10)||1");
+  });
 });
