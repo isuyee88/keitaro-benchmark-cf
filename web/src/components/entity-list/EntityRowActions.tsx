@@ -64,6 +64,26 @@ function CopyLinkButton({
   );
 }
 
+function OpenLandingButton({ id, url, iconSize }: { id: string; url: string; iconSize: "md" | "sm" }) {
+  return (
+    <Tooltip withinPortal label={L("Open landing page")}>
+      <ActionIcon
+        size={iconSize}
+        variant="subtle"
+        color="gray"
+        component="a"
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={i18n.t("entity.openLandingAria", { id, defaultValue: `Open landing ${id}` })}
+        data-testid={`row-open-landing-${id}`}
+      >
+        <Icon name="external" width={15} height={15} />
+      </ActionIcon>
+    </Tooltip>
+  );
+}
+
 export function EntityNameActions({
   row,
   onDuplicate,
@@ -85,19 +105,17 @@ export function EntityNameActions({
 }) {
   const id = String(row.id);
   const iconSize = narrow ? "md" : "sm";
+  const landingAccessUrl =
+    reportDim === "landingId"
+      ? buildLandingAccessUrl({ origin: window.location.origin, landingId: id, alias: row.alias })
+      : undefined;
   return (
     <Group gap={2} wrap="nowrap" className="tc-name-actions">
       {allowCopyLink && (
-        <CopyLinkButton
-          id={id}
-          active={row.state === "active"}
-          iconSize={iconSize}
-          directUrl={
-            reportDim === "landingId"
-              ? buildLandingAccessUrl({ origin: window.location.origin, landingId: id, alias: row.alias })
-              : undefined
-          }
-        />
+        <CopyLinkButton id={id} active={row.state === "active"} iconSize={iconSize} directUrl={landingAccessUrl} />
+      )}
+      {landingAccessUrl && row.state === "active" && (
+        <OpenLandingButton id={id} url={landingAccessUrl} iconSize={iconSize} />
       )}
       {reportDim && (
         <Tooltip withinPortal label={L("View report")}>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Data } from "@puckeditor/core";
 import { Alert, Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,9 @@ import {
 import { BUILTIN_LANDING_PRESETS, createDefaultBlock, THEME_CATALOG } from "../../../shared/landing-presets";
 import { apiFetch } from "../lib/api";
 import { modularContentToPuckData, puckDataToModularContent } from "../lib/puck-landing-adapter";
+import ModularCompliancePopover from "./ModularCompliancePopover";
+import ModularLivePreviewModal from "./ModularLivePreviewModal";
+import ModularQuickstartBar from "./ModularQuickstartBar";
 import ModularSettingsDrawer from "./ModularSettingsDrawer";
 import { SaveTemplateModal, type SavedTemplateRecord } from "./ModularSettingsPanels";
 import { R2MediaPickerModal } from "./R2MediaPickerModal";
@@ -33,14 +36,18 @@ function ModularToolbar({
   themeName,
   accentColor,
   blockCount,
+  parsed,
   onInsertImage,
+  onOpenPreview,
   onOpenSettings,
   onOpenSaveModal,
 }: {
   themeName: string;
   accentColor?: string;
   blockCount: number;
+  parsed: ModularContent;
   onInsertImage: () => void;
+  onOpenPreview: () => void;
   onOpenSettings: (tab: string) => void;
   onOpenSaveModal: () => void;
 }) {
@@ -59,12 +66,23 @@ function ModularToolbar({
         </Badge>
       </Group>
       <Group gap="xs" wrap="wrap">
-        <Button type="button" size="xs" variant="default" onClick={onInsertImage}>
+        <ModularCompliancePopover content={parsed} />
+        <Button
+          type="button"
+          size="sm"
+          variant="filled"
+          color="teal"
+          data-testid="modular-live-preview-btn"
+          onClick={onOpenPreview}
+        >
+          实时预览
+        </Button>
+        <Button type="button" size="sm" variant="default" onClick={onInsertImage}>
           + R2 Image
         </Button>
         <Button
           type="button"
-          size="xs"
+          size="sm"
           variant="light"
           data-testid="modular-settings-drawer-btn"
           onClick={() => onOpenSettings("templates")}
@@ -73,7 +91,7 @@ function ModularToolbar({
         </Button>
         <Button
           type="button"
-          size="xs"
+          size="sm"
           variant="light"
           color="teal"
           data-testid="modular-advanced-drawer-btn"
@@ -81,7 +99,7 @@ function ModularToolbar({
         >
           浮动块与追踪
         </Button>
-        <Button type="button" size="xs" variant="subtle" onClick={onOpenSaveModal}>
+        <Button type="button" size="sm" variant="subtle" onClick={onOpenSaveModal}>
           另存为模板
         </Button>
       </Group>
@@ -220,63 +238,44 @@ function TemplateLoadErrorBanner({ error }: { error: string | null }) {
   );
 }
 
-export default function ModularTemplateForm({
+function ModularEditorOverlays({
+  previewOpen,
+  onClosePreview,
+  settingsDrawerOpen,
+  onCloseSettings,
+  settingsTab,
+  onSettingsTabChange,
   templateUrl,
-  modularContentJson,
   onChangeTemplateUrl,
-  onChangeModularContentJson,
+  st,
+  saveModal,
+  saveSlot,
 }: {
+  previewOpen: boolean;
+  onClosePreview: () => void;
+  settingsDrawerOpen: boolean;
+  onCloseSettings: () => void;
+  settingsTab: string | null;
+  onSettingsTabChange: (tab: string | null) => void;
   templateUrl: string;
-  modularContentJson: string;
   onChangeTemplateUrl: (next: string) => void;
-  onChangeModularContentJson: (next: string) => void;
+  st: ReturnType<typeof useModularTemplateState>;
+  saveModal: ReturnType<typeof useSaveModalState>;
+  saveSlot: ReactNode;
 }) {
-  const saveModal = useSaveModalState();
-  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<string | null>("templates");
-  const st = useModularTemplateState(modularContentJson, onChangeTemplateUrl, onChangeModularContentJson);
-  const activeThemeMeta = THEME_CATALOG.find((th) => th.id === st.parsed.theme);
-  const saveSlot = (
-    <SaveTemplateModalSlot
-      opened={saveModal.open}
-      onClose={saveModal.close}
-      theme={st.parsed.theme}
-      templateUrl={templateUrl}
-      parsed={st.parsed}
-      onSaved={(tpl) => st.setSavedTemplates((prev) => [tpl, ...prev])}
-    />
-  );
-
   return (
-    <Paper withBorder p="sm" radius="md" data-testid="modular-template-form">
-      <Stack gap="xs">
-        <ModularToolbar
-          themeName={activeThemeMeta?.name ?? st.parsed.theme}
-          accentColor={activeThemeMeta?.accentColor}
-          blockCount={st.parsed.blocks?.length ?? 0}
-          onInsertImage={st.handleToolbarInsertImage}
-          onOpenSettings={(tab) => {
-            setSettingsTab(tab);
-            setSettingsDrawerOpen(true);
-          }}
-          onOpenSaveModal={saveModal.openFromToolbar}
-        />
-        <TemplateLoadErrorBanner error={st.templateLoadError} />
-        <Suspense fallback={PUCK_LOADING_FALLBACK}>
-          <LazyPuckModularEditor
-            puckKey={st.puckKey}
-            data={st.puckData}
-            theme={st.parsed.theme}
-            onChangeData={(nextData: Data) => st.commit(puckDataToModularContent(nextData, st.parsed))}
-            onPickImage={(cb) => st.setMediaCallback(() => cb)}
-          />
-        </Suspense>
-      </Stack>
+    <>
+      <ModularLivePreviewModal
+        opened={previewOpen}
+        onClose={onClosePreview}
+        content={st.parsed}
+        onChangeTheme={(theme) => st.commit({ ...st.parsed, theme }, true)}
+      />
       <ModularSettingsDrawer
         opened={settingsDrawerOpen}
         tab={settingsTab}
-        onClose={() => setSettingsDrawerOpen(false)}
-        onTabChange={setSettingsTab}
+        onClose={onCloseSettings}
+        onTabChange={onSettingsTabChange}
         presetOptions={st.presetOptions}
         parsed={st.parsed}
         templateUrl={templateUrl}
@@ -295,6 +294,80 @@ export default function ModularTemplateForm({
           st.mediaCallback?.(url);
           st.setMediaCallback(null);
         }}
+      />
+    </>
+  );
+}
+
+export default function ModularTemplateForm({
+  templateUrl,
+  modularContentJson,
+  onChangeTemplateUrl,
+  onChangeModularContentJson,
+}: {
+  templateUrl: string;
+  modularContentJson: string;
+  onChangeTemplateUrl: (next: string) => void;
+  onChangeModularContentJson: (next: string) => void;
+}) {
+  const saveModal = useSaveModalState();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string | null>("templates");
+  const st = useModularTemplateState(modularContentJson, onChangeTemplateUrl, onChangeModularContentJson);
+  const activeThemeMeta = THEME_CATALOG.find((th) => th.id === st.parsed.theme);
+  const blockCount = st.parsed.blocks?.length ?? 0;
+  const saveSlot = (
+    <SaveTemplateModalSlot
+      opened={saveModal.open}
+      onClose={saveModal.close}
+      theme={st.parsed.theme}
+      templateUrl={templateUrl}
+      parsed={st.parsed}
+      onSaved={(tpl) => st.setSavedTemplates((prev) => [tpl, ...prev])}
+    />
+  );
+
+  return (
+    <Paper withBorder p="sm" radius="md" data-testid="modular-template-form">
+      <Stack gap="xs">
+        <ModularToolbar
+          themeName={activeThemeMeta?.name ?? st.parsed.theme}
+          accentColor={activeThemeMeta?.accentColor}
+          blockCount={blockCount}
+          parsed={st.parsed}
+          onInsertImage={st.handleToolbarInsertImage}
+          onOpenPreview={() => setPreviewOpen(true)}
+          onOpenSettings={(tab) => {
+            setSettingsTab(tab);
+            setSettingsDrawerOpen(true);
+          }}
+          onOpenSaveModal={saveModal.openFromToolbar}
+        />
+        <TemplateLoadErrorBanner error={st.templateLoadError} />
+        {blockCount === 0 && <ModularQuickstartBar onApplyPreset={st.applyPresetOrSaved} />}
+        <Suspense fallback={PUCK_LOADING_FALLBACK}>
+          <LazyPuckModularEditor
+            puckKey={st.puckKey}
+            data={st.puckData}
+            theme={st.parsed.theme}
+            onChangeData={(nextData: Data) => st.commit(puckDataToModularContent(nextData, st.parsed))}
+            onPickImage={(cb) => st.setMediaCallback(() => cb)}
+          />
+        </Suspense>
+      </Stack>
+      <ModularEditorOverlays
+        previewOpen={previewOpen}
+        onClosePreview={() => setPreviewOpen(false)}
+        settingsDrawerOpen={settingsDrawerOpen}
+        onCloseSettings={() => setSettingsDrawerOpen(false)}
+        settingsTab={settingsTab}
+        onSettingsTabChange={setSettingsTab}
+        templateUrl={templateUrl}
+        onChangeTemplateUrl={onChangeTemplateUrl}
+        st={st}
+        saveModal={saveModal}
+        saveSlot={saveSlot}
       />
     </Paper>
   );

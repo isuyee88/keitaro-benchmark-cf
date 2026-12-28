@@ -665,9 +665,10 @@ describe("#1185 ModularSettingsPanels / ModularTemplateForm：共享 Modal/Drawe
     }
   });
 
-  it("模板表单两个 Select 走 StackedSelect（不再手写 popupZIndex/裸 Select）", () => {
+  it("模板表单 Select 走 StackedSelect，皮肤选择用可视化色卡网格（不再手写 popupZIndex/裸 Select）", () => {
     expect(drawer).toContain('from "./StackedSelect"');
-    expect((drawer.match(/<StackedSelect/g) ?? []).length).toBe(2);
+    expect((drawer.match(/<StackedSelect/g) ?? []).length).toBeGreaterThanOrEqual(1);
+    expect(drawer).toContain("<ModularThemeSwatchGrid");
     expect(form).not.toContain("popupZIndex");
     expect(drawer).not.toContain("popupZIndex");
     expect(form).not.toMatch(/import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*"@mantine\/core"/);

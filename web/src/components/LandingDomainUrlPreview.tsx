@@ -59,9 +59,20 @@ export default function LandingDomainUrlPreview({
     >
       <span className="text-[var(--tc-muted)]">Access URL:</span>
       <code className="font-mono text-xs break-all">{previewUrl}</code>
-      <UnstyledButton type="button" onClick={copy} className="tc-link ml-auto text-xs">
-        {copied ? "Copied" : "Copy"}
-      </UnstyledButton>
+      <div className="ml-auto flex items-center gap-3">
+        <a
+          href={previewUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="landing-domain-url-open"
+          className="tc-link text-xs"
+        >
+          Open ↗
+        </a>
+        <UnstyledButton type="button" onClick={copy} className="tc-link text-xs">
+          {copied ? "Copied" : "Copy"}
+        </UnstyledButton>
+      </div>
     </div>
   );
 }
