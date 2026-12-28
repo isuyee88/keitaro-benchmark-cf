@@ -24,6 +24,8 @@ describe("#465 per-landing LP metrics read", () => {
       offer: "offer_visit",
       probePrefix: "probe:%",
     });
+    expect(query.query).toContain("SELECT blob6,");
+    expect(query.query).not.toContain("blob6 AS landingId");
     expect(query.query).toMatch(/SUM\(CASE WHEN blob2 = \$landing THEN 1 ELSE 0 END\) AS lpViews/);
     expect(query.query).toMatch(/SUM\(CASE WHEN blob2 = \$offer AND double2 = 1 THEN 1 ELSE 0 END\) AS lpClicks/);
     expect(query.query).toMatch(/blob12 NOT LIKE \$probePrefix/);
@@ -59,8 +61,8 @@ describe("#465 per-landing LP metrics read", () => {
     expect(
       decodeProgressionLandingRows(
         envelope([
-          { landingId: "7", lpViews: "4", lpClicks: "2" },
-          { landingId: "8", lpViews: "0", lpClicks: "0" },
+          { blob6: "7", lpViews: "4", lpClicks: "2" },
+          { blob6: "8", lpViews: "0", lpClicks: "0" },
         ]),
       ),
     ).toEqual([
@@ -73,10 +75,10 @@ describe("#465 per-landing LP metrics read", () => {
       decodeProgressionLandingRows(
         envelope([
           { landingId: "1", lpViews: "2", lpClicks: "1" },
-          { landingId: "", lpViews: "2", lpClicks: "1" },
-          { landingId: "2", lpViews: "2", lpClicks: "9" }, // CTR 450 is allowed
-          { landingId: "3", lpViews: "junk", lpClicks: "1" },
-          { landingId: null, lpViews: "1", lpClicks: "1" },
+          { blob6: "", lpViews: "2", lpClicks: "1" },
+          { blob6: "2", lpViews: "2", lpClicks: "9" }, // CTR 450 is allowed
+          { blob6: "3", lpViews: "junk", lpClicks: "1" },
+          { blob6: null, lpViews: "1", lpClicks: "1" },
           { landingId: undefined, lpViews: "1", lpClicks: "1" },
           "not-a-row",
         ]),
@@ -92,7 +94,7 @@ describe("#465 per-landing LP metrics read", () => {
   });
 
   it("reads via binding with timeout and surfaces binding/query failures", async () => {
-    const ready = { data: [{ landingId: "7", lpViews: 2, lpClicks: 1 }], rows: 1, statistics: {} };
+    const ready = { data: [{ blob6: "7", lpViews: 2, lpClicks: 1 }], rows: 1, statistics: {} };
     const sql = { query: vi.fn().mockResolvedValue(ready) } as unknown as AnalyticsSQLBinding;
     const result = await readProgressionLandingMetrics(sql, "production", since, { untilISO: until });
     expect(result).toEqual({
