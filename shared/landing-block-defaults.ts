@@ -4,6 +4,7 @@
  */
 import type { ModularBlock, ModularBlockType } from "./landing-modular";
 import { DEFAULT_SMART_FORM_CONFIG } from "./smart-form-schema";
+import { DEFAULT_QUIZ_CONFIG } from "./quiz-runtime";
 
 export const DEFAULT_COMPLIANCE_POLICIES = [
   {
@@ -157,13 +158,13 @@ const BLOCK_DEFAULTS: Record<ModularBlockType, Record<string, unknown>> = {
     html: "<h2>How to Evaluate Real-World Value</h2><p>Our testing methodology evaluates sustained speed, transparent intro vs. renewal pricing, and verified support response times before ranking any provider.</p>",
   },
   quiz: {
-    heading: "Find Your Best Match in 15 Seconds",
-    question: "What is your #1 priority right now?",
-    options: ["Lowest Introductory Price", "Fastest Performance", "Best Beginner Setup"],
-    resultTitle: "Recommended Match: #1 Top Pick",
-    resultSubtitle: "Based on your priority, here is our highest-rated match with verified pricing and refund terms.",
-    ctaText: "View Matched Plan",
-    ctaUrl: "{target}",
+    heading: DEFAULT_QUIZ_CONFIG.heading,
+    showProgress: DEFAULT_QUIZ_CONFIG.showProgress,
+    matchingDelayMs: DEFAULT_QUIZ_CONFIG.matchingDelayMs,
+    matchingText: DEFAULT_QUIZ_CONFIG.matchingText,
+    trackParam: DEFAULT_QUIZ_CONFIG.trackParam,
+    steps: DEFAULT_QUIZ_CONFIG.steps,
+    results: DEFAULT_QUIZ_CONFIG.results,
   },
   smart_form: {
     title: DEFAULT_SMART_FORM_CONFIG.title,

@@ -44,11 +44,11 @@ export const INTERACTIVE_LANDING_PRESETS: readonly BuiltinPreset[] = [
           label: "Start",
           anchorId: "start",
           props: {
-            badge: "15-SECOND PLAN MATCHER",
+            badge: "30-SECOND PLAN MATCHER",
             title: "Find the Right Plan for Your Device & Budget",
             subtitle:
-              "Answer one quick question to filter by price, speed, or beginner ease—with transparent trial and renewal terms.",
-            ctaText: "Take 15-Second Quiz ↓",
+              "Answer 3 quick questions to match the right tier by speed, devices, and budget—with transparent trial and renewal terms.",
+            ctaText: "Start 3-Step Quiz ↓",
             ctaUrl: "#plan-quiz",
           },
         }),
