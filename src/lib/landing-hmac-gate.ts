@@ -41,6 +41,8 @@ export interface LandingGateTokenPayload {
 export interface LandingSessionPayload {
   lid: string;
   clk?: string;
+  scope?: "landing" | "domain";
+  host?: string;
   iat: number;
   exp: number;
 }
@@ -185,15 +187,25 @@ export async function consumeGateJti(kv: KVNamespace | undefined, jti: string, t
 
 export async function mintLandingSessionCookie(
   env: Partial<Env> | undefined,
-  opts: { landingId: string; clickId?: string; ttlSec?: number; isHttps?: boolean; nowSec?: number },
+  opts: {
+    landingId: string;
+    clickId?: string;
+    scope?: "landing" | "domain";
+    host?: string;
+    ttlSec?: number;
+    isHttps?: boolean;
+    nowSec?: number;
+  },
 ): Promise<string | null> {
   const secrets = resolveGateSecrets(env);
   if (!secrets.length) return null;
   const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000);
   const ttl = clampGateTtl(opts.ttlSec);
+  const cleanHost = opts.host?.trim().toLowerCase();
   const payload: LandingSessionPayload = {
     lid: String(opts.landingId),
     ...(opts.clickId ? { clk: String(opts.clickId) } : {}),
+    ...(opts.scope === "domain" && cleanHost ? { scope: "domain", host: cleanHost } : {}),
     iat: nowSec,
     exp: nowSec + ttl,
   };
@@ -220,6 +232,12 @@ function readCookieValue(cookieHeader: string | null, name: string): string | nu
   return null;
 }
 
+function matchesSessionScope(payload: LandingSessionPayload, expectedLandingId: string, requestUrl: string): boolean {
+  if (String(payload.lid) === String(expectedLandingId)) return true;
+  const reqHost = new URL(requestUrl).hostname.toLowerCase();
+  return payload.scope === "domain" && Boolean(payload.host) && payload.host === reqHost;
+}
+
 export async function verifyLandingSessionCookie(
   env: Partial<Env> | undefined,
   request: Request,
@@ -230,19 +248,16 @@ export async function verifyLandingSessionCookie(
   if (!rawCookie || !rawCookie.includes(".")) return { valid: false };
   const secrets = resolveGateSecrets(env);
   if (!secrets.length) return { valid: false };
-  const [encoded, sig] = rawCookie.split(".");
+  const parts = rawCookie.split(".");
+  if (parts.length !== 2) return { valid: false };
+  const [encoded, sig] = parts;
   if (!encoded || !sig || !(await verifyHmacWithSecrets(secrets, `sess:${encoded}`, sig))) return { valid: false };
   const bytes = fromBase64Url(encoded);
   if (!bytes) return { valid: false };
   try {
     const payload = JSON.parse(decoder.decode(bytes)) as LandingSessionPayload;
-    if (
-      String(payload?.lid) !== String(expectedLandingId) ||
-      typeof payload.exp !== "number" ||
-      payload.exp <= nowSec
-    ) {
-      return { valid: false };
-    }
+    if (typeof payload?.exp !== "number" || payload.exp <= nowSec) return { valid: false };
+    if (!matchesSessionScope(payload, expectedLandingId, request.url)) return { valid: false };
     return { valid: true, clickId: payload.clk };
   } catch {
     return { valid: false };
@@ -280,7 +295,42 @@ export function buildGateBlockResponse(policy: LandingGatePolicy): Response {
   });
 }
 
-/** 边缘统一门禁评估：验证 __lp_sess Cookie（或一次性 Header 令牌），预加载/HEAD 不核销 jti。 */
+async function tryWashUrlGateToken(
+  env: Partial<Env> | undefined,
+  policy: LandingGatePolicy,
+  request: Request,
+): Promise<Response | null> {
+  if (request.method !== "GET") return null;
+  const parsedUrl = new URL(request.url);
+  const urlToken = parsedUrl.searchParams.get("_lp_gate");
+  if (!urlToken) return null;
+  const verified = await verifyLandingGateToken(env, urlToken, policy.landingId);
+  if (!verified.ok) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const remainingTtl = Math.max(MIN_GATE_TTL_SEC, verified.payload.exp - nowSec);
+  const ttl = clampGateTtl(policy.gate_ttl_seconds);
+  const consumed = await consumeGateJti(env?.DOMAIN_CONFIG_CACHE, verified.payload.jti, remainingTtl);
+  if (!consumed) return null;
+  const setCookie = await mintLandingSessionCookie(env, {
+    landingId: policy.landingId,
+    clickId: verified.payload.clk,
+    scope: "domain",
+    host: parsedUrl.hostname,
+    ttlSec: ttl,
+    isHttps: parsedUrl.protocol === "https:",
+  });
+  parsedUrl.searchParams.delete("_lp_gate");
+  const headers: Record<string, string> = {
+    "Cache-Control": "private, no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    Location: parsedUrl.toString(),
+  };
+  if (setCookie) headers["Set-Cookie"] = setCookie;
+  return new Response(null, { status: 302, headers });
+}
+
+/** 边缘统一门禁评估：验证 __lp_sess Cookie、?_lp_gate= URL 一次性洗参数或 Header 令牌，预加载/HEAD 不核销 jti。 */
 export async function evaluateLandingGate(
   env: Partial<Env> | undefined,
   policy: LandingGatePolicy,
@@ -295,6 +345,9 @@ export async function evaluateLandingGate(
     return { allow: false, response: buildGateBlockResponse(policy) };
   }
 
+  const washed = await tryWashUrlGateToken(env, policy, request);
+  if (washed) return { allow: false, response: washed };
+
   const headerToken = request.headers.get("x-lp-gate-token");
   if (headerToken) {
     const verified = await verifyLandingGateToken(env, headerToken, policy.landingId);
@@ -302,12 +355,14 @@ export async function evaluateLandingGate(
       const ttl = clampGateTtl(policy.gate_ttl_seconds);
       const consumed = await consumeGateJti(env?.DOMAIN_CONFIG_CACHE, verified.payload.jti, ttl);
       if (consumed) {
-        const isHttps = new URL(request.url).protocol === "https:";
+        const parsedUrl = new URL(request.url);
         const setCookie = await mintLandingSessionCookie(env, {
           landingId: policy.landingId,
           clickId: verified.payload.clk,
+          scope: "domain",
+          host: parsedUrl.hostname,
           ttlSec: ttl,
-          isHttps,
+          isHttps: parsedUrl.protocol === "https:",
         });
         return { allow: true, clickId: verified.payload.clk, ...(setCookie ? { setCookie } : {}) };
       }

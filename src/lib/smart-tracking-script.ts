@@ -52,6 +52,7 @@ function buildCompactRules() {
 
 export interface SmartTrackingScriptOptions {
   defaultClickId?: string;
+  ctaSig?: string;
 }
 
 function buildSmartTrackerConfig(tracking: Partial<TrackingConfig> | undefined, options: SmartTrackingScriptOptions) {
@@ -63,6 +64,7 @@ function buildSmartTrackerConfig(tracking: Partial<TrackingConfig> | undefined, 
     selector: sanitizeSelector(tracking?.offerLinkSelector),
     beaconUrl: sanitizeBeaconUrl(tracking?.beaconEndpoint),
     defaultClickId: (options.defaultClickId ?? "").trim(),
+    ctaSig: (options.ctaSig ?? "").trim(),
     offerIdKeys: OFFER_ID_PARAM_KEYS,
     rules: buildCompactRules(),
   };
@@ -88,7 +90,13 @@ export function renderSmartTrackingScriptHtml(
     "(function(){try{",
     `var C=${payload};`,
     "var SK='__tc_cid';",
+    "var T0=Date.now(),HP=false,MS=0;",
+    "function mp(){HP=true;}",
+    "if(window.addEventListener){window.addEventListener('pointermove',mp,{once:true,passive:true});window.addEventListener('touchstart',mp,{once:true,passive:true});window.addEventListener('keydown',mp,{once:true,passive:true});window.addEventListener('scroll',function(){try{var d=document.documentElement;var h=Math.max(1,(d.scrollHeight||1)-(window.innerHeight||0));var p=Math.min(100,Math.round(((window.scrollY||0)/h)*100));if(p>MS)MS=p;}catch(_){}},{passive:true});}",
+    "function collectBot(){try{var dw=Date.now()-T0;var tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch(_){}var hl=Boolean((window.outerWidth===0&&window.outerHeight===0)||(!navigator.languages||!navigator.languages.length));return {wd:Boolean(navigator.webdriver),hl:hl,tz:tz,vp:(window.innerWidth||0)+'x'+(window.innerHeight||0),dwellMs:dw,scrollPct:MS,hasPointer:HP,fastClick:dw<150};}catch(_){return null;}}",
+    "function getEdge(){return (window.__tcEdge&&typeof window.__tcEdge==='object')?window.__tcEdge:null;}",
     "function getCid(){",
+    "var edge=getEdge();if(edge&&edge.cid)return String(edge.cid);",
     "if(C.defaultClickId)return C.defaultClickId;",
     "var qs=new URLSearchParams(window.location.search||'');",
     "var fromUrl=C.clickIdSource==='uuid'?'':(qs.get('click_id')||qs.get('subid')||qs.get('cid')||qs.get('gclid')||qs.get('fbclid')||qs.get('ttclid')||'');",
@@ -130,7 +138,7 @@ export function renderSmartTrackingScriptHtml(
     "a.setAttribute('href',res.url);",
     "a.setAttribute('data-matched-network',res.match.id);",
     "a.setAttribute('data-subid-param',res.match.param);",
-    "if(emit&&C.beaconUrl){var body=JSON.stringify({click_id:cid,offer_url:res.url,matched_network:res.match.id,subid_param:res.match.param,cta_tag:a.getAttribute('data-lp-cta')||'',ts:Date.now()});",
+    "if(emit&&C.beaconUrl){var edge=getEdge();var sig=C.ctaSig||(edge&&edge.sig)||'';var body=JSON.stringify({click_id:cid,sig:sig,offer_url:res.url,matched_network:res.match.id,subid_param:res.match.param,cta_tag:a.getAttribute('data-lp-cta')||'',bot:collectBot(),ts:Date.now()});",
     "if(navigator.sendBeacon)navigator.sendBeacon(C.beaconUrl,body);else if(window.fetch)fetch(C.beaconUrl,{method:'POST',body:body,keepalive:true});}",
     "return res;}",
     "var cid=getCid();",
