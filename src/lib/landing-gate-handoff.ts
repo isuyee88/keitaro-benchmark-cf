@@ -45,6 +45,7 @@ export async function buildGateHandoffResponse(
     campaignId?: string;
     clickId?: string;
     ttlSec?: number;
+    crossOriginMode?: "trampoline" | "url_wash";
   },
 ): Promise<Response | null> {
   const ttl = clampGateTtl(opts.ttlSec);
@@ -60,6 +61,8 @@ export async function buildGateHandoffResponse(
     const cookie = await mintLandingSessionCookie(env, {
       landingId: opts.landingId,
       clickId: opts.clickId,
+      scope: "domain",
+      host: target.hostname,
       ttlSec: ttl,
       isHttps,
     });
@@ -77,6 +80,13 @@ export async function buildGateHandoffResponse(
     ttlSec: ttl,
   });
   if (!token) return null;
+  if (opts.crossOriginMode === "url_wash") {
+    target.searchParams.set("_lp_gate", token);
+    return new Response(null, {
+      status: 302,
+      headers: { ...baseHeaders, Location: target.toString() },
+    });
+  }
   const handoffEndpoint = `${target.origin}/lp-gate/enter`;
   const html = buildCrossOriginGateTrampolineHtml(handoffEndpoint, target.toString(), token);
   return new Response(html, {

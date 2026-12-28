@@ -285,4 +285,65 @@ describe("Phase 3: landing-hmac-gate", () => {
     );
     expect(allowed.status).toBe(303);
   });
+
+  it("GET ?_lp_gate=<token> 核销 jti、种同域 __lp_sess 并 302 洗掉 URL 参数；预加载不消耗且同域 B 页直通", async () => {
+    const kv = memoryKv();
+    const env = { ...TEST_ENV, DOMAIN_CONFIG_CACHE: kv } as Env;
+    const token = await mintLandingGateToken(env, { landingId: "42", clickId: "clk-wash", ttlSec: 300 });
+    const gatedUrl = `https://brand-lp.example/lp/a?gclid=G9&_lp_gate=${encodeURIComponent(token!)}`;
+    const policyA = { landingId: "42", gate_enabled: 1, gate_mode: "hmac_cookie", gate_block_action: "403" };
+
+    // 1. Prefetch/HEAD 不得消耗一次性 jti
+    const prefetchRes = await evaluateLandingGate(
+      env,
+      policyA,
+      new Request(gatedUrl, { method: "HEAD", headers: { "User-Agent": "Mozilla/5.0" } }),
+    );
+    expect(prefetchRes.allow).toBe(false);
+
+    // 2. 真人 GET 命中 ?_lp_gate= → 302 洗掉参数并种同域 __lp_sess Cookie
+    const wash = await evaluateLandingGate(
+      env,
+      policyA,
+      new Request(gatedUrl, { method: "GET", headers: { "User-Agent": "Mozilla/5.0" } }),
+    );
+    expect(wash.allow).toBe(false);
+    if (!wash.allow) {
+      expect(wash.response.status).toBe(302);
+      expect(wash.response.headers.get("Location")).toBe("https://brand-lp.example/lp/a?gclid=G9");
+      const setCookie = wash.response.headers.get("Set-Cookie") ?? "";
+      expect(setCookie).toContain("__lp_sess=");
+
+      // 3. 同一令牌二次重放必须拦截
+      const replay = await evaluateLandingGate(
+        env,
+        policyA,
+        new Request(gatedUrl, { method: "GET", headers: { "User-Agent": "Mozilla/5.0" } }),
+      );
+      expect(replay.allow).toBe(false);
+      if (!replay.allow) expect(replay.response.status).toBe(403);
+
+      // 4. 携带同域 __lp_sess 访问同域另一个开启门禁的着陆页 B（id=99）直接放行
+      const cookiePair = setCookie.split(";")[0];
+      const hopB = await evaluateLandingGate(
+        env,
+        { landingId: "99", gate_enabled: 1, gate_mode: "hmac_cookie", gate_block_action: "403" },
+        new Request("https://brand-lp.example/lp/b", {
+          headers: { "User-Agent": "Mozilla/5.0", Cookie: cookiePair },
+        }),
+      );
+      expect(hopB.allow).toBe(true);
+      if (hopB.allow) expect(hopB.clickId).toBe("clk-wash");
+
+      // 5. 跨不同域名不得复用该 __lp_sess
+      const otherHost = await evaluateLandingGate(
+        env,
+        { landingId: "99", gate_enabled: 1, gate_mode: "hmac_cookie", gate_block_action: "403" },
+        new Request("https://other-host.example/lp/b", {
+          headers: { "User-Agent": "Mozilla/5.0", Cookie: cookiePair },
+        }),
+      );
+      expect(otherHost.allow).toBe(false);
+    }
+  });
 });
