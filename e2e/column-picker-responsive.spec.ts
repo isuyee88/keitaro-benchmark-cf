@@ -37,10 +37,22 @@ for (const path of [
     const checkbox = panel.getByRole("checkbox").first();
     for (const width of [390, 768, 320]) {
       await page.setViewportSize({ width, height: 844 });
+      let prevBox: { x: number; y: number; width: number; height: number } | null = null;
       await expect
         .poll(async () => {
           const box = await panel.boundingBox();
-          return Boolean(box && box.x >= 15 && box.x + box.width <= width - 15);
+          if (!box || box.x < 15 || box.x + box.width > width - 15) {
+            prevBox = null;
+            return false;
+          }
+          const settled =
+            prevBox !== null &&
+            Math.abs(box.x - prevBox.x) < 1 &&
+            Math.abs(box.y - prevBox.y) < 1 &&
+            Math.abs(box.width - prevBox.width) < 1 &&
+            Math.abs(box.height - prevBox.height) < 1;
+          prevBox = box;
+          return settled;
         })
         .toBe(true);
       const wasChecked = await checkbox.isChecked();
