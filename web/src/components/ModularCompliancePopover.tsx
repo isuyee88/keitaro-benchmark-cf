@@ -1,11 +1,13 @@
 /**
  * @module web/src/components/ModularCompliancePopover
  * Live ad-platform compliance audit badge & popover inside the Puck modular toolbar.
+ * Uses DialogDepth / popupZIndex / useEscapeLayer so it never renders behind parent modals.
  */
-import { useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Badge, Button, Group, Popover, ScrollArea, Stack, Text } from "@mantine/core";
 import type { ModularContent } from "../../../shared/landing-modular";
 import { auditModularLandingCompliance, type ComplianceFinding } from "../../../shared/landing-presets";
+import { DialogDepth, popupZIndex, useEscapeLayer } from "../lib/dialog-layer";
 
 function FindingRow({ item }: { item: ComplianceFinding }) {
   const isBlocker = item.severity === "blocker";
@@ -30,6 +32,8 @@ function FindingRow({ item }: { item: ComplianceFinding }) {
 }
 
 export default function ModularCompliancePopover({ content }: { content: ModularContent }) {
+  const depth = useContext(DialogDepth);
+  const [opened, setOpened] = useState(false);
   const report = useMemo(() => auditModularLandingCompliance(content), [content]);
   const blockers = report.blockers.length;
   const warnings = report.warnings.length;
@@ -41,10 +45,28 @@ export default function ModularCompliancePopover({ content }: { content: Modular
         ? `过审体检 ${report.score}分 · ${warnings}建议`
         : `过审体检 ${report.score}分 · 通过`;
 
+  useEscapeLayer(() => setOpened(false), opened);
+
   return (
-    <Popover width={380} position="bottom-end" withArrow shadow="md">
+    <Popover
+      opened={opened}
+      onChange={setOpened}
+      width={380}
+      position="bottom-end"
+      withArrow
+      shadow="md"
+      zIndex={popupZIndex(depth)}
+      closeOnEscape={false}
+    >
       <Popover.Target>
-        <Button type="button" size="sm" variant="light" color={color} data-testid="modular-compliance-audit-btn">
+        <Button
+          type="button"
+          size="sm"
+          variant="light"
+          color={color}
+          data-testid="modular-compliance-audit-btn"
+          onClick={() => setOpened((o) => !o)}
+        >
           {label}
         </Button>
       </Popover.Target>

@@ -16,16 +16,35 @@ describe("web/src/lib/modular-preview-html", () => {
     expect(html).not.toContain('data-slot="blocks"');
   });
 
-  it("renders dark-fintech theme tokens when switched", () => {
+  it("renders dark-fintech theme tokens and preserves dollar replacement patterns without corruption", () => {
     const content = modularContentSchema.parse({
       theme: "dark-fintech",
-      blocks: [{ id: "b1", type: "hero", enabled: true, props: { title: "Dark Hero" } }],
+      floating: { stickyTocEnabled: true },
+      blocks: [
+        {
+          id: "b1",
+          type: "hero",
+          enabled: true,
+          anchorId: "overview",
+          label: "Overview",
+          props: { title: "Save $$99 & $& Today" },
+        },
+        {
+          id: "b2",
+          type: "faq_accordion",
+          enabled: true,
+          anchorId: "faq",
+          label: "FAQ",
+          props: { title: "FAQ", items: [{ question: "Q1", answer: "A1" }] },
+        },
+      ],
     });
     const html = buildModularPreviewHtml(content);
 
     expect(html).toContain('data-theme="dark-fintech"');
-    expect(html).toContain("Dark Hero");
+    expect(html).toContain("Save $$99 &amp; $&amp; Today");
     expect(html).toContain("--bg:#070b14");
+    expect(html).toContain('href="#overview"');
     expect(html).not.toContain("undefined<script>");
   });
 });
