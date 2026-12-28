@@ -59,9 +59,22 @@ body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-
 .mod-table th,.mod-table td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:left}
 .mod-vs-grid{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;text-align:center}
 .mod-vs-badge{background:var(--badge);color:#fff;font-weight:900;width:44px;height:44px;line-height:44px;border-radius:999px;margin:0 auto}
+.mod-quiz-progress{display:flex;align-items:center;gap:10px;margin:8px 0 14px}
+.mod-quiz-bar{flex:1;height:6px;background:var(--border);border-radius:999px;overflow:hidden}
+.mod-quiz-fill{height:100%;background:var(--accent);transition:width .2s ease}
+.mod-quiz-meta{font-size:12px;color:var(--muted);white-space:nowrap}
+.mod-quiz-q{font-weight:700;margin:0 0 4px}
+.mod-quiz-sub{margin:0 0 10px;font-size:13px;color:var(--muted)}
 .mod-quiz-opts{display:grid;gap:8px;margin-top:12px}
-.mod-quiz-btn{padding:12px 16px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg);font-weight:600;cursor:pointer;text-align:left}
+.mod-quiz-btn{padding:12px 16px;border:1.5px solid var(--border);border-radius:8px;background:var(--bg);color:var(--fg);font-weight:600;cursor:pointer;text-align:left;min-height:44px}
 .mod-quiz-btn:hover{border-color:var(--accent)}
+.mod-quiz-nav{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+.mod-quiz-back,.mod-quiz-retake{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:6px 12px;font-size:13px;cursor:pointer;min-height:36px}
+.mod-quiz-back:hover,.mod-quiz-retake:hover{border-color:var(--accent);color:var(--fg)}
+.mod-quiz-matching{padding:20px 0;text-align:center;color:var(--muted);font-weight:600}
+.mod-quiz-result{margin-top:12px}
+.mod-quiz-badge{display:inline-block;background:var(--accent);color:var(--accent-fg);font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-bottom:8px}
+.mod-quiz-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
 .mod-reviews{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
 .mod-review-card{border:1px solid var(--border);border-radius:8px;padding:12px;font-size:14px}
 .mod-author-box{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;font-size:14px}
