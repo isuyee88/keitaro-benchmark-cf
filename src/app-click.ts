@@ -121,6 +121,8 @@ clickApp.use("*", async (c, next) => {
 });
 
 clickApp.use("*", createHostPolicyMiddleware());
+// Mount `*` legal pages middleware BEFORE specific routes so `routePath(c, -1)` in requestLogger resolves route templates.
+mountLegalPages(clickApp);
 
 clickApp.use("/api/*", async (c, next) => {
   await next();
@@ -165,7 +167,6 @@ clickApp.get("/lp/smart-offer-demo", async (c) =>
     : c.json({ ok: false, status: 404 }, 404),
 );
 clickApp.route("/lp", createLandingSiteRouter());
-mountLegalPages(clickApp);
 clickApp.route(
   "/cta",
   createCtaRouter({
