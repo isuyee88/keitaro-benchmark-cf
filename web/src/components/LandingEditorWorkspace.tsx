@@ -1,8 +1,9 @@
 import { Suspense, lazy, type ReactNode } from "react";
-import { Badge, Button, Tabs } from "@mantine/core";
+import { Button, Tabs } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 import LandingHmacGatePanel from "./LandingHmacGatePanel";
+import LandingMetaSummaryBar from "./LandingMetaSummaryBar";
 import LandingRoutingPanel from "./LandingRoutingPanel";
 
 const ModularTemplateForm = lazy(() => import("./ModularTemplateForm"));
@@ -37,65 +38,6 @@ interface LandingEditorWorkspaceProps {
   redirectOfferLinkNode?: ReactNode;
   linkedRefs?: LandingFlowRefItem[];
   onFormPatch: (patch: Record<string, string | number>) => void;
-}
-
-function LandingMetaSummaryBar({
-  isNew,
-  id,
-  form,
-  metaCollapsed,
-  routingRuleCount,
-  onToggle,
-}: {
-  isNew: boolean;
-  id?: string;
-  form: Record<string, unknown>;
-  metaCollapsed: boolean;
-  routingRuleCount: number;
-  onToggle: () => void;
-}) {
-  const { t } = useTranslation();
-  const titleText = isNew ? t("landingWorkspace.newLanding", "新建 Landing") : `Landing #${id ?? ""}`;
-  const nameText = String(form.name ?? "").trim() || t("landingWorkspace.unnamed", "未命名");
-  const typeText = String(form.type ?? "local");
-  const stateText = String(form.state ?? "active");
-  const campaignId = String(form.campaign_id ?? "").trim();
-
-  return (
-    <div data-testid="landing-meta-header" className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-        <Button type="button" size="xs" variant="subtle" data-testid="landing-meta-toggle-btn" onClick={onToggle}>
-          {metaCollapsed
-            ? t("landingWorkspace.expandSettings", "▾ 展开基础配置与规则")
-            : t("landingWorkspace.collapseSettings", "▴ 收起基础配置与规则")}
-        </Button>
-        <span className="font-medium text-[var(--tc-text)]">{titleText}</span>
-        {metaCollapsed && (
-          <>
-            <span className="text-[var(--tc-muted)]">·</span>
-            <span className="truncate font-medium text-[var(--tc-text)]">{nameText}</span>
-            {campaignId && (
-              <>
-                <span className="text-[var(--tc-muted)]">·</span>
-                <span className="text-xs text-[var(--tc-muted)]">Camp #{campaignId}</span>
-              </>
-            )}
-            <Badge size="xs" variant="light">
-              {typeText}
-            </Badge>
-            <Badge size="xs" variant="light" color={stateText === "active" ? "teal" : "gray"}>
-              {stateText === "active" ? "Active" : stateText}
-            </Badge>
-            {routingRuleCount > 0 && (
-              <Badge size="xs" variant="light" color="blue">
-                {t("landingWorkspace.rulesBadge", "Rules: {{count}}", { count: routingRuleCount })}
-              </Badge>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function LandingRichTabPanel({

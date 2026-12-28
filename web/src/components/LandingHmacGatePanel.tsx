@@ -99,7 +99,7 @@ export default function LandingHmacGatePanel({ form, onFormPatch }: Props) {
 
       <p className="text-xs text-[var(--tc-muted)]">
         {gate.enabled
-          ? "已开启防直访：访客须经 /c/<alias> 自动签发一次性 HMAC-SHA256 令牌并换取 HttpOnly Cookie 后访问；直接打开着陆页将按下方策略拦截（自动放行 HEAD/Prefetch，防 AdSpy 扒站）。"
+          ? "已开启防直访：访客须经 /c/<alias> 302 签发一次性 HMAC-SHA256 令牌（支持同源 1-hop Cookie 与 ?_lp_gate= 清洗重定向）换取域级 HttpOnly __lp_sess 后访问；同域多页漏斗（A→B→C→D）在有效期内免重复拦截，未授权直访按下方策略拦截（自动放行 HEAD/Prefetch，防 AdSpy 扒站）。"
           : "当前允许直接打开 /lp/<alias> 或绑定域路径（适合 SEO、自然流量或直接分享）。付费买量页建议开启门禁保护。"}
       </p>
 
