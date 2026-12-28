@@ -67,7 +67,7 @@ export function buildProgressionLandingQuery(
     params.campaignId = opts.campaignId;
   }
   return {
-    query: `SELECT blob6 AS landingId,
+    query: `SELECT blob6,
   SUM(CASE WHEN blob2 = $landing THEN 1 ELSE 0 END) AS lpViews,
   SUM(CASE WHEN blob2 = $offer AND double2 = 1 THEN 1 ELSE 0 END) AS lpClicks
 FROM events.analyticsEngine."${PROGRESSION_DATASETS[role]}"
@@ -87,8 +87,9 @@ export function decodeProgressionLandingRows(value: unknown): ProgressionLanding
     if (!record(raw)) continue;
     const lpViews = numeric(raw.lpViews);
     const lpClicks = numeric(raw.lpClicks);
-    if (raw.landingId === undefined || raw.landingId === null || lpViews === null || lpClicks === null) continue;
-    const landingId = String(raw.landingId);
+    const rawLandingId = raw.blob6 ?? raw.landingId;
+    if (rawLandingId === undefined || rawLandingId === null || lpViews === null || lpClicks === null) continue;
+    const landingId = String(rawLandingId);
     if (landingId === "") continue;
     // Repeat CTA observations keep lpClicks <= lpViews? No: a single view can produce several
     // CTA clicks, so LP CTR may legitimately exceed 100% (same semantics as progression-report).
