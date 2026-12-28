@@ -195,6 +195,9 @@ app.use("*", async (c, next) => {
 // #147 Host 策略（真实 Host 入口，安全优先）：admin_dashboard 入口 gate / catch_not_found 兜底 /
 // allow_indexing robots / https_only(ssl_redirect)。未命中已登记 tracking 域时完全 passthrough。
 app.use("*", createHostPolicyMiddleware());
+// Universal domain-adaptive legal pages must be mounted as `*` middleware BEFORE specific routes
+// so Hono's `routePath(c, -1)` in requestLogger still resolves the actual route template (e.g. `/c/:token`).
+mountLegalPages(app);
 
 // PERF1 分层缓存兜底：/api/* 与 /c/* 默认 no-store。
 // 报表/财务/归因与管理侧先鉴权，HTTP 一律 no-store；内部 KV 聚合缓存不授予访问权限。
@@ -242,7 +245,6 @@ app.route("/lp-gate", landingGate);
 // 字面量 `{offer}` 交给访客（审计 D8 F1 / P0-4）。
 app.route("/lp/media", createLandingMediaPublicRouter());
 app.route("/lp", createLandingSiteRouter({ demoHandler: renderSmartOfferDemoLanding }));
-mountLegalPages(app);
 app.route(
   "/cta",
   createCtaRouter({
