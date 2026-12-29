@@ -130,6 +130,8 @@ const MIGRATIONS = [
   "0099_cost_writeback_runs.sql",
   // #1746 C2-5：postback_outbox 扩展多渠道出站列（s2s / fb_capi / tiktok_events / ga4_mp），expand-only。
   "0100_postback_outbox_channel.sql",
+  // 解除 placement_stop_loss_rules.platform 旧 CHECK 约束对 oddbytes / trillion 等新平台的阻断（expand-only）。
+  "0101_placement_rule_platform_ext.sql",
 ];
 
 interface SqliteStatement {

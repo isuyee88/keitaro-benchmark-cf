@@ -4,6 +4,12 @@
 import { executeSql, queryAll, queryOne, type DbLike } from "../infra/db";
 import type { AdPlatform } from "./ad-platform-client";
 
+const LEGACY_DB_PLATFORMS = new Set<string>(["", "taboola", "outbrain", "meta", "custom"]);
+
+function toLegacyDbPlatform(platform: AdPlatform): string {
+  return LEGACY_DB_PLATFORMS.has(platform) ? platform : "custom";
+}
+
 export type RuleMode = "dry_run" | "semi_auto" | "auto";
 export type RuleTier = "L1" | "L2" | "L3";
 
@@ -103,7 +109,7 @@ export function mapRuleRow(r: Record<string, unknown>): PlacementStopLossRule {
     l3DefaultPayout: num(r.l3_default_payout, 30),
     l3MinAgeHours: num(r.l3_min_age_hours, 0),
     cooldownMs: num(r.cooldown_ms, 6 * 3_600_000),
-    platform: String(r.platform ?? "") as AdPlatform,
+    platform: String(r.platform_ext ?? r.platform ?? "") as AdPlatform,
   };
 }
 
@@ -178,8 +184,8 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       campaign_id, enabled, mode,
       l1_min_clicks, l1_max_avg_dwell_ms, l1_min_interactive_rate, l1_require_zero_lp_ctr,
       l2_min_clicks, l2_min_scroll_rate, l2_lp_ctr_ratio_below_avg, l2_action,
-      l3_payout_multiplier, l3_default_payout, l3_min_age_hours, cooldown_ms, platform, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      l3_payout_multiplier, l3_default_payout, l3_min_age_hours, cooldown_ms, platform, platform_ext, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     ON CONFLICT(campaign_id) DO UPDATE SET
       enabled = excluded.enabled,
       mode = excluded.mode,
@@ -196,6 +202,7 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       l3_min_age_hours = excluded.l3_min_age_hours,
       cooldown_ms = excluded.cooldown_ms,
       platform = excluded.platform,
+      platform_ext = excluded.platform_ext,
       updated_at = excluded.updated_at`,
     [
       rule.campaignId,
@@ -213,6 +220,7 @@ export async function upsertPlacementRule(db: DbLike, rule: PlacementStopLossRul
       rule.l3DefaultPayout,
       rule.l3MinAgeHours ?? 0,
       rule.cooldownMs,
+      toLegacyDbPlatform(rule.platform),
       rule.platform,
     ],
   );
