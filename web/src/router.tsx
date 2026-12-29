@@ -73,6 +73,14 @@ const reportExportedRoute = {
   },
 };
 
+const placementsRoute = {
+  path: "placements",
+  lazy: async () => {
+    const { default: Component } = await import("./pages/Placements");
+    return { Component };
+  },
+};
+
 const settingsRoute = {
   path: "settings",
   element: <Navigate to="/settings/main" replace />,
@@ -222,6 +230,7 @@ export const router = createBrowserRouter([
       clickLogLegacyRoute,
       conversionLogRoute,
       reportExportedRoute,
+      placementsRoute,
       campaignsRoute,
       offersRoute,
       landingsRoute,

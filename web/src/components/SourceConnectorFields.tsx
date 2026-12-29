@@ -4,6 +4,7 @@
 // 以及新平台凭据区（client id/secret、app id/secret、refresh token）；已有 3 个平台字段与默认值保持不变。
 import { NativeSelect, PasswordInput, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import type { TrafficSourceConnectorKind } from "../../../shared/source-connectors";
 
 import {
   SourceCredentialFields,
@@ -13,8 +14,7 @@ import {
 } from "./ConnectorSyncPolicyFields";
 import { formatCampaignMapText } from "./SourceCampaignMapEditor";
 
-export type SourceConnectorKind =
-  "trillion" | "activerevenue" | "propellerads" | "taboola" | "outbrain" | "mgid" | "meta" | "tiktok";
+export type SourceConnectorKind = TrafficSourceConnectorKind;
 export type SourceAuthMode = "token" | "client_credentials" | "password" | "oauth";
 export type SyncMode = "manual" | "scheduled";
 export type UpdatePolicy = "upsert" | "preview_only";
@@ -58,7 +58,13 @@ export function isNewSourceKind(kind: SourceConnectorKind): boolean {
 export const DEFAULT_REFS: Record<SourceConnectorKind, Partial<FormState>> = {
   trillion: {
     secretRef: "TRILLION_API_KEY",
-    baseUrl: "https://trillion.com/api.html",
+    baseUrl: "https://www.trillion.com/api.html",
+    usernameRef: "",
+    passwordRef: "",
+  },
+  oddbytes: {
+    secretRef: "ODDBYTES_API_KEY",
+    baseUrl: "https://api.oddbytes.com/?v3=reports",
     usernameRef: "",
     passwordRef: "",
   },
@@ -159,6 +165,7 @@ export function fromConfig(
 
 const KIND_OPTIONS: ReadonlyArray<{ value: SourceConnectorKind; label: string }> = [
   { value: "trillion", label: "Trillion Direct" },
+  { value: "oddbytes", label: "OddBytes (SOAP v3 Reports)" },
   { value: "activerevenue", label: "ActiveRevenue (XmlClickReports)" },
   { value: "propellerads", label: "PropellerAds (SSP v5)" },
   { value: "taboola", label: "Taboola (Backstage)" },

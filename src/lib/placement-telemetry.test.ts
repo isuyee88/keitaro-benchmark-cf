@@ -161,4 +161,51 @@ describe("handlePlacementTelemetryQueue", () => {
     expect(retryBad).not.toHaveBeenCalled();
     expect(retryValid).not.toHaveBeenCalled();
   });
+
+  it("merges single-exit engagement summary (dwell + scroll + lpClick + eventCount) in one upsert", async () => {
+    const { db, upserts } = createMockDb();
+    const res = await ingestPlacementTelemetryBatch(db, [
+      {
+        eventId: "sum-1:pv",
+        clickId: "sum-1",
+        sig: "s1",
+        campaignId: "84",
+        siteId: "dom-999",
+        sourceId: "198",
+        eventType: "pageview",
+        dwellMs: 0,
+        interacted: false,
+        spend: 0,
+        revenue: 0,
+      },
+      {
+        eventId: "sum-1:eng",
+        clickId: "sum-1",
+        sig: "s1",
+        campaignId: "84",
+        siteId: "dom-999",
+        sourceId: "198",
+        eventType: "engagement",
+        dwellMs: 18500,
+        interacted: false,
+        scrolledOffer1: true,
+        lpClicked: true,
+        maxScrollPct: 78,
+        eventCount: 4,
+        spend: 0,
+        revenue: 0,
+      },
+    ]);
+    expect(res).toEqual({ accepted: 2, deduplicated: 0, upserted: 1 });
+    expect(upserts).toHaveLength(1);
+    // params order: campaignId, siteId, sourceId, clicks, uniqueClicks, interactiveVisitors, totalActiveDwellMs, scrollToOffer1Count, lpClicks, ...
+    const p = upserts[0].params;
+    expect(p[0]).toBe("84");
+    expect(p[1]).toBe("dom-999");
+    expect(p[3]).toBe(1); // clicks
+    expect(p[5]).toBe(1); // interactiveVisitors
+    expect(p[6]).toBe(18500); // totalActiveDwellMs
+    expect(p[7]).toBe(1); // scrollToOffer1Count
+    expect(p[8]).toBe(1); // lpClicks
+  });
 });
