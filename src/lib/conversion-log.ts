@@ -190,6 +190,17 @@ SELECT
   c.is_unique     AS isUnique,
   c.created_at    AS createdAt,
   c.click_datetime AS clickDatetime,
+  c.country       AS country,
+  c.device        AS device,
+  c.os            AS os,
+  c.browser       AS browser,
+  c.sub_id_1      AS subId1,
+  c.sub_id_2      AS subId2,
+  c.sub_id_3      AS subId3,
+  c.sub_id_4      AS subId4,
+  c.sub_id_5      AS subId5,
+  c.mobile_operator AS mobileOperator,
+  c.site          AS site,
   ${ATTRIBUTED_SQL} AS attributed,
   CASE WHEN x.click_id IS NOT NULL THEN 'captured' WHEN j.state='captured' THEN 'pending' ELSE COALESCE(j.state,'legacy_unknown') END AS contextState,
   x.captured_at AS contextCapturedAt,
@@ -217,48 +228,56 @@ const s = (v: unknown): string => (v == null ? "" : String(v));
 /** 空 → null；否则 String（可空字段）。 */
 const opt = (v: unknown): string | null => (v == null ? null : String(v));
 
+function resolveRowContext(r: Record<string, unknown>, collecting: boolean) {
+  const rawState: ConversionContextState = ["captured", "pending", "not_linked", "expired", "unavailable"].includes(
+    String(r.contextState),
+  )
+    ? (r.contextState as ConversionContextState)
+    : "legacy_unknown";
+  const fallback = fallbackContextFromConversionRow(r);
+  const useFallback =
+    rawState !== "captured" && fallback.hasAny && (rawState === "legacy_unknown" || rawState === "unavailable");
+  const view = buildConversionContextView(useFallback ? "captured" : rawState, collecting);
+  const parsedSubIds = contextSubIds(r.subIdsJson);
+  return {
+    contextState: view.state,
+    contextAvailability: view.availability,
+    contextStateReason: view.reason,
+    contextCapturedAt: opt(r.contextCapturedAt) ?? (useFallback ? (opt(r.clickDatetime) ?? opt(r.createdAt)) : null),
+    requestContext: mergeContextFallback(contextObject(r.requestContextJson), fallback.requestContext),
+    context: contextObject(r.contextJson),
+    clickDimensions: mergeContextFallback(contextObject(r.clickDimensionsJson), fallback.clickDimensions),
+    subIds: parsedSubIds.length > 0 ? parsedSubIds : fallback.subIds,
+  };
+}
+
 export function mapConversionRows(
   rows: Array<Record<string, unknown>>,
   opts: { collecting?: boolean } = {},
 ): ConversionLogRow[] {
-  return rows.map((r) => {
-    const state: ConversionContextState = ["captured", "pending", "not_linked", "expired", "unavailable"].includes(
-      String(r.contextState),
-    )
-      ? (r.contextState as ConversionContextState)
-      : "legacy_unknown";
-    // #281 隐私开关：collecting=false 表示采集通道当前关闭，非 captured 的一律记「未采集（隐私）」。
-    const view = buildConversionContextView(state, opts.collecting ?? true);
-    return {
-      contextState: view.state,
-      contextAvailability: view.availability,
-      contextStateReason: view.reason,
-      contextCapturedAt: opt(r.contextCapturedAt),
-      clickDatetime: opt(r.clickDatetime),
-      requestContext: contextObject(r.requestContextJson),
-      context: contextObject(r.contextJson),
-      clickDimensions: contextObject(r.clickDimensionsJson),
-      subIds: contextSubIds(r.subIdsJson),
-      id: Number(r.id),
-      conversionId: s(r.conversionId),
-      clickId: s(r.clickId),
-      campaignId: opt(r.campaignId),
-      offerId: opt(r.offerId),
-      flowId: opt(r.flowId),
-      landingId: opt(r.landingId),
-      sourceId: opt(r.sourceId),
-      status: s(r.status),
-      conversionType: s(r.conversionType) || s(r.status),
-      statusRaw: s(r.statusRaw),
-      revenue: Number(r.revenue) || 0,
-      payout: Number(r.payout) || 0,
-      cost: Number(r.cost) || 0,
-      currency: s(r.currency) || "USD",
-      isUnique: Number(r.isUnique) === 1,
-      createdAt: s(r.createdAt),
-      attributed: Number(r.attributed) === 1,
-    };
-  });
+  const collecting = opts.collecting ?? true;
+  return rows.map((r) => ({
+    ...resolveRowContext(r, collecting),
+    clickDatetime: opt(r.clickDatetime),
+    id: Number(r.id),
+    conversionId: s(r.conversionId),
+    clickId: s(r.clickId),
+    campaignId: opt(r.campaignId),
+    offerId: opt(r.offerId),
+    flowId: opt(r.flowId),
+    landingId: opt(r.landingId),
+    sourceId: opt(r.sourceId),
+    status: s(r.status),
+    conversionType: s(r.conversionType) || s(r.status),
+    statusRaw: s(r.statusRaw),
+    revenue: Number(r.revenue) || 0,
+    payout: Number(r.payout) || 0,
+    cost: Number(r.cost) || 0,
+    currency: s(r.currency) || "USD",
+    isUnique: Number(r.isUnique) === 1,
+    createdAt: s(r.createdAt),
+    attributed: Number(r.attributed) === 1,
+  }));
 }
 
 function contextObject(value: unknown): Record<string, ContextValue> {
@@ -293,4 +312,42 @@ function contextSubIds(value: unknown): string[] {
   } catch {
     return [];
   }
+}
+
+function nonEmptyText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+/** 当 DO 原始上下文关闭或不可用时，从 conversions 表已回填的 AE 维度列合成访客上下文。 */
+function fallbackContextFromConversionRow(r: Record<string, unknown>): {
+  hasAny: boolean;
+  clickDimensions: Record<string, ContextValue>;
+  requestContext: Record<string, ContextValue>;
+  subIds: string[];
+} {
+  const clickDimensions: Record<string, ContextValue> = {};
+  for (const key of ["country", "device", "os", "browser"] as const) {
+    const val = nonEmptyText(r[key]);
+    if (val) clickDimensions[key] = val;
+  }
+  const requestContext: Record<string, ContextValue> = {};
+  const mobileOperator = nonEmptyText(r.mobileOperator);
+  const site = nonEmptyText(r.site);
+  if (mobileOperator) requestContext.mobileOperator = mobileOperator;
+  if (site) requestContext.site = site;
+
+  const rawSubs = [r.subId1, r.subId2, r.subId3, r.subId4, r.subId5].map((v) => nonEmptyText(v) ?? "");
+  const hasSubs = rawSubs.some((v) => v.length > 0);
+  const subIds = hasSubs ? [...rawSubs, "", "", "", "", ""] : [];
+  const hasAny = Object.keys(clickDimensions).length > 0 || Object.keys(requestContext).length > 0 || hasSubs;
+  return { hasAny, clickDimensions, requestContext, subIds };
+}
+
+function mergeContextFallback(
+  primary: Record<string, ContextValue>,
+  fallback: Record<string, ContextValue>,
+): Record<string, ContextValue> {
+  if (Object.keys(fallback).length === 0) return primary;
+  if (Object.keys(primary).length === 0) return fallback;
+  return { ...fallback, ...primary };
 }
