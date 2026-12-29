@@ -15,6 +15,7 @@ import { createOfferResponseAsync } from "../../lib/click-response";
 import { campaignOutboundParams, decimalClickCost } from "../../lib/runtime-outbound";
 import { networkOfferOutboundParams } from "../../lib/network-offer-parameters";
 import { rewriteLandingCta } from "../../lib/landing-cta";
+import { injectLandingTelemetryResponse } from "../../lib/landing-telemetry-hook";
 import { applyDomainLegalMacros } from "../../lib/legal-pages";
 import {
   clickPhaseSegments,
@@ -73,7 +74,19 @@ async function buildStandardRedirectOrLanding(args: SignAndBuildArgs, outboundSu
   if (landingHtml) {
     const routeReadyMs = state.elapsedMs();
     const host = header("host") || new URL(state.c.req.url).hostname;
-    const response = rewriteLandingCta(applyDomainLegalMacros(landingHtml, host), targetUrl, offer);
+    const rawResponse = rewriteLandingCta(applyDomainLegalMacros(landingHtml, host), targetUrl, offer);
+    const shouldInjectTelemetry =
+      !state.options.dryRun && ctx.privacyCollectionAllowed && ctx.uniqueness.canCollectClick;
+    const { sub_id_1: subId1, sub_id_2: subId2 } = normalizedInput.canonical;
+    const response = shouldInjectTelemetry
+      ? await injectLandingTelemetryResponse(rawResponse, {
+          secret: state.env.TELEMETRY_SIGNING_SECRET,
+          clickId: ctx.clickId,
+          campaignId: payload.campaignId,
+          sourceId,
+          siteIdFields: { subId1, subId2, source: sourceId },
+        })
+      : rawResponse;
     response.headers.set("Cache-Control", "no-store");
     return { response, targetUrl, routeReadyMs };
   }

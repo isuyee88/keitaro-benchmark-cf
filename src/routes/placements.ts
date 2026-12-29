@@ -4,6 +4,7 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
+import { AD_PLATFORMS } from "../../shared/ad-platforms";
 import type { Env } from "../types";
 import {
   DEFAULT_PLACEMENT_RULE,
@@ -41,7 +42,7 @@ const ruleBodySchema = z.object({
     .min(0)
     .max(7 * 86_400_000)
     .default(DEFAULT_PLACEMENT_RULE.cooldownMs),
-  platform: z.enum(["", "taboola", "outbrain", "meta", "custom"]).default(""),
+  platform: z.enum(AD_PLATFORMS).default(""),
 });
 
 placements.get("/stats", async (c) => {
@@ -84,6 +85,24 @@ placements.put("/rules/:campaignId", async (c) => {
   return c.json({ ok: true, rule });
 });
 
+async function evaluateDryRun(db: Env["DB"], campaignId?: string) {
+  const stats = await listPlacementStats(db, { campaignId, limit: 500 });
+  const baselines = computeCampaignLpCtrBaseline(stats);
+  const resolveRule = await loadEffectivePlacementRuleResolver(db);
+  const matches = [];
+  for (const s of stats) {
+    const m = evaluatePlacementRule(s, baselines.get(s.campaignId) ?? 0, resolveRule(s.campaignId));
+    if (m) matches.push(m);
+  }
+  return { ok: true as const, dryRunMode: true as const, evaluated: stats.length, matches };
+}
+
+placements.get("/evaluate", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const scopedCampaignId = c.req.query("campaignId")?.trim() || undefined;
+  return c.json(await evaluateDryRun(c.env.DB, scopedCampaignId));
+});
+
 placements.post("/evaluate", async (c) => {
   c.header("Cache-Control", "no-store");
   const body = (await c.req.json().catch(() => ({}))) as { campaignId?: string; persist?: boolean };
@@ -92,18 +111,7 @@ placements.post("/evaluate", async (c) => {
     const summary = await runPlacementStopLossCron(c.env, Date.now(), fetch, { campaignId: scopedCampaignId });
     return c.json({ ok: true, dryRunMode: false, ...summary });
   }
-  const stats = await listPlacementStats(c.env.DB, {
-    campaignId: scopedCampaignId,
-    limit: 500,
-  });
-  const baselines = computeCampaignLpCtrBaseline(stats);
-  const resolveRule = await loadEffectivePlacementRuleResolver(c.env.DB);
-  const matches = [];
-  for (const s of stats) {
-    const m = evaluatePlacementRule(s, baselines.get(s.campaignId) ?? 0, resolveRule(s.campaignId));
-    if (m) matches.push(m);
-  }
-  return c.json({ ok: true, dryRunMode: true, evaluated: stats.length, matches });
+  return c.json(await evaluateDryRun(c.env.DB, scopedCampaignId));
 });
 
 placements.get("/audit", async (c) => {

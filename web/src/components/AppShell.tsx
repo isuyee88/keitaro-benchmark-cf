@@ -90,6 +90,7 @@ const NAV: TopLevel[] = [
       { label: "Clicks log", to: "/reports/clicks" },
       { label: "Conversions log", to: "/reports/conversions" },
       { label: "Exported reports", to: "/reports/exported" },
+      { label: "Placements & Stop-Loss", to: "/placements" },
       { label: "Click filtering lists", action: "blacklist" },
     ],
   },

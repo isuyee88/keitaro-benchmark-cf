@@ -6,6 +6,7 @@ import { readKvJson, writeKvJson, type KvLike } from "../../../infra/cache";
 import { createActiveRevenueConnector } from "./adapters/activerevenue";
 import { createMetaConnector } from "./adapters/meta";
 import { createMgidConnector } from "./adapters/mgid";
+import { createOddBytesConnector } from "./adapters/oddbytes";
 import { createOutbrainConnector } from "./adapters/outbrain";
 import { createPropellerAdsConnector } from "./adapters/propellerads";
 import { createTaboolaConnector } from "./adapters/taboola";
@@ -22,6 +23,7 @@ export const SOURCE_CONNECTOR_MAX_ROWS = 5_000;
 
 const CONNECTORS: Record<TrafficSourceConnectorKind, TrafficSourceConnector> = {
   trillion: createTrillionConnector(),
+  oddbytes: createOddBytesConnector(),
   activerevenue: createActiveRevenueConnector(),
   propellerads: createPropellerAdsConnector(),
   taboola: createTaboolaConnector(),

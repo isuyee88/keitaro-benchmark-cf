@@ -144,6 +144,7 @@
 - [superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md](superpowers/plans/2026-12-12-phase1-cross-plane-wiring.md) — Phase 1 跨仓接线契约（Agent Hub / EmDash `/go`）与最小化性能/Workers 额度验证方案
 - [superpowers/specs/2026-12-16-web-performance-rum-design.md](superpowers/specs/2026-12-16-web-performance-rum-design.md) — Web Performance RUM 采集与报表架构设计（Cloudflare GraphQL RUM + 混合 D1/AE 查询）
 - [superpowers/plans/2026-12-16-web-performance-rum-phase1.md](superpowers/plans/2026-12-16-web-performance-rum-phase1.md) — Web Performance RUM Phase 1 实施计划（后端入库、查询聚合与前端报表集成）
+- [superpowers/specs/2026-12-29-landing-telemetry-stoploss-design.md](superpowers/specs/2026-12-29-landing-telemetry-stoploss-design.md) — 着陆页 2 请求极简行为埋点、三层漏斗自动止损（OddBytes / Trillion）与强告警工作台设计
 
 ## 简报与计划（8 篇）
 

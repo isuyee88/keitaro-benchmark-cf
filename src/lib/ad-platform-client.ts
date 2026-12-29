@@ -1,12 +1,14 @@
 /**
  * ad-platform-client.ts —— #1554 外部广告平台媒体位（Site ID）止损执行适配器。
  *
- * 支持 Taboola / Outbrain / Meta / Custom Webhook：
+ * 支持 Taboola / Outbrain / Meta / OddBytes / Trillion / Custom Webhook：
  * - dry_run 或未配置对应平台凭据时绝不发起外部写请求，返回明确状态以便审计日志记录；
  * - 生产调用带 10s 超时与结构化错误透传，不吞异常导致静默漏封。
  */
+import type { AdPlatform } from "../../shared/ad-platforms";
+import { executeOddbytesAction, executeTrillionAction } from "./ad-platform-executors";
 
-export type AdPlatform = "" | "taboola" | "outbrain" | "meta" | "custom";
+export type { AdPlatform };
 
 export interface PlatformActionRequest {
   platform: AdPlatform;
@@ -32,6 +34,12 @@ export interface PlatformCredentials {
   outbrainMarketerId?: string;
   outbrainToken?: string;
   metaAccessToken?: string;
+  oddbytesAccountId?: string;
+  oddbytesUsername?: string;
+  oddbytesPassword?: string;
+  /** 紧凑单变量凭据格式：`accountId:username:password`（与三段变量等价）。 */
+  oddbytesAuth?: string;
+  trillionApiKey?: string;
   customWebhookUrl?: string;
 }
 
@@ -106,7 +114,7 @@ function buildCustomRequest(req: PlatformActionRequest, creds: PlatformCredentia
 }
 
 const PLATFORM_BUILDERS: Record<
-  Exclude<AdPlatform, "">,
+  Exclude<AdPlatform, "" | "oddbytes" | "trillion">,
   (req: PlatformActionRequest, creds: PlatformCredentials) => BuiltPlatformRequest | null
 > = {
   taboola: buildTaboolaRequest,
@@ -128,14 +136,19 @@ export async function executePlatformPlacementAction(
     return { ok: true, status: "platform_unconfigured", platform: req.platform };
   }
 
-  const built = PLATFORM_BUILDERS[req.platform](req, creds);
-  if (!built) {
-    return { ok: false, status: "missing_credentials", platform: req.platform };
-  }
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    if (req.platform === "oddbytes") {
+      return await executeOddbytesAction(req, creds, fetchImpl, controller.signal);
+    }
+    if (req.platform === "trillion") {
+      return await executeTrillionAction(req, creds, fetchImpl, controller.signal);
+    }
+    const built = PLATFORM_BUILDERS[req.platform](req, creds);
+    if (!built) {
+      return { ok: false, status: "missing_credentials", platform: req.platform };
+    }
     const res = await fetchImpl(built.url, {
       method: built.method,
       headers: built.headers,

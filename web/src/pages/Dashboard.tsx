@@ -23,6 +23,7 @@ import { DashboardPanel } from "./dashboard/DashboardPanel";
 import { DashboardChartSkeleton, DashboardKpiSkeleton } from "./dashboard/DashboardSkeletons";
 import { DashboardToolbar } from "./dashboard/DashboardToolbar";
 import { DashboardWebPerfStrip } from "./dashboard/DashboardWebPerfStrip";
+import { PlacementStopLossAlert } from "../components/PlacementStopLossAlert";
 import { useDashboardQueries } from "./dashboard/useDashboardQueries";
 
 /**
@@ -101,6 +102,8 @@ export default function Dashboard() {
         onRefresh={q.refresh}
         onOpenPreferences={() => setPreferencesOpen(true)}
       />
+
+      <PlacementStopLossAlert campaignId={q.campaignId} />
 
       {!preferencesOpen && preferenceState.error && (
         <p role="alert" className="mb-3 text-sm text-[var(--tc-neg)]">

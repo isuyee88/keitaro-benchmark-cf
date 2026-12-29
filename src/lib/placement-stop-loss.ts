@@ -213,6 +213,11 @@ function readPlatformCredentials(env: Env): PlatformCredentials {
     outbrainMarketerId: e.OUTBRAIN_MARKETER_ID,
     outbrainToken: e.OUTBRAIN_ACCESS_TOKEN,
     metaAccessToken: e.META_ACCESS_TOKEN,
+    oddbytesAccountId: e.ODDBYTES_ACCOUNT_ID,
+    oddbytesUsername: e.ODDBYTES_API_USERNAME,
+    oddbytesPassword: e.ODDBYTES_API_PASSWORD,
+    oddbytesAuth: e.ODDBYTES_API_AUTH,
+    trillionApiKey: e.TRILLION_API_KEY,
     customWebhookUrl: e.PLACEMENT_BLOCK_WEBHOOK_URL,
   };
 }

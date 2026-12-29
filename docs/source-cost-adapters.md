@@ -6,11 +6,13 @@
 
 ## 1. 覆盖范围
 
-在既有 3 个适配器（`trillion` / `activerevenue` / `propellerads`）之上新增 5 个**只读**成本适配器
-（`src/modules/sources/connector/adapters/`）：
+在既有 3 个适配器（`trillion` / `activerevenue` / `propellerads`）之上新增 6 个**只读**成本适配器
+（`src/modules/sources/connector/adapters/`），并于 2026-12-29 完成 **Trillion Direct** 与 **OddBytes SOAP v3** 线上实测对齐：
 
 | kind | 文件 | 上报端点 | 鉴权 | 必需 ID | 分页 / 窗口 |
 |---|---|---|---|---|---|
+| `trillion` | `adapters/trillion.ts` | `GET https://www.trillion.com/api.html?mode=report&groupby=day_keyword&from_date=...&to_date=...&type=json`（异步排队自动串行轮询 `mode=report_status`）+ `mode=get_balance` | `Authorization: Bearer <TRILLION_API_KEY>`（**线上已实测**，必须带 `www.`） | 无 | 异步 `limit=1000` 串行翻页，上限 3 页；兼容同步/异步 JSON（PascalCase）与旧版 XML |
+| `oddbytes` | `adapters/oddbytes.ts` | `POST https://api.oddbytes.com/?v3=reports`（SOAP v3 `getDailyTargetsStats`） | 仅需 1 个 API Key（`ODDBYTES_API_KEY`，SOAP Header `AuthenticateRequest/apiKey`，**线上已实测**） | 无 | 严格按日串行拉取（官方单账号串行限制），单次上限 14 天；`targetId` 映射为 `zoneId` |
 | `taboola` | `adapters/taboola.ts` | `GET {base}/backstage/api/1.0/{accountId}/reports/campaign-summary/dimensions/campaign_day_breakdown` | OAuth2 client_credentials（`POST /backstage/oauth/token`）或 Bearer access token | `accountId` | 官方未声明分页；仅当 `recordCount` > 已读行数时尝试 `page`/`page_size`（无新行即停）；上限 3 页 |
 | `outbrain` | `adapters/outbrain.ts` | `GET {base}/reports/marketers/{marketerId}/campaigns/periodic?breakdown=daily` | `OB-TOKEN-V1` 头；缺 token/401 时用 Basic 登录 `GET /login` 换 30 天 token（限 2 次/小时，只调一次） | `marketerId` | campaign `offset`/`limit=500`，上限 3 页；单 campaign 每日明细 ≤500 天 |
 | `mgid` | `adapters/mgid.ts` | `GET {base}/v1/goodhits/clients/{clientId}/statistics-reports` | 静态 32 位 token：`Authorization: Bearer`（无刷新） | `accountId`（client id） | `offset`/`limit=1000`，上限 3 页；单次查询 ≤90 天 → 自动分段 |

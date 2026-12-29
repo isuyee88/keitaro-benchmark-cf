@@ -85,6 +85,7 @@ const SERVICE_EXACT = new Set([
   "/lp-go",
   "/lp-gate",
   "/lp",
+  "/t/e",
   "/__livecfg",
 ]);
 

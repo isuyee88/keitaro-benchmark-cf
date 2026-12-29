@@ -24,6 +24,7 @@ import { visitorCookie, type VisitorBundleStub } from "../../lib/visitor-binding
 import { decimalClickCost } from "../../lib/runtime-outbound";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
 import { clickPhaseSegments, timedClickPhase as timed } from "../../lib/click-telemetry";
+import { injectLandingTelemetryResponse } from "../../lib/landing-telemetry-hook";
 import { captureClickObservation, captureFailedDeliveryParents, loadCurrentParentCampaignIds } from "./context-capture";
 import type { ClickDecisionContext, ClickDecisionInfo, FlowSelectionResult, RuntimeSettings } from "./types";
 
@@ -312,6 +313,34 @@ async function prepareEntryForVersion(
       };
 }
 
+async function maybeInjectV2LandingTelemetry(
+  ctx: ClickDecisionContext,
+  payload: Ct3TokenPayload,
+  selectedFlow: FlowConfig,
+  prepared: PreparedV2Entry,
+): Promise<Response> {
+  if (!prepared.result.ok) throw new Error("unreachable");
+  const finalObserve = prepared.kind !== "v2" || prepared.result.deliveryControls?.observe === true;
+  const result = prepared.result;
+  const shouldInject =
+    Boolean(result.landingId) &&
+    !result.url &&
+    !ctx.state.options.dryRun &&
+    ctx.privacyCollectionAllowed &&
+    ctx.uniqueness.canCollectClick &&
+    selectedFlow.collectClicks !== false &&
+    finalObserve;
+  if (!shouldInject) return result.response;
+  const { sub_id_1: subId1, sub_id_2: subId2 } = ctx.normalizedInput.canonical;
+  return injectLandingTelemetryResponse(result.response, {
+    secret: ctx.state.env.TELEMETRY_SIGNING_SECRET,
+    clickId: ctx.clickId,
+    campaignId: payload.campaignId,
+    sourceId: ctx.sourceId,
+    siteIdFields: { subId1, subId2, source: ctx.sourceId },
+  });
+}
+
 /**
  * Executes version 2 or independent landing/offer flow delivery.
  *
@@ -393,7 +422,8 @@ export async function deliverV2OrIndependentFlow(
       reportDecision,
       markDelivered,
     );
-    return c.newResponse(prepared.result.response.body, prepared.result.response);
+    const finalResponse = await maybeInjectV2LandingTelemetry(ctx, payload, selectedFlow, prepared);
+    return c.newResponse(finalResponse.body, finalResponse);
   } catch (error) {
     await failParents();
     console.error({ event: "delivery_v2_unexpected_error", error: String(error) });

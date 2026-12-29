@@ -8,17 +8,9 @@
  * - fetch 可注入：单测零外网；生产统一 10s 超时 + 有界行数。
  */
 
-export const TRAFFIC_SOURCE_CONNECTOR_KINDS = [
-  "trillion",
-  "activerevenue",
-  "propellerads",
-  "taboola",
-  "outbrain",
-  "mgid",
-  "meta",
-  "tiktok",
-] as const;
-export type TrafficSourceConnectorKind = (typeof TRAFFIC_SOURCE_CONNECTOR_KINDS)[number];
+import { TRAFFIC_SOURCE_CONNECTOR_KINDS, type TrafficSourceConnectorKind } from "../../../../shared/source-connectors";
+
+export { TRAFFIC_SOURCE_CONNECTOR_KINDS, type TrafficSourceConnectorKind };
 
 export type TrafficSourceCapability = "cost" | "balance";
 

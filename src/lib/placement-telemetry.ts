@@ -9,6 +9,9 @@
 import { z } from "zod";
 import { executeBatch, executeSql, prepareStmt, queryOne, type DbLike } from "../infra/db";
 import type { Env } from "../types";
+import { signTelemetryClickId, verifyTelemetryClickId } from "./placement-telemetry-sign";
+
+export { signTelemetryClickId, verifyTelemetryClickId };
 
 export const placementTelemetryEventSchema = z.object({
   eventId: z.string().min(1).max(128),
@@ -20,6 +23,10 @@ export const placementTelemetryEventSchema = z.object({
   eventType: z.enum(["pageview", "engagement", "scroll_offer1", "lp_click", "conversion"]),
   dwellMs: z.number().min(0).max(3_600_000).default(0),
   interacted: z.boolean().default(false),
+  scrolledOffer1: z.boolean().optional(),
+  lpClicked: z.boolean().optional(),
+  maxScrollPct: z.number().min(0).max(100).optional(),
+  eventCount: z.number().int().min(0).max(10_000).optional(),
   spend: z.number().min(0).max(1_000_000).default(0),
   revenue: z.number().min(0).max(1_000_000).default(0),
   payout: z.number().min(0).max(100_000).optional(),
@@ -28,56 +35,6 @@ export const placementTelemetryEventSchema = z.object({
 });
 
 export type PlacementTelemetryEvent = z.infer<typeof placementTelemetryEventSchema>;
-
-async function computeHmacHex(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-  return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length || a.length === 0) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** 对 clickId + campaignId + siteId（可选 exp 过期时间戳）生成 HMAC-SHA256 签名。 */
-export async function signTelemetryClickId(
-  secret: string,
-  clickId: string,
-  campaignId: string,
-  siteId: string,
-  exp?: number,
-): Promise<string> {
-  const payload =
-    exp !== undefined ? `${clickId}:${campaignId}:${siteId}:${exp}` : `${clickId}:${campaignId}:${siteId}`;
-  return computeHmacHex(secret, payload);
-}
-
-/** 常量时间校验遥测事件签名与可选 exp 防重放有效期。 */
-export async function verifyTelemetryClickId(
-  secret: string,
-  clickId: string,
-  campaignId: string,
-  siteId: string,
-  signature: string,
-  exp?: number,
-  nowMs = Date.now(),
-): Promise<boolean> {
-  if (!secret || !signature) return false;
-  if (exp !== undefined && exp < nowMs) return false;
-  const expected = await signTelemetryClickId(secret, clickId, campaignId, siteId, exp);
-  return timingSafeEqual(expected, signature.toLowerCase());
-}
 
 const DEDUP_INSERT_SQL = `INSERT OR IGNORE INTO placement_telemetry_dedup (event_id, campaign_id, site_id, event_type, received_at)
 VALUES (?, ?, ?, ?, ?)`;
@@ -141,6 +98,13 @@ function createEmptyDelta(evt: PlacementTelemetryEvent): PlacementDelta {
   };
 }
 
+function applyEngagementEvent(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
+  delta.totalActiveDwellMs += Math.round(evt.dwellMs);
+  if (evt.interacted || (evt.eventCount ?? 0) > 0) delta.interactiveVisitors += 1;
+  if (evt.scrolledOffer1) delta.scrollToOffer1Count += 1;
+  if (evt.lpClicked) delta.lpClicks += 1;
+}
+
 function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, allowClientSpend = false): void {
   if (evt.sourceId) delta.sourceId = evt.sourceId;
   if (allowClientSpend && evt.spend > 0) delta.spend += evt.spend;
@@ -151,8 +115,7 @@ function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, 
       delta.uniqueClicks += 1;
       break;
     case "engagement":
-      delta.totalActiveDwellMs += Math.round(evt.dwellMs);
-      if (evt.interacted) delta.interactiveVisitors += 1;
+      applyEngagementEvent(delta, evt);
       break;
     case "scroll_offer1":
       delta.scrollToOffer1Count += 1;
@@ -163,8 +126,8 @@ function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, 
     case "conversion":
       delta.conversions += 1;
       delta.revenue += evt.revenue;
-      delta.payoutSample =
-        evt.payout && evt.payout > 0 ? evt.payout : evt.revenue > 0 ? evt.revenue : delta.payoutSample;
+      if (evt.payout && evt.payout > 0) delta.payoutSample = evt.payout;
+      else if (evt.revenue > 0) delta.payoutSample = evt.revenue;
       break;
   }
 }
