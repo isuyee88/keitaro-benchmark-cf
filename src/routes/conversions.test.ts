@@ -210,6 +210,36 @@ describe("conversionLogQuery", () => {
     // 旧行/缺列回退到 status（migration 前数据兼容）
     const [legacy] = mapConversionRows([{ status: "approved" }]);
     expect(legacy.conversionType).toBe("approved");
+    expect(legacy.contextState).toBe("legacy_unknown");
+  });
+
+  it("mapConversionRows 在无 DO 快照时用 conversions 已回填维度合成 captured 上下文（不报 legacy_unknown）", () => {
+    const [row] = mapConversionRows([
+      {
+        id: 366,
+        conversionId: "8216924581403997",
+        clickId: "8498f5b2bf.0my7x1hnw0vs8bsye12",
+        campaignId: "61",
+        status: "approved",
+        contextState: "legacy_unknown",
+        clickDatetime: "2026-12-29T00:10:00.000Z",
+        createdAt: "2026-12-29T00:19:47.665Z",
+        country: "US",
+        device: "desktop",
+        os: "macos",
+        browser: "chrome",
+        subId1: "190609624",
+        subId2: "594a025fc3ec5f2aebd99ff2429b6c07",
+        mobileOperator: "Lockheed Martin Corporation",
+        site: "198",
+      },
+    ]);
+    expect(row.contextState).toBe("captured");
+    expect(row.contextAvailability).toBe("available");
+    expect(row.contextCapturedAt).toBe("2026-12-29T00:10:00.000Z");
+    expect(row.clickDimensions).toEqual({ country: "US", device: "desktop", os: "macos", browser: "chrome" });
+    expect(row.requestContext).toEqual({ mobileOperator: "Lockheed Martin Corporation", site: "198" });
+    expect(row.subIds).toEqual(["190609624", "594a025fc3ec5f2aebd99ff2429b6c07", "", "", "", "", "", "", "", ""]);
   });
 });
 
