@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { AD_PLATFORMS } from "../../shared/ad-platforms";
+import { createTestD1 } from "../lib/testing/sqlite-d1";
 import type { Env } from "../types";
 import { placements } from "./placements";
 
@@ -56,6 +58,7 @@ function createAdminMockDb() {
               l3_min_age_hours: bound[13],
               cooldown_ms: bound[14],
               platform: bound[15],
+              platform_ext: bound[16],
             });
           }
           if (sql.includes("UPDATE placement_stats")) {
@@ -478,5 +481,37 @@ describe("/api/admin/placements routes", () => {
     );
     expect(save0.status).toBe(200);
     expect(((await save0.json()) as { rule: { l3MinAgeHours: number } }).rule.l3MinAgeHours).toBe(0);
+  });
+
+  it("persists every AD_PLATFORMS value including oddbytes and trillion in real SQLite D1 without CHECK constraint failure", async () => {
+    const db = await createTestD1();
+    try {
+      const env = { DB: db } as unknown as Env;
+
+      // 兼容旧行（platform_ext IS NULL）：直接按 0095 语义插入一条 taboola 历史记录
+      db.exec(
+        "INSERT INTO placement_stop_loss_rules (campaign_id, enabled, mode, platform) VALUES ('legacy-1', 1, 'dry_run', 'taboola')",
+      );
+
+      for (const platform of AD_PLATFORMS) {
+        const res = await placements.request(
+          "/rules/87",
+          {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ enabled: true, mode: "auto", platform }),
+          },
+          env,
+        );
+        expect(res.status).toBe(200);
+        const listRes = await placements.request("/rules", { method: "GET" }, env);
+        expect(listRes.status).toBe(200);
+        const listJson = (await listRes.json()) as { items: Array<{ campaignId: string; platform: string }> };
+        expect(listJson.items.find((r) => r.campaignId === "87")?.platform).toBe(platform);
+        expect(listJson.items.find((r) => r.campaignId === "legacy-1")?.platform).toBe("taboola");
+      }
+    } finally {
+      db.close();
+    }
   });
 });
