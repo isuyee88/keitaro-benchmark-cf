@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../types";
-import {
-  resetCampaignAliasCache,
-  resolveCampaignIdByAlias,
-  resolveCampaignIdByAliasCached,
-} from "./campaign-alias";
+import { resetCampaignAliasCache, resolveCampaignIdByAlias, resolveCampaignIdByAliasCached } from "./campaign-alias";
 import { liveConfigVersionKey, resetLiveConfigCacheMemos } from "./live-config-cache";
 import { resetLiveConfigApiCache } from "./livecfg-cache-store";
 
@@ -28,9 +24,7 @@ function makeFakeDb(
           const aliasArg = String(args[0] ?? "").toLowerCase();
           const hostArg = String(args[1] ?? "").toLowerCase();
           const allowAny = Number(args[3] ?? 0) === 1;
-          const matching = rows.filter(
-            (r) => r.state === "active" && r.alias.trim().toLowerCase() === aliasArg,
-          );
+          const matching = rows.filter((r) => r.state === "active" && r.alias.trim().toLowerCase() === aliasArg);
           const hostHit = hostArg
             ? matching.find((r) => (r.hostname ?? "").trim().toLowerCase() === hostArg)
             : undefined;
@@ -73,15 +67,15 @@ describe("src/lib/campaign-alias", () => {
 
   it("resolves host-bound campaign alias first, then unbound, then any active when fallback enabled in 1 SQL", async () => {
     const db = makeFakeDb([
-      { id: 10, alias: "Roborock-US", state: "active", domain_id: "1", hostname: "go.brand.com" },
+      { id: 10, alias: "Roborock-US", state: "active", domain_id: "1", hostname: "go.brand.example" },
       { id: 20, alias: "roborock-us", state: "active", domain_id: null },
-      { id: 30, alias: "only-bound", state: "active", domain_id: "2", hostname: "other.com" },
+      { id: 30, alias: "only-bound", state: "active", domain_id: "2", hostname: "other.example" },
     ]);
 
-    expect(await resolveCampaignIdByAlias(db, "roborock-us", "go.brand.com")).toBe("10");
-    expect(await resolveCampaignIdByAlias(db, "ROBOROCK-US", "p.isuyee.com")).toBe("20");
-    expect(await resolveCampaignIdByAlias(db, "only-bound", "p.isuyee.com")).toBeNull();
-    expect(await resolveCampaignIdByAlias(db, "only-bound", "p.isuyee.com", { allowAnyDomainFallback: true })).toBe(
+    expect(await resolveCampaignIdByAlias(db, "roborock-us", "go.brand.example")).toBe("10");
+    expect(await resolveCampaignIdByAlias(db, "ROBOROCK-US", "tracker.example")).toBe("20");
+    expect(await resolveCampaignIdByAlias(db, "only-bound", "tracker.example")).toBeNull();
+    expect(await resolveCampaignIdByAlias(db, "only-bound", "tracker.example", { allowAnyDomainFallback: true })).toBe(
       "30",
     );
     expect(db.queryCount).toBe(4);
@@ -89,13 +83,13 @@ describe("src/lib/campaign-alias", () => {
 
   it("ignores ct3 signed tokens and invalid aliases", async () => {
     const db = makeFakeDb([{ id: 1, alias: "ct3.fake", state: "active" }]);
-    expect(await resolveCampaignIdByAlias(db, "ct3.fake", "p.isuyee.com")).toBeNull();
-    expect(await resolveCampaignIdByAlias(db, "bad/alias", "p.isuyee.com")).toBeNull();
+    expect(await resolveCampaignIdByAlias(db, "ct3.fake", "tracker.example")).toBeNull();
+    expect(await resolveCampaignIdByAlias(db, "bad/alias", "tracker.example")).toBeNull();
   });
 
   it("caches alias lookups across L0, L1 Cache API, and KV and invalidates on version bump", async () => {
     const db = makeFakeDb([
-      { id: 100, alias: "tri-vpn-us", state: "active", domain_id: "9", hostname: "p.isenmy.com" },
+      { id: 100, alias: "tri-vpn-us", state: "active", domain_id: "9", hostname: "bound.example" },
     ]);
     const kv = new MemoryKv();
     await kv.put(liveConfigVersionKey, "v-1");
@@ -113,9 +107,9 @@ describe("src/lib/campaign-alias", () => {
     const deferred: Promise<unknown>[] = [];
     const defer = (p: Promise<unknown>) => deferred.push(p);
 
-    const first = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.chuanfly.com", {
+    const first = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.chuanfly.com",
+      cacheBase: "https://reviews.example",
       defer,
     });
     await Promise.all(deferred);
@@ -125,9 +119,9 @@ describe("src/lib/campaign-alias", () => {
 
     // L0 hit: 0 D1, 0 KV
     const kvGetsBeforeL0 = kv.gets;
-    const second = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.chuanfly.com", {
+    const second = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.chuanfly.com",
+      cacheBase: "https://reviews.example",
       defer,
     });
     expect(second).toBe("100");
@@ -136,9 +130,9 @@ describe("src/lib/campaign-alias", () => {
 
     // Cold isolate (L0 cleared) hits L1 Cache API: 0 D1, 0 KV
     resetCampaignAliasCache();
-    const third = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.chuanfly.com", {
+    const third = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.chuanfly.com",
+      cacheBase: "https://reviews.example",
       defer,
     });
     expect(third).toBe("100");
@@ -148,9 +142,9 @@ describe("src/lib/campaign-alias", () => {
     // Version bump invalidates L0+L1+KV and re-queries D1
     await kv.put(liveConfigVersionKey, "v-2");
     resetLiveConfigCacheMemos();
-    const fourth = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.chuanfly.com", {
+    const fourth = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.chuanfly.com",
+      cacheBase: "https://reviews.example",
       defer,
     });
     expect(fourth).toBe("100");
