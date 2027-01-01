@@ -38,6 +38,7 @@ export const OUTBOUND_ACTION_CODES: Record<string, number> = {
   blocked_404: 9,
   lp_view: 10,
   outbound_click: 11,
+  lp_engagement: 12,
 };
 /** Reverse lookup from numeric outbound action code to action name. */
 export const OUTBOUND_ACTION_BY_CODE: Record<number, string> = Object.fromEntries(

@@ -16,6 +16,8 @@ import { normalizeDirectCampaignId } from "./direct-render";
 export interface LandingDirectTarget {
   /** 可归因的 Campaign 点击入口 ID；null 表示无法归因（未关联 / 不可用）。 */
   campaignId: string | null;
+  /** 该 Campaign 激活态默认 Offer ID（已归档或未配置则为 null）；避免调用方二次回查 campaigns。 */
+  defaultOfferId?: string | null;
   /** 该 Campaign 的默认 Offer 元数据（用于 `{offer_name}` / `{offer_value:*}`）；null 表示无。 */
   offer: OfferLandingMetadata | null;
 }
@@ -35,6 +37,7 @@ interface LandingCampaignRow {
 
 interface CampaignOfferRow {
   default_offer_id?: string | number | null;
+  offer_id?: string | number | null;
   offer_name?: string | null;
   offer_values?: string | null;
 }
@@ -55,7 +58,7 @@ export async function resolveLandingDirectTarget(
   if (!campaignId) return NO_TARGET;
   const campaign = await queryOne<CampaignOfferRow>(
     db,
-    `SELECT c.default_offer_id, o.name AS offer_name, o.values_json AS offer_values
+    `SELECT c.default_offer_id, o.id AS offer_id, o.name AS offer_name, o.values_json AS offer_values
        FROM campaigns c
        LEFT JOIN offers o
          ON CAST(o.id AS TEXT) = CAST(c.default_offer_id AS TEXT)
@@ -66,11 +69,15 @@ export async function resolveLandingDirectTarget(
   );
   // /c 入口只服务激活态 Campaign；不存在/归档/未激活时不能给 CTA 目标，否则就是死链。
   if (!campaign) return NO_TARGET;
+  const defaultOfferId =
+    campaign.offer_id !== null && campaign.offer_id !== undefined && String(campaign.offer_id).trim().length > 0
+      ? String(campaign.offer_id).trim()
+      : null;
   const offer =
     typeof campaign.offer_name === "string" && campaign.offer_name.length > 0
       ? offerLandingMetadata({ name: campaign.offer_name, values_json: campaign.offer_values })
       : null;
-  return { campaignId, offer };
+  return { campaignId, defaultOfferId, offer };
 }
 
 /** 解析激活态 Campaign 的有效默认 Offer ID（已归档的 Offer 返回 null）。 */

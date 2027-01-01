@@ -15,8 +15,8 @@ import {
   invalidateLandingAliasIndex,
   isValidLandingAlias,
   loadActiveAliasesForHostCached,
-  resolveLandingByAlias,
 } from "./landing-alias";
+import { resolveLandingByAliasCached } from "./landing-alias-cache";
 import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
 import { isLegalPagePath } from "../../shared/legal-paths";
 
@@ -285,8 +285,6 @@ async function resolveLandingAliasResponse(
   // 先查 L0/KV 有效别名集合：99.9% 的随机 404 扫描直接 O(1) 短路，0 次 D1 往返
   const activeAliases = await loadActiveAliasesForHostCached(c.env, host).catch(() => null);
   if (activeAliases && !activeAliases.has(seg)) return null;
-  const aliasRow = await resolveLandingByAlias(c.env.DB, seg, host).catch(() => null);
-  if (!aliasRow) return null;
   let defer: ((p: Promise<unknown>) => void) | undefined;
   try {
     const ctx = c.executionCtx;
@@ -294,6 +292,8 @@ async function resolveLandingAliasResponse(
   } catch {
     defer = undefined;
   }
+  const aliasRow = await resolveLandingByAliasCached(c.env, seg, host, {}, defer).catch(() => null);
+  if (!aliasRow) return null;
   return deliverLandingByAlias(c.env, aliasRow, c.req.raw, undefined, defer);
 }
 
