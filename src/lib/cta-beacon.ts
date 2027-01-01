@@ -49,6 +49,7 @@ interface NormalizedEngagement {
 }
 
 function clampInt(value: unknown, min: number, max: number): number | undefined {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return undefined;
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return undefined;
   return Math.min(max, Math.max(min, Math.round(num)));
@@ -189,24 +190,64 @@ function resolveBeaconContext(
   };
 }
 
-function writeBeaconClickAe(
+function writeBeaconEngagementProgression(
   c: Context<{ Bindings: Env }>,
   ctx: ResolvedBeaconContext,
   parsed: BeaconPayload,
-  isEngagementOnly: boolean,
 ): void {
-  // outbound_click 在 fromC=true 时跳过避免重复写点击行；lp_engagement 离页遥测无论入口来源均记录停留/滚动/微操作
-  if ((!isEngagementOnly && ctx.fromC) || !c.env.CLICK_AE) return;
+  const aeDataset = c.env?.PROGRESSION_AE;
+  if (typeof aeDataset?.writeDataPoint !== "function") return;
+  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
+  const ua = c.req.header("user-agent") || "";
+  const dims = extractDimensions(ua, cf?.country as string | undefined, new URL(c.req.url), "");
+  const device = dims.device === "other" ? "unknown" : dims.device;
+  const clientBot = evaluateClientBotSignals(parsed.bot, cf?.timezone as string | undefined);
+  const engagement = normalizeEngagement(parsed.engagement, parsed.bot);
+  const payloadJson = JSON.stringify({
+    ...engagement,
+    ...(ctx.vid ? { vid: ctx.vid } : {}),
+    ...(ctx.trail.length ? { trail: ctx.trail } : {}),
+    ...(clientBot.flags.length ? { clientBotFlags: clientBot.flags, clientBotScore: clientBot.score } : {}),
+  }).slice(0, 2048);
+
+  // 写入 PROGRESSION_AE（独立于 CLICK_AE，绝不污染 clicks 计数、CR/EPC 或 I3 对账）
+  aeDataset.writeDataPoint({
+    indexes: [ctx.campaignId],
+    blobs: [
+      PROGRESSION_SCHEMA,
+      "lp_engagement",
+      crypto.randomUUID(),
+      ctx.clickId,
+      "",
+      ctx.landingId,
+      "",
+      ctx.sourceId,
+      ctx.nowIso,
+      "legacy",
+      "after",
+      "beacon:engagement-v1",
+      "js",
+      dims.country,
+      device,
+      dims.os,
+      dims.browser,
+      payloadJson,
+    ],
+    doubles: [engagement.dwellMs ?? 0, engagement.scrollPct ?? 0, engagement.eventCount ?? 0],
+  });
+}
+
+function writeBeaconClickAe(c: Context<{ Bindings: Env }>, ctx: ResolvedBeaconContext, parsed: BeaconPayload): void {
+  if (ctx.fromC || !c.env.CLICK_AE) return;
   const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
   const ua = c.req.header("user-agent") || "";
   const dims = extractDimensions(ua, cf?.country as string | undefined, new URL(c.req.url), "");
   const clientBot = evaluateClientBotSignals(parsed.bot, cf?.timezone as string | undefined);
   const engagement = normalizeEngagement(parsed.engagement, parsed.bot);
-  const action = isEngagementOnly ? "lp_engagement" : "outbound_click";
   writeClickDataPoint(c.env.CLICK_AE, {
     campaignId: ctx.campaignId,
     clickId: ctx.clickId,
-    offerId: isEngagementOnly ? "" : ctx.offerId,
+    offerId: ctx.offerId,
     flowId: "",
     landingId: ctx.landingId,
     sourceId: ctx.sourceId,
@@ -223,11 +264,11 @@ function writeBeaconClickAe(
     cost: 0,
     revenue: 0,
     subIds: ctx.subIds,
-    outboundAction: action,
+    outboundAction: "outbound_click",
     botScore: clientBot.score > 0 ? clientBot.score : undefined,
     context: {
-      eventType: action,
-      outboundAction: action,
+      eventType: "outbound_click",
+      outboundAction: "outbound_click",
       ...engagement,
       ...(ctx.vid ? { vid: ctx.vid } : {}),
       ...(ctx.trail.length ? { trail: ctx.trail } : {}),
@@ -283,8 +324,12 @@ async function persistAuthenticatedBeacon(
   const runtime = c.env.DOMAIN_CONFIG_CACHE ? await loadRuntimeSettings(c.env).catch(() => null) : null;
   if (runtime?.privacy.allowCollectingData === false) return;
   const ctx = resolveBeaconContext(clickId, parsed, token, vid, attr);
-  writeBeaconClickAe(c, ctx, parsed, isEngagementOnly);
-  if (!isEngagementOnly) await writeBeaconDoRecords(c, ctx);
+  if (isEngagementOnly) {
+    writeBeaconEngagementProgression(c, ctx, parsed);
+    return;
+  }
+  writeBeaconClickAe(c, ctx, parsed);
+  await writeBeaconDoRecords(c, ctx);
 }
 
 function buildProgressionTask(

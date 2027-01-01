@@ -321,7 +321,7 @@ describe("POST /cta/beacon", () => {
     expect(point.blobs[19]).toContain("webdriver");
   });
 
-  it("persists lp_engagement (dwellMs, scrollPct, eventCount, microActions) to CLICK_AE without writing PROGRESSION_AE", async () => {
+  it("persists lp_engagement (dwellMs, scrollPct, eventCount, microActions) to PROGRESSION_AE without polluting CLICK_AE", async () => {
     const { f, app } = await setup();
     const clickWrite = vi.fn();
     const env = { ...f.env, CLICK_AE: { writeDataPoint: clickWrite } };
@@ -356,15 +356,19 @@ describe("POST /cta/beacon", () => {
     );
     expect(res.status).toBe(204);
     await Promise.all(pending);
-    expect(f.writeProgression).not.toHaveBeenCalled();
-    expect(clickWrite).toHaveBeenCalledTimes(1);
-    const point = clickWrite.mock.calls[0][0];
-    expect(point.doubles[0]).toBe(0); // isUnique = 0
-    expect(point.doubles[12]).toBe(12); // OUTBOUND_ACTION_CODES.lp_engagement
-    expect(point.blobs[19]).toContain('"dwellMs":18400');
-    expect(point.blobs[19]).toContain('"scrollPct":82');
-    expect(point.blobs[19]).toContain('"eventCount":5');
-    expect(point.blobs[19]).toContain('"quiz_step"');
+    // Must NEVER write lp_engagement to CLICK_AE (would inflate total clicks & break reconciliation)
+    expect(clickWrite).not.toHaveBeenCalled();
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+    const point = f.writeProgression.mock.calls[0][0];
+    expect(point.indexes).toEqual(["59"]);
+    expect(point.blobs[1]).toBe("lp_engagement");
+    expect(point.blobs[3]).toBe(clickId);
+    expect(point.blobs[5]).toBe("42");
+    expect(point.doubles).toEqual([18400, 82, 5]);
+    expect(point.blobs[17]).toContain('"dwellMs":18400');
+    expect(point.blobs[17]).toContain('"scrollPct":82');
+    expect(point.blobs[17]).toContain('"eventCount":5');
+    expect(point.blobs[17]).toContain('"quiz_step"');
   });
 });
 

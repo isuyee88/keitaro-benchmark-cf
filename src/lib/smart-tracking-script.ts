@@ -109,7 +109,7 @@ export function renderSmartTrackingScriptHtml(
     "try{sessionStorage.setItem(SK,gen);}catch(_){}",
     "return gen;}",
     "function sendPayload(obj){if(!C.beaconUrl)return;var body=JSON.stringify(obj);if(navigator.sendBeacon)navigator.sendBeacon(C.beaconUrl,body);else if(window.fetch)fetch(C.beaconUrl,{method:'POST',body:body,keepalive:true});}",
-    "function flushExit(){if(EXITED||!C.beaconUrl)return;EXITED=true;var edge=getEdge();var sig=C.ctaSig||(edge&&edge.sig)||'';sendPayload({event_type:'lp_engagement',click_id:getCid(),sig:sig,engagement:collectEng(),bot:collectBot(),ts:Date.now()});}",
+    "function flushExit(){if(EXITED||!C.beaconUrl)return;var edge=getEdge();var sig=C.ctaSig||(edge&&edge.sig)||'';if(!sig)return;EXITED=true;sendPayload({event_type:'lp_engagement',click_id:getCid(),sig:sig,engagement:collectEng(),bot:collectBot(),ts:Date.now()});}",
     "function detectRule(u){",
     "var hint=(C.network||'auto').toLowerCase();",
     "var rules=C.rules;var fb=rules[rules.length-1];",
