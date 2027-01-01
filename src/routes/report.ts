@@ -67,6 +67,7 @@ import {
   reportTtlForWindow,
 } from "../lib/report-over";
 import { loadRumVitalsGrouped } from "../lib/rum-vitals-query";
+import { loadPlacementBehaviorGrouped, mergeBehaviorIntoGroupedRows } from "../lib/placement-behavior-report";
 import {
   edgeCache,
   observeEdgeCache,
@@ -585,7 +586,7 @@ report.get("/group", async (c) => {
           ? await readReportCurrencies(c.env.DB, since, until, filters.campaignId, convTypes, timeBasis)
           : [];
       if (conv) {
-        const [clicks, rumRows] = await Promise.all([
+        const [clicks, rumRows, behaviorByKey] = await Promise.all([
           queryAllClickGroups(
             c.env.ANALYTICS_SQL,
             dims as GroupingDim[],
@@ -604,22 +605,38 @@ report.get("/group", async (c) => {
                 reportTimezone: reportTz,
               })
             : Promise.resolve([]),
+          loadPlacementBehaviorGrouped(c.env.DB, dims, filters),
         ]);
-        const merged = mergeRumIntoGroupedRows(mergeGroupedMetrics(clicks, conv), rumRows, dims).sort(
-          (a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)),
-        );
+        const merged = mergeBehaviorIntoGroupedRows(
+          mergeRumIntoGroupedRows(mergeGroupedMetrics(clicks, conv), rumRows, dims),
+          behaviorByKey,
+        ).sort((a, b) => b.clicks - a.clicks || JSON.stringify(a.values).localeCompare(JSON.stringify(b.values)));
         return {
           page: merged.slice(offset, offset + limit),
           hasMore: merged.length > offset + limit,
           currencies: curList,
         };
       }
-      const ae = await queryReport<Record<string, unknown>>(
-        c.env.ANALYTICS_SQL,
-        groupedDimensionQuery(dims as GroupingDim[], querySince, filters, { limit, offset }, until, dataset, reportTz),
-      );
+      const [ae, behaviorByKey] = await Promise.all([
+        queryReport<Record<string, unknown>>(
+          c.env.ANALYTICS_SQL,
+          groupedDimensionQuery(
+            dims as GroupingDim[],
+            querySince,
+            filters,
+            { limit, offset },
+            until,
+            dataset,
+            reportTz,
+          ),
+        ),
+        loadPlacementBehaviorGrouped(c.env.DB, dims, filters),
+      ]);
       const hasMore = ae.length > limit;
-      const base = mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]);
+      const base = mergeBehaviorIntoGroupedRows(
+        mapGroupRows(hasMore ? ae.slice(0, limit) : ae, dims as GroupingDim[]),
+        behaviorByKey,
+      );
       if (!metrics || !c.env.DB) return { page: base, hasMore, currencies: [] };
       return { page: base, hasMore, currencies: curList };
     });

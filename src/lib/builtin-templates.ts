@@ -180,6 +180,20 @@ export const BUILTIN_SOURCE_TEMPLATES: readonly SourceTemplate[] = [
     ],
   ),
   buildSource(
+    "reddit-ads",
+    "Reddit Ads",
+    "utm_source=reddit&utm_medium=paid_social&campaign_id={{CAMPAIGN_ID}}&adgroup_id={{ADGROUP_ID}}&ad_id={{AD_ID}}&campaign_name={{CAMPAIGN_NAME}}&adgroup_name={{ADGROUP_NAME}}&ad_name={{AD_NAME}}",
+    [
+      ["src_clid", "rdt_cid", "", "Reddit Click ID (Auto)", "click_id"],
+      ["t1", "adgroup_id", "{{ADGROUP_ID}}", "Ad Group ID"],
+      ["t2", "adgroup_name", "{{ADGROUP_NAME}}", "Ad Group Name"],
+      ["t3", "campaign_id", "{{CAMPAIGN_ID}}", "Campaign ID"],
+      ["t4", "ad_id", "{{AD_ID}}", "Ad ID"],
+      ["t5", "campaign_name", "{{CAMPAIGN_NAME}}", "Campaign Name"],
+      ["t6", "ad_name", "{{AD_NAME}}", "Ad Name"],
+    ],
+  ),
+  buildSource(
     "meta-ads",
     "Meta Ads",
     "fbclid={fbclid}&ad_id={{ad.id}}&adset_id={{adset.id}}&campaign_id={{campaign.id}}&placement={{placement}}",

@@ -5,7 +5,7 @@
  */
 
 /** Supported ad-platform CAPI targets. */
-export const CAPI_PLATFORMS = ["facebook", "tiktok", "google"] as const;
+export const CAPI_PLATFORMS = ["facebook", "tiktok", "google", "reddit"] as const;
 
 /** Union of supported ad-platform CAPI target identifiers. */
 export type CapiPlatform = (typeof CAPI_PLATFORMS)[number];
@@ -32,6 +32,7 @@ export interface CapiConfig {
   facebook: CapiPlatformConfig;
   tiktok: CapiPlatformConfig;
   google: CapiPlatformConfig;
+  reddit: CapiPlatformConfig;
 }
 
 /** Narrowed Worker environment projection containing CAPI secret tokens and API version. */
@@ -39,6 +40,7 @@ export interface CapiSecretEnv {
   FB_CAPI_ACCESS_TOKEN?: string;
   TIKTOK_EVENTS_ACCESS_TOKEN?: string;
   GOOGLE_CAPI_API_SECRET?: string;
+  REDDIT_CAPI_ACCESS_TOKEN?: string;
   FB_CAPI_API_VERSION?: string;
 }
 
@@ -64,6 +66,7 @@ export interface CapiConversionEventInput {
   fbc?: string | null;
   fbp?: string | null;
   ttclid?: string | null;
+  rdtCid?: string | null;
   externalId?: string | null;
 }
 

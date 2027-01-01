@@ -12,6 +12,7 @@
 // blob6=country，blob7=device，blob8=os，blob9=browser，blob10=is_bot。
 // AnalyticsSQLBinding 为 worker-configuration.d.ts 的内建全局类型，勿从 ./types 引入。
 import type { RumVitalsMetrics } from "../../shared/rum-contract";
+import type { PlacementBehaviorMetrics } from "./placement-behavior-report";
 import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 import { utcOffsetMs } from "./time";
 
@@ -542,7 +543,7 @@ export const DIM_D1_COL: Partial<Record<Dim, string>> = {
 };
 
 /** 多维度行：values 与请求 dims 顺序一致；指标与单维度报表同口径。 */
-export interface GroupedRow extends RumVitalsMetrics {
+export interface GroupedRow extends RumVitalsMetrics, PlacementBehaviorMetrics {
   values: string[];
   clicks: number;
   uniques: number;

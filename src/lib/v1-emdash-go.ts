@@ -115,6 +115,7 @@ export const v1EmdashClickTokensSchema = z
     fbclid: clickTokenSchema.optional(),
     ttclid: clickTokenSchema.optional(),
     liFatId: clickTokenSchema.optional(),
+    rdtCid: clickTokenSchema.optional(),
   })
   .strict();
 
@@ -332,25 +333,31 @@ function emitEmdashClickTelemetry(
   return true;
 }
 
+function classifyEmdashInput(input: V1EmdashGoInput) {
+  const { utm, clickTokens: tokens, visitor } = input;
+  return classifyTrafficChannel({
+    utmSource: utm?.source,
+    utmMedium: utm?.medium,
+    utmCampaign: utm?.campaign,
+    gclid: tokens?.gclid,
+    gbraid: tokens?.gbraid,
+    wbraid: tokens?.wbraid,
+    msclkid: tokens?.msclkid,
+    fbclid: tokens?.fbclid,
+    ttclid: tokens?.ttclid,
+    liFatId: tokens?.liFatId,
+    rdtCid: tokens?.rdtCid,
+    referrer: visitor?.referrer,
+    siteHost: input.siteHost,
+    explicitChannel: input.trafficChannel,
+  });
+}
+
 export function createDefaultEmdashBridgePort(env: Env): V1EmdashBridgePort {
   return {
     async issueOutbound(input, ctx) {
       const clickId = input.incomingClickId || (await newUnifiedClickId(stableNetworkSignals(ctx.cf)));
-      const classified = classifyTrafficChannel({
-        utmSource: input.utm?.source,
-        utmMedium: input.utm?.medium,
-        utmCampaign: input.utm?.campaign,
-        gclid: input.clickTokens?.gclid,
-        gbraid: input.clickTokens?.gbraid,
-        wbraid: input.clickTokens?.wbraid,
-        msclkid: input.clickTokens?.msclkid,
-        fbclid: input.clickTokens?.fbclid,
-        ttclid: input.clickTokens?.ttclid,
-        liFatId: input.clickTokens?.liFatId,
-        referrer: input.visitor?.referrer,
-        siteHost: input.siteHost,
-        explicitChannel: input.trafficChannel,
-      });
+      const classified = classifyEmdashInput(input);
       const sourceId = resolveEmdashSourceId(input.sourceId, classified);
       const redirectUrl = expandEmdashGoTargetUrl(input.targetUrl, clickId, input.subIds);
       const landingId = input.emdashPostId || input.landingId || "";

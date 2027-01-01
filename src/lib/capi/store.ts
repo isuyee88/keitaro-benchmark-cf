@@ -142,6 +142,7 @@ function mapDispatchConversionRow(row: DispatchConversionRow): CapiConversionEve
     fbc,
     fbp: strOrNull(client.fbp),
     ttclid: strOrNull(client.ttclid),
+    rdtCid: strOrNull(client.rdtCid) ?? strOrNull(client.rdt_cid),
     externalId: strOrNull(client.externalId) ?? strOrNull(client.external_id),
   };
 }

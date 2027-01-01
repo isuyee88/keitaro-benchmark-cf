@@ -111,6 +111,10 @@ describe("landing-telemetry-hook", () => {
       campaignId: "84",
       siteIdFields: { subId1: "dom-88" },
     });
-    expect(await outHtml.text()).toContain('data-tc-telemetry="1"');
+    const text = await outHtml.text();
+    expect(text).toContain('data-tc-telemetry="1"');
+    expect(text).toContain("visualViewport");
+    expect(text).toContain("p.zoomed=zoomed");
+    expect(text).toContain("p.zoomCount=zoomCnt");
   });
 });

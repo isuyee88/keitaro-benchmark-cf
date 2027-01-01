@@ -27,6 +27,8 @@ export const placementTelemetryEventSchema = z.object({
   lpClicked: z.boolean().optional(),
   maxScrollPct: z.number().min(0).max(100).optional(),
   eventCount: z.number().int().min(0).max(10_000).optional(),
+  zoomed: z.boolean().optional(),
+  zoomCount: z.number().int().min(0).max(10_000).optional(),
   spend: z.number().min(0).max(1_000_000).default(0),
   revenue: z.number().min(0).max(1_000_000).default(0),
   payout: z.number().min(0).max(100_000).optional(),
@@ -43,8 +45,9 @@ const UPSERT_STATS_SQL = `INSERT INTO placement_stats (
   campaign_id, site_id, source_id,
   clicks, unique_clicks, interactive_visitors, total_active_dwell_ms,
   scroll_to_offer1_count, lp_clicks, conversions, spend, revenue, avg_payout,
+  total_max_scroll_pct, zoom_visitors, total_zoom_events,
   updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 ON CONFLICT(campaign_id, site_id) DO UPDATE SET
   source_id = CASE WHEN excluded.source_id <> '' THEN excluded.source_id ELSE placement_stats.source_id END,
   clicks = placement_stats.clicks + excluded.clicks,
@@ -62,6 +65,9 @@ ON CONFLICT(campaign_id, site_id) DO UPDATE SET
       THEN (placement_stats.avg_payout * placement_stats.conversions + excluded.avg_payout) / (placement_stats.conversions + excluded.conversions)
     ELSE placement_stats.avg_payout
   END,
+  total_max_scroll_pct = placement_stats.total_max_scroll_pct + excluded.total_max_scroll_pct,
+  zoom_visitors = placement_stats.zoom_visitors + excluded.zoom_visitors,
+  total_zoom_events = placement_stats.total_zoom_events + excluded.total_zoom_events,
   updated_at = excluded.updated_at`;
 
 interface PlacementDelta {
@@ -78,6 +84,9 @@ interface PlacementDelta {
   spend: number;
   revenue: number;
   payoutSample: number;
+  totalMaxScrollPct: number;
+  zoomVisitors: number;
+  totalZoomEvents: number;
 }
 
 function createEmptyDelta(evt: PlacementTelemetryEvent): PlacementDelta {
@@ -95,14 +104,27 @@ function createEmptyDelta(evt: PlacementTelemetryEvent): PlacementDelta {
     spend: 0,
     revenue: 0,
     payoutSample: 0,
+    totalMaxScrollPct: 0,
+    zoomVisitors: 0,
+    totalZoomEvents: 0,
   };
 }
 
 function applyEngagementEvent(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
   delta.totalActiveDwellMs += Math.round(evt.dwellMs);
-  if (evt.interacted || (evt.eventCount ?? 0) > 0) delta.interactiveVisitors += 1;
+  if (evt.interacted || (evt.eventCount ?? 0) > 0 || evt.zoomed || (evt.zoomCount ?? 0) > 0) {
+    delta.interactiveVisitors += 1;
+  }
   if (evt.scrolledOffer1) delta.scrollToOffer1Count += 1;
   if (evt.lpClicked) delta.lpClicks += 1;
+  if (typeof evt.maxScrollPct === "number" && Number.isFinite(evt.maxScrollPct)) {
+    delta.totalMaxScrollPct += Math.round(Math.min(100, Math.max(0, evt.maxScrollPct)));
+  }
+  const zooms = Math.max(evt.zoomCount ?? 0, evt.zoomed ? 1 : 0);
+  if (zooms > 0) {
+    delta.zoomVisitors += 1;
+    delta.totalZoomEvents += zooms;
+  }
 }
 
 function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, allowClientSpend = false): void {
@@ -208,6 +230,9 @@ export async function ingestPlacementTelemetryBatch(
       delta.spend,
       delta.revenue,
       delta.payoutSample,
+      delta.totalMaxScrollPct,
+      delta.zoomVisitors,
+      delta.totalZoomEvents,
     ]);
   }
 

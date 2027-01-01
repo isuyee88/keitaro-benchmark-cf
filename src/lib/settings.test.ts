@@ -112,6 +112,33 @@ describe("builtin templates (#1193 D7 F6)", () => {
     ).not.toThrow();
   });
 
+  it("内置 reddit-ads 模板包含 rdt_cid 自动点击槽位与官方动态宏，且往返解析无损", () => {
+    const reddit = BUILTIN_SOURCE_TEMPLATES.find((t) => t.id === "reddit-ads");
+    expect(reddit).toBeDefined();
+    expect(reddit?.name).toBe("Reddit Ads");
+    expect(reddit?.tokenString).toContain("utm_source=reddit");
+    expect(reddit?.tokenString).toContain("utm_medium=paid_social");
+    expect(reddit?.tokenString).toContain("campaign_id={{CAMPAIGN_ID}}");
+    expect(reddit?.tokenString).toContain("adgroup_id={{ADGROUP_ID}}");
+    expect(reddit?.tokenString).toContain("ad_id={{AD_ID}}");
+    expect(reddit?.tokenString).toContain("campaign_name={{CAMPAIGN_NAME}}");
+    expect(reddit?.tokenString).toContain("adgroup_name={{ADGROUP_NAME}}");
+    expect(reddit?.tokenString).toContain("ad_name={{AD_NAME}}");
+    // Reddit appends rdt_cid automatically; tokenString must not inject a literal {rdt_cid} placeholder.
+    expect(reddit?.tokenString).not.toContain("{rdt_cid}");
+    expect(reddit?.slots).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: "src_clid", parameter: "rdt_cid", role: "click_id" }),
+        expect.objectContaining({ parameter: "adgroup_id", placeholder: "{{ADGROUP_ID}}" }),
+        expect.objectContaining({ parameter: "adgroup_name", placeholder: "{{ADGROUP_NAME}}" }),
+        expect.objectContaining({ parameter: "campaign_id", placeholder: "{{CAMPAIGN_ID}}" }),
+        expect.objectContaining({ parameter: "ad_id", placeholder: "{{AD_ID}}" }),
+      ]),
+    );
+    const parsed = parseSettingsValue("templates", { sources: [reddit!], networks: [] }) as Templates;
+    expect(parsed.sources[0]).toEqual(reddit);
+  });
+
   it("D1 保存了自定义模板后优先返回自定义模板；空数组回退内置模板", () => {
     const customSources = [
       {

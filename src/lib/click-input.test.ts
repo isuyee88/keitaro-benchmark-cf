@@ -293,4 +293,18 @@ describe("one normalized click input", () => {
     expect(input.canonical.ad_campaign_id).toBe("adc-2");
     expect(input.canonical.creative_id).toBe("cr-3");
   });
+
+  it("maps Reddit Ads rdt_cid, campaign_id, and ad_id into canonical external_id, ad_campaign_id, and creative_id", () => {
+    const input = normalizeClickInput({
+      url: new URL(
+        "https://reviews.chuanfly.com/c/rdt-vac-us?utm_source=reddit&utm_medium=paid_social&campaign_id=cmp_101&adgroup_id=ag_202&ad_id=ad_303&rdt_cid=rdt_click_999",
+      ),
+      globalAliases: { sub_id_1: "adgroup_id", sub_id_2: "adgroup_name" },
+    });
+    expect(input.canonical.external_id).toBe("rdt_click_999");
+    expect(input.canonical.ad_campaign_id).toBe("cmp_101");
+    expect(input.canonical.creative_id).toBe("ad_303");
+    expect(input.canonical.source).toBe("reddit");
+    expect(input.canonical.sub_id_1).toBe("ag_202");
+  });
 });

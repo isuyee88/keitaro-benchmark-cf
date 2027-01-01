@@ -14,7 +14,9 @@ import {
   loadConversionsForDispatch,
   parsePlatformInput,
   parseProviderError,
+  providerEndpoint,
   readCapiConfig,
+  redditEventPayload,
   runCapiAutoDispatch,
   runCapiDispatch,
   sanitizeSubIds,
@@ -694,6 +696,66 @@ describe("runCapiAutoDispatch（cron 自动投递接线，#1188 F8-P1）", async
     // 只有 facebook 被投递；tiktok 未启用 → 不在结果。
     expect(summaries.map((s) => s.platform)).toEqual(["facebook"]);
     expect(summaries[0].delivered).toBe(true);
+  });
+
+  it("Reddit CAPI v3：payload 映射 click_id、event_at(ms)、UPPER_SNAKE_CASE tracking_type、metadata.conversion_id/value/currency 与 Bearer 认证", async () => {
+    const payload = await redditEventPayload(
+      [
+        conversion({
+          clientIp: "203.0.113.55",
+          clientUserAgent: "RedditUA/1.0",
+          eventSourceUrl: "https://reviews.chuanfly.com/c/rdt-vac-us?rdt_cid=99887766",
+          rdtCid: "99887766",
+          externalId: "99887766",
+        }),
+      ],
+      "Purchase",
+      "USD",
+      "t2_test_123",
+    );
+    const raw = payload.raw as { data: { test_id?: string; events: Array<Record<string, unknown>> } };
+    expect(raw.data.test_id).toBe("t2_test_123");
+    const ev = raw.data.events[0];
+    expect(ev.click_id).toBe("99887766");
+    expect(ev.event_at).toBe(Date.parse("2026-11-30T01:02:03.000Z"));
+    expect(ev.action_source).toBe("WEBSITE");
+    expect(ev.type).toEqual({ tracking_type: "PURCHASE" });
+    expect(ev.metadata).toEqual({ conversion_id: "conv-1", currency: "USD", value: 12.5 });
+    const user = ev.user as Record<string, unknown>;
+    expect(user.ip_address).toBe("203.0.113.55");
+    expect(user.user_agent).toBe("RedditUA/1.0");
+    expect(typeof user.external_id).toBe("string");
+    expect((user.external_id as string).length).toBe(64);
+
+    const custom = await redditEventPayload([conversion()], "AffiliateOutClick", "USD");
+    const customEv = (custom.raw as { data: { events: Array<Record<string, unknown>> } }).data.events[0];
+    expect(customEv.type).toEqual({ tracking_type: "CUSTOM", custom_event_name: "AffiliateOutClick" });
+
+    const cfg = capiConfigSchema.parse({
+      schemaVersion: 1,
+      facebook: { enabled: false, sourceId: "", eventName: "Purchase" },
+      tiktok: { enabled: false, sourceId: "", eventName: "Purchase" },
+      reddit: { enabled: true, sourceId: "t2_qw3di", eventName: "Lead" },
+    });
+    expect(providerEndpoint("reddit", cfg, {})).toBe(
+      "https://ads-api.reddit.com/api/v3/pixels/t2_qw3di/conversion_events",
+    );
+    expect(capiTokenConfigured({ REDDIT_CAPI_ACCESS_TOKEN: "rdt-token-1" }, "reddit")).toBe(true);
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const attempt = await sendTestEvent(
+      { REDDIT_CAPI_ACCESS_TOKEN: "rdt-token-1" },
+      "reddit",
+      cfg,
+      "USD",
+      () => 1_764_464_523_000,
+      fetchMock as unknown as typeof fetch,
+    );
+    expect(attempt.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [calledUrl, calledInit] = fetchMock.mock.calls[0];
+    expect(calledUrl).toBe("https://ads-api.reddit.com/api/v3/pixels/t2_qw3di/conversion_events");
+    expect((calledInit as RequestInit).headers).toMatchObject({ authorization: "Bearer rdt-token-1" });
   });
 });
 

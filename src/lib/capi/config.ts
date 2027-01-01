@@ -19,6 +19,7 @@ export {
   FB_DEFAULT_API_VERSION,
   FB_EVENTS_URL,
   GOOGLE_EVENTS_URL,
+  REDDIT_EVENTS_URL,
   TIKTOK_EVENTS_URL,
   capiSecretEnv,
   capiTokenConfigured,
@@ -69,6 +70,7 @@ export const capiConfigSchema = z
     facebook: capiPlatformSchema,
     tiktok: capiPlatformSchema,
     google: capiPlatformSchema.default({ enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" }),
+    reddit: capiPlatformSchema.default({ enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" }),
   })
   .strict();
 

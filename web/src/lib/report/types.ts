@@ -154,6 +154,13 @@ export interface GroupedRow {
   inpP75?: number;
   fcpP75?: number;
   rumSamples?: number;
+  avgDwellMs?: number;
+  avgScrollPct?: number;
+  scrollOffer1Rate?: number;
+  interactiveRate?: number;
+  lpCtr?: number;
+  zoomRate?: number;
+  behaviorSamples?: number;
 }
 
 /** Single page of a multi-dimension grouped report (`#36`). */

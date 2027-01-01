@@ -15,6 +15,7 @@ describe("unified postback_outbox for CAPI channels (#1746 C2-5)", () => {
       facebook: { enabled: true, sourceId: "pixel-123", eventName: "Purchase", testEventCode: "" },
       tiktok: { enabled: false, sourceId: "", eventName: "CompletePayment", testEventCode: "" },
       google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
+      reddit: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
     });
     const capiEnv = { FB_CAPI_ACCESS_TOKEN: "fb-secret-token" };
     const config = {
@@ -22,6 +23,7 @@ describe("unified postback_outbox for CAPI channels (#1746 C2-5)", () => {
       facebook: { enabled: true, sourceId: "pixel-123", eventName: "Purchase", testEventCode: "" },
       tiktok: { enabled: false, sourceId: "", eventName: "CompletePayment", testEventCode: "" },
       google: { enabled: false, sourceId: "", eventName: "purchase", testEventCode: "" },
+      reddit: { enabled: false, sourceId: "", eventName: "Purchase", testEventCode: "" },
     };
 
     const recBad = {
