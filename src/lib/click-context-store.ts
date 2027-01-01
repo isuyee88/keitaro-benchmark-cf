@@ -221,16 +221,24 @@ export async function writeClickAttribution(
     return "unavailable";
   }
 }
+/**
+ * Read timeout (ms) for postback/attribution DO lookups.
+ * Raised from 1000ms to 3000ms so burst postbacks serialized on a single warm shard
+ * do not abort prematurely with HTTP 503.
+ */
+export const CLICK_ATTRIBUTION_READ_TIMEOUT_MS = 3000;
+
 export async function getClickAttribution(
   env: Pick<Env, "CLICK_CONTEXT_DO">,
   clickId: string,
+  timeoutMs: number = CLICK_ATTRIBUTION_READ_TIMEOUT_MS,
 ): Promise<ClickAttributionLookup | { status: "unavailable" }> {
   try {
-    const primary = await bounded((await attributionStub(env, clickId)).getAttribution(clickId), 1000);
+    const primary = await bounded((await attributionStub(env, clickId)).getAttribution(clickId), timeoutMs);
     if (primary.status !== "expired") return primary;
     // Transition fallback: check legacy 4-hex shard for in-flight clicks written prior to 256-shard convergence.
     const legacyName = await legacyAttributionShardName(clickId);
-    const legacy = await bounded((await attributionStub(env, clickId, legacyName)).getAttribution(clickId), 1000);
+    const legacy = await bounded((await attributionStub(env, clickId, legacyName)).getAttribution(clickId), timeoutMs);
     return legacy.status !== "expired" ? legacy : primary;
   } catch {
     return { status: "unavailable" };
