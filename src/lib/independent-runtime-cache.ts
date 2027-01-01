@@ -1,6 +1,6 @@
 /**
  * @module independent-runtime-cache
- * @description Tiered cache (`L0 10m -> L1 Cache API 7d -> 3-region R2 Smart Tiered Cache -> D1`, 0 KV in prod)
+ * @description Tiered cache (`L0 10m -> L1 Cache API 7d -> 3-region R2 Smart Tiered Cache (7d TTL / 30d SWR) -> D1`, 0 KV in prod)
  * for v1 independent flow authority (`currentFlow`) and active landing/offer eligibility (`eligibleIds`).
  */
 import type { Env } from "../types";
@@ -33,6 +33,8 @@ interface StableSnapshot<T> {
 const L0_TTL_MS = 10 * 60 * 1000;
 const L0_MAX_ENTRIES = 512;
 const LONG_EDGE_TTL_SECONDS = 7 * 86_400;
+const LONG_R2_SWR_SECONDS = 30 * 86_400;
+const LONG_R2_CACHE_CONTROL = `public, max-age=${LONG_EDGE_TTL_SECONDS}, s-maxage=${LONG_EDGE_TTL_SECONDS}, stale-while-revalidate=${LONG_R2_SWR_SECONDS}`;
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
 
 const currentFlowCache = new TieredCache<string, IndependentCurrentFlow | null>({
@@ -142,7 +144,14 @@ async function loadCurrentFlowViaR2(
     }
     const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), stableId);
     const objKey = `__livecfg/v1/ind-flow/${encodeURIComponent(version.campaignId)}-${encodeURIComponent(version.flowId)}-${token}.json`;
-    const tiered = await fetchTieredSharedBlockJson(env, objKey, validate);
+    const tiered = await fetchTieredSharedBlockJson(
+      env,
+      objKey,
+      validate,
+      undefined,
+      undefined,
+      LONG_EDGE_TTL_SECONDS,
+    );
     if (tiered) {
       scheduleTask(writeCacheJson(l1Url, tiered, LONG_EDGE_TTL_SECONDS), defer);
       return tiered.data;
@@ -155,7 +164,7 @@ async function loadCurrentFlowViaR2(
         data: fresh,
       };
       scheduleTask(writeCacheJson(l1Url, nextSnap, LONG_EDGE_TTL_SECONDS), defer);
-      scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap), defer);
+      scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap, LONG_R2_CACHE_CONTROL), defer);
     }
     return fresh;
   });
@@ -165,7 +174,7 @@ async function loadCurrentFlowViaR2(
 
 /**
  * Tiered-cached lookup for independent `currentFlow`.
- * Production (R2 Smart Tiered Cache): `L0 10m -> L1 7d -> 3-region R2 -> D1` (0 KV).
+ * Production (R2 Smart Tiered Cache): `L0 10m -> L1 7d -> 3-region R2 (7d/30d SWR) -> D1` (0 KV).
  */
 export async function loadIndependentCurrentFlowCached(
   env: Env,
@@ -241,7 +250,14 @@ async function loadEligibleIdsViaR2(
     }
     const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), stableId);
     const objKey = `__livecfg/v1/ind-elig/${kind}/${encodeURIComponent(idsKey)}-${token}.json`;
-    const tiered = await fetchTieredSharedBlockJson(env, objKey, validate);
+    const tiered = await fetchTieredSharedBlockJson(
+      env,
+      objKey,
+      validate,
+      undefined,
+      undefined,
+      LONG_EDGE_TTL_SECONDS,
+    );
     if (tiered) {
       scheduleTask(writeCacheJson(l1Url, tiered, LONG_EDGE_TTL_SECONDS), defer);
       return tiered.data;
@@ -250,7 +266,7 @@ async function loadEligibleIdsViaR2(
     const fresh = [...freshSet];
     const nextSnap: StableSnapshot<string[]> = { version: manifest?.version ?? "v1", scope: "0", data: fresh };
     scheduleTask(writeCacheJson(l1Url, nextSnap, LONG_EDGE_TTL_SECONDS), defer);
-    scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap), defer);
+    scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap, LONG_R2_CACHE_CONTROL), defer);
     return fresh;
   });
   return new Set(list);
@@ -258,7 +274,7 @@ async function loadEligibleIdsViaR2(
 
 /**
  * Tiered-cached lookup for active independent landing/offer IDs.
- * Production (R2 Smart Tiered Cache): `L0 10m -> L1 7d -> 3-region R2 -> D1` (0 KV).
+ * Production (R2 Smart Tiered Cache): `L0 10m -> L1 7d -> 3-region R2 (7d/30d SWR) -> D1` (0 KV).
  */
 export async function loadIndependentEligibleIdsCached(
   env: Env,

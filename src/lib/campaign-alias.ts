@@ -5,7 +5,7 @@
  * to unbound or any active Campaign with that alias.
  *
  * Production `/c/:alias` uses `resolveCampaignIdByAliasCached`:
- *   L0 (10m) -> stable-URL L1 Cache API (7d) -> 3-region R2 Smart Tiered Cache (0 KV) -> D1 replica.
+ *   L0 (10m) -> stable-URL L1 Cache API (7d) -> 3-region R2 Smart Tiered Cache (7d TTL / 30d SWR, 0 KV) -> D1 replica.
  * Background `waitUntil` revalidation checks the R2 version manifest (0 KV) and evicts stale L1 entries.
  */
 import type { D1Database } from "@cloudflare/workers-types";
@@ -41,6 +41,8 @@ interface AliasL1Snapshot {
 const ALIAS_L0_TTL_MS = 10 * 60 * 1000;
 const ALIAS_L0_MAX_ENTRIES = 512;
 const ALIAS_LONG_TTL_SEC = 7 * 86_400;
+const ALIAS_R2_SWR_SEC = 30 * 86_400;
+const ALIAS_R2_CACHE_CONTROL = `public, max-age=${ALIAS_LONG_TTL_SEC}, s-maxage=${ALIAS_LONG_TTL_SEC}, stale-while-revalidate=${ALIAS_R2_SWR_SEC}`;
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
 
 const aliasL0Cache = new TieredCache<string, string | null>({
@@ -190,7 +192,14 @@ async function resolveAliasViaTieredR2(
     }
     const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), `alias:${stableKey}`);
     const objKey = aliasR2ObjectKey(stableKey, token);
-    const tiered = await fetchTieredSharedBlockJson(env, objKey, isAliasL1Snapshot, options.continent, options.colo);
+    const tiered = await fetchTieredSharedBlockJson(
+      env,
+      objKey,
+      isAliasL1Snapshot,
+      options.continent,
+      options.colo,
+      ALIAS_LONG_TTL_SEC,
+    );
     if (tiered) {
       scheduleTask(writeCacheJson(l1Url, tiered, ALIAS_LONG_TTL_SEC), options.defer);
       return tiered.id;
@@ -202,7 +211,7 @@ async function resolveAliasViaTieredR2(
     if (fresh) {
       const nextSnap: AliasL1Snapshot = { id: fresh, version: manifest?.version ?? "v1" };
       scheduleTask(writeCacheJson(l1Url, nextSnap, ALIAS_LONG_TTL_SEC), options.defer);
-      scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap), options.defer);
+      scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap, ALIAS_R2_CACHE_CONTROL), options.defer);
     }
     return fresh;
   });
@@ -212,7 +221,7 @@ async function resolveAliasViaTieredR2(
 
 /**
  * Multi-tier cached campaign alias resolver.
- * Production (3-region R2 Smart Tiered Cache): `L0 10m -> L1 Cache API 7d -> R2 Tiered Cache -> D1` (0 KV).
+ * Production (3-region R2 Smart Tiered Cache): `L0 10m -> L1 Cache API 7d -> R2 Tiered Cache (7d/30d SWR) -> D1` (0 KV).
  * Fallback (no R2 origin configured): `L0 -> L1 -> KV -> D1`.
  */
 export async function resolveCampaignIdByAliasCached(

@@ -154,13 +154,14 @@ describe("src/lib/campaign-alias", () => {
     expect(l1Store.size).toBe(1);
   });
 
-  it("uses 3-region R2 Smart Tiered Cache with zero KV reads/writes when tiered origin is configured", async () => {
+  it("uses 3-region R2 Smart Tiered Cache (7d TTL / 30d SWR) with zero KV reads/writes", async () => {
     const db = makeFakeDb([
       { id: 106, alias: "rdt-ring-us", state: "active", domain_id: "3", hostname: "reviews.example" },
     ]);
     const kv = new MemoryKv();
     const l1Store = new Map<string, Response>();
     const r2Store = new Map<string, string>();
+    const putOpts: Array<Record<string, unknown> | undefined> = [];
     vi.stubGlobal("caches", {
       open: async () => ({
         match: async (url: string) => l1Store.get(url)?.clone(),
@@ -170,21 +171,20 @@ describe("src/lib/campaign-alias", () => {
         delete: async (url: string) => l1Store.delete(url),
       }),
     });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL) => {
-        const u = new URL(String(input));
-        const key = u.pathname.replace(/^\//, "");
-        if (key.includes("manifest-")) {
-          return new Response(JSON.stringify({ version: "v-r2-1", epochs: {}, updatedAt: 1 }), { status: 200 });
-        }
-        const hit = r2Store.get(key);
-        return hit ? new Response(hit, { status: 200 }) : new Response(null, { status: 404 });
-      }),
-    );
+    const fetchMock = vi.fn(async (input: string | URL, _init?: RequestInit) => {
+      const u = new URL(String(input));
+      const key = u.pathname.replace(/^\//, "");
+      if (key.includes("manifest-")) {
+        return new Response(JSON.stringify({ version: "v-r2-1", epochs: {}, updatedAt: 1 }), { status: 200 });
+      }
+      const hit = r2Store.get(key);
+      return hit ? new Response(hit, { status: 200 }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
     const fakeBucket = {
-      put: async (k: string, body: string) => {
+      put: async (k: string, body: string, opts?: Record<string, unknown>) => {
         r2Store.set(k, body);
+        putOpts.push(opts);
         return {};
       },
     };
@@ -192,13 +192,13 @@ describe("src/lib/campaign-alias", () => {
       DB: db,
       DOMAIN_CONFIG_CACHE: kv,
       CLICK_TOKEN_SECRET: "test-secret-r2",
-      LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.example.org",
+      LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.isuyee.com",
       LIVECFG_R2_US: fakeBucket,
     } as unknown as Env;
     const deferred: Promise<unknown>[] = [];
     const defer = (p: Promise<unknown>) => deferred.push(p);
 
-    // 1. Cold miss fills L1 + R2 with 0 KV calls
+    // 1. Cold miss fills L1 + R2 (7d TTL / 30d SWR) with 0 KV calls
     const first = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
@@ -211,8 +211,15 @@ describe("src/lib/campaign-alias", () => {
     expect(kv.gets).toBe(0);
     expect(kv.puts).toBe(0);
     expect(r2Store.size).toBe(1);
+    expect(putOpts[0]).toEqual(
+      expect.objectContaining({
+        httpMetadata: expect.objectContaining({
+          cacheControl: "public, max-age=604800, s-maxage=604800, stale-while-revalidate=2592000",
+        }),
+      }),
+    );
 
-    // 2. Brand-new cold colo (L0 + L1 empty) hits R2 Smart Tiered Cache with 0 D1 & 0 KV
+    // 2. Brand-new cold colo (L0 + L1 empty) hits R2 Smart Tiered Cache with 7d edge TTL, 0 D1 & 0 KV
     resetCampaignAliasCache();
     l1Store.clear();
     const second = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
@@ -227,5 +234,11 @@ describe("src/lib/campaign-alias", () => {
     expect(kv.gets).toBe(0);
     expect(kv.puts).toBe(0);
     expect(l1Store.size).toBe(1);
+    const aliasFetchCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/alias/"));
+    expect(aliasFetchCall?.[1]).toEqual(
+      expect.objectContaining({
+        cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 604800, "400-599": 0 } },
+      }),
+    );
   });
 });
