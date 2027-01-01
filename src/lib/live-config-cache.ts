@@ -34,6 +34,7 @@ export { resetLiveConfigCacheMemos } from "./live-config-cache/memo-state";
 export {
   commitOfferEpoch,
   readCampaignEpoch,
+  readLandingEpoch,
   readLiveConfigVersion,
   readOfferEpoch,
   readVersionForInvalidation,

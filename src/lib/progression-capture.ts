@@ -19,6 +19,7 @@ import {
   queryOne,
 } from "../infra/db";
 import { flowVisibleForCampaignExprSql } from "./flow-visibility";
+import { TieredCache } from "./tiered-cache";
 
 export interface TrustedCapture {
   generation: string;
@@ -30,8 +31,10 @@ export interface CaptureEpoch extends TrustedCapture {
   ingestionUntil: string | null;
   ingestionEvidence: string | null;
 }
-type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA"> & Partial<Pick<Env, "CLICK_READ_MODE">>;
+type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA"> &
+  Partial<Pick<Env, "CLICK_READ_MODE" | "DOMAIN_CONFIG_CACHE">>;
 type ControlResult = { ok: true } | { ok: false; code: "invalid_evidence" | "capture_unavailable" };
+type CachedCaptureEnvelope = { hit: true; value: TrustedCapture | null };
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TAG = /^gh-[0-9a-f]{40}$/i;
@@ -40,9 +43,51 @@ const validGeneration = (value: unknown): value is string =>
 const validEvidence = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
 export const CAPTURE_READ_TIMEOUT_MS = 1000;
+const CAPTURE_CACHE_L0_TTL_MS = 30_000;
+const CAPTURE_CACHE_KV_TTL_SEC = 60;
+const CAPTURE_CACHE_KV_EDGE_TTL_SEC = 30;
+const trustedCaptureCache = new TieredCache<string, TrustedCapture | null>({
+  ttlMs: CAPTURE_CACHE_L0_TTL_MS,
+  maxEntries: 512,
+});
 const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
 const record = aeRecord;
 const validTime = (value: unknown): value is string => progressionReportTime.safeParse(value).success;
+
+/** Clears isolate-local trusted capture cache (used on mutations and unit tests). */
+export function resetTrustedCaptureCache(): void {
+  trustedCaptureCache.invalidateAll();
+}
+
+function captureCacheKey(
+  role: string,
+  campaignId: string,
+  flowId: string,
+  schemaRevision: string | undefined,
+  version: { id: string; tag: string },
+): string {
+  return `prog-cap:v1:${role}:${campaignId}:${flowId}:${schemaRevision ?? ""}:${version.id}:${version.tag}`;
+}
+
+function parseCachedCapture(raw: string | null): CachedCaptureEnvelope | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CachedCaptureEnvelope>;
+    if (parsed?.hit !== true) return null;
+    if (parsed.value === null) return { hit: true, value: null };
+    if (
+      parsed.value &&
+      validGeneration(parsed.value.generation) &&
+      validEvidence(parsed.value.evidence) &&
+      validTime(parsed.value.enabledAt)
+    ) {
+      return { hit: true, value: parsed.value };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function primary(env: CaptureEnv): D1DatabaseSession {
   // Missing session support is an unknown authority, never a replica/fallback decision.
@@ -213,9 +258,11 @@ export async function registerVerifiedCaptureDeployment(env: CaptureEnv, proof: 
         [verified.deploymentId, role, verified.versionId, verified.tag, verified.message, verified.evidence],
       ),
     ]);
-    return results.every((result) => result.success === true) && results[1]?.meta.changes === 1
-      ? { ok: true }
-      : failed();
+    if (results.every((result) => result.success === true) && results[1]?.meta.changes === 1) {
+      resetTrustedCaptureCache();
+      return { ok: true };
+    }
+    return failed();
   } catch {
     return failed();
   }
@@ -232,10 +279,80 @@ export async function closeCaptureDeployment(env: CaptureEnv): Promise<ControlRe
       WHERE resource_role=? AND revoked_at IS NULL`,
       [role],
     );
-    return result.success ? { ok: true } : failed();
+    if (result.success) {
+      resetTrustedCaptureCache();
+      return { ok: true };
+    }
+    return failed();
   } catch {
     return failed();
   }
+}
+
+async function queryTrustedCaptureFromD1(
+  env: CaptureEnv,
+  role: string,
+  version: { id: string; tag: string },
+  scope: ProgressionScope & { schemaRevision?: string },
+  preVerified?: {
+    flowVersionId: string;
+    campaignId: string;
+    flowId: string;
+    schemaRevision: string;
+    mode: string;
+  } | null,
+): Promise<TrustedCapture | null> {
+  const { schemaRevision } = scope;
+  const db = readSession(env);
+  const current = (session: D1DatabaseSession) =>
+    queryOne<Record<string, unknown>>(
+      session,
+      `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
+      FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id
+      JOIN flows f ON CAST(f.id AS TEXT)=e.flow_id JOIN campaigns c ON CAST(c.id AS TEXT)=e.campaign_id
+      JOIN app_settings p ON p.key='privacy'
+      ${PUBLICATION_JOIN}
+      WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL AND e.enabled_at<=${NOW}
+      AND d.resource_role=e.resource_role AND d.revoked_at IS NULL AND d.verified_at<=e.enabled_at
+      AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
+      [role, scope.campaignId, scope.flowId, version.id, version.tag],
+    );
+  const row = await boundedRead(
+    (async () => {
+      const candidate = await current(db);
+      if (!candidate) return null;
+      const alreadyVerified =
+        candidate.delivery_mode === "paired" &&
+        preVerified &&
+        preVerified.mode === "paired" &&
+        preVerified.flowVersionId === candidate.delivery_version_id &&
+        preVerified.campaignId === scope.campaignId &&
+        preVerified.flowId === scope.flowId &&
+        preVerified.schemaRevision === candidate.schema_revision;
+      if (!alreadyVerified && !(await verifiedPublication(db, candidate, scope))) return null;
+      if (candidate.delivery_mode === "independent") return candidate;
+      const confirmed = await current(readSession(env));
+      return confirmed &&
+        confirmed.generation === candidate.generation &&
+        confirmed.schema_revision === candidate.schema_revision &&
+        confirmed.delivery_version_id === candidate.delivery_version_id &&
+        confirmed.delivery_payload_json === candidate.delivery_payload_json
+        ? confirmed
+        : null;
+    })(),
+  );
+  if (
+    !row ||
+    !validGeneration(row.generation) ||
+    !validTime(row.enabled_at) ||
+    !validEvidence(row.evidence) ||
+    typeof row.schema_revision !== "string" ||
+    !UUID.test(row.schema_revision) ||
+    (schemaRevision !== undefined && row.schema_revision !== schemaRevision) ||
+    !privacyAllowed(row.privacy_value)
+  )
+    return null;
+  return { generation: row.generation, evidence: row.evidence, enabledAt: row.enabled_at };
 }
 
 /** Read current privacy/collect/state and the exact admitted serving version (replica by default, CLICK_READ_MODE=primary fallback); callers preserve navigation on null. */
@@ -250,6 +367,7 @@ export async function readTrustedCapture(
       schemaRevision: string;
       mode: string;
     } | null;
+    defer?: (task: Promise<unknown>) => void;
   },
 ): Promise<TrustedCapture | null> {
   const version = servingVersion(env),
@@ -263,59 +381,28 @@ export async function readTrustedCapture(
   )
     return null;
   try {
-    const db = readSession(env);
-    const current = (session: D1DatabaseSession) =>
-      queryOne<Record<string, unknown>>(
-        session,
-        `SELECT e.generation,e.enabled_at,d.evidence,p.value AS privacy_value,f.schema_revision,${PUBLICATION_COLUMNS}
-      FROM progression_capture_epochs e JOIN progression_capture_deployments d ON d.id=e.deployment_id
-      JOIN flows f ON CAST(f.id AS TEXT)=e.flow_id JOIN campaigns c ON CAST(c.id AS TEXT)=e.campaign_id
-      JOIN app_settings p ON p.key='privacy'
-      ${PUBLICATION_JOIN}
-      WHERE e.resource_role=? AND e.campaign_id=? AND e.flow_id=? AND e.disabled_at IS NULL AND e.enabled_at<=${NOW}
-      AND d.resource_role=e.resource_role AND d.revoked_at IS NULL AND d.verified_at<=e.enabled_at
-      AND d.worker_version_id=? AND d.worker_version_tag=? AND (${ELIGIBILITY}) LIMIT 1`,
-        [role, scope.campaignId, scope.flowId, version.id, version.tag],
-      );
-    const preVerified = options?.verifiedDeliveryVersion;
-    const row = await boundedRead(
-      (async () => {
-        const candidate = await current(db);
-        if (!candidate) return null;
-        const alreadyVerified =
-          candidate.delivery_mode === "paired" &&
-          preVerified &&
-          preVerified.mode === "paired" &&
-          preVerified.flowVersionId === candidate.delivery_version_id &&
-          preVerified.campaignId === scope.campaignId &&
-          preVerified.flowId === scope.flowId &&
-          preVerified.schemaRevision === candidate.schema_revision;
-        if (!alreadyVerified && !(await verifiedPublication(db, candidate, scope))) return null;
-        if (candidate.delivery_mode === "independent") return candidate;
-        // Hash reads yield to concurrent graph/privacy/release changes. Recheck
-        // current authority on a fresh session within the original deadline.
-        const confirmed = await current(readSession(env));
-        return confirmed &&
-          confirmed.generation === candidate.generation &&
-          confirmed.schema_revision === candidate.schema_revision &&
-          confirmed.delivery_version_id === candidate.delivery_version_id &&
-          confirmed.delivery_payload_json === candidate.delivery_payload_json
-          ? confirmed
-          : null;
-      })(),
-    );
-    if (
-      !row ||
-      !validGeneration(row.generation) ||
-      !validTime(row.enabled_at) ||
-      !validEvidence(row.evidence) ||
-      typeof row.schema_revision !== "string" ||
-      !UUID.test(row.schema_revision) ||
-      (schemaRevision !== undefined && row.schema_revision !== schemaRevision) ||
-      !privacyAllowed(row.privacy_value)
-    )
-      return null;
-    return { generation: row.generation, evidence: row.evidence, enabledAt: row.enabled_at };
+    const kv = env.DOMAIN_CONFIG_CACHE;
+    if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
+      return await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
+    }
+    const cacheKey = captureCacheKey(role, scope.campaignId, scope.flowId, schemaRevision, version);
+    return await trustedCaptureCache.get(cacheKey, async () => {
+      try {
+        const cached = parseCachedCapture(await kv.get(cacheKey, { cacheTtl: CAPTURE_CACHE_KV_EDGE_TTL_SEC }));
+        if (cached) return cached.value;
+      } catch {
+        // KV failure falls back to D1.
+      }
+      const fresh = await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
+      const write = kv
+        .put(cacheKey, JSON.stringify({ hit: true, value: fresh } satisfies CachedCaptureEnvelope), {
+          expirationTtl: CAPTURE_CACHE_KV_TTL_SEC,
+        })
+        .catch(() => {});
+      if (options?.defer) options.defer(write);
+      else void write;
+      return fresh;
+    });
   } catch {
     return null;
   }
@@ -374,7 +461,11 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
         scope.flowId,
       ],
     );
-    return result.success && result.changes === 1 ? { ok: true } : failed();
+    if (result.success && result.changes === 1) {
+      resetTrustedCaptureCache();
+      return { ok: true };
+    }
+    return failed();
   } catch {
     return failed();
   }
@@ -389,7 +480,11 @@ export async function disableProgressionCapture(env: CaptureEnv, scope: Progress
       WHERE resource_role=? AND campaign_id=? AND flow_id=? AND disabled_at IS NULL`,
       [role, scope.campaignId, scope.flowId],
     );
-    return result.success ? { ok: true } : failed();
+    if (result.success) {
+      resetTrustedCaptureCache();
+      return { ok: true };
+    }
+    return failed();
   } catch {
     return failed();
   }

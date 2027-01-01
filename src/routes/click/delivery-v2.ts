@@ -10,6 +10,7 @@ import type { FlowConfig } from "../../lib/flow-config";
 import { loadFlowRuntimeVersion } from "../../lib/runtime-versions";
 import { loadFlowDeliveryVersion } from "../../lib/runtime-delivery-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../../lib/runtime-version-cache";
+import { contentWriteTtlSeconds } from "../../lib/live-config-cache";
 import { hotPathReadMode, hotPathSession } from "../../lib/hot-path-session";
 import {
   prepareIndependentEntry,
@@ -50,7 +51,8 @@ async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
   selectedFlow: FlowConfig,
 ): Promise<LoadedFlowVersion | null> {
-  const { env, c, timingOn } = ctx.state;
+  const { env, c, timingOn, defer } = ctx.state;
+  const ttlSeconds = contentWriteTtlSeconds(env);
   return selectedFlow.flowDeliveryVersion === 2
     ? timed(timingOn, c, "flow-version", () =>
         loadFlowDeliveryVersionCached(
@@ -58,10 +60,19 @@ async function loadV2OrLegacyVersion(
           env.DOMAIN_CONFIG_CACHE,
           selectedFlow.flowId,
           selectedFlow.flowVersionId!,
+          ttlSeconds,
+          defer,
         ),
       )
     : timed(timingOn, c, "flow-version", () =>
-        loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, selectedFlow.flowId, selectedFlow.flowVersionId!),
+        loadFlowRuntimeVersionCached(
+          env.DB,
+          env.DOMAIN_CONFIG_CACHE,
+          selectedFlow.flowId,
+          selectedFlow.flowVersionId!,
+          ttlSeconds,
+          defer,
+        ),
       );
 }
 
@@ -101,13 +112,13 @@ async function resolveV2TargetBinding(
 }
 
 async function resolveCaptureGeneration(ctx: ClickDecisionContext, version: LoadedFlowVersion): Promise<string | null> {
-  const { env, c, options, timingOn } = ctx.state;
+  const { env, c, options, timingOn, defer } = ctx.state;
   if (options.dryRun) return null;
   const capture = await timed(timingOn, c, "capture-authority", () =>
     readTrustedCapture(
       env,
       { campaignId: version.campaignId, flowId: version.flowId, schemaRevision: version.schemaRevision },
-      version.v === 2 ? { verifiedDeliveryVersion: version } : undefined,
+      { ...(version.v === 2 ? { verifiedDeliveryVersion: version } : {}), defer },
     ),
   );
   return capture?.generation ?? null;
@@ -124,7 +135,10 @@ async function buildV2DeliveryInput(
   const { state, clickId, sourceId, clickCost, normalizedInput, dims, isBot, privacyCollectionAllowed, requestUrl } =
     ctx;
   const macros = Object.fromEntries(INBOUND_PARAMETER_KEYS.map((key) => [key, normalizedInput.canonical[key]]));
-  const { browser, targetBinding } = await resolveV2TargetBinding(ctx, payload, campaignCfg, selectedFlow, runtime);
+  const [{ browser, targetBinding }, captureGeneration] = await Promise.all([
+    resolveV2TargetBinding(ctx, payload, campaignCfg, selectedFlow, runtime),
+    resolveCaptureGeneration(ctx, version),
+  ]);
   const deviceDim: IndependentDimensions["device"] = isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device;
   const dimensions: IndependentDimensions = {
     country: dims.country,
@@ -132,7 +146,6 @@ async function buildV2DeliveryInput(
     os: dims.os,
     browser: dims.browser,
   };
-  const captureGeneration = await resolveCaptureGeneration(ctx, version);
   return {
     browser,
     targetBinding,

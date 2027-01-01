@@ -1,7 +1,7 @@
 import type { Ct3TokenPayload, Env } from "../types";
 import type { FlowRuntimeVersion } from "./runtime-versions";
 import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from "./runtime-version-cache";
-import { liveConfigCacheTtlSeconds } from "./live-config-cache";
+import { contentWriteTtlSeconds } from "./live-config-cache";
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
 import { loadRuntimeSettings } from "./runtime-settings";
 import { createCt3 } from "./ct3";
@@ -20,6 +20,11 @@ import type { VisitorPairedRow } from "./visitor-binding";
 import { pickWeightedItem } from "./click-flow-select";
 import { prepareStmt, queryOne } from "../infra/db";
 import { emitOutboundSubId, type DeferTask } from "./outbound-subid";
+import {
+  loadIndependentCurrentFlowCached,
+  loadIndependentEligibleIdsCached,
+  type IndependentCurrentFlow,
+} from "./independent-runtime-cache";
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -79,7 +84,7 @@ async function storageRead<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 const ct3 = createCt3();
-type CurrentFlow = { collect_clicks: number; parameters: string | null; use_title_as_keyword: number };
+type CurrentFlow = IndependentCurrentFlow;
 export type RuntimeOfferVersion = Pick<
   FlowRuntimeVersion,
   "campaignId" | "flowId" | "schemaRevision" | "offerSelection"
@@ -298,7 +303,7 @@ export async function prepareIndependentEntry(
     const nowMs = input.nowMs ?? Date.now();
     if (!Number.isFinite(nowMs)) return unavailable();
     const macros = checkedMacros(input.macros);
-    const cacheTtlSeconds = liveConfigCacheTtlSeconds(env);
+    const cacheTtlSeconds = contentWriteTtlSeconds(env);
     const version = await storageRead(() =>
       loadFlowRuntimeVersionCached(
         env.DB,
@@ -306,6 +311,7 @@ export async function prepareIndependentEntry(
         input.version.flowId,
         input.version.flowVersionId,
         cacheTtlSeconds,
+        input.defer,
       ),
     );
     if (
@@ -314,24 +320,42 @@ export async function prepareIndependentEntry(
       (input.root.flowId && input.root.flowId !== version.flowId)
     )
       return unavailable();
-    const current = await currentFlow(env.DB, version);
-    if (!current) return unavailable();
     const selectionStage = version.offerSelection === "before_click" ? "before" : "after";
     const needsOffer = selectionStage === "before" || version.landingPool.length === 0;
-    const [landingIds, offerIds] = await Promise.all([
-      eligibleIds(
-        env.DB,
+    const weightedLandings = version.landingPool.filter((row) => row.weight > 0);
+    const singleLanding = weightedLandings.length === 1 ? weightedLandings[0] : null;
+    const [current, landingIds, offerIds, prefetchedLanding] = await Promise.all([
+      loadIndependentCurrentFlowCached(env, version, () => currentFlow(env.DB, version), input.defer),
+      loadIndependentEligibleIdsCached(
+        env,
         "landing",
         version.landingPool.map((row) => row.landingId),
+        (ids) => eligibleIds(env.DB, "landing", ids),
+        input.defer,
       ),
       needsOffer
-        ? eligibleIds(
-            env.DB,
+        ? loadIndependentEligibleIdsCached(
+            env,
             "offer",
             version.offerPool.map((row) => row.offerId),
+            (ids) => eligibleIds(env.DB, "offer", ids),
+            input.defer,
           )
         : Promise.resolve(new Set<string>()),
+      singleLanding
+        ? storageRead(() =>
+            loadLandingRuntimeVersionCached(
+              env.DB,
+              env.LANDING_PAGE_CACHE,
+              singleLanding.landingId,
+              singleLanding.landingVersionId,
+              cacheTtlSeconds,
+              input.defer,
+            ),
+          )
+        : Promise.resolve(null),
     ]);
+    if (!current) return unavailable();
     const landings = version.landingPool.filter((row) => landingIds.has(row.landingId) && row.weight > 0);
     const offers = version.offerPool.filter((row) => offerIds.has(row.offerId) && row.weight > 0);
     let landingId =
@@ -375,15 +399,21 @@ export async function prepareIndependentEntry(
         nowMs,
       );
     const reference = version.landingPool.find((row) => row.landingId === landingId)!;
-    const landing = await storageRead(() =>
-      loadLandingRuntimeVersionCached(
-        env.DB,
-        env.LANDING_PAGE_CACHE,
-        landingId,
-        reference.landingVersionId,
-        cacheTtlSeconds,
-      ),
-    );
+    const landing =
+      singleLanding &&
+      singleLanding.landingId === landingId &&
+      singleLanding.landingVersionId === reference.landingVersionId
+        ? prefetchedLanding
+        : await storageRead(() =>
+            loadLandingRuntimeVersionCached(
+              env.DB,
+              env.LANDING_PAGE_CACHE,
+              landingId,
+              reference.landingVersionId,
+              cacheTtlSeconds,
+              input.defer,
+            ),
+          );
     if (!landing) return unavailable();
     const actual =
       selectionStage === "before"
@@ -468,9 +498,16 @@ export async function prepareIndependentContinuation(
       !["before_click", "after_click"].includes(p.stage)
     )
       return unavailable();
-    const cacheTtlSeconds = liveConfigCacheTtlSeconds(env);
+    const cacheTtlSeconds = contentWriteTtlSeconds(env);
     const version = await storageRead(() =>
-      loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, p.flowId, p.flowVersionId, cacheTtlSeconds),
+      loadFlowRuntimeVersionCached(
+        env.DB,
+        env.DOMAIN_CONFIG_CACHE,
+        p.flowId,
+        p.flowVersionId,
+        cacheTtlSeconds,
+        input.defer,
+      ),
     );
     if (
       !version ||
@@ -479,30 +516,38 @@ export async function prepareIndependentContinuation(
       version.offerSelection !== p.stage
     )
       return unavailable();
-    const current = await currentFlow(env.DB, version);
-    if (!current) return unavailable();
     const reference = version.landingPool.find(
       (row) => row.landingId === p.landingId && row.landingVersionId === p.landingVersionId && row.weight > 0,
     );
-    if (
-      !reference ||
-      !(await eligibleIds(env.DB, "landing", [p.landingId])).has(p.landingId) ||
-      !(await storageRead(() =>
+    if (!reference) return unavailable();
+    const [current, eligibleLandings, landingVersion, eligible] = await Promise.all([
+      loadIndependentCurrentFlowCached(env, version, () => currentFlow(env.DB, version), input.defer),
+      loadIndependentEligibleIdsCached(
+        env,
+        "landing",
+        [p.landingId],
+        (ids) => eligibleIds(env.DB, "landing", ids),
+        input.defer,
+      ),
+      storageRead(() =>
         loadLandingRuntimeVersionCached(
           env.DB,
           env.LANDING_PAGE_CACHE,
           p.landingId,
           p.landingVersionId,
           cacheTtlSeconds,
+          input.defer,
         ),
-      ))
-    )
-      return unavailable();
-    const eligible = await eligibleIds(
-      env.DB,
-      "offer",
-      version.offerPool.map((row) => row.offerId),
-    );
+      ),
+      loadIndependentEligibleIdsCached(
+        env,
+        "offer",
+        version.offerPool.map((row) => row.offerId),
+        (ids) => eligibleIds(env.DB, "offer", ids),
+        input.defer,
+      ),
+    ]);
+    if (!current || !eligibleLandings.has(p.landingId) || !landingVersion) return unavailable();
     const offers = version.offerPool.filter((row) => row.weight > 0 && eligible.has(row.offerId));
     const before = p.stage === "before_click";
     let selectedOfferId = before
