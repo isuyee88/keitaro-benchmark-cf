@@ -29,7 +29,8 @@ import {
   scheduleEdgeCachePut,
 } from "../../lib/landing-site/edge-cache";
 import type { OfferLandingMetadata } from "../../lib/offer-landing-metadata";
-import { deliverLandingByAlias, isValidLandingAlias, resolveLandingByAlias } from "../../lib/landing-alias";
+import { deliverLandingByAlias, isValidLandingAlias } from "../../lib/landing-alias";
+import { resolveLandingByAliasCached } from "../../lib/landing-alias-cache";
 import {
   appendSessionCookies,
   injectEdgeBootstrapScript,
@@ -213,9 +214,10 @@ export function createLandingSiteRouter(opts: LandingSiteRouterOptions = {}): Ho
     const alias = c.req.param("alias") ?? "";
     if (!isValidLandingAlias(alias)) return notFound();
     const host = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
-    const row = await resolveLandingByAlias(c.env.DB, alias, host, { allowAnyDomainFallback: true });
+    const defer = contextDefer(c);
+    const row = await resolveLandingByAliasCached(c.env, alias, host, { allowAnyDomainFallback: true }, defer);
     if (!row) return notFound();
-    return deliverLandingByAlias(c.env, row, c.req.raw, undefined, contextDefer(c));
+    return deliverLandingByAlias(c.env, row, c.req.raw, undefined, defer);
   });
   return router;
 }
