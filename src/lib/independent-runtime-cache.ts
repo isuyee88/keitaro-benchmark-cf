@@ -144,14 +144,7 @@ async function loadCurrentFlowViaR2(
     }
     const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), stableId);
     const objKey = `__livecfg/v1/ind-flow/${encodeURIComponent(version.campaignId)}-${encodeURIComponent(version.flowId)}-${token}.json`;
-    const tiered = await fetchTieredSharedBlockJson(
-      env,
-      objKey,
-      validate,
-      undefined,
-      undefined,
-      LONG_EDGE_TTL_SECONDS,
-    );
+    const tiered = await fetchTieredSharedBlockJson(env, objKey, validate, undefined, undefined, LONG_EDGE_TTL_SECONDS);
     if (tiered) {
       scheduleTask(writeCacheJson(l1Url, tiered, LONG_EDGE_TTL_SECONDS), defer);
       return tiered.data;
@@ -250,14 +243,7 @@ async function loadEligibleIdsViaR2(
     }
     const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), stableId);
     const objKey = `__livecfg/v1/ind-elig/${kind}/${encodeURIComponent(idsKey)}-${token}.json`;
-    const tiered = await fetchTieredSharedBlockJson(
-      env,
-      objKey,
-      validate,
-      undefined,
-      undefined,
-      LONG_EDGE_TTL_SECONDS,
-    );
+    const tiered = await fetchTieredSharedBlockJson(env, objKey, validate, undefined, undefined, LONG_EDGE_TTL_SECONDS);
     if (tiered) {
       scheduleTask(writeCacheJson(l1Url, tiered, LONG_EDGE_TTL_SECONDS), defer);
       return tiered.data;
