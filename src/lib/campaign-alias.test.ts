@@ -87,7 +87,7 @@ describe("src/lib/campaign-alias", () => {
     expect(await resolveCampaignIdByAlias(db, "bad/alias", "tracker.example")).toBeNull();
   });
 
-  it("caches alias lookups across L0, L1 Cache API, and KV and invalidates on version bump", async () => {
+  it("serves cold isolates from stable-URL L1 snapshot with 0 KV/D1 and evicts via background revalidation", async () => {
     const db = makeFakeDb([
       { id: 100, alias: "tri-vpn-us", state: "active", domain_id: "9", hostname: "bound.example" },
     ]);
@@ -112,13 +112,15 @@ describe("src/lib/campaign-alias", () => {
       cacheBase: "https://reviews.example",
       defer,
     });
-    await Promise.all(deferred);
+    await Promise.all(deferred.splice(0));
     expect(first).toBe("100");
     expect(db.queryCount).toBe(1);
     expect(l1Store.size).toBe(1);
 
-    // L0 hit: 0 D1, 0 KV
-    const kvGetsBeforeL0 = kv.gets;
+    // Cold isolate (both L0 and live-config memos cleared) hits stable-URL L1 snapshot directly: 0 D1, 0 blocking KV
+    resetCampaignAliasCache();
+    resetLiveConfigCacheMemos();
+    const kvGetsBeforeCold = kv.gets;
     const second = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
@@ -126,28 +128,30 @@ describe("src/lib/campaign-alias", () => {
     });
     expect(second).toBe("100");
     expect(db.queryCount).toBe(1);
-    expect(kv.gets).toBe(kvGetsBeforeL0);
+    // Synchronous path did not touch KV; background revalidation runs inside deferred waitUntil.
+    expect(kv.gets).toBe(kvGetsBeforeCold);
+    await Promise.all(deferred.splice(0));
 
-    // Cold isolate (L0 cleared) hits L1 Cache API: 0 D1, 0 KV
-    resetCampaignAliasCache();
-    const third = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
-      allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.example",
-      defer,
-    });
-    expect(third).toBe("100");
-    expect(db.queryCount).toBe(1);
-    expect(kv.gets).toBe(kvGetsBeforeL0);
-
-    // Version bump invalidates L0+L1+KV and re-queries D1
+    // Version bump causes background revalidation to evict stale L1 snapshot so the next hit refreshes from D1.
     await kv.put(liveConfigVersionKey, "v-2");
+    resetCampaignAliasCache();
     resetLiveConfigCacheMemos();
-    const fourth = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
+    await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
       defer,
     });
-    expect(fourth).toBe("100");
+    await Promise.all(deferred.splice(0));
+    expect(l1Store.size).toBe(0);
+
+    const refreshed = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+    });
+    await Promise.all(deferred.splice(0));
+    expect(refreshed).toBe("100");
     expect(db.queryCount).toBe(2);
+    expect(l1Store.size).toBe(1);
   });
 });

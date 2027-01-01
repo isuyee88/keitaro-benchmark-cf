@@ -2,7 +2,7 @@ import type { Ct3TokenPayload, Env } from "../types";
 import type { FlowRuntimeVersion } from "./runtime-versions";
 import { loadFlowRuntimeVersionCached, loadLandingRuntimeVersionCached } from "./runtime-version-cache";
 import { signCtaToken, type CtaTokenPayload } from "./cta-token";
-import { loadRuntimeSettings } from "./runtime-settings";
+import { loadRuntimeSettings, type RuntimeSettings } from "./runtime-settings";
 import { createCt3 } from "./ct3";
 import { buildOfferRedirectUrl } from "./click-url";
 import { createOfferResponseAsync } from "./click-response";
@@ -24,8 +24,37 @@ import {
   loadIndependentEligibleIdsCached,
   type IndependentCurrentFlow,
 } from "./independent-runtime-cache";
+import { readCacheJson, writeCacheJson } from "./livecfg-cache-store";
+import { TieredCache } from "./tiered-cache";
 
 const IMMUTABLE_VERSION_TTL_SECONDS = 30 * 86_400;
+const SETTINGS_L0_TTL_MS = 5 * 60 * 1000;
+const SETTINGS_L1_TTL_SEC = 3600;
+const runtimeSettingsL0 = new TieredCache<string, RuntimeSettings>({ ttlMs: SETTINGS_L0_TTL_MS, maxEntries: 16 });
+
+function isRuntimeSettingsLike(value: unknown): value is RuntimeSettings {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    typeof (value as { main?: { attributionWindowMinutes?: unknown } }).main?.attributionWindowMinutes === "number"
+  );
+}
+
+/** Hot-path cached runtime settings for CTA redirects (L0 5m -> L1 Cache API 1h -> KV), zero KV on warm/L1 hits. */
+async function loadCtaRuntimeSettings(env: Env, cacheBase: string, defer: DeferTask): Promise<RuntimeSettings> {
+  const kv = env.DOMAIN_CONFIG_CACHE;
+  if (!kv || typeof kv.get !== "function") return loadRuntimeSettings(env);
+  const envKey = env.ENVIRONMENT || "production";
+  const l1Url = `${cacheBase.replace(/\/$/, "")}/__livecfg/v1/runtime-settings/${encodeURIComponent(envKey)}`;
+  return runtimeSettingsL0.get(envKey, async () => {
+    const l1 = await readCacheJson(l1Url, isRuntimeSettingsLike);
+    if (l1) return l1;
+    const fresh = await loadRuntimeSettings(env);
+    defer(writeCacheJson(l1Url, fresh, SETTINGS_L1_TTL_SEC).catch(() => {}));
+    return fresh;
+  });
+}
 
 export type IndependentDimensions = Pick<ProgressionEvent, "country" | "device" | "os" | "browser">;
 export interface IndependentTargetChoice {
@@ -215,17 +244,15 @@ export async function prepareRuntimeOfferResponse(
   enabled: boolean,
   nowMs: number,
 ): Promise<IndependentRuntimeResult> {
-  // #perf 与主 302 路径同一把容量缓存：v2/independent 交付也要稳态零 D1，否则这些 Campaign
-  // 的 302 P95 仍是「2 次跨区往返」。nowMs 仍透传（缓存判定按内嵌回源时刻算新鲜度）。
-  // cacheBase 必须传真实请求 origin：Cache API 只接受本 zone 内的 URL，占位 host 会让 L1 层
-  // 静默失效（且与主 302 路径产生不同的 Cache 键）。`audience` 即请求 origin。
-  const actual = await storageRead(() =>
-    resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs),
-  );
-  if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   // HTTP callers pass executionCtx.waitUntil. Direct library/test callers have no isolate to keep
   // alive, so the best-effort write simply continues on its own.
   const defer: DeferTask = context.defer ?? ((task) => void task);
+  // #perf 与主 302 路径同一把容量缓存（透传 defer 确保回填 L1 Cache API），并与 runtimeSettings 并行读。
+  const [actual, rt] = await Promise.all([
+    storageRead(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs, defer)),
+    loadCtaRuntimeSettings(env, context.audience, defer),
+  ]);
+  if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
   const entryToken = await ct3.sign(
     {
       ...root,
@@ -239,7 +266,6 @@ export async function prepareRuntimeOfferResponse(
     env.CLICK_TOKEN_SECRET,
   );
   // 出站 subid 只承载短点击引用并落归因；entryToken 仍用于 Click API info.token 与 reportDecision。
-  const rt = await loadRuntimeSettings(env);
   const outboundSubId = await emitOutboundSubId(
     env,
     {
@@ -423,7 +449,7 @@ export async function prepareIndependentEntry(
     const actual =
       selectionStage === "before"
         ? await storageRead(() =>
-            resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs),
+            resolveCapacityOfferCached(env, selectedOfferId, env.DB, input.audience, undefined, nowMs, input.defer),
           )
         : null;
     if (selectionStage === "before" && (!actual || !safeOfferUrl(actual.url, input.audience))) return unavailable();
