@@ -10,7 +10,6 @@ import type { FlowConfig } from "../../lib/flow-config";
 import { loadFlowRuntimeVersion } from "../../lib/runtime-versions";
 import { loadFlowDeliveryVersion } from "../../lib/runtime-delivery-versions";
 import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../../lib/runtime-version-cache";
-import { contentWriteTtlSeconds } from "../../lib/live-config-cache";
 import { hotPathReadMode, hotPathSession } from "../../lib/hot-path-session";
 import {
   prepareIndependentEntry,
@@ -28,6 +27,8 @@ import { clickPhaseSegments, timedClickPhase as timed } from "../../lib/click-te
 import { injectLandingTelemetryResponse } from "../../lib/landing-telemetry-hook";
 import { captureClickObservation, captureFailedDeliveryParents, loadCurrentParentCampaignIds } from "./context-capture";
 import type { ClickDecisionContext, ClickDecisionInfo, FlowSelectionResult, RuntimeSettings } from "./types";
+
+const IMMUTABLE_FLOW_TTL_SEC = 30 * 86_400;
 
 /** Callback signature used to emit final click decisions to `onDecision` and shadow kernel. */
 export type ReportDecisionFn = (
@@ -51,8 +52,7 @@ async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
   selectedFlow: FlowConfig,
 ): Promise<LoadedFlowVersion | null> {
-  const { env, c, timingOn, defer } = ctx.state;
-  const ttl = contentWriteTtlSeconds(env);
+  const { env, c, timingOn, defer, cacheBase } = ctx.state;
   const { flowId, flowVersionId, flowDeliveryVersion } = selectedFlow;
   return timed<LoadedFlowVersion | null>(timingOn, c, "flow-version", () =>
     flowDeliveryVersion === 2
@@ -61,10 +61,19 @@ async function loadV2OrLegacyVersion(
           env.DOMAIN_CONFIG_CACHE,
           flowId,
           flowVersionId!,
-          ttl,
+          IMMUTABLE_FLOW_TTL_SEC,
           defer,
+          cacheBase,
         )
-      : loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, flowId, flowVersionId!, ttl, defer),
+      : loadFlowRuntimeVersionCached(
+          env.DB,
+          env.DOMAIN_CONFIG_CACHE,
+          flowId,
+          flowVersionId!,
+          IMMUTABLE_FLOW_TTL_SEC,
+          defer,
+          cacheBase,
+        ),
   );
 }
 

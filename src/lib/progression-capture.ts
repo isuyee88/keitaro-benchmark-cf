@@ -41,10 +41,10 @@ const validGeneration = (value: unknown): value is string =>
 const validEvidence = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
 export const CAPTURE_READ_TIMEOUT_MS = 1000;
-const NEGATIVE_CAPTURE_L0_TTL_MS = 30_000;
+const NEGATIVE_CAPTURE_L0_TTL_MS = 5 * 60 * 1000;
 const NEGATIVE_CAPTURE_L0_MAX_ENTRIES = 512;
-const NEGATIVE_CAPTURE_KV_TTL_SEC = 60;
-const NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC = 30;
+const NEGATIVE_CAPTURE_KV_TTL_SEC = 600;
+const NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC = 300;
 /** Negative-only cache: positive capture grants always verify live D1 so privacy/schema revocations fail closed immediately. */
 const negativeCaptureL0 = new Map<string, number>();
 const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
