@@ -101,10 +101,13 @@ click.get("/:token", async (c) => {
   if (!token.startsWith("ct3.") && normalizeEntityAlias(token) && env.DB) {
     const reqUrl = new URL(c.req.url);
     const reqHost = (c.req.header("host") ?? reqUrl.hostname).toLowerCase().split(":")[0] ?? "";
+    const cf = (c.req.raw as Request & { cf?: { continent?: string; colo?: string } }).cf;
     const resolvedId = await resolveCampaignIdByAliasCached(env, token, reqHost, {
       allowAnyDomainFallback: true,
       cacheBase: reqUrl.origin,
       defer,
+      continent: cf?.continent,
+      colo: cf?.colo,
     }).catch(() => null);
     if (resolvedId) {
       return executeClick(

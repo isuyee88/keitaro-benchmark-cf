@@ -9,7 +9,9 @@ import type { Env } from "../types";
 
 export const TIERED_CACHE_TTL_SEC = 600;
 export const TIERED_CACHE_SWR_SEC = 86400;
+export const TIERED_IMMUTABLE_TTL_SEC = 30 * 86400;
 const TIERED_CACHE_CONTROL = `public, max-age=${TIERED_CACHE_TTL_SEC}, s-maxage=${TIERED_CACHE_TTL_SEC}, stale-while-revalidate=${TIERED_CACHE_SWR_SEC}`;
+export const TIERED_IMMUTABLE_CACHE_CONTROL = `public, max-age=${TIERED_IMMUTABLE_TTL_SEC}, s-maxage=${TIERED_IMMUTABLE_TTL_SEC}, immutable`;
 const MANIFEST_SCOPE = "__manifest__";
 
 const splitColos = (s: string) => new Set(s.split(" "));
@@ -268,16 +270,21 @@ async function putToAllBuckets(
 }
 
 /**
- * Publishes `{ version, token, config }` JSON concurrently into all configured regional R2 buckets
+ * Publishes JSON concurrently into all configured regional R2 buckets
  * (or legacy `LANDING_MEDIA` when regional bindings are absent).
  * Returns `true` only when all configured buckets succeed (partial failures return `false`).
  */
-export async function publishLiveConfigTieredJson(env: Env, objectKey: string, payload: unknown): Promise<boolean> {
+export async function publishLiveConfigTieredJson(
+  env: Env,
+  objectKey: string,
+  payload: unknown,
+  cacheControl: string = TIERED_CACHE_CONTROL,
+): Promise<boolean> {
   const buckets = listLiveConfigBuckets(env);
   if (buckets.length === 0 || !objectKey) return false;
   try {
     const opts: R2PutOptions = {
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
+      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl },
     };
     const { outcome } = await putToAllBuckets(buckets, objectKey, JSON.stringify(payload), opts);
     return outcome.ok;

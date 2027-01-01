@@ -1,8 +1,8 @@
 /**
  * @module livecfg-serve-fetch
  * @description Cold-colo HTTP fetch client for the R2-backed Smart Tiered Cache snapshot,
- * shared v3 blocks (`GlobalRulesBlockV3`, `SharedFlowBlockV3`), and version manifest
- * (`LIVECFG_TIERED_ORIGIN/__livecfg/...`).
+ * shared v3 blocks (`GlobalRulesBlockV3`, `SharedFlowBlockV3`), immutable runtime versions,
+ * and version manifest (`LIVECFG_TIERED_ORIGIN/__livecfg/...`).
  */
 import type { Env } from "../types";
 import { parseL1Snapshot, type LiveConfigL1Snapshot } from "./live-config-l1";
@@ -23,12 +23,12 @@ import { isCampaignDecisionBlockV3, type CampaignDecisionBlockV3 } from "./live-
  */
 export const TIERED_FETCH_TIMEOUT_MS = 1500;
 
-async function fetchTieredJson(url: string): Promise<unknown> {
+async function fetchTieredJson(url: string, cacheTtlSec: number = TIERED_CACHE_TTL_SEC): Promise<unknown> {
   const init: RequestInit & { cf?: Record<string, unknown> } = {
     method: "GET",
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(TIERED_FETCH_TIMEOUT_MS),
-    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": TIERED_CACHE_TTL_SEC, "400-599": 0 } },
+    cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": cacheTtlSec, "400-599": 0 } },
   };
   const res = await fetch(url, init);
   if (!res.ok) return null;
@@ -36,8 +36,7 @@ async function fetchTieredJson(url: string): Promise<unknown> {
 }
 
 /**
- * Fetches an immutable v3 shared block JSON object (`GlobalRulesBlockV3` or `SharedFlowBlockV3`)
- * through the nearest regional R2 Smart Tiered Cache origin.
+ * Fetches a JSON object through the nearest regional R2 Smart Tiered Cache origin.
  */
 export async function fetchTieredSharedBlockJson<T>(
   env: Env,
@@ -45,11 +44,12 @@ export async function fetchTieredSharedBlockJson<T>(
   validate: (value: unknown) => value is T,
   continent?: string,
   colo?: string,
+  cacheTtlSec: number = TIERED_CACHE_TTL_SEC,
 ): Promise<T | null> {
   const origin = resolveLiveConfigTieredOrigin(env, continent, colo);
   if (!origin || !objectKey || typeof fetch !== "function") return null;
   try {
-    const raw = await fetchTieredJson(`${origin.replace(/\/$/, "")}/${objectKey}`);
+    const raw = await fetchTieredJson(`${origin.replace(/\/$/, "")}/${objectKey}`, cacheTtlSec);
     return raw && validate(raw) ? raw : null;
   } catch {
     return null;

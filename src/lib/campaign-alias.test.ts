@@ -128,7 +128,6 @@ describe("src/lib/campaign-alias", () => {
     });
     expect(second).toBe("100");
     expect(db.queryCount).toBe(1);
-    // Synchronous path did not touch KV; background revalidation runs inside deferred waitUntil.
     expect(kv.gets).toBe(kvGetsBeforeCold);
     await Promise.all(deferred.splice(0));
 
@@ -152,6 +151,81 @@ describe("src/lib/campaign-alias", () => {
     await Promise.all(deferred.splice(0));
     expect(refreshed).toBe("100");
     expect(db.queryCount).toBe(2);
+    expect(l1Store.size).toBe(1);
+  });
+
+  it("uses 3-region R2 Smart Tiered Cache with zero KV reads/writes when tiered origin is configured", async () => {
+    const db = makeFakeDb([
+      { id: 106, alias: "rdt-ring-us", state: "active", domain_id: "3", hostname: "reviews.example" },
+    ]);
+    const kv = new MemoryKv();
+    const l1Store = new Map<string, Response>();
+    const r2Store = new Map<string, string>();
+    vi.stubGlobal("caches", {
+      open: async () => ({
+        match: async (url: string) => l1Store.get(url)?.clone(),
+        put: async (url: string, res: Response) => {
+          l1Store.set(url, res);
+        },
+        delete: async (url: string) => l1Store.delete(url),
+      }),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const u = new URL(String(input));
+        const key = u.pathname.replace(/^\//, "");
+        if (key.includes("manifest-")) {
+          return new Response(JSON.stringify({ version: "v-r2-1", epochs: {}, updatedAt: 1 }), { status: 200 });
+        }
+        const hit = r2Store.get(key);
+        return hit ? new Response(hit, { status: 200 }) : new Response(null, { status: 404 });
+      }),
+    );
+    const fakeBucket = {
+      put: async (k: string, body: string) => {
+        r2Store.set(k, body);
+        return {};
+      },
+    };
+    const env = {
+      DB: db,
+      DOMAIN_CONFIG_CACHE: kv,
+      CLICK_TOKEN_SECRET: "test-secret-r2",
+      LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.example.org",
+      LIVECFG_R2_US: fakeBucket,
+    } as unknown as Env;
+    const deferred: Promise<unknown>[] = [];
+    const defer = (p: Promise<unknown>) => deferred.push(p);
+
+    // 1. Cold miss fills L1 + R2 with 0 KV calls
+    const first = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+      colo: "IAD",
+    });
+    await Promise.all(deferred.splice(0));
+    expect(first).toBe("106");
+    expect(db.queryCount).toBe(1);
+    expect(kv.gets).toBe(0);
+    expect(kv.puts).toBe(0);
+    expect(r2Store.size).toBe(1);
+
+    // 2. Brand-new cold colo (L0 + L1 empty) hits R2 Smart Tiered Cache with 0 D1 & 0 KV
+    resetCampaignAliasCache();
+    l1Store.clear();
+    const second = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+      colo: "IAD",
+    });
+    await Promise.all(deferred.splice(0));
+    expect(second).toBe("106");
+    expect(db.queryCount).toBe(1);
+    expect(kv.gets).toBe(0);
+    expect(kv.puts).toBe(0);
     expect(l1Store.size).toBe(1);
   });
 });

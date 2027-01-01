@@ -249,7 +249,9 @@ export async function prepareRuntimeOfferResponse(
   const defer: DeferTask = context.defer ?? ((task) => void task);
   // #perf 与主 302 路径同一把容量缓存（透传 defer 确保回填 L1 Cache API），并与 runtimeSettings 并行读。
   const [actual, rt] = await Promise.all([
-    storageRead(() => resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs, defer)),
+    storageRead(() =>
+      resolveCapacityOfferCached(env, selectedOfferId, env.DB, context.audience, undefined, nowMs, defer),
+    ),
     loadCtaRuntimeSettings(env, context.audience, defer),
   ]);
   if (!actual || !safeOfferUrl(actual.url, context.audience)) return unavailable();
@@ -339,6 +341,7 @@ export async function prepareIndependentEntry(
         IMMUTABLE_VERSION_TTL_SECONDS,
         input.defer,
         input.audience,
+        env,
       ),
     );
     if (
@@ -381,6 +384,7 @@ export async function prepareIndependentEntry(
               IMMUTABLE_VERSION_TTL_SECONDS,
               input.defer,
               input.audience,
+              env,
             ),
           )
         : Promise.resolve(null),
@@ -443,6 +447,7 @@ export async function prepareIndependentEntry(
               IMMUTABLE_VERSION_TTL_SECONDS,
               input.defer,
               input.audience,
+              env,
             ),
           );
     if (!landing) return unavailable();
@@ -538,6 +543,7 @@ export async function prepareIndependentContinuation(
         IMMUTABLE_VERSION_TTL_SECONDS,
         input.defer,
         input.audience,
+        env,
       ),
     );
     if (
@@ -570,6 +576,7 @@ export async function prepareIndependentContinuation(
           IMMUTABLE_VERSION_TTL_SECONDS,
           input.defer,
           input.audience,
+          env,
         ),
       ),
       loadIndependentEligibleIdsCached(

@@ -64,6 +64,7 @@ async function loadV2OrLegacyVersion(
           IMMUTABLE_FLOW_TTL_SEC,
           defer,
           cacheBase,
+          env,
         )
       : loadFlowRuntimeVersionCached(
           env.DB,
@@ -73,6 +74,7 @@ async function loadV2OrLegacyVersion(
           IMMUTABLE_FLOW_TTL_SEC,
           defer,
           cacheBase,
+          env,
         ),
   );
 }

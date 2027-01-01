@@ -4,10 +4,9 @@
  * preferring a domain-bound match on the current request host before falling back
  * to unbound or any active Campaign with that alias.
  *
- * Hot-path `/c/:alias` callers use `resolveCampaignIdByAliasCached`, which mirrors
- * the 302 P95 `live-config-l1.ts` pattern: a stable-URL L1 Cache API snapshot (`7d`)
- * serves cold isolates in ~1ms with zero KV/D1 reads, while throttled `waitUntil`
- * background revalidation checks `liveConfigVersion` and evicts stale entries.
+ * Production `/c/:alias` uses `resolveCampaignIdByAliasCached`:
+ *   L0 (10m) -> stable-URL L1 Cache API (7d) -> 3-region R2 Smart Tiered Cache (0 KV) -> D1 replica.
+ * Background `waitUntil` revalidation checks the R2 version manifest (0 KV) and evicts stale L1 entries.
  */
 import type { D1Database } from "@cloudflare/workers-types";
 import { normalizeEntityAlias } from "../../shared/entity-alias";
@@ -17,6 +16,12 @@ import { configSelectorMemoMs, contentKvCacheTtlSeconds } from "./env-tuning";
 import { readLiveConfigVersion } from "./live-config-cache";
 import { l1RevalidationDue } from "./live-config-l1";
 import { deleteCacheEntry, readCacheJson, writeCacheJson } from "./livecfg-cache-store";
+import { fetchTieredLiveConfigManifest, fetchTieredSharedBlockJson } from "./livecfg-serve-fetch";
+import {
+  liveConfigServeToken,
+  publishLiveConfigTieredJson,
+  resolveLiveConfigTieredOrigin,
+} from "./livecfg-serve-token";
 import type { DeferTask } from "./outbound-subid";
 import { TieredCache } from "./tiered-cache";
 
@@ -71,10 +76,18 @@ function aliasLatestL1Url(cleanHost: string, allowAny: boolean, lowerAlias: stri
   return `${base}/__livecfg/v1/alias-latest/${encodeURIComponent(cleanHost || "_")}/${allowAny ? "1" : "0"}/${encodeURIComponent(lowerAlias)}`;
 }
 
+function aliasR2ObjectKey(stableKey: string, token: string): string {
+  return `__livecfg/v1/alias/${encodeURIComponent(stableKey)}-${token}.json`;
+}
+
 function scheduleTask(task: Promise<unknown>, defer?: DeferTask): void {
   const safe = task.catch(() => {});
   if (defer) defer(safe);
   else void safe;
+}
+
+function canUseTieredR2(env: Env, continent?: string, colo?: string): boolean {
+  return Boolean(env.CLICK_TOKEN_SECRET?.trim() && resolveLiveConfigTieredOrigin(env, continent, colo));
 }
 
 function scheduleAliasRevalidation(
@@ -83,18 +96,23 @@ function scheduleAliasRevalidation(
   l1Url: string,
   expectedVersion: string,
   defer: DeferTask,
+  useTieredR2: boolean,
+  continent?: string,
+  colo?: string,
 ): void {
   const now = Date.now();
   if (!l1RevalidationDue(aliasRevalAt, stableKey, now, configSelectorMemoMs(env))) return;
   aliasRevalAt.set(stableKey, now);
   scheduleTask(
-    (async () => {
-      const liveVersion = await readLiveConfigVersion(env);
+    Promise.resolve().then(async () => {
+      const liveVersion = useTieredR2
+        ? ((await fetchTieredLiveConfigManifest(env, continent, colo))?.version ?? null)
+        : await readLiveConfigVersion(env);
       if (liveVersion && liveVersion !== expectedVersion) {
         aliasL0Cache.invalidateAll();
         await deleteCacheEntry(l1Url);
       }
-    })(),
+    }),
     defer,
   );
 }
@@ -144,16 +162,70 @@ export async function resolveCampaignIdByAlias(
   return hit?.id != null ? String(hit.id) : null;
 }
 
+async function resolveAliasViaTieredR2(
+  env: Env,
+  cleanAlias: string,
+  cleanHost: string,
+  allowAny: boolean,
+  stableKey: string,
+  l1Url: string,
+  options: { defer?: DeferTask; continent?: string; colo?: string },
+): Promise<string | null> {
+  const resolved = await aliasL0Cache.get(`r2:${stableKey}`, async () => {
+    const snap = await readCacheJson(l1Url, isAliasL1Snapshot);
+    if (snap) {
+      if (options.defer) {
+        scheduleAliasRevalidation(
+          env,
+          stableKey,
+          l1Url,
+          snap.version,
+          options.defer,
+          true,
+          options.continent,
+          options.colo,
+        );
+      }
+      return snap.id;
+    }
+    const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), `alias:${stableKey}`);
+    const objKey = aliasR2ObjectKey(stableKey, token);
+    const tiered = await fetchTieredSharedBlockJson(env, objKey, isAliasL1Snapshot, options.continent, options.colo);
+    if (tiered) {
+      scheduleTask(writeCacheJson(l1Url, tiered, ALIAS_LONG_TTL_SEC), options.defer);
+      return tiered.id;
+    }
+    const [fresh, manifest] = await Promise.all([
+      resolveCampaignIdByAlias(env.DB, cleanAlias, cleanHost, { allowAnyDomainFallback: allowAny }),
+      fetchTieredLiveConfigManifest(env, options.continent, options.colo),
+    ]);
+    if (fresh) {
+      const nextSnap: AliasL1Snapshot = { id: fresh, version: manifest?.version ?? "v1" };
+      scheduleTask(writeCacheJson(l1Url, nextSnap, ALIAS_LONG_TTL_SEC), options.defer);
+      scheduleTask(publishLiveConfigTieredJson(env, objKey, nextSnap), options.defer);
+    }
+    return fresh;
+  });
+  if (resolved === null) aliasL0Cache.invalidate(`r2:${stableKey}`);
+  return resolved;
+}
+
 /**
- * Multi-tier cached campaign alias resolver (`L0 10m -> stable-URL L1 Cache API 7d -> KV 7d -> D1`).
- * When `defer` is supplied (production click hot path), cold isolates read the stable L1 snapshot
- * directly without blocking on `readLiveConfigVersion` and revalidate `liveConfigVersion` in `waitUntil`.
+ * Multi-tier cached campaign alias resolver.
+ * Production (3-region R2 Smart Tiered Cache): `L0 10m -> L1 Cache API 7d -> R2 Tiered Cache -> D1` (0 KV).
+ * Fallback (no R2 origin configured): `L0 -> L1 -> KV -> D1`.
  */
 export async function resolveCampaignIdByAliasCached(
   env: Env,
   rawAlias: string,
   host: string,
-  options: { allowAnyDomainFallback?: boolean; cacheBase?: string; defer?: DeferTask } = {},
+  options: {
+    allowAnyDomainFallback?: boolean;
+    cacheBase?: string;
+    defer?: DeferTask;
+    continent?: string;
+    colo?: string;
+  } = {},
 ): Promise<string | null> {
   if (!env.DB) return null;
   const cleanAlias = normalizeEntityAlias(rawAlias);
@@ -161,25 +233,27 @@ export async function resolveCampaignIdByAliasCached(
   const lowerAlias = cleanAlias.toLowerCase();
   const cleanHost = host.toLowerCase().trim();
   const allowAny = Boolean(options.allowAnyDomainFallback);
+  const stableKey = `${cleanHost || "_"}:${allowAny ? "1" : "0"}:${lowerAlias}`;
+  const l1Url = aliasLatestL1Url(cleanHost, allowAny, lowerAlias, options.cacheBase);
+
+  if (canUseTieredR2(env, options.continent, options.colo)) {
+    return resolveAliasViaTieredR2(env, cleanAlias, cleanHost, allowAny, stableKey, l1Url, options);
+  }
+
   const kv = env.DOMAIN_CONFIG_CACHE;
   if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
     return resolveCampaignIdByAlias(env.DB, cleanAlias, cleanHost, { allowAnyDomainFallback: allowAny });
   }
-  const stableKey = `${cleanHost || "_"}:${allowAny ? "1" : "0"}:${lowerAlias}`;
-  const l1Url = aliasLatestL1Url(cleanHost, allowAny, lowerAlias, options.cacheBase);
-
-  // Fast path for cold/warm isolates with waitUntil: 0 KV reads on L1 Cache API hit.
   if (options.defer) {
     const fast = await aliasL0Cache.get(`latest:${stableKey}`, async () => {
       const snap = await readCacheJson(l1Url, isAliasL1Snapshot);
       if (!snap) return null;
-      scheduleAliasRevalidation(env, stableKey, l1Url, snap.version, options.defer!);
+      scheduleAliasRevalidation(env, stableKey, l1Url, snap.version, options.defer!, false);
       return snap.id;
     });
     if (fast !== null) return fast;
     aliasL0Cache.invalidate(`latest:${stableKey}`);
   }
-
   const version = await readLiveConfigVersion(env, options.defer);
   if (!version) {
     return resolveCampaignIdByAlias(env.DB, cleanAlias, cleanHost, { allowAnyDomainFallback: allowAny });
@@ -216,7 +290,6 @@ export async function resolveCampaignIdByAliasCached(
     }
     return fresh;
   });
-  // Never pin negative lookups in L0 so newly created aliases resolve immediately.
   if (resolved === null) aliasL0Cache.invalidate(cacheKey);
   return resolved;
 }
