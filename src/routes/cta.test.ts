@@ -320,6 +320,56 @@ describe("POST /cta/beacon", () => {
     expect(point.blobs[19]).toContain("vid_test99");
     expect(point.blobs[19]).toContain("webdriver");
   });
+
+  it("persists lp_engagement (dwellMs, scrollPct, eventCount, microActions) to PROGRESSION_AE without polluting CLICK_AE", async () => {
+    const { f, app } = await setup();
+    const clickWrite = vi.fn();
+    const env = { ...f.env, CLICK_AE: { writeDataPoint: clickWrite } };
+    const clickId = "b1c2d3e4f5.m2abc2def3xyz987654";
+    const sig = await mintCtaBeaconToken(env, {
+      clickId,
+      campaignId: "59",
+      landingId: "42",
+      offerId: "77",
+      fromC: true,
+    });
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p) } as unknown as ExecutionContext;
+    const res = await app.request(
+      `${runtimeOrigin}/cta/beacon`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          event_type: "lp_engagement",
+          click_id: clickId,
+          sig,
+          engagement: {
+            dwellMs: 18400,
+            scrollPct: 82,
+            eventCount: 5,
+            microActions: ["quiz_step", "faq_toggle", "coupon_copy"],
+          },
+        }),
+      },
+      env,
+      ctx,
+    );
+    expect(res.status).toBe(204);
+    await Promise.all(pending);
+    // Must NEVER write lp_engagement to CLICK_AE (would inflate total clicks & break reconciliation)
+    expect(clickWrite).not.toHaveBeenCalled();
+    expect(f.writeProgression).toHaveBeenCalledTimes(1);
+    const point = f.writeProgression.mock.calls[0][0];
+    expect(point.indexes).toEqual(["59"]);
+    expect(point.blobs[1]).toBe("lp_engagement");
+    expect(point.blobs[3]).toBe(clickId);
+    expect(point.blobs[5]).toBe("42");
+    expect(point.doubles).toEqual([18400, 82, 5]);
+    expect(point.blobs[17]).toContain('"dwellMs":18400');
+    expect(point.blobs[17]).toContain('"scrollPct":82');
+    expect(point.blobs[17]).toContain('"eventCount":5');
+    expect(point.blobs[17]).toContain('"quiz_step"');
+  });
 });
 
 describe("F-07: middleware cache keys & deleteKvKey invalidation", () => {

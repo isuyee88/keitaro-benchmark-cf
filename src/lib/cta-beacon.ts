@@ -21,7 +21,15 @@ import {
 import { loadRuntimeSettings } from "./runtime-settings";
 import { buildClickAttribution } from "../../shared/click-attribution";
 
+export interface BeaconEngagementInput {
+  dwellMs?: unknown;
+  scrollPct?: unknown;
+  eventCount?: unknown;
+  microActions?: unknown;
+}
+
 export interface BeaconPayload {
+  event_type?: unknown;
   click_id?: unknown;
   offer_id?: unknown;
   campaign_id?: unknown;
@@ -29,7 +37,43 @@ export interface BeaconPayload {
   flow_id?: unknown;
   sig?: unknown;
   bot?: ClientBotSignals;
+  engagement?: BeaconEngagementInput;
   cta_tag?: unknown;
+}
+
+interface NormalizedEngagement {
+  dwellMs?: number;
+  scrollPct?: number;
+  eventCount?: number;
+  microActions?: string[];
+}
+
+function clampInt(value: unknown, min: number, max: number): number | undefined {
+  if (value === null || value === undefined || value === "" || typeof value === "boolean") return undefined;
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function normalizeEngagement(
+  eng: BeaconEngagementInput | undefined,
+  bot: ClientBotSignals | undefined,
+): NormalizedEngagement {
+  const dwellMs = clampInt(eng?.dwellMs ?? bot?.dwellMs, 0, 86_400_000);
+  const scrollPct = clampInt(eng?.scrollPct ?? bot?.scrollPct, 0, 100);
+  const eventCount = clampInt(eng?.eventCount, 0, 1000);
+  const microActions = Array.isArray(eng?.microActions)
+    ? eng.microActions
+        .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 32))
+        .slice(0, 12)
+    : [];
+  return {
+    ...(dwellMs !== undefined ? { dwellMs } : {}),
+    ...(scrollPct !== undefined ? { scrollPct } : {}),
+    ...(eventCount !== undefined ? { eventCount } : {}),
+    ...(microActions.length ? { microActions } : {}),
+  };
 }
 
 function trimField(value: unknown): string {
@@ -146,16 +190,60 @@ function resolveBeaconContext(
   };
 }
 
-function writeBeaconClickAe(
+function writeBeaconEngagementProgression(
   c: Context<{ Bindings: Env }>,
   ctx: ResolvedBeaconContext,
-  botInput: ClientBotSignals | undefined,
+  parsed: BeaconPayload,
 ): void {
+  const aeDataset = c.env?.PROGRESSION_AE;
+  if (typeof aeDataset?.writeDataPoint !== "function") return;
+  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
+  const ua = c.req.header("user-agent") || "";
+  const dims = extractDimensions(ua, cf?.country as string | undefined, new URL(c.req.url), "");
+  const device = dims.device === "other" ? "unknown" : dims.device;
+  const clientBot = evaluateClientBotSignals(parsed.bot, cf?.timezone as string | undefined);
+  const engagement = normalizeEngagement(parsed.engagement, parsed.bot);
+  const payloadJson = JSON.stringify({
+    ...engagement,
+    ...(ctx.vid ? { vid: ctx.vid } : {}),
+    ...(ctx.trail.length ? { trail: ctx.trail } : {}),
+    ...(clientBot.flags.length ? { clientBotFlags: clientBot.flags, clientBotScore: clientBot.score } : {}),
+  }).slice(0, 2048);
+
+  // 写入 PROGRESSION_AE（独立于 CLICK_AE，绝不污染 clicks 计数、CR/EPC 或 I3 对账）
+  aeDataset.writeDataPoint({
+    indexes: [ctx.campaignId],
+    blobs: [
+      PROGRESSION_SCHEMA,
+      "lp_engagement",
+      crypto.randomUUID(),
+      ctx.clickId,
+      "",
+      ctx.landingId,
+      "",
+      ctx.sourceId,
+      ctx.nowIso,
+      "legacy",
+      "after",
+      "beacon:engagement-v1",
+      "js",
+      dims.country,
+      device,
+      dims.os,
+      dims.browser,
+      payloadJson,
+    ],
+    doubles: [engagement.dwellMs ?? 0, engagement.scrollPct ?? 0, engagement.eventCount ?? 0],
+  });
+}
+
+function writeBeaconClickAe(c: Context<{ Bindings: Env }>, ctx: ResolvedBeaconContext, parsed: BeaconPayload): void {
   if (ctx.fromC || !c.env.CLICK_AE) return;
   const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf;
   const ua = c.req.header("user-agent") || "";
   const dims = extractDimensions(ua, cf?.country as string | undefined, new URL(c.req.url), "");
-  const clientBot = evaluateClientBotSignals(botInput, cf?.timezone as string | undefined);
+  const clientBot = evaluateClientBotSignals(parsed.bot, cf?.timezone as string | undefined);
+  const engagement = normalizeEngagement(parsed.engagement, parsed.bot);
   writeClickDataPoint(c.env.CLICK_AE, {
     campaignId: ctx.campaignId,
     clickId: ctx.clickId,
@@ -181,6 +269,7 @@ function writeBeaconClickAe(
     context: {
       eventType: "outbound_click",
       outboundAction: "outbound_click",
+      ...engagement,
       ...(ctx.vid ? { vid: ctx.vid } : {}),
       ...(ctx.trail.length ? { trail: ctx.trail } : {}),
       ...(clientBot.flags.length ? { clientBotFlags: clientBot.flags, clientBotScore: clientBot.score } : {}),
@@ -230,12 +319,35 @@ async function persistAuthenticatedBeacon(
   token: CtaBeaconTokenPayload,
   vid: string | null,
   attr: VisitorAttrPayload | null,
+  isEngagementOnly: boolean,
 ): Promise<void> {
   const runtime = c.env.DOMAIN_CONFIG_CACHE ? await loadRuntimeSettings(c.env).catch(() => null) : null;
   if (runtime?.privacy.allowCollectingData === false) return;
   const ctx = resolveBeaconContext(clickId, parsed, token, vid, attr);
-  writeBeaconClickAe(c, ctx, parsed.bot);
+  if (isEngagementOnly) {
+    writeBeaconEngagementProgression(c, ctx, parsed);
+    return;
+  }
+  writeBeaconClickAe(c, ctx, parsed);
   await writeBeaconDoRecords(c, ctx);
+}
+
+function buildProgressionTask(
+  c: Context<{ Bindings: Env }>,
+  clickId: string,
+  parsed: BeaconPayload,
+  isEngagementOnly: boolean,
+): Promise<unknown> | null {
+  const aeDataset = c.env?.PROGRESSION_AE;
+  if (isEngagementOnly || typeof aeDataset?.writeDataPoint !== "function") return null;
+  const datapoint = buildBeaconDataPoint(c, clickId, parsed);
+  return Promise.resolve().then(() => {
+    try {
+      aeDataset.writeDataPoint(datapoint);
+    } catch {
+      /* PROGRESSION_AE 异步落盘异常绝不影响客户端直跳 */
+    }
+  });
 }
 
 export async function handleCtaBeacon(c: Context<{ Bindings: Env }>) {
@@ -246,20 +358,10 @@ export async function handleCtaBeacon(c: Context<{ Bindings: Env }>) {
       const clickId = typeof parsed.click_id === "string" ? parsed.click_id.trim() : "";
       if (clickId.length > 0 && clickId.length <= 128) {
         c.header("X-Beacon-Accepted", "1");
+        const isEngagementOnly = parsed.event_type === "lp_engagement";
         const tasks: Array<Promise<unknown>> = [];
-        const aeDataset = c.env?.PROGRESSION_AE;
-        if (typeof aeDataset?.writeDataPoint === "function") {
-          const datapoint = buildBeaconDataPoint(c, clickId, parsed);
-          tasks.push(
-            Promise.resolve().then(() => {
-              try {
-                aeDataset.writeDataPoint(datapoint);
-              } catch {
-                /* PROGRESSION_AE 异步落盘异常绝不影响客户端直跳 */
-              }
-            }),
-          );
-        }
+        const progTask = buildProgressionTask(c, clickId, parsed, isEngagementOnly);
+        if (progTask) tasks.push(progTask);
         const sig = typeof parsed.sig === "string" ? parsed.sig.trim() : "";
         if (sig) {
           const verified = await verifyCtaBeaconToken(c.env, sig, clickId);
@@ -267,7 +369,9 @@ export async function handleCtaBeacon(c: Context<{ Bindings: Env }>) {
             const vid = readVisitorIdCookie(c.req.raw);
             const attr = await readVisitorAttrCookie(c.env, c.req.raw);
             tasks.push(
-              persistAuthenticatedBeacon(c, clickId, parsed, verified.payload, vid, attr).catch(() => undefined),
+              persistAuthenticatedBeacon(c, clickId, parsed, verified.payload, vid, attr, isEngagementOnly).catch(
+                () => undefined,
+              ),
             );
           }
         }

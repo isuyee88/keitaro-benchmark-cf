@@ -25,12 +25,16 @@ import {
   pickWeightedVariant,
   type LandingVariant,
 } from "../../shared/landing-routing-runtime";
-import { extractOfferIdsFromHtml, inlineOfferPlaceholders, loadOfferConfigsByIds } from "./landing-offer-inline";
+import { inlineOfferPlaceholders } from "./landing-offer-inline";
 import { injectLandingRenderHooks } from "./landing-render-hooks";
 import { isProbeAllowedUrl } from "./offer-link-probe";
 import { evaluateFlowFilters } from "./flow-filter-runtime";
 import { normalizeClickInput } from "./click-input";
-import { resolveCampaignDefaultOfferId, resolveLandingDirectTarget } from "./landing-site/direct-target";
+import {
+  invalidateLandingAliasEdgeCache,
+  resolveAliasOfferContextCached,
+  type CachedAliasOfferContext,
+} from "./landing-alias-cache";
 import {
   appendSessionCookies,
   injectEdgeBootstrapScript,
@@ -91,6 +95,7 @@ function getAliasIndexCache(kv: object): TieredCache<string, ReadonlySet<string>
 
 /** 主动失效域名有效别名索引（Landing 创建/编辑/归档/删除或域变更时调用）。 */
 export async function invalidateLandingAliasIndex(env: Env, host?: string | null): Promise<void> {
+  invalidateLandingAliasEdgeCache(env);
   const kv = (env.DOMAIN_CONFIG_CACHE as unknown as AliasIndexKv | undefined) ?? null;
   if (!kv) return;
   const cache = aliasIndexL0.get(kv);
@@ -316,33 +321,8 @@ export function simulateLandingByAlias(
   };
 }
 
-/** 渲染通过独立域名 + URL 别名命中的着陆页响应（支持内置条件分流 + A/B 变体 + AE 点击统计）。 */
-async function resolveAliasOfferContext(
-  env: Env,
-  effective: LandingAliasRow,
-  rawHtml: string,
-  offerIdOverride: string | null | undefined,
-) {
-  const target = await resolveLandingDirectTarget(env.DB, { campaignId: effective.campaign_id }).catch(() => null);
-  const referencedIds = extractOfferIdsFromHtml(rawHtml);
-  const explicitOfferId = offerIdOverride && offerIdOverride !== "__none__" ? offerIdOverride : null;
-  const defaultOfferId =
-    offerIdOverride === "__none__" || explicitOfferId
-      ? null
-      : await resolveCampaignDefaultOfferId(env.DB, target?.campaignId).catch(() => null);
-  const primaryId =
-    offerIdOverride === "__none__" ? null : (explicitOfferId ?? defaultOfferId ?? referencedIds[0] ?? null);
-  const allOfferIds = [...new Set([...referencedIds, ...(primaryId ? [primaryId] : [])])];
-  const offerMap = await loadOfferConfigsByIds(env.DOMAIN_CONFIG_CACHE, env.DB, allOfferIds);
-  return {
-    target,
-    offerMap,
-    effectiveOffer: primaryId ? (offerMap.get(primaryId) ?? null) : null,
-  };
-}
-
 function buildRenderHookOptions(
-  effectiveOffer: Awaited<ReturnType<typeof resolveAliasOfferContext>>["effectiveOffer"],
+  effectiveOffer: CachedAliasOfferContext["effectiveOffer"],
   campaignId: string | null | undefined,
   landingId: string,
   hideRefererOverride: boolean | undefined,
@@ -403,7 +383,7 @@ function renderAliasHtmlResponse(
   rawHtml: string,
   request: Request | undefined,
   rowId: string,
-  offerCtx: Awaited<ReturnType<typeof resolveAliasOfferContext>>,
+  offerCtx: CachedAliasOfferContext,
   session: { clickId: string; ctaSig: string | null },
   hideRefererOverride: boolean | undefined,
 ): Response {
@@ -440,7 +420,7 @@ export async function deliverLandingByAlias(
   }
   const offerCtx = isNonHtmlLanding(effective)
     ? null
-    : await resolveAliasOfferContext(env, effective, rawHtml, offerIdOverride);
+    : await resolveAliasOfferContextCached(env, effective, rawHtml, offerIdOverride, defer);
   const session = await prepareLandingEdgeSession(env, request, {
     landingId: String(row.id),
     campaignId: offerCtx?.target?.campaignId ?? effective.campaign_id,
