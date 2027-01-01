@@ -267,17 +267,18 @@ async function putToAllBuckets(
   return { outcome: summarizeBucketResults(buckets.length, succeeded), casConflict: false };
 }
 
-/**
- * Publishes `{ version, token, config }` JSON concurrently into all configured regional R2 buckets
- * (or legacy `LANDING_MEDIA` when regional bindings are absent).
- * Returns `true` only when all configured buckets succeed (partial failures return `false`).
- */
-export async function publishLiveConfigTieredJson(env: Env, objectKey: string, payload: unknown): Promise<boolean> {
+/** Publishes JSON concurrently into all configured regional R2 buckets. */
+export async function publishLiveConfigTieredJson(
+  env: Env,
+  objectKey: string,
+  payload: unknown,
+  cacheControl = TIERED_CACHE_CONTROL,
+): Promise<boolean> {
   const buckets = listLiveConfigBuckets(env);
   if (buckets.length === 0 || !objectKey) return false;
   try {
     const opts: R2PutOptions = {
-      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl: TIERED_CACHE_CONTROL },
+      httpMetadata: { contentType: "application/json; charset=utf-8", cacheControl },
     };
     const { outcome } = await putToAllBuckets(buckets, objectKey, JSON.stringify(payload), opts);
     return outcome.ok;
@@ -438,14 +439,10 @@ export async function purgeLiveConfigTieredUrls(env: Env, campaignIds: string[] 
     const files: string[] = [];
     for (const origin of origins) {
       files.push(buildLiveConfigManifestUrl(origin, manifestToken));
-      for (const { cid, tok } of campaignTokens) {
-        files.push(buildLiveConfigTieredUrl(origin, cid, tok));
-      }
+      for (const { cid, tok } of campaignTokens) files.push(buildLiveConfigTieredUrl(origin, cid, tok));
     }
     const batches: string[][] = [];
-    for (let i = 0; i < files.length; i += 30) {
-      batches.push(files.slice(i, i + 30));
-    }
+    for (let i = 0; i < files.length; i += 30) batches.push(files.slice(i, i + 30));
     const results = await Promise.all(
       batches.map(async (batch) => {
         const res = await fetch(

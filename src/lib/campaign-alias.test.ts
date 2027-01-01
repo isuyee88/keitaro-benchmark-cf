@@ -87,7 +87,7 @@ describe("src/lib/campaign-alias", () => {
     expect(await resolveCampaignIdByAlias(db, "bad/alias", "tracker.example")).toBeNull();
   });
 
-  it("caches alias lookups across L0, L1 Cache API, and KV and invalidates on version bump", async () => {
+  it("serves cold isolates from stable-URL L1 snapshot without blocking on KV and evicts via background revalidation", async () => {
     const db = makeFakeDb([
       { id: 100, alias: "tri-vpn-us", state: "active", domain_id: "9", hostname: "bound.example" },
     ]);
@@ -112,13 +112,15 @@ describe("src/lib/campaign-alias", () => {
       cacheBase: "https://reviews.example",
       defer,
     });
-    await Promise.all(deferred);
+    await Promise.all(deferred.splice(0));
     expect(first).toBe("100");
     expect(db.queryCount).toBe(1);
     expect(l1Store.size).toBe(1);
 
-    // L0 hit: 0 D1, 0 KV
-    const kvGetsBeforeL0 = kv.gets;
+    // Cold isolate (both L0 and live-config memos cleared) hits stable-URL L1 snapshot directly (0 D1)
+    // and schedules background revalidation via waitUntil.
+    resetCampaignAliasCache();
+    resetLiveConfigCacheMemos();
     const second = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
@@ -126,28 +128,117 @@ describe("src/lib/campaign-alias", () => {
     });
     expect(second).toBe("100");
     expect(db.queryCount).toBe(1);
-    expect(kv.gets).toBe(kvGetsBeforeL0);
+    expect(deferred.length).toBe(1);
+    await Promise.all(deferred.splice(0));
 
-    // Cold isolate (L0 cleared) hits L1 Cache API: 0 D1, 0 KV
-    resetCampaignAliasCache();
-    const third = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
-      allowAnyDomainFallback: true,
-      cacheBase: "https://reviews.example",
-      defer,
-    });
-    expect(third).toBe("100");
-    expect(db.queryCount).toBe(1);
-    expect(kv.gets).toBe(kvGetsBeforeL0);
-
-    // Version bump invalidates L0+L1+KV and re-queries D1
+    // Version bump causes background revalidation to evict stale L1 snapshot so the next hit refreshes from D1.
     await kv.put(liveConfigVersionKey, "v-2");
+    resetCampaignAliasCache();
     resetLiveConfigCacheMemos();
-    const fourth = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
+    await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
       defer,
     });
-    expect(fourth).toBe("100");
+    await Promise.all(deferred.splice(0));
+    expect(l1Store.size).toBe(0);
+
+    const refreshed = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+    });
+    await Promise.all(deferred.splice(0));
+    expect(refreshed).toBe("100");
     expect(db.queryCount).toBe(2);
+    expect(l1Store.size).toBe(1);
+  });
+
+  it("uses 3-region R2 Smart Tiered Cache (7d TTL / 30d SWR) with zero KV reads/writes", async () => {
+    const db = makeFakeDb([
+      { id: 106, alias: "rdt-ring-us", state: "active", domain_id: "3", hostname: "reviews.example" },
+    ]);
+    const kv = new MemoryKv();
+    const l1Store = new Map<string, Response>();
+    const r2Store = new Map<string, string>();
+    const putOpts: Array<Record<string, unknown> | undefined> = [];
+    vi.stubGlobal("caches", {
+      open: async () => ({
+        match: async (url: string) => l1Store.get(url)?.clone(),
+        put: async (url: string, res: Response) => {
+          l1Store.set(url, res);
+        },
+        delete: async (url: string) => l1Store.delete(url),
+      }),
+    });
+    const fetchMock = vi.fn(async (input: string | URL, _init?: RequestInit) => {
+      const u = new URL(String(input));
+      const key = u.pathname.replace(/^\//, "");
+      if (key.includes("manifest-")) {
+        return new Response(JSON.stringify({ version: "v-r2-1", epochs: {}, updatedAt: 1 }), { status: 200 });
+      }
+      const hit = r2Store.get(key);
+      return hit ? new Response(hit, { status: 200 }) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const fakeBucket = {
+      put: async (k: string, body: string, opts?: Record<string, unknown>) => {
+        r2Store.set(k, body);
+        putOpts.push(opts);
+        return {};
+      },
+    };
+    const env = {
+      DB: db,
+      DOMAIN_CONFIG_CACHE: kv,
+      CLICK_TOKEN_SECRET: "test-secret-r2",
+      LIVECFG_TIERED_ORIGIN_US: "https://cfg-us.isuyee.com",
+      LIVECFG_R2_US: fakeBucket,
+    } as unknown as Env;
+    const deferred: Promise<unknown>[] = [];
+    const defer = (p: Promise<unknown>) => deferred.push(p);
+
+    // 1. Cold miss fills L1 + R2 (7d TTL / 30d SWR) with 0 KV calls
+    const first = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+      colo: "IAD",
+    });
+    await Promise.all(deferred.splice(0));
+    expect(first).toBe("106");
+    expect(db.queryCount).toBe(1);
+    expect(kv.gets).toBe(0);
+    expect(kv.puts).toBe(0);
+    expect(r2Store.size).toBe(1);
+    expect(putOpts[0]).toEqual(
+      expect.objectContaining({
+        httpMetadata: expect.objectContaining({
+          cacheControl: "public, max-age=604800, s-maxage=604800, stale-while-revalidate=2592000",
+        }),
+      }),
+    );
+
+    // 2. Brand-new cold colo (L0 + L1 empty) hits R2 Smart Tiered Cache with 7d edge TTL, 0 D1 & 0 KV
+    resetCampaignAliasCache();
+    l1Store.clear();
+    const second = await resolveCampaignIdByAliasCached(env, "rdt-ring-us", "reviews.example", {
+      allowAnyDomainFallback: true,
+      cacheBase: "https://reviews.example",
+      defer,
+      colo: "IAD",
+    });
+    await Promise.all(deferred.splice(0));
+    expect(second).toBe("106");
+    expect(db.queryCount).toBe(1);
+    expect(kv.gets).toBe(0);
+    expect(kv.puts).toBe(0);
+    expect(l1Store.size).toBe(1);
+    const aliasFetchCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/alias/"));
+    expect(aliasFetchCall?.[1]).toEqual(
+      expect.objectContaining({
+        cf: { cacheEverything: true, cacheTtlByStatus: { "200-299": 604800, "400-599": 0 } },
+      }),
+    );
   });
 });

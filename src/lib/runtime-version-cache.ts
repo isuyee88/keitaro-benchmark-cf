@@ -1,9 +1,17 @@
-// runtime-version-cache.ts —— #379 读侧分级缓存（运行版本，内容寻址、不可变 → 无失效风险）。
-// loadFlowRuntimeVersion/loadLandingRuntimeVersion 以 (id, versionId) 精确定位；versionId 是内容哈希，
-// 版本一旦写入即不可变。因此按 L0(30m) → L1 Cache API(30d) → L2 KV(30d, edge 24h) → L3 D1 缓存全程安全。
+// runtime-version-cache.ts —— 不可变运行版本分级缓存（内容寻址 SHA-256，天然不可变，无失效风险）。
+// 生产环境（配置了三区 R2 Smart Tiered Cache）：
+//   L0 (30m) → L1 Cache API (30d) → 三区 R2 Tiered Cache (30d immutable) → D1 副本兜底（零 KV 读写）。
+// 单元测试/无 R2 环境回落 KV（保持既有单测契约兼容）。
 import type { D1Database, KVNamespace } from "@cloudflare/workers-types";
 import { hotPathSession } from "../infra/db";
+import type { Env } from "../types";
 import { readCacheJson, writeCacheJson } from "./livecfg-cache-store";
+import { fetchTieredSharedBlockJson } from "./livecfg-serve-fetch";
+import {
+  liveConfigServeToken,
+  publishLiveConfigTieredJson,
+  resolveLiveConfigTieredOrigin,
+} from "./livecfg-serve-token";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
 import { loadFlowDeliveryVersion } from "./runtime-delivery-versions";
 import { TieredCache } from "./tiered-cache";
@@ -11,11 +19,8 @@ import { TieredCache } from "./tiered-cache";
 const DEFAULT_TTL_SECONDS = 30 * 86_400;
 const KV_EDGE_CACHE_TTL_SECONDS = 86_400;
 const L1_IMMUTABLE_TTL_SECONDS = 30 * 86_400;
+const R2_IMMUTABLE_CACHE_CONTROL = `public, max-age=${L1_IMMUTABLE_TTL_SECONDS}, s-maxage=${L1_IMMUTABLE_TTL_SECONDS}, immutable`;
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
-
-/**
- * L0 有效期。键是内容哈希（不可变），取 30 分钟以显著降低边缘 I/O 与 KV 读额度。
- */
 const L0_TTL_MS = 30 * 60 * 1000;
 const L0_MAX_ENTRIES = 512;
 
@@ -55,6 +60,10 @@ function l1Url(type: string, id: string, versionId: string, cacheBase?: string):
   return `${base}/__livecfg/v1/rv/${type}/${encodeURIComponent(id)}/${encodeURIComponent(versionId)}`;
 }
 
+function r2ObjectKey(type: string, id: string, versionId: string, token: string): string {
+  return `__livecfg/v1/rv/${type}/${encodeURIComponent(id)}-${encodeURIComponent(versionId)}-${token}.json`;
+}
+
 function isNonNullObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -68,11 +77,33 @@ function parse<T>(raw: string | null): T | null {
   }
 }
 
-function scheduleL1Write(url: string, row: unknown, defer?: DeferTask): void {
-  if (!row) return;
-  const write = writeCacheJson(url, row, L1_IMMUTABLE_TTL_SECONDS).catch(() => {});
-  if (defer) defer(write);
-  else void write;
+function scheduleTask(task: Promise<unknown>, defer?: DeferTask): void {
+  const safe = task.catch(() => {});
+  if (defer) defer(safe);
+  else void safe;
+}
+
+function canUseTieredR2(env: Env | undefined): env is Env {
+  return Boolean(env?.CLICK_TOKEN_SECRET?.trim() && resolveLiveConfigTieredOrigin(env));
+}
+
+async function readFromTieredR2<T>(
+  env: Env,
+  type: string,
+  id: string,
+  versionId: string,
+): Promise<{ hit: T | null; objectKey: string }> {
+  const token = await liveConfigServeToken(env.CLICK_TOKEN_SECRET!.trim(), `rv:${type}:${id}:${versionId}`);
+  const objectKey = r2ObjectKey(type, id, versionId, token);
+  const raw = await fetchTieredSharedBlockJson(
+    env,
+    objectKey,
+    isNonNullObject,
+    undefined,
+    undefined,
+    L1_IMMUTABLE_TTL_SECONDS,
+  );
+  return { hit: raw ? (raw as unknown as T) : null, objectKey };
 }
 
 async function backfillKv(
@@ -103,7 +134,7 @@ async function readImmutableWithReplicaFallback<T>(
   return loader(hotPathSession(db, "primary") as unknown as D1Database);
 }
 
-/** L0 → L1 Cache API(30d) → KV(30d) → D1 读不可变运行版本（Singleflight 去重）。 */
+/** L0 → L1 Cache API(30d) → 三区 R2 Tiered Cache(30d immutable, 0 KV) → D1 读不可变运行版本。 */
 async function readImmutableVersionTiered<T>(
   tier: TieredCache<string, T | null>,
   type: string,
@@ -114,17 +145,31 @@ async function readImmutableVersionTiered<T>(
   loader: () => Promise<T | null>,
   defer?: DeferTask,
   cacheBase?: string,
+  env?: Env,
 ): Promise<T | null> {
   const cacheKey = key(type, id, versionId);
   const apiUrl = l1Url(type, id, versionId, cacheBase);
   const value = await tier.get(cacheKey, async () => {
     const l1 = await readCacheJson(apiUrl, isNonNullObject);
     if (l1) return l1 as unknown as T;
+    if (canUseTieredR2(env)) {
+      const { hit, objectKey } = await readFromTieredR2<T>(env, type, id, versionId);
+      if (hit) {
+        scheduleTask(writeCacheJson(apiUrl, hit, L1_IMMUTABLE_TTL_SECONDS), defer);
+        return hit;
+      }
+      const row = await loader();
+      if (row) {
+        scheduleTask(writeCacheJson(apiUrl, row, L1_IMMUTABLE_TTL_SECONDS), defer);
+        scheduleTask(publishLiveConfigTieredJson(env, objectKey, row, R2_IMMUTABLE_CACHE_CONTROL), defer);
+      }
+      return row;
+    }
     if (kv && typeof kv.get === "function") {
       try {
         const cached = parse<T>(await kv.get(cacheKey, { cacheTtl: KV_EDGE_CACHE_TTL_SECONDS }));
         if (cached) {
-          scheduleL1Write(apiUrl, cached, defer);
+          scheduleTask(writeCacheJson(apiUrl, cached, L1_IMMUTABLE_TTL_SECONDS), defer);
           return cached;
         }
       } catch {
@@ -133,7 +178,7 @@ async function readImmutableVersionTiered<T>(
     }
     const row = await loader();
     if (row) {
-      scheduleL1Write(apiUrl, row, defer);
+      scheduleTask(writeCacheJson(apiUrl, row, L1_IMMUTABLE_TTL_SECONDS), defer);
       await backfillKv(kv, cacheKey, row, ttlSeconds, defer);
     }
     return row;
@@ -143,7 +188,7 @@ async function readImmutableVersionTiered<T>(
   return value;
 }
 
-/** KV-first 读 flow 运行版本；miss 回退 D1 并回填 L1+KV（写失败不阻断）。L0 + L1 + Singleflight 在前。 */
+/** 读 flow 运行版本：L0 → L1 → 三区 R2（零 KV）→ D1。 */
 export async function loadFlowRuntimeVersionCached(
   db: D1Database,
   kv: RuntimeCacheKV | KVNamespace | undefined,
@@ -152,6 +197,7 @@ export async function loadFlowRuntimeVersionCached(
   ttlSeconds = DEFAULT_TTL_SECONDS,
   defer?: DeferTask,
   cacheBase?: string,
+  env?: Env,
 ): Promise<FlowVersion> {
   return readImmutableVersionTiered(
     flowRuntimeCache,
@@ -163,10 +209,11 @@ export async function loadFlowRuntimeVersionCached(
     () => readImmutableWithReplicaFallback(db, (s) => loadFlowRuntimeVersion(s, flowId, flowVersionId)),
     defer,
     cacheBase,
+    env,
   );
 }
 
-/** KV-first 读 landing 运行版本；同上。 */
+/** 读 landing 运行版本：L0 → L1 → 三区 R2（零 KV）→ D1。 */
 export async function loadLandingRuntimeVersionCached(
   db: D1Database,
   kv: RuntimeCacheKV | KVNamespace | undefined,
@@ -175,6 +222,7 @@ export async function loadLandingRuntimeVersionCached(
   ttlSeconds = DEFAULT_TTL_SECONDS,
   defer?: DeferTask,
   cacheBase?: string,
+  env?: Env,
 ): Promise<LandingVersion> {
   return readImmutableVersionTiered(
     landingRuntimeCache,
@@ -186,10 +234,11 @@ export async function loadLandingRuntimeVersionCached(
     () => readImmutableWithReplicaFallback(db, (s) => loadLandingRuntimeVersion(s, landingId, landingVersionId)),
     defer,
     cacheBase,
+    env,
   );
 }
 
-/** KV-first 读 v2 flow delivery 运行版本（内容寻址不可变，#753 子系统 A）；miss 回退 D1 并回填 L1+KV。 */
+/** 读 v2 flow delivery 运行版本：L0 → L1 → 三区 R2（零 KV）→ D1。 */
 export async function loadFlowDeliveryVersionCached(
   db: Parameters<typeof loadFlowDeliveryVersion>[0],
   kv: RuntimeCacheKV | KVNamespace | undefined,
@@ -198,6 +247,7 @@ export async function loadFlowDeliveryVersionCached(
   ttlSeconds = DEFAULT_TTL_SECONDS,
   defer?: DeferTask,
   cacheBase?: string,
+  env?: Env,
 ): Promise<FlowDeliveryVersion> {
   return readImmutableVersionTiered(
     flowDeliveryCache,
@@ -209,6 +259,7 @@ export async function loadFlowDeliveryVersionCached(
     () => loadFlowDeliveryVersion(db, flowId, flowVersionId),
     defer,
     cacheBase,
+    env,
   );
 }
 
