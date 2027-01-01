@@ -55,7 +55,7 @@ async function loadV2OrLegacyVersion(
   const { env, c, timingOn, defer } = ctx.state;
   const ttl = contentWriteTtlSeconds(env);
   const { flowId, flowVersionId, flowDeliveryVersion } = selectedFlow;
-  return timed(timingOn, c, "flow-version", () =>
+  return timed<LoadedFlowVersion | null>(timingOn, c, "flow-version", () =>
     flowDeliveryVersion === 2
       ? loadFlowDeliveryVersionCached(
           hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
