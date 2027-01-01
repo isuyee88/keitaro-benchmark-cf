@@ -45,8 +45,7 @@ type LoadedFlowVersion = NonNullable<
 >;
 
 type PreparedV2Entry =
-  | { kind: "v2"; result: DeliveryRuntimeResult }
-  | { kind: "legacy"; result: IndependentRuntimeResult };
+  { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult };
 
 async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
