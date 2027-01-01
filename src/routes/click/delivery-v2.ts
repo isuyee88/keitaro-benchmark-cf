@@ -45,35 +45,28 @@ type LoadedFlowVersion = NonNullable<
 >;
 
 type PreparedV2Entry =
-  { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult };
+  | { kind: "v2"; result: DeliveryRuntimeResult }
+  | { kind: "legacy"; result: IndependentRuntimeResult };
 
 async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
   selectedFlow: FlowConfig,
 ): Promise<LoadedFlowVersion | null> {
   const { env, c, timingOn, defer } = ctx.state;
-  const ttlSeconds = contentWriteTtlSeconds(env);
-  return selectedFlow.flowDeliveryVersion === 2
-    ? timed(timingOn, c, "flow-version", () =>
-        loadFlowDeliveryVersionCached(
+  const ttl = contentWriteTtlSeconds(env);
+  const { flowId, flowVersionId, flowDeliveryVersion } = selectedFlow;
+  return timed(timingOn, c, "flow-version", () =>
+    flowDeliveryVersion === 2
+      ? loadFlowDeliveryVersionCached(
           hotPathSession(env.DB, hotPathReadMode(env.CLICK_READ_MODE)),
           env.DOMAIN_CONFIG_CACHE,
-          selectedFlow.flowId,
-          selectedFlow.flowVersionId!,
-          ttlSeconds,
+          flowId,
+          flowVersionId!,
+          ttl,
           defer,
-        ),
-      )
-    : timed(timingOn, c, "flow-version", () =>
-        loadFlowRuntimeVersionCached(
-          env.DB,
-          env.DOMAIN_CONFIG_CACHE,
-          selectedFlow.flowId,
-          selectedFlow.flowVersionId!,
-          ttlSeconds,
-          defer,
-        ),
-      );
+        )
+      : loadFlowRuntimeVersionCached(env.DB, env.DOMAIN_CONFIG_CACHE, flowId, flowVersionId!, ttl, defer),
+  );
 }
 
 async function resolveV2TargetBinding(
@@ -92,33 +85,29 @@ async function resolveV2TargetBinding(
     (campaignCfg?.bindVisitors === "sl" || campaignCfg?.bindVisitors === "slo");
   if (!shouldBind || !campaignCfg?.bindingGeneration) return { browser: null, targetBinding: undefined };
   const browser = await identity();
-  const targetBinding = independentVisitorBinding(
-    state.env.UNIQUE_DO.get(
-      state.env.UNIQUE_DO.idFromName(
-        visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), state.env.UNIQUE_SCOPE),
-      ),
-    ) as unknown as VisitorBundleStub,
-    {
-      visitorKey: browser.visitorKey,
-      generation: campaignCfg.bindingGeneration,
-      flowId: selectedFlow.flowId,
-      policy: campaignCfg.bindVisitors,
-      ttlSeconds: campaignCfg.cookiesTtl,
-      privacy: privacyCollectionAllowed,
-      trackingCookies: runtime.main.trackingCookies,
-    },
-  );
+  const shard = visitorShardName(payload.campaignId, String(requestContext.colo ?? ""), state.env.UNIQUE_SCOPE);
+  const stub = state.env.UNIQUE_DO.get(state.env.UNIQUE_DO.idFromName(shard)) as unknown as VisitorBundleStub;
+  const targetBinding = independentVisitorBinding(stub, {
+    visitorKey: browser.visitorKey,
+    generation: campaignCfg.bindingGeneration,
+    flowId: selectedFlow.flowId,
+    policy: campaignCfg.bindVisitors,
+    ttlSeconds: campaignCfg.cookiesTtl,
+    privacy: privacyCollectionAllowed,
+    trackingCookies: runtime.main.trackingCookies,
+  });
   return { browser, targetBinding };
 }
 
 async function resolveCaptureGeneration(ctx: ClickDecisionContext, version: LoadedFlowVersion): Promise<string | null> {
   const { env, c, options, timingOn, defer } = ctx.state;
   if (options.dryRun) return null;
+  const opts = { ...(version.v === 2 ? { verifiedDeliveryVersion: version } : {}), defer };
   const capture = await timed(timingOn, c, "capture-authority", () =>
     readTrustedCapture(
       env,
       { campaignId: version.campaignId, flowId: version.flowId, schemaRevision: version.schemaRevision },
-      { ...(version.v === 2 ? { verifiedDeliveryVersion: version } : {}), defer },
+      opts,
     ),
   );
   return capture?.generation ?? null;
@@ -139,13 +128,7 @@ async function buildV2DeliveryInput(
     resolveV2TargetBinding(ctx, payload, campaignCfg, selectedFlow, runtime),
     resolveCaptureGeneration(ctx, version),
   ]);
-  const deviceDim: IndependentDimensions["device"] = isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device;
-  const dimensions: IndependentDimensions = {
-    country: dims.country,
-    device: deviceDim,
-    os: dims.os,
-    browser: dims.browser,
-  };
+  const device: IndependentDimensions["device"] = isBot ? "bot" : dims.device === "other" ? "unknown" : dims.device;
   return {
     browser,
     targetBinding,
@@ -155,7 +138,7 @@ async function buildV2DeliveryInput(
       macros: { ...macros, source: sourceId, cost: decimalClickCost(clickCost) },
       privacy: privacyCollectionAllowed,
       collectClicks: selectedFlow.collectClicks !== false,
-      dimensions,
+      dimensions: { country: dims.country, device, os: dims.os, browser: dims.browser },
       captureGeneration,
       binding: targetBinding,
       defer: state.defer,
@@ -225,13 +208,13 @@ function appendV2CookiesAndTiming(
   if (browser && targetBinding && finalCookies && privacyCollectionAllowed) {
     c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
   }
-  if (
+  const canSetCt =
     runtime.main.trackingCookies &&
     uniqueness.uniqueStub &&
     selectedFlow.collectClicks !== false &&
     finalCookies &&
-    privacyCollectionAllowed
-  ) {
+    privacyCollectionAllowed;
+  if (canSetCt) {
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
@@ -354,24 +337,7 @@ async function maybeInjectV2LandingTelemetry(
   });
 }
 
-/**
- * Executes version 2 or independent landing/offer flow delivery.
- *
- * @param ctx Shared click decision context.
- * @param runtime Loaded runtime settings.
- * @param payload Terminal campaign token payload.
- * @param campaignCfg Terminal campaign configuration.
- * @param selectedFlow Selected flow configuration.
- * @param parents Parent transfer selections.
- * @param observedParents Parent selections that emitted AE rows.
- * @param entryCost Cost attributed to the terminal row.
- * @param globalUniqueBit Global uniqueness flag (`0` or `1`).
- * @param kernelRouteContext Kernel A/B observability tags.
- * @param streamUniqueFor Stream uniqueness helper.
- * @param reportDecision Decision callback emitter.
- * @param markDelivered Marks the terminal cap reservation as delivered.
- * @returns Terminal HTTP `Response`.
- */
+/** Executes version 2 or independent landing/offer flow delivery. */
 export async function deliverV2OrIndependentFlow(
   ctx: ClickDecisionContext,
   runtime: RuntimeSettings,
