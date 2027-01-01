@@ -34,7 +34,6 @@ export interface CaptureEpoch extends TrustedCapture {
 type CaptureEnv = Pick<Env, "DB" | "ENVIRONMENT" | "CF_VERSION_METADATA"> &
   Partial<Pick<Env, "CLICK_READ_MODE" | "DOMAIN_CONFIG_CACHE">>;
 type ControlResult = { ok: true } | { ok: false; code: "invalid_evidence" | "capture_unavailable" };
-type CachedCaptureEnvelope = { hit: true; value: TrustedCapture | null };
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TAG = /^gh-[0-9a-f]{40}$/i;
@@ -43,50 +42,47 @@ const validGeneration = (value: unknown): value is string =>
 const validEvidence = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
 export const CAPTURE_READ_TIMEOUT_MS = 1000;
-const CAPTURE_CACHE_L0_TTL_MS = 30_000;
-const CAPTURE_CACHE_KV_TTL_SEC = 60;
-const CAPTURE_CACHE_KV_EDGE_TTL_SEC = 30;
-const trustedCaptureCache = new TieredCache<string, TrustedCapture | null>({
-  ttlMs: CAPTURE_CACHE_L0_TTL_MS,
+const NEGATIVE_CAPTURE_L0_TTL_MS = 30_000;
+const NEGATIVE_CAPTURE_KV_TTL_SEC = 60;
+const NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC = 30;
+/** Negative-only cache: positive capture grants always verify live D1 so privacy/schema revocations fail closed immediately. */
+const negativeCaptureCache = new TieredCache<string, true>({
+  ttlMs: NEGATIVE_CAPTURE_L0_TTL_MS,
   maxEntries: 512,
 });
 const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
 const record = aeRecord;
 const validTime = (value: unknown): value is string => progressionReportTime.safeParse(value).success;
 
-/** Clears isolate-local trusted capture cache (used on mutations and unit tests). */
+/** Clears isolate-local negative capture cache (used on mutations and unit tests). */
 export function resetTrustedCaptureCache(): void {
-  trustedCaptureCache.invalidateAll();
+  negativeCaptureCache.invalidateAll();
 }
 
-function captureCacheKey(
+function negativeCaptureCacheKey(
   role: string,
   campaignId: string,
   flowId: string,
   schemaRevision: string | undefined,
   version: { id: string; tag: string },
 ): string {
-  return `prog-cap:v1:${role}:${campaignId}:${flowId}:${schemaRevision ?? ""}:${version.id}:${version.tag}`;
+  return `prog-cap-none:v1:${role}:${campaignId}:${flowId}:${schemaRevision ?? ""}:${version.id}:${version.tag}`;
 }
 
-function parseCachedCapture(raw: string | null): CachedCaptureEnvelope | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<CachedCaptureEnvelope>;
-    if (parsed?.hit !== true) return null;
-    if (parsed.value === null) return { hit: true, value: null };
-    if (
-      parsed.value &&
-      validGeneration(parsed.value.generation) &&
-      validEvidence(parsed.value.evidence) &&
-      validTime(parsed.value.enabledAt)
-    ) {
-      return { hit: true, value: parsed.value };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+async function clearNegativeCaptureKv(
+  env: CaptureEnv,
+  role: string,
+  campaignId: string,
+  flowId: string,
+  schemaRevision: string,
+  version: { id: string; tag: string },
+): Promise<void> {
+  const kv = env.DOMAIN_CONFIG_CACHE;
+  if (!kv || typeof kv.delete !== "function") return;
+  await Promise.all([
+    kv.delete(negativeCaptureCacheKey(role, campaignId, flowId, schemaRevision, version)).catch(() => {}),
+    kv.delete(negativeCaptureCacheKey(role, campaignId, flowId, undefined, version)).catch(() => {}),
+  ]);
 }
 
 function primary(env: CaptureEnv): D1DatabaseSession {
@@ -385,24 +381,24 @@ export async function readTrustedCapture(
     if (!kv || typeof kv.get !== "function" || typeof kv.put !== "function") {
       return await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
     }
-    const cacheKey = captureCacheKey(role, scope.campaignId, scope.flowId, schemaRevision, version);
-    return await trustedCaptureCache.get(cacheKey, async () => {
-      try {
-        const cached = parseCachedCapture(await kv.get(cacheKey, { cacheTtl: CAPTURE_CACHE_KV_EDGE_TTL_SEC }));
-        if (cached) return cached.value;
-      } catch {
-        // KV failure falls back to D1.
+    const cacheKey = negativeCaptureCacheKey(role, scope.campaignId, scope.flowId, schemaRevision, version);
+    if (negativeCaptureCache.peek(cacheKey) === true) return null;
+    try {
+      if ((await kv.get(cacheKey, { cacheTtl: NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC })) === "0") {
+        negativeCaptureCache.set(cacheKey, true);
+        return null;
       }
-      const fresh = await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
-      const write = kv
-        .put(cacheKey, JSON.stringify({ hit: true, value: fresh } satisfies CachedCaptureEnvelope), {
-          expirationTtl: CAPTURE_CACHE_KV_TTL_SEC,
-        })
-        .catch(() => {});
+    } catch {
+      // KV failure falls back to D1.
+    }
+    const fresh = await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
+    if (fresh === null) {
+      negativeCaptureCache.set(cacheKey, true);
+      const write = kv.put(cacheKey, "0", { expirationTtl: NEGATIVE_CAPTURE_KV_TTL_SEC }).catch(() => {});
       if (options?.defer) options.defer(write);
       else void write;
-      return fresh;
-    });
+    }
+    return fresh;
   } catch {
     return null;
   }
@@ -463,6 +459,7 @@ export async function enableProgressionCapture(env: CaptureEnv, scope: Progressi
     );
     if (result.success && result.changes === 1) {
       resetTrustedCaptureCache();
+      await clearNegativeCaptureKv(env, role, scope.campaignId, scope.flowId, candidate.schema_revision, version);
       return { ok: true };
     }
     return failed();
