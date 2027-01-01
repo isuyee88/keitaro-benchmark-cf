@@ -65,7 +65,7 @@ describe("GET /api/admin/integrations/capi", () => {
     const body = (await res.json()) as any;
     expect(body.ok).toBe(true);
     expect(body.config.facebook.enabled).toBe(false);
-    expect(body.tokens).toEqual({ facebook: true, tiktok: true, google: false });
+    expect(body.tokens).toEqual({ facebook: true, tiktok: true, google: false, reddit: false });
     expect(JSON.stringify(body)).not.toContain("EAAF-");
     expect(JSON.stringify(body)).not.toContain("tk-route-test");
   });
@@ -227,5 +227,33 @@ describe("GET /api/admin/integrations/capi/logs", () => {
     const body = (await res.json()) as any;
     expect(body.logs).toHaveLength(1);
     expect(JSON.parse(body.logs[0].metadata).eventIds).toEqual(["e1"]);
+  });
+
+  it("支持保存与测试 reddit CAPI 配置", async () => {
+    const saveRes = await put(
+      "/api/admin/integrations/capi",
+      {
+        platform: "reddit",
+        enabled: true,
+        sourceId: "t2_qw3di",
+        eventName: "Purchase",
+      },
+      env({ REDDIT_CAPI_ACCESS_TOKEN: "rdt-route-token" }),
+    );
+    expect(saveRes.status).toBe(200);
+    const saveBody = (await saveRes.json()) as any;
+    expect(saveBody.config.reddit.sourceId).toBe("t2_qw3di");
+    expect(saveBody.tokens.reddit).toBe(true);
+
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const testRes = await post(
+      "/api/admin/integrations/capi/test",
+      { platform: "reddit" },
+      env({ REDDIT_CAPI_ACCESS_TOKEN: "rdt-route-token" }),
+    );
+    expect(testRes.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("https://ads-api.reddit.com/api/v3/pixels/t2_qw3di/conversion_events");
   });
 });

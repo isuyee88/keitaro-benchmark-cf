@@ -53,6 +53,7 @@ export interface TrafficChannelInput {
   fbclid?: string;
   ttclid?: string;
   liFatId?: string;
+  rdtCid?: string;
   referrer?: string;
   siteHost?: string;
   explicitChannel?: TrafficChannel;
@@ -249,7 +250,9 @@ function classifyByPaidOrMedium(input: TrafficChannelInput): TrafficChannel | nu
     return "paid_search";
   }
   if (PAID_SEARCH_MEDIUMS.has(medium)) return "paid_search";
-  if (nonEmpty(input.fbclid) || nonEmpty(input.ttclid) || nonEmpty(input.liFatId)) return "paid_social";
+  if (nonEmpty(input.fbclid) || nonEmpty(input.ttclid) || nonEmpty(input.liFatId) || nonEmpty(input.rdtCid)) {
+    return "paid_social";
+  }
   if (PAID_SOCIAL_MEDIUMS.has(medium)) return "paid_social";
   if (PAID_PUSH_NATIVE_MEDIUMS.has(medium)) return "paid_push_native";
   if (EMAIL_MEDIUMS.has(medium)) return "email";

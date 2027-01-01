@@ -412,5 +412,14 @@ export function renderTrackingPixelsHtml(tracking: Partial<TrackingConfig> | und
       `<script>window.ttq=window.ttq||[];window.ttq.load&&window.ttq.load(${JSON.stringify(id)});</script>`,
     );
   }
+  if (tracking.redditPixelId && SAFE_PIXEL_ID.test(tracking.redditPixelId)) {
+    const id = JSON.stringify(tracking.redditPixelId);
+    const ctaLeadJs = tracking.trackCtaClicks
+      ? `var _rl=false;document.addEventListener("click",function(e){var a=e.target&&e.target.closest?e.target.closest('a[href*="/cta/"],a[data-tc-direct],a[data-lp-cta]'):null;if(a&&!_rl&&window.rdt){_rl=true;var tel=document.querySelector('script[data-tc-telemetry]');var m=tel&&tel.textContent?tel.textContent.match(/"clickId":"([^"]{4,128})"/):null;window.rdt("track","Lead",m&&m[1]?{conversionId:m[1]}:{});}},true);`
+      : "";
+    snippets.push(
+      `<script>!function(w,d){if(!w.rdt){var p=w.rdt=function(){p.sendEvent?p.sendEvent.apply(p,arguments):p.callQueue.push(arguments)};p.callQueue=[];var t=d.createElement("script");t.src="https://www.redditstatic.com/ads/pixel.js",t.async=!0;var s=d.getElementsByTagName("script")[0];s.parentNode.insertBefore(t,s)}}(window,document);rdt("init",${id});rdt("track","PageVisit");${ctaLeadJs}</script>`,
+    );
+  }
   return snippets.join("");
 }

@@ -99,6 +99,7 @@ export interface TrackingConfig {
   googleAdsId: string;
   taboolaPixelId: string;
   tiktokPixelId: string;
+  redditPixelId: string;
   customHeadHtml: string;
   trackCtaClicks: boolean;
   autoSubIdEnabled: boolean;
@@ -206,6 +207,7 @@ function parseTracking(raw: unknown): TrackingConfig | undefined | null {
     googleAdsId: readStrField(raw.googleAdsId, "", 64),
     taboolaPixelId: readStrField(raw.taboolaPixelId, "", 64),
     tiktokPixelId: readStrField(raw.tiktokPixelId, "", 64),
+    redditPixelId: readStrField(raw.redditPixelId, "", 64),
     customHeadHtml: readStrField(raw.customHeadHtml, "", 8192, 0, false),
     trackCtaClicks: readBoolField(raw.trackCtaClicks, true),
     autoSubIdEnabled: readBoolField(raw.autoSubIdEnabled, true),

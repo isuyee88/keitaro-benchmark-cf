@@ -39,6 +39,10 @@ export const TIKTOK_EVENTS_URL = "https://business-api.tiktok.com/open_api/v1.3/
 export const GOOGLE_EVENTS_URL = (measurementId: string) =>
   `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(measurementId)}`;
 
+/** Reddit Conversions API v3 endpoint (`sourceId` = Reddit Pixel ID, e.g. `t2_qw3di`). */
+export const REDDIT_EVENTS_URL = (pixelId: string) =>
+  `https://ads-api.reddit.com/api/v3/pixels/${encodeURIComponent(pixelId)}/conversion_events`;
+
 /** Default maximum number of conversions sent per CAPI dispatch run. */
 export const CAPI_DEFAULT_DISPATCH_LIMIT = 25;
 
@@ -65,12 +69,13 @@ export const DEFAULT_CAPI_CONFIG: CapiConfig = {
   facebook: { ...DEFAULT_PLATFORM_CONFIG },
   tiktok: { ...DEFAULT_PLATFORM_CONFIG },
   google: { ...DEFAULT_PLATFORM_CONFIG, eventName: "purchase" },
+  reddit: { ...DEFAULT_PLATFORM_CONFIG },
 };
 
 const SOURCE_ID_RE = /^[A-Za-z0-9_-]*$/;
 const EVENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const TEST_EVENT_CODE_RE = /^[A-Za-z0-9_-]*$/;
-const ALLOWED_ROOT_KEYS = new Set(["schemaVersion", "facebook", "tiktok", "google"]);
+const ALLOWED_ROOT_KEYS = new Set(["schemaVersion", "facebook", "tiktok", "google", "reddit"]);
 
 function parseOptionalStr(raw: unknown, maxLen: number): string | undefined | null {
   if (raw === undefined) return undefined;
@@ -120,8 +125,9 @@ function parseStoredCapiConfig(raw: unknown): CapiConfig | null {
   const tiktok = parsePlatformConfig(o.tiktok);
   const google =
     o.google === undefined ? { ...DEFAULT_PLATFORM_CONFIG, eventName: "purchase" } : parsePlatformConfig(o.google);
-  if (!facebook || !tiktok || !google) return null;
-  return { schemaVersion: 1, facebook, tiktok, google };
+  const reddit = o.reddit === undefined ? { ...DEFAULT_PLATFORM_CONFIG } : parsePlatformConfig(o.reddit);
+  if (!facebook || !tiktok || !google || !reddit) return null;
+  return { schemaVersion: 1, facebook, tiktok, google, reddit };
 }
 
 function isNewerCursor(
@@ -163,6 +169,7 @@ export async function readCapiConfig(db: D1Database): Promise<CapiConfig> {
     facebook: { ...DEFAULT_PLATFORM_CONFIG },
     tiktok: { ...DEFAULT_PLATFORM_CONFIG },
     google: { ...DEFAULT_PLATFORM_CONFIG, eventName: "purchase" },
+    reddit: { ...DEFAULT_PLATFORM_CONFIG },
   };
   if (rawConfig) {
     try {
@@ -248,7 +255,9 @@ export function capiTokenConfigured(env: Env | CapiSecretEnv, platform: CapiPlat
       ? s.FB_CAPI_ACCESS_TOKEN
       : platform === "tiktok"
         ? s.TIKTOK_EVENTS_ACCESS_TOKEN
-        : s.GOOGLE_CAPI_API_SECRET;
+        : platform === "reddit"
+          ? s.REDDIT_CAPI_ACCESS_TOKEN
+          : s.GOOGLE_CAPI_API_SECRET;
   return typeof value === "string" && value.trim().length > 0;
 }
 

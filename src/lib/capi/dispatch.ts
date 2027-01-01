@@ -36,6 +36,7 @@ import {
 function capiTokenOf(env: CapiSecretEnv, platform: CapiPlatform): string {
   if (platform === "facebook") return env.FB_CAPI_ACCESS_TOKEN ?? "";
   if (platform === "google") return env.GOOGLE_CAPI_API_SECRET ?? "";
+  if (platform === "reddit") return env.REDDIT_CAPI_ACCESS_TOKEN ?? "";
   return env.TIKTOK_EVENTS_ACCESS_TOKEN ?? "";
 }
 
@@ -72,7 +73,7 @@ async function sendOnce(
   const started = performance.now();
   const headers: Record<string, string> = { "content-type": "application/json" };
   let targetUrl = url;
-  if (platform === "facebook") headers.authorization = `Bearer ${token}`;
+  if (platform === "facebook" || platform === "reddit") headers.authorization = `Bearer ${token}`;
   else if (platform === "google") targetUrl = `${url}&api_secret=${encodeURIComponent(token)}`;
   else headers["Access-Token"] = token;
   try {
@@ -179,7 +180,7 @@ export async function runCapiDispatch(
     events,
     platformConfig.eventName,
     currency,
-    platform === "facebook" ? platformConfig.testEventCode : undefined,
+    platform === "facebook" || platform === "reddit" ? platformConfig.testEventCode : undefined,
   );
   const secretEnv = capiSecretEnv(env);
   const attempt = await sendCapiBatch(

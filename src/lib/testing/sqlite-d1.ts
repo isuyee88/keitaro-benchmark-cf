@@ -132,6 +132,8 @@ const MIGRATIONS = [
   "0100_postback_outbox_channel.sql",
   // 解除 placement_stop_loss_rules.platform 旧 CHECK 约束对 oddbytes / trillion 等新平台的阻断（expand-only）。
   "0101_placement_rule_platform_ext.sql",
+  // 落地页行为遥测扩展列：平均滚动深度与缩放行为（expand-only）。
+  "0102_placement_behavior_scroll_zoom.sql",
 ];
 
 interface SqliteStatement {

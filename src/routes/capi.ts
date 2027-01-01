@@ -50,6 +50,7 @@ capi.get("/", async (c) => {
         facebook: capiTokenConfigured(c.env, "facebook"),
         tiktok: capiTokenConfigured(c.env, "tiktok"),
         google: capiTokenConfigured(c.env, "google"),
+        reddit: capiTokenConfigured(c.env, "reddit"),
       },
       logs,
     });
@@ -76,7 +77,7 @@ function parseCapiPutBody(
     return {
       ok: false,
       response: new Response(
-        JSON.stringify({ ok: false, status: 400, error: "platform must be facebook, tiktok or google" }),
+        JSON.stringify({ ok: false, status: 400, error: "platform must be facebook, tiktok, google or reddit" }),
         { status: 400, headers: { "content-type": "application/json" } },
       ),
     };
@@ -151,6 +152,7 @@ capi.put("/", async (c) => {
         facebook: capiTokenConfigured(c.env, "facebook"),
         tiktok: capiTokenConfigured(c.env, "tiktok"),
         google: capiTokenConfigured(c.env, "google"),
+        reddit: capiTokenConfigured(c.env, "reddit"),
       },
     });
   } catch (e: unknown) {
@@ -169,7 +171,7 @@ capi.post("/test", async (c) => {
   }
   const platform = (body as { platform?: unknown })?.platform;
   if (!isPlatform(platform))
-    return c.json({ ok: false, status: 400, error: "platform must be facebook, tiktok or google" }, 400);
+    return c.json({ ok: false, status: 400, error: "platform must be facebook, tiktok, google or reddit" }, 400);
   try {
     const config = await readCapiConfig(c.env.DB);
     const currency = await readCapiCurrency(c.env.DB);
@@ -196,7 +198,7 @@ function parseDispatchRequest(body: {
 }): { ok: true; platforms: CapiPlatform[]; since?: string; limit?: number } | { ok: false; error: string } {
   const platformValue = body.platform ?? "all";
   if (platformValue !== "all" && !isPlatform(platformValue)) {
-    return { ok: false, error: "platform must be facebook, tiktok, google or all" };
+    return { ok: false, error: "platform must be facebook, tiktok, google, reddit or all" };
   }
   const since = typeof body.since === "string" && !Number.isNaN(Date.parse(body.since)) ? body.since : undefined;
   if (since !== undefined && Date.parse(since) > Date.now() + 60_000) {

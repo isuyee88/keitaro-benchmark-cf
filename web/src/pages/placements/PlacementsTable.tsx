@@ -23,6 +23,14 @@ function formatDwell(totalMs: number, clicks: number): string {
   return clicks > 0 ? `${(totalMs / clicks / 1000).toFixed(1)}s` : "—";
 }
 
+function formatAvgScroll(item: PlacementStatItem, denom: number): string {
+  if (typeof item.avgMaxScrollPct === "number" && denom > 0) return `${item.avgMaxScrollPct.toFixed(1)}%`;
+  if (typeof item.totalMaxScrollPct === "number" && denom > 0) {
+    return `${(item.totalMaxScrollPct / denom).toFixed(1)}%`;
+  }
+  return "—";
+}
+
 function StatusBadge({ item, match }: { item: PlacementStatItem; match?: PlacementEvaluationMatch }) {
   if (item.status === "blocked") return <Badge color="dark">Blocked</Badge>;
   if (match?.tier === "L1") return <Badge color="red">L1 Bot/Misclick</Badge>;
@@ -67,7 +75,9 @@ function PlacementRow({
       <Table.Td>{item.clicks}</Table.Td>
       <Table.Td>{formatDwell(item.totalActiveDwellMs, denom)}</Table.Td>
       <Table.Td>{formatPct(item.interactiveVisitors, denom)}</Table.Td>
+      <Table.Td>{formatAvgScroll(item, denom)}</Table.Td>
       <Table.Td>{formatPct(item.scrollToOffer1Count, denom)}</Table.Td>
+      <Table.Td>{formatPct(item.zoomVisitors ?? 0, denom)}</Table.Td>
       <Table.Td>{formatPct(item.lpClicks, denom)}</Table.Td>
       <Table.Td>{`${item.conversions} / $${item.spend.toFixed(2)}`}</Table.Td>
       <Table.Td>
@@ -119,7 +129,9 @@ export function PlacementsTable({
             <Table.Th>Clicks</Table.Th>
             <Table.Th>Avg Dwell</Table.Th>
             <Table.Th>Interactive</Table.Th>
+            <Table.Th>Avg Scroll</Table.Th>
             <Table.Th>Scroll #1</Table.Th>
+            <Table.Th>Zoom</Table.Th>
             <Table.Th>LP CTR</Table.Th>
             <Table.Th>Conv / Spend</Table.Th>
             <Table.Th>Status</Table.Th>
@@ -130,7 +142,7 @@ export function PlacementsTable({
         <Table.Tbody>
           {rows.length === 0 ? (
             <Table.Tr>
-              <Table.Td colSpan={11}>
+              <Table.Td colSpan={13}>
                 <Text size="sm" c="dimmed" ta="center" py="lg">
                   {isPending
                     ? "Loading placement telemetry…"

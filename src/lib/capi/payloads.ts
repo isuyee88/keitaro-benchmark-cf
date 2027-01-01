@@ -4,7 +4,13 @@
  * @module lib/capi/payloads
  */
 
-import { FB_DEFAULT_API_VERSION, FB_EVENTS_URL, GOOGLE_EVENTS_URL, TIKTOK_EVENTS_URL } from "./runtime-config";
+import {
+  FB_DEFAULT_API_VERSION,
+  FB_EVENTS_URL,
+  GOOGLE_EVENTS_URL,
+  REDDIT_EVENTS_URL,
+  TIKTOK_EVENTS_URL,
+} from "./runtime-config";
 import type { CapiConfig, CapiConversionEventInput, CapiEventPayload, CapiPlatform, CapiSecretEnv } from "./types";
 
 async function sha256Hex(value: string): Promise<string> {
@@ -175,6 +181,73 @@ export function googleEventPayload(
   };
 }
 
+const REDDIT_TRACKING_TYPE_MAP: Record<string, string> = {
+  pagevisit: "PAGE_VISIT",
+  page_visit: "PAGE_VISIT",
+  viewcontent: "VIEW_CONTENT",
+  view_content: "VIEW_CONTENT",
+  search: "SEARCH",
+  addtocart: "ADD_TO_CART",
+  add_to_cart: "ADD_TO_CART",
+  addtowishlist: "ADD_TO_WISHLIST",
+  add_to_wishlist: "ADD_TO_WISHLIST",
+  purchase: "PURCHASE",
+  lead: "LEAD",
+  signup: "SIGN_UP",
+  sign_up: "SIGN_UP",
+};
+
+function redditEventType(eventName: string): { tracking_type: string; custom_event_name?: string } {
+  const normalized = eventName.trim().toLowerCase();
+  const mapped = REDDIT_TRACKING_TYPE_MAP[normalized];
+  if (mapped) return { tracking_type: mapped };
+  return { tracking_type: "CUSTOM", custom_event_name: eventName.trim().slice(0, 64) };
+}
+
+/** Builds a Reddit Conversions API v3 (`ads-api.reddit.com/api/v3/pixels/{pixel_id}/conversion_events`) payload. */
+export async function redditEventPayload(
+  events: CapiConversionEventInput[],
+  eventName: string,
+  currency: string,
+  testId?: string,
+): Promise<CapiEventPayload> {
+  const type = redditEventType(eventName);
+  const mapped = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const parsedMs = Date.parse(event.createdAt);
+      const eventAt = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+      const clickId = event.rdtCid || event.externalId || undefined;
+      const user: Record<string, unknown> = {};
+      if (event.clientIp) user.ip_address = event.clientIp;
+      if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
+      if (event.externalId) user.external_id = await sha256Hex(event.externalId);
+      return {
+        ...(clickId ? { click_id: clickId } : {}),
+        event_at: eventAt,
+        action_source: "WEBSITE",
+        ...(event.eventSourceUrl ? { event_source_url: event.eventSourceUrl } : {}),
+        type,
+        metadata: {
+          conversion_id: base.event_id,
+          currency,
+          value: base.value,
+        },
+        ...(Object.keys(user).length > 0 ? { user } : {}),
+      };
+    }),
+  );
+  return {
+    raw: {
+      data: {
+        ...(testId && testId.length > 0 ? { test_id: testId } : {}),
+        events: mapped,
+      },
+    },
+    eventIds: events.map((e) => e.conversionId),
+  };
+}
+
 /** Dispatches payload construction to the appropriate platform builder. */
 export async function buildPlatformPayload(
   platform: CapiPlatform,
@@ -185,6 +258,7 @@ export async function buildPlatformPayload(
 ): Promise<CapiEventPayload> {
   if (platform === "facebook") return facebookEventPayload(events, eventName, currency, testEventCode);
   if (platform === "google") return googleEventPayload(events, eventName, currency);
+  if (platform === "reddit") return redditEventPayload(events, eventName, currency, testEventCode);
   return tiktokEventPayload(events, eventName, currency);
 }
 
@@ -195,5 +269,6 @@ export function providerEndpoint(platform: CapiPlatform, config: CapiConfig, env
     return FB_EVENTS_URL(apiVersion, config.facebook.sourceId);
   }
   if (platform === "google") return GOOGLE_EVENTS_URL(config.google.sourceId);
+  if (platform === "reddit") return REDDIT_EVENTS_URL(config.reddit.sourceId);
   return TIKTOK_EVENTS_URL;
 }

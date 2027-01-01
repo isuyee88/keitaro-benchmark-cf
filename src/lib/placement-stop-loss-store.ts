@@ -23,6 +23,9 @@ export interface PlacementStatRow {
   totalActiveDwellMs: number;
   scrollToOffer1Count: number;
   lpClicks: number;
+  totalMaxScrollPct?: number;
+  zoomVisitors?: number;
+  totalZoomEvents?: number;
   conversions: number;
   spend: number;
   revenue: number;
@@ -38,6 +41,8 @@ export interface DerivedPlacementMetrics {
   avgDwellMs: number;
   interactiveRate: number;
   scrollOffer1Rate: number;
+  avgMaxScrollPct: number;
+  zoomRate: number;
   lpCtr: number;
   roi: number;
 }
@@ -87,9 +92,11 @@ export function derivePlacementMetrics(stat: PlacementStatRow): DerivedPlacement
   const avgDwellMs = denom > 0 ? Math.round(stat.totalActiveDwellMs / denom) : 0;
   const interactiveRate = denom > 0 ? Math.round((stat.interactiveVisitors / denom) * 10_000) / 10_000 : 0;
   const scrollOffer1Rate = denom > 0 ? Math.round((stat.scrollToOffer1Count / denom) * 10_000) / 10_000 : 0;
+  const avgMaxScrollPct = denom > 0 ? Math.round(((stat.totalMaxScrollPct ?? 0) / denom) * 10) / 10 : 0;
+  const zoomRate = denom > 0 ? Math.round(((stat.zoomVisitors ?? 0) / denom) * 10_000) / 10_000 : 0;
   const lpCtr = denom > 0 ? Math.round((stat.lpClicks / denom) * 10_000) / 10_000 : 0;
   const roi = stat.spend > 0 ? Math.round(((stat.revenue - stat.spend) / stat.spend) * 1000) / 10 : 0;
-  return { avgDwellMs, interactiveRate, scrollOffer1Rate, lpCtr, roi };
+  return { avgDwellMs, interactiveRate, scrollOffer1Rate, avgMaxScrollPct, zoomRate, lpCtr, roi };
 }
 
 export function mapRuleRow(r: Record<string, unknown>): PlacementStopLossRule {
@@ -126,6 +133,9 @@ export function mapStatRow(r: Record<string, unknown>): PlacementStatRow {
     totalActiveDwellMs: num(r.total_active_dwell_ms),
     scrollToOffer1Count: num(r.scroll_to_offer1_count),
     lpClicks: num(r.lp_clicks),
+    totalMaxScrollPct: num(r.total_max_scroll_pct),
+    zoomVisitors: num(r.zoom_visitors),
+    totalZoomEvents: num(r.total_zoom_events),
     conversions: num(r.conversions),
     spend: num(r.spend),
     revenue: num(r.revenue),

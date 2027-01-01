@@ -81,6 +81,12 @@ describe("classifyTrafficChannel 8-tier priority table", () => {
 
     expect(classifyTrafficChannel({ ttclid: "E.C.P.tiktok" }).channel).toBe("paid_social");
     expect(classifyTrafficChannel({ liFatId: "li-fat-123" }).channel).toBe("paid_social");
+    expect(
+      classifyTrafficChannel({
+        rdtCid: "41234567890abcdef",
+        referrer: "https://www.reddit.com/r/RobotVacuums/comments/xyz",
+      }),
+    ).toEqual({ channel: "paid_social", searchEngine: null, defaultSourceId: "paid_social" });
 
     for (const utmMedium of ["paid_social", "paidsocial", "paid-social", "social_ads"]) {
       expect(classifyTrafficChannel({ utmMedium }), utmMedium).toEqual({

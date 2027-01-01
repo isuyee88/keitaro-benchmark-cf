@@ -73,6 +73,7 @@ export const trackingConfigSchema = z.object({
   googleAdsId: z.string().trim().max(64).optional().default(""),
   taboolaPixelId: z.string().trim().max(64).optional().default(""),
   tiktokPixelId: z.string().trim().max(64).optional().default(""),
+  redditPixelId: z.string().trim().max(64).optional().default(""),
   customHeadHtml: z.string().max(8192).optional().default(""),
   trackCtaClicks: z.boolean().default(true),
   autoSubIdEnabled: z.boolean().optional().default(true),

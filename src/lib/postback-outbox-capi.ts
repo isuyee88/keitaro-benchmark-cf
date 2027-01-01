@@ -32,7 +32,7 @@ import {
 const CONVERTED_STATUSES = new Set(["approved", "sale", "lead", "registration", "deposit"]);
 const MAX_CAPI_OUTBOX_ATTEMPTS = 8;
 
-const PLATFORM_TO_CHANNEL: Record<CapiPlatform, Exclude<OutboxChannel, "s2s">> = {
+const PLATFORM_TO_CHANNEL: Partial<Record<CapiPlatform, Exclude<OutboxChannel, "s2s">>> = {
   facebook: "fb_capi",
   tiktok: "tiktok_events",
   google: "ga4_mp",
@@ -62,8 +62,8 @@ export function isUnifiedCapiOutboxEnabled(env?: { CAPI_USE_UNIFIED_OUTBOX?: str
   return raw === "1" || raw === "true" || raw === "on";
 }
 
-export function platformToOutboxChannel(platform: CapiPlatform): Exclude<OutboxChannel, "s2s"> {
-  return PLATFORM_TO_CHANNEL[platform];
+export function platformToOutboxChannel(platform: CapiPlatform): Exclude<OutboxChannel, "s2s"> | null {
+  return PLATFORM_TO_CHANNEL[platform] ?? null;
 }
 
 export function outboxChannelToPlatform(channel: string | undefined): CapiPlatform | null {
@@ -119,10 +119,12 @@ export function buildCapiOutboxRequests(
   const entityRef = rec.campaignId ? { entityType: "campaign_id" as const, entityId: rec.campaignId } : {};
   const out: ConversionOutboxRequest[] = [];
   for (const platform of CAPI_PLATFORMS) {
+    const channel = platformToOutboxChannel(platform);
+    if (!channel) continue;
     const cfg = config[platform];
     if (!cfg.enabled || !cfg.sourceId || !capiTokenConfigured(secretEnv, platform)) continue;
     out.push({
-      channel: platformToOutboxChannel(platform),
+      channel,
       method: "POST",
       url: providerEndpoint(platform, config, secretEnv),
       payloadJson,

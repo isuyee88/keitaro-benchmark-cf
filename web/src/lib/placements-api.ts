@@ -18,6 +18,11 @@ export interface PlacementStatItem {
   totalActiveDwellMs: number;
   scrollToOffer1Count: number;
   lpClicks: number;
+  totalMaxScrollPct?: number;
+  zoomVisitors?: number;
+  totalZoomEvents?: number;
+  avgMaxScrollPct?: number;
+  zoomRate?: number;
   conversions: number;
   spend: number;
   revenue: number;
