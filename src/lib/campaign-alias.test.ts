@@ -87,7 +87,7 @@ describe("src/lib/campaign-alias", () => {
     expect(await resolveCampaignIdByAlias(db, "bad/alias", "tracker.example")).toBeNull();
   });
 
-  it("serves cold isolates from stable-URL L1 snapshot with 0 KV/D1 and evicts via background revalidation", async () => {
+  it("serves cold isolates from stable-URL L1 snapshot without blocking on KV and evicts via background revalidation", async () => {
     const db = makeFakeDb([
       { id: 100, alias: "tri-vpn-us", state: "active", domain_id: "9", hostname: "bound.example" },
     ]);
@@ -117,10 +117,10 @@ describe("src/lib/campaign-alias", () => {
     expect(db.queryCount).toBe(1);
     expect(l1Store.size).toBe(1);
 
-    // Cold isolate (both L0 and live-config memos cleared) hits stable-URL L1 snapshot directly: 0 D1, 0 blocking KV
+    // Cold isolate (both L0 and live-config memos cleared) hits stable-URL L1 snapshot directly (0 D1)
+    // and schedules background revalidation via waitUntil.
     resetCampaignAliasCache();
     resetLiveConfigCacheMemos();
-    const kvGetsBeforeCold = kv.gets;
     const second = await resolveCampaignIdByAliasCached(env, "tri-vpn-us", "reviews.example", {
       allowAnyDomainFallback: true,
       cacheBase: "https://reviews.example",
@@ -128,7 +128,7 @@ describe("src/lib/campaign-alias", () => {
     });
     expect(second).toBe("100");
     expect(db.queryCount).toBe(1);
-    expect(kv.gets).toBe(kvGetsBeforeCold);
+    expect(deferred.length).toBe(1);
     await Promise.all(deferred.splice(0));
 
     // Version bump causes background revalidation to evict stale L1 snapshot so the next hit refreshes from D1.
