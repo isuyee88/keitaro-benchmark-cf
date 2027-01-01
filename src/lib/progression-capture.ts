@@ -19,7 +19,6 @@ import {
   queryOne,
 } from "../infra/db";
 import { flowVisibleForCampaignExprSql } from "./flow-visibility";
-import { TieredCache } from "./tiered-cache";
 
 export interface TrustedCapture {
   generation: string;
@@ -43,20 +42,34 @@ const validEvidence = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith("deployment:") && UUID.test(value.slice(11));
 export const CAPTURE_READ_TIMEOUT_MS = 1000;
 const NEGATIVE_CAPTURE_L0_TTL_MS = 30_000;
+const NEGATIVE_CAPTURE_L0_MAX_ENTRIES = 512;
 const NEGATIVE_CAPTURE_KV_TTL_SEC = 60;
 const NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC = 30;
 /** Negative-only cache: positive capture grants always verify live D1 so privacy/schema revocations fail closed immediately. */
-const negativeCaptureCache = new TieredCache<string, true>({
-  ttlMs: NEGATIVE_CAPTURE_L0_TTL_MS,
-  maxEntries: 512,
-});
+const negativeCaptureL0 = new Map<string, number>();
 const failed = (): ControlResult => ({ ok: false, code: "capture_unavailable" });
 const record = aeRecord;
 const validTime = (value: unknown): value is string => progressionReportTime.safeParse(value).success;
 
 /** Clears isolate-local negative capture cache (used on mutations and unit tests). */
 export function resetTrustedCaptureCache(): void {
-  negativeCaptureCache.invalidateAll();
+  negativeCaptureL0.clear();
+}
+
+function hasFreshNegativeL0(key: string): boolean {
+  const exp = negativeCaptureL0.get(key);
+  if (exp === undefined) return false;
+  if (exp > Date.now()) return true;
+  negativeCaptureL0.delete(key);
+  return false;
+}
+
+function setNegativeL0(key: string): void {
+  if (negativeCaptureL0.size >= NEGATIVE_CAPTURE_L0_MAX_ENTRIES) {
+    const oldest = negativeCaptureL0.keys().next().value;
+    if (oldest !== undefined) negativeCaptureL0.delete(oldest);
+  }
+  negativeCaptureL0.set(key, Date.now() + NEGATIVE_CAPTURE_L0_TTL_MS);
 }
 
 function negativeCaptureCacheKey(
@@ -382,10 +395,10 @@ export async function readTrustedCapture(
       return await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
     }
     const cacheKey = negativeCaptureCacheKey(role, scope.campaignId, scope.flowId, schemaRevision, version);
-    if (negativeCaptureCache.peek(cacheKey) === true) return null;
+    if (hasFreshNegativeL0(cacheKey)) return null;
     try {
       if ((await kv.get(cacheKey, { cacheTtl: NEGATIVE_CAPTURE_KV_EDGE_TTL_SEC })) === "0") {
-        negativeCaptureCache.set(cacheKey, true);
+        setNegativeL0(cacheKey);
         return null;
       }
     } catch {
@@ -393,7 +406,7 @@ export async function readTrustedCapture(
     }
     const fresh = await queryTrustedCaptureFromD1(env, role, version, scope, options?.verifiedDeliveryVersion);
     if (fresh === null) {
-      negativeCaptureCache.set(cacheKey, true);
+      setNegativeL0(cacheKey);
       const write = kv.put(cacheKey, "0", { expirationTtl: NEGATIVE_CAPTURE_KV_TTL_SEC }).catch(() => {});
       if (options?.defer) options.defer(write);
       else void write;
