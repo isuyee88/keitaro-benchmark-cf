@@ -8,7 +8,7 @@ import { Hono } from "hono";
 import type { Ct3TokenPayload, Env } from "../types";
 import { normalizeEntityAlias } from "../../shared/entity-alias";
 import { createCt3 } from "../lib/ct3";
-import { resolveCampaignIdByAlias } from "../lib/campaign-alias";
+import { resolveCampaignIdByAliasCached } from "../lib/campaign-alias";
 import { liveConfigCacheTtlSeconds } from "../lib/live-config-cache";
 import { getRuntimeTunablesDebug, preloadRuntimeTunables } from "../lib/runtime-tunables";
 import { resolveClickCost, resolvePrivacyCollectionAllowed } from "../lib/click-route-helpers";
@@ -62,15 +62,16 @@ click.use("*", async (c, next) => {
 click.get("/:token", async (c) => {
   const token = c.req.param("token");
   const env = c.env;
+  const defer = (task: Promise<unknown>) => {
+    try {
+      c.executionCtx?.waitUntil(task);
+    } catch {
+      /* 测试环境无 executionCtx：保持 fire-and-forget。 */
+    }
+  };
   preloadRuntimeTunables(env.FLAGS, {
     flagKey: env.RUNTIME_TUNABLES_FLAG_KEY,
-    defer: (task) => {
-      try {
-        c.executionCtx?.waitUntil(task);
-      } catch {
-        /* 测试环境无 executionCtx：保持 fire-and-forget。 */
-      }
-    },
+    defer,
   });
   collectClickSpan(c, `cfg-ttl:${liveConfigCacheTtlSeconds(env)}`, 0);
   const tunDebug = getRuntimeTunablesDebug();
@@ -98,9 +99,12 @@ click.get("/:token", async (c) => {
   }
 
   if (!token.startsWith("ct3.") && normalizeEntityAlias(token) && env.DB) {
-    const reqHost = (c.req.header("host") ?? new URL(c.req.url).hostname).toLowerCase().split(":")[0] ?? "";
-    const resolvedId = await resolveCampaignIdByAlias(env.DB, token, reqHost, {
+    const reqUrl = new URL(c.req.url);
+    const reqHost = (c.req.header("host") ?? reqUrl.hostname).toLowerCase().split(":")[0] ?? "";
+    const resolvedId = await resolveCampaignIdByAliasCached(env, token, reqHost, {
       allowAnyDomainFallback: true,
+      cacheBase: reqUrl.origin,
+      defer,
     }).catch(() => null);
     if (resolvedId) {
       return executeClick(
