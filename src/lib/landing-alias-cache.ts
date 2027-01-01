@@ -7,7 +7,7 @@ import type { Env } from "../types";
 import type { LandingAliasRow } from "./landing-alias";
 import { resolveLandingByAlias } from "./landing-alias-lookup";
 import { extractOfferIdsFromHtml, loadOfferConfigsByIds } from "./landing-offer-inline";
-import { resolveLandingDirectTarget, type LandingDirectTarget } from "./landing-site/direct-target";
+import { resolveLandingDirectTargetWithOfferId, type LandingDirectTarget } from "./landing-site/direct-target";
 import { liveConfigCacheTtlSeconds } from "./live-config-cache/ttl-and-codecs";
 import type { OfferConfig } from "./offer-config";
 import { CACHE_L0_MAX_ENTRIES, TieredCache } from "./tiered-cache";
@@ -192,8 +192,14 @@ export async function resolveAliasOfferContextCached(
   const referencedIds = extractOfferIdsFromHtml(rawHtml);
   const explicitOfferId = offerIdOverride && offerIdOverride !== "__none__" ? offerIdOverride : null;
   const loadDirect = async (): Promise<SerializedOfferContext> => {
-    const target = await resolveLandingDirectTarget(env.DB, { campaignId: effective.campaign_id }).catch(() => null);
-    const defaultOfferId = offerIdOverride === "__none__" || explicitOfferId ? null : (target?.defaultOfferId ?? null);
+    const resolved = await resolveLandingDirectTargetWithOfferId(env.DB, { campaignId: effective.campaign_id }).catch(
+      () => null,
+    );
+    const target: LandingDirectTarget | null = resolved
+      ? { campaignId: resolved.campaignId, offer: resolved.offer }
+      : null;
+    const defaultOfferId =
+      offerIdOverride === "__none__" || explicitOfferId ? null : (resolved?.defaultOfferId ?? null);
     const primaryId =
       offerIdOverride === "__none__" ? null : (explicitOfferId ?? defaultOfferId ?? referencedIds[0] ?? null);
     const allOfferIds = [...new Set([...referencedIds, ...(primaryId ? [primaryId] : [])])];

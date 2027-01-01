@@ -16,10 +16,13 @@ import { normalizeDirectCampaignId } from "./direct-render";
 export interface LandingDirectTarget {
   /** 可归因的 Campaign 点击入口 ID；null 表示无法归因（未关联 / 不可用）。 */
   campaignId: string | null;
-  /** 该 Campaign 激活态默认 Offer ID（已归档或未配置则为 null）；避免调用方二次回查 campaigns。 */
-  defaultOfferId?: string | null;
   /** 该 Campaign 的默认 Offer 元数据（用于 `{offer_name}` / `{offer_value:*}`）；null 表示无。 */
   offer: OfferLandingMetadata | null;
+}
+
+export interface LandingDirectTargetWithOfferId extends LandingDirectTarget {
+  /** 该 Campaign 激活态默认 Offer ID（已归档或未配置则为 null）；避免调用方二次回查 campaigns。 */
+  defaultOfferId: string | null;
 }
 
 export interface LandingDirectTargetInput {
@@ -42,12 +45,12 @@ interface CampaignOfferRow {
   offer_values?: string | null;
 }
 
-/** 解析直访 LP 的 CTA 目标与默认 Offer；任何一步不成立都返回空目标（不抛错、不伪造）。 */
-export async function resolveLandingDirectTarget(
+/** 单次查询同时返回 Campaign 目标、Offer 元数据与激活态 defaultOfferId（供边缘缓存避免二次查库）。 */
+export async function resolveLandingDirectTargetWithOfferId(
   db: DbLike | null | undefined,
   input: LandingDirectTargetInput = {},
-): Promise<LandingDirectTarget> {
-  if (!db) return NO_TARGET;
+): Promise<LandingDirectTargetWithOfferId> {
+  if (!db) return { ...NO_TARGET, defaultOfferId: null };
   let campaignId = normalizeDirectCampaignId(input.campaignId);
   if (!campaignId && input.landingId !== null && input.landingId !== undefined) {
     const landing = await queryOne<LandingCampaignRow>(db, "SELECT campaign_id FROM landings WHERE id = ?", [
@@ -55,7 +58,7 @@ export async function resolveLandingDirectTarget(
     ]);
     campaignId = normalizeDirectCampaignId(landing?.campaign_id);
   }
-  if (!campaignId) return NO_TARGET;
+  if (!campaignId) return { ...NO_TARGET, defaultOfferId: null };
   const campaign = await queryOne<CampaignOfferRow>(
     db,
     `SELECT c.default_offer_id, o.id AS offer_id, o.name AS offer_name, o.values_json AS offer_values
@@ -68,7 +71,7 @@ export async function resolveLandingDirectTarget(
     [campaignId],
   );
   // /c 入口只服务激活态 Campaign；不存在/归档/未激活时不能给 CTA 目标，否则就是死链。
-  if (!campaign) return NO_TARGET;
+  if (!campaign) return { ...NO_TARGET, defaultOfferId: null };
   const defaultOfferId =
     campaign.offer_id !== null && campaign.offer_id !== undefined && String(campaign.offer_id).trim().length > 0
       ? String(campaign.offer_id).trim()
@@ -78,6 +81,15 @@ export async function resolveLandingDirectTarget(
       ? offerLandingMetadata({ name: campaign.offer_name, values_json: campaign.offer_values })
       : null;
   return { campaignId, defaultOfferId, offer };
+}
+
+/** 解析直访 LP 的 CTA 目标与默认 Offer；任何一步不成立都返回空目标（不抛错、不伪造）。 */
+export async function resolveLandingDirectTarget(
+  db: DbLike | null | undefined,
+  input: LandingDirectTargetInput = {},
+): Promise<LandingDirectTarget> {
+  const { campaignId, offer } = await resolveLandingDirectTargetWithOfferId(db, input);
+  return { campaignId, offer };
 }
 
 /** 解析激活态 Campaign 的有效默认 Offer ID（已归档的 Offer 返回 null）。 */
