@@ -11,8 +11,6 @@ import {
   liveConfigServeToken,
   publishLiveConfigTieredJson,
   resolveLiveConfigTieredOrigin,
-  TIERED_IMMUTABLE_CACHE_CONTROL,
-  TIERED_IMMUTABLE_TTL_SEC,
 } from "./livecfg-serve-token";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
 import { loadFlowDeliveryVersion } from "./runtime-delivery-versions";
@@ -21,6 +19,7 @@ import { TieredCache } from "./tiered-cache";
 const DEFAULT_TTL_SECONDS = 30 * 86_400;
 const KV_EDGE_CACHE_TTL_SECONDS = 86_400;
 const L1_IMMUTABLE_TTL_SECONDS = 30 * 86_400;
+const R2_IMMUTABLE_CACHE_CONTROL = `public, max-age=${L1_IMMUTABLE_TTL_SECONDS}, s-maxage=${L1_IMMUTABLE_TTL_SECONDS}, immutable`;
 const DEFAULT_CACHE_BASE = "https://livecfg.internal";
 const L0_TTL_MS = 30 * 60 * 1000;
 const L0_MAX_ENTRIES = 512;
@@ -102,7 +101,7 @@ async function readFromTieredR2<T>(
     isNonNullObject,
     undefined,
     undefined,
-    TIERED_IMMUTABLE_TTL_SEC,
+    L1_IMMUTABLE_TTL_SECONDS,
   );
   return { hit: raw ? (raw as unknown as T) : null, objectKey };
 }
@@ -162,7 +161,7 @@ async function readImmutableVersionTiered<T>(
       const row = await loader();
       if (row) {
         scheduleTask(writeCacheJson(apiUrl, row, L1_IMMUTABLE_TTL_SECONDS), defer);
-        scheduleTask(publishLiveConfigTieredJson(env, objectKey, row, TIERED_IMMUTABLE_CACHE_CONTROL), defer);
+        scheduleTask(publishLiveConfigTieredJson(env, objectKey, row, R2_IMMUTABLE_CACHE_CONTROL), defer);
       }
       return row;
     }
