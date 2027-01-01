@@ -8,13 +8,13 @@
 //   - **L0（isolate 内存）**：重复读免 KV 往返（KV 命中约 5ms → ~0ms）。
 //   - **Singleflight**：同 key 并发冷读只回源一次，消除冷击尖峰。
 // 因为键是内容寻址不可变的，L0 用长 TTL 是正确且安全的（不存在失效问题）。
-import type { KVNamespace } from "@cloudflare/workers-types";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, KVNamespace } from "@cloudflare/workers-types";
+import { hotPathSession } from "../infra/db";
 import { loadFlowRuntimeVersion, loadLandingRuntimeVersion } from "./runtime-versions";
 import { loadFlowDeliveryVersion } from "./runtime-delivery-versions";
 import { TieredCache } from "./tiered-cache";
 
-const DEFAULT_TTL_SECONDS = 300;
+const DEFAULT_TTL_SECONDS = 86_400;
 
 /**
  * L0 有效期。键是内容哈希（不可变），因此可安全取较长窗口；
@@ -28,6 +28,7 @@ export interface RuntimeCacheKV {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+type DeferTask = (task: Promise<unknown>) => void;
 type FlowVersion = Awaited<ReturnType<typeof loadFlowRuntimeVersion>>;
 type LandingVersion = Awaited<ReturnType<typeof loadLandingRuntimeVersion>>;
 type FlowDeliveryVersion = Awaited<ReturnType<typeof loadFlowDeliveryVersion>>;
@@ -62,6 +63,34 @@ function parse<T>(raw: string | null): T | null {
   }
 }
 
+async function backfillKv(
+  kv: RuntimeCacheKV | KVNamespace | undefined,
+  cacheKey: string,
+  row: unknown,
+  ttlSeconds: number,
+  defer?: DeferTask,
+): Promise<void> {
+  if (!row || !kv || typeof kv.put !== "function") return;
+  const write = kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds }).catch(() => {});
+  if (defer) {
+    defer(write);
+    return;
+  }
+  await write;
+}
+
+/** 内容寻址记录受 SHA-256 校验保护，优先读就近只读副本，未命中再回源主库兜底复制延迟。 */
+async function readImmutableWithReplicaFallback<T>(
+  db: D1Database,
+  loader: (session: D1Database) => Promise<T | null>,
+): Promise<T | null> {
+  if (typeof db?.withSession !== "function") return loader(db);
+  const replica = hotPathSession(db, "replica") as unknown as D1Database;
+  const hit = await loader(replica);
+  if (hit !== null) return hit;
+  return loader(hotPathSession(db, "primary") as unknown as D1Database);
+}
+
 /** KV-first 读 flow 运行版本；miss 回退 D1 并回填 KV（写失败不阻断）。L0 + Singleflight 在前。 */
 export async function loadFlowRuntimeVersionCached(
   db: D1Database,
@@ -69,6 +98,7 @@ export async function loadFlowRuntimeVersionCached(
   flowId: string,
   flowVersionId: string,
   ttlSeconds = DEFAULT_TTL_SECONDS,
+  defer?: DeferTask,
 ): Promise<FlowVersion> {
   const cacheKey = key("flow", flowId, flowVersionId);
   const value = await flowRuntimeCache.get(cacheKey, async () => {
@@ -80,14 +110,8 @@ export async function loadFlowRuntimeVersionCached(
         // KV 读失败回退 D1
       }
     }
-    const row = await loadFlowRuntimeVersion(db, flowId, flowVersionId);
-    if (row && kv && typeof kv.put === "function") {
-      try {
-        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
-      } catch {
-        // KV 写失败不阻断返回
-      }
-    }
+    const row = await readImmutableWithReplicaFallback(db, (s) => loadFlowRuntimeVersion(s, flowId, flowVersionId));
+    await backfillKv(kv, cacheKey, row, ttlSeconds, defer);
     return row;
   });
   // 不把「查无此行」贴住：一次 miss 可能是瞬时状态，下一请求应重新回源。
@@ -102,6 +126,7 @@ export async function loadLandingRuntimeVersionCached(
   landingId: string,
   landingVersionId: string,
   ttlSeconds = DEFAULT_TTL_SECONDS,
+  defer?: DeferTask,
 ): Promise<LandingVersion> {
   const cacheKey = key("landing", landingId, landingVersionId);
   const value = await landingRuntimeCache.get(cacheKey, async () => {
@@ -113,14 +138,10 @@ export async function loadLandingRuntimeVersionCached(
         // KV 读失败回退 D1
       }
     }
-    const row = await loadLandingRuntimeVersion(db, landingId, landingVersionId);
-    if (row && kv && typeof kv.put === "function") {
-      try {
-        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
-      } catch {
-        // KV 写失败不阻断返回
-      }
-    }
+    const row = await readImmutableWithReplicaFallback(db, (s) =>
+      loadLandingRuntimeVersion(s, landingId, landingVersionId),
+    );
+    await backfillKv(kv, cacheKey, row, ttlSeconds, defer);
     return row;
   });
   if (value === null) landingRuntimeCache.invalidate(cacheKey);
@@ -134,6 +155,7 @@ export async function loadFlowDeliveryVersionCached(
   flowId: string,
   flowVersionId: string,
   ttlSeconds = DEFAULT_TTL_SECONDS,
+  defer?: DeferTask,
 ): Promise<FlowDeliveryVersion> {
   const cacheKey = key("flow-delivery", flowId, flowVersionId);
   const value = await flowDeliveryCache.get(cacheKey, async () => {
@@ -146,13 +168,7 @@ export async function loadFlowDeliveryVersionCached(
       }
     }
     const row = await loadFlowDeliveryVersion(db, flowId, flowVersionId);
-    if (row && kv && typeof kv.put === "function") {
-      try {
-        await kv.put(cacheKey, JSON.stringify(row), { expirationTtl: ttlSeconds });
-      } catch {
-        // KV 写失败不阻断返回
-      }
-    }
+    await backfillKv(kv, cacheKey, row, ttlSeconds, defer);
     return row;
   });
   if (value === null) flowDeliveryCache.invalidate(cacheKey);

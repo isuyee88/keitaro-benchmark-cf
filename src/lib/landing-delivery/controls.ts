@@ -6,6 +6,7 @@
 
 import { executeBatch, prepareStmt, queryOne } from "../../infra/db";
 import type { Env } from "../../types";
+import { contentKvCacheTtlSeconds } from "../env-tuning";
 import { visibleFlowIdsSql as visibleFlowIds } from "../flow-visibility";
 import { liveConfigCacheTtlSeconds, readCampaignEpoch, readLiveConfigVersion } from "../live-config-cache";
 import type { FlowDeliveryVersion } from "../runtime-delivery-versions";
@@ -94,7 +95,7 @@ export async function loadDeliverySideEffectControlsCached(
   const cacheKey = `side-effects:v1:${campaignId}:${version}:${epoch.token ?? "0"}`;
   const result = await sideEffectControlsCache.get(cacheKey, async () => {
     try {
-      const raw = await kv.get(cacheKey);
+      const raw = await kv.get(cacheKey, { cacheTtl: contentKvCacheTtlSeconds(env) });
       if (raw) {
         const parsed = JSON.parse(raw) as DeliverySideEffectControls;
         if (parsed && (parsed.status === "ok" || parsed.status === "empty")) return parsed;
@@ -166,7 +167,7 @@ export async function loadCurrentFlowCached(env: Env, version: FlowDeliveryVersi
     const cacheKey = `current-flow:v1:${version.campaignId}:${version.flowId}:${version.mode}:${cfgVersion}:${epoch.token ?? "0"}`;
     const result = await currentFlowCache.get(cacheKey, async () => {
       try {
-        const raw = await kv.get(cacheKey);
+        const raw = await kv.get(cacheKey, { cacheTtl: contentKvCacheTtlSeconds(env) });
         if (raw) {
           const parsed = JSON.parse(raw) as CurrentFlow;
           if (parsed && typeof parsed.collect_clicks === "number") return parsed;

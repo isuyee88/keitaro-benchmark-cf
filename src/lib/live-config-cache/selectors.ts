@@ -11,12 +11,14 @@ import {
   epochRefreshInFlight,
   getVersionMemo,
   getVersionRefreshInFlight,
+  landingEpochMemo,
   offerEpochMemo,
   setVersionMemo,
   setVersionRefreshInFlight,
 } from "./memo-state";
 import {
   kv,
+  landingEpochKey,
   liveConfigEpochKey,
   liveConfigVersionKey,
   offerEpochKey,
@@ -311,6 +313,24 @@ export function readOfferEpoch(
   observe?: ObserveSelector,
 ): Promise<string | null> {
   return readEntityEpoch(env, offerEpochMemo, offerEpochKey, offerId, defer, observe);
+}
+
+/**
+ * Reads a landing page's targeted invalidation epoch token.
+ *
+ * @param env - Worker environment bindings.
+ * @param landingId - Landing identifier.
+ * @param defer - Optional `waitUntil` scheduler for SWR background refreshes.
+ * @param observe - Optional selector telemetry callback.
+ * @returns Landing epoch token or `null`.
+ */
+export function readLandingEpoch(
+  env: Env,
+  landingId: string,
+  defer?: DeferTask,
+  observe?: ObserveSelector,
+): Promise<string | null> {
+  return readEntityEpoch(env, landingEpochMemo, landingEpochKey, landingId, defer, observe);
 }
 
 /**
