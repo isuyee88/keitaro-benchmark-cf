@@ -176,7 +176,10 @@ for (const kind of ["clicks", "conversions"] as const) {
     await trigger.focus();
     await trigger.press("Enter");
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
-    const copies = page.getByRole("dialog").getByRole("button", { name: /^Copy / });
+    const copies = page
+      .getByRole("dialog")
+      .locator("dl")
+      .getByRole("button", { name: /^Copy / });
     expect(await copies.count()).toBeGreaterThanOrEqual(3);
     for (const copy of await copies.all()) {
       await page.keyboard.press("Tab");
@@ -188,9 +191,15 @@ for (const kind of ["clicks", "conversions"] as const) {
     await summary.press("Enter");
     await expect(field(page, "osVersion")).toBeVisible();
     await page.keyboard.press("Tab");
+    const jsonToggle = page.getByTestId("log-detail-json-viewer-toggle");
+    await expect(jsonToggle).toBeFocused();
+    await page.keyboard.press("Tab");
+    const jsonCopy = page.getByTestId("log-detail-json-viewer-copy");
+    await expect(jsonCopy).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Close", exact: true })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(summary).toBeFocused();
+    await expect(jsonCopy).toBeFocused();
     const bounds = await page.getByRole("dialog").boundingBox();
     expect(bounds!.width).toBeLessThanOrEqual(390);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath(kind + "-mobile.png") });

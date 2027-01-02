@@ -2,6 +2,7 @@ import type { Bucket, TimeSeriesPoint } from "./report";
 import { formatNumber } from "./display-format";
 import { bucketLabel, fmtMetricMoney, fmtPct } from "./report";
 import { fillChartBuckets } from "./chart-series";
+import { CHART_MAX_POINTS, downsampleChartRows } from "./chart-downsample";
 import { CHART_CHROME, CHART_SERIES } from "./chart-palette";
 import { finiteChartValue, formatChartTooltipValue } from "./chart-tooltip";
 import type { ResolvedTheme } from "./theme";
@@ -87,6 +88,9 @@ export interface DashboardChartModel {
   rightTicks: readonly number[];
   groupMode: boolean;
   groupMetricKey?: ChartSeriesKey;
+  /** #1956 PR-3: whether SVG rows were capped by Min-Max/M4 downsampling (<= 300 points). */
+  downsampled?: boolean;
+  originalPointCount?: number;
 }
 
 /** #498 分组模式：单个指标（tooltip 口径由 baseMetric 决定）跨维度值对比。 */
@@ -232,35 +236,48 @@ function buildStandardSeriesDescriptors(
   return [...current, ...compare];
 }
 
+function buildGroupDashboardModel(input: DashboardChartModelInput, palette: string[]): DashboardChartModel {
+  const {
+    rows: rawRows,
+    plotSeries,
+    hasNegative,
+  } = buildGroupModelData(
+    input.groupSeries!,
+    input.groupMetricKey!,
+    input.bucket,
+    palette,
+    input.sinceIso,
+    input.untilIso,
+  );
+  const { rows, downsampled, originalPointCount } = downsampleChartRows(
+    rawRows,
+    plotSeries.map((s) => s.key),
+    CHART_MAX_POINTS,
+  );
+  return {
+    rows,
+    plotSeries,
+    legendSeries: plotSeries,
+    tooltipSeries: plotSeries,
+    hasNegative,
+    leftDomain: hasNegative ? [-1, 1] : [0, 1],
+    leftTicks: hasNegative ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1],
+    showRightAxis: false,
+    rightDomain: [-1, 1],
+    rightTicks: [-1, -0.5, 0, 0.5, 1],
+    groupMode: true,
+    groupMetricKey: input.groupMetricKey,
+    downsampled,
+    originalPointCount,
+  };
+}
+
 export function buildDashboardChartModel(input: DashboardChartModelInput): DashboardChartModel {
   const conversionsAvailable = input.conversionsAvailable ?? true;
   const palette = CHART_SERIES[input.theme];
   const chrome = CHART_CHROME[input.theme];
-  const groupMode = input.groupSeries !== undefined && input.groupMetricKey !== undefined;
-
-  if (groupMode) {
-    const { rows, plotSeries, hasNegative } = buildGroupModelData(
-      input.groupSeries!,
-      input.groupMetricKey!,
-      input.bucket,
-      palette,
-      input.sinceIso,
-      input.untilIso,
-    );
-    return {
-      rows,
-      plotSeries,
-      legendSeries: plotSeries,
-      tooltipSeries: plotSeries,
-      hasNegative,
-      leftDomain: hasNegative ? [-1, 1] : [0, 1],
-      leftTicks: hasNegative ? [-1, -0.5, 0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1],
-      showRightAxis: false,
-      rightDomain: [-1, 1],
-      rightTicks: [-1, -0.5, 0, 0.5, 1],
-      groupMode: true,
-      groupMetricKey: input.groupMetricKey,
-    };
+  if (input.groupSeries !== undefined && input.groupMetricKey !== undefined) {
+    return buildGroupDashboardModel(input, palette);
   }
 
   const singleMetric =
@@ -279,7 +296,7 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
   const max = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(filled, s.key)]));
   const compareMax = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(comparison, s.key)]));
   const hasNegative = series.some((s) => filled.some((p) => (finiteChartValue(p[s.key]) ?? 0) < 0));
-  const rows = filled.map((p, index) =>
+  const rawRows = filled.map((p, index) =>
     buildStandardRow(
       p,
       comparison[index],
@@ -291,6 +308,11 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
     ),
   );
   const plotSeries = buildStandardSeriesDescriptors(series, palette, !!input.comparePoints, input.seriesLabels);
+  const { rows, downsampled, originalPointCount } = downsampleChartRows(
+    rawRows,
+    plotSeries.map((s) => s.key),
+    CHART_MAX_POINTS,
+  );
   const showRightAxis = conversionsAvailable && !singleMetric;
   const tooltipSeries: ChartSeriesDescriptor[] = showRightAxis
     ? [...plotSeries, { key: "cr", label: "CR", color: chrome.tick, yAxisId: "right", strokeWidth: 0 }]
@@ -308,6 +330,8 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
     rightDomain: [-1, 1],
     rightTicks: [-1, -0.5, 0, 0.5, 1],
     groupMode: false,
+    downsampled,
+    originalPointCount,
   };
 }
 
