@@ -265,7 +265,7 @@ async function readLiveClickConfigLegacy(
 }
 
 /** 读 live-config：按 `BUNDLE_READ_SOURCE` 路由至 D1 全球读副本+Cache API（#1947）或既有 v3 共享块单轨。 */
-export async function readLiveClickConfigCached(
+export function readLiveClickConfigCached(
   env: Env,
   campaignId: string,
   readMode: HotPathReadMode = "replica",
@@ -277,7 +277,7 @@ export async function readLiveClickConfigCached(
   continent?: string,
   colo?: string,
 ): Promise<LiveConfig> {
-  if (!campaignId) return null;
+  if (!campaignId) return Promise.resolve(null);
   if (bundleReadSource(env) === "d1_replica") {
     return readCampaignBundleCached({
       env,
