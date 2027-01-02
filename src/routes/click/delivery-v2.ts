@@ -226,9 +226,9 @@ function appendV2CookiesAndTiming(
     finalCookies &&
     privacyCollectionAllowed;
   if (canSetCt) {
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
     if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
 }

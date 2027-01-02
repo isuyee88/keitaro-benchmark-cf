@@ -114,9 +114,9 @@ async function finalizeDirectOrActionResponse(args: FinalizeClickInput): Promise
     { campaignId: payload.campaignId },
   );
   if (privacyCollectionAllowed) {
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: requestUrl.protocol === "https:" });
     if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
 }
@@ -273,9 +273,9 @@ function handleNoopAction(
     flowId: actionFlow.flowId,
   });
   if (privacyCollectionAllowed) {
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
     if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
+    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
   reportDecision({

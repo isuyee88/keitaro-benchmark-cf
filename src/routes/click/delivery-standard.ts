@@ -276,9 +276,9 @@ async function emitStandardSuccessAndCookies(
     { campaignId: payload.campaignId, offerId, landingId: resolvedLandingId },
   );
   if (privacyCollectionAllowed) {
-    state.c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
     const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: requestUrl.protocol === "https:" });
     if (kcfCookie) state.c.header("Set-Cookie", kcfCookie, { append: true });
+    state.c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
   }
 }
 
