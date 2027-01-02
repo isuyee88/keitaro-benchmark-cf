@@ -23,6 +23,12 @@ export interface PlacementStatItem {
   totalZoomEvents?: number;
   avgMaxScrollPct?: number;
   zoomRate?: number;
+  /** #1955 Phase 5: verified micro-engaged visitor count (dwell >= 15s, scroll >= 40%, isTrusted). */
+  engagedVisitors?: number;
+  /** #1955 Phase 5: Pay-Per-Call tel: click intents (`call_intent`). */
+  callIntents?: number;
+  /** #1955 Phase 5: qualified Pay-Per-Call conversions (`call_qualified`). */
+  qualifiedCalls?: number;
   conversions: number;
   spend: number;
   revenue: number;
