@@ -7,6 +7,7 @@
 import type { Ct3TokenPayload } from "../../types";
 import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
+import { buildFirstPartyClickCookie } from "../../lib/attribution-extractor";
 import { createCt3 } from "../../lib/ct3";
 import { emitOutboundSubId } from "../../lib/outbound-subid";
 import { buildOfferRedirectUrl } from "../../lib/click-url";
@@ -114,6 +115,8 @@ async function finalizeDirectOrActionResponse(args: FinalizeClickInput): Promise
   );
   if (privacyCollectionAllowed) {
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+    const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: requestUrl.protocol === "https:" });
+    if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${workerMs.toFixed(1)}`);
 }
@@ -269,8 +272,11 @@ function handleNoopAction(
     campaignId: payload.campaignId,
     flowId: actionFlow.flowId,
   });
-  if (privacyCollectionAllowed)
+  if (privacyCollectionAllowed) {
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+    const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
+    if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
+  }
   c.header("Server-Timing", `worker;dur=${(performance.now() - t0).toFixed(1)}`);
   reportDecision({
     campaignId: payload.campaignId,

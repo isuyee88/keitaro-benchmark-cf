@@ -20,6 +20,7 @@ import { prepareDeliveryEntry, type DeliveryRuntimeResult } from "../../lib/land
 import { readTrustedCapture } from "../../lib/progression-capture";
 import { independentVisitorBinding } from "../../lib/independent-visitor-binding";
 import { visitorShardName } from "../../lib/click-flow-select";
+import { buildFirstPartyClickCookie } from "../../lib/attribution-extractor";
 import { visitorCookie, type VisitorBundleStub } from "../../lib/visitor-binding";
 import { decimalClickCost } from "../../lib/runtime-outbound";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
@@ -226,6 +227,8 @@ function appendV2CookiesAndTiming(
     privacyCollectionAllowed;
   if (canSetCt) {
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+    const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
+    if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
   }
   c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
 }
