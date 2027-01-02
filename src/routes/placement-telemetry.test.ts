@@ -110,4 +110,76 @@ describe("POST /t/e placementTelemetry route", () => {
     expect(res.status).toBe(401);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("falls back to first-party __kcf_cid cookie when clickId is omitted and verifies HMAC (#1955 Phase 2)", async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const cookieCid = "clk_fp_1234567890";
+    const sig = await signTelemetryClickId(secret, cookieCid, "camp-9", "site-77");
+    const res = await placementTelemetry.request(
+      "/",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `other=1; __kcf_cid=${cookieCid}`,
+        },
+        body: JSON.stringify({
+          eventId: "e-tel-1",
+          sig,
+          campaignId: "camp-9",
+          siteId: "site-77",
+          eventType: "call_intent",
+          hasHumanInput: true,
+          callIntent: true,
+        }),
+      },
+      {
+        TELEMETRY_SIGNING_SECRET: secret,
+        PLACEMENT_TELEMETRY_QUEUE: { send },
+        DB: {},
+      } as unknown as Env,
+    );
+    expect(res.status).toBe(202);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0].clickId).toBe(cookieCid);
+    expect(send.mock.calls[0][0].eventType).toBe("call_intent");
+  });
+
+  it("rejects malformed __kcf_cid cookie with 400 and mismatched cookie HMAC with 401", async () => {
+    const env = { TELEMETRY_SIGNING_SECRET: secret, DB: {} } as unknown as Env;
+    const malformed = await placementTelemetry.request(
+      "/",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: "__kcf_cid=%ZZbad" },
+        body: JSON.stringify({
+          eventId: "e-bad-cookie",
+          sig: "deadbeef",
+          campaignId: "camp-9",
+          siteId: "site-77",
+          eventType: "call_intent",
+        }),
+      },
+      env,
+    );
+    expect(malformed.status).toBe(400);
+
+    const wrongSig = await signTelemetryClickId(secret, "other_click_1234", "camp-9", "site-77");
+    const tampered = await placementTelemetry.request(
+      "/",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: "__kcf_cid=clk_fp_1234567890" },
+        body: JSON.stringify({
+          eventId: "e-tampered-cookie",
+          sig: wrongSig,
+          campaignId: "camp-9",
+          siteId: "site-77",
+          eventType: "call_intent",
+        }),
+      },
+      env,
+    );
+    expect(tampered.status).toBe(401);
+  });
 });

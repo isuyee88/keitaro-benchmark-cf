@@ -8,6 +8,7 @@ import type { Env } from "../types";
 import {
   handlePlacementTelemetryQueue,
   ingestPlacementTelemetryBatch,
+  isVerifiedMicroEngagement,
   signTelemetryClickId,
   verifyTelemetryClickId,
   type PlacementTelemetryEvent,
@@ -207,5 +208,79 @@ describe("handlePlacementTelemetryQueue", () => {
     expect(p[6]).toBe(18500); // totalActiveDwellMs
     expect(p[7]).toBe(1); // scrollToOffer1Count
     expect(p[8]).toBe(1); // lpClicks
+  });
+
+  it("blocks synthetic non-trusted engagement and verifies micro_engaged & call_intent (#1955 Phase 2)", async () => {
+    expect(isVerifiedMicroEngagement({ dwellMs: 15_000, maxScrollPct: 40, hasHumanInput: true })).toBe(true);
+    expect(isVerifiedMicroEngagement({ dwellMs: 14_999, maxScrollPct: 80, hasHumanInput: true })).toBe(false);
+    expect(isVerifiedMicroEngagement({ dwellMs: 20_000, maxScrollPct: 39, hasHumanInput: true })).toBe(false);
+    expect(isVerifiedMicroEngagement({ dwellMs: 20_000, maxScrollPct: 80, hasHumanInput: false })).toBe(false);
+
+    const { db, upserts } = createMockDb();
+    await ingestPlacementTelemetryBatch(db, [
+      // Synthetic bot interaction (hasHumanInput=false) must NOT count as interactive or micro-engaged
+      {
+        eventId: "bot-1:eng",
+        clickId: "bot-1",
+        sig: "s1",
+        campaignId: "84",
+        siteId: "bot-site",
+        sourceId: "198",
+        eventType: "engagement",
+        dwellMs: 25_000,
+        interacted: true,
+        hasHumanInput: false,
+        microEngaged: true,
+        maxScrollPct: 90,
+        eventCount: 5,
+        spend: 0,
+        revenue: 0,
+      },
+      // Human tel: click followed by exit engagement must NOT double-count lpClicks
+      {
+        eventId: "tel-1:tel",
+        clickId: "tel-1",
+        sig: "s1",
+        campaignId: "84",
+        siteId: "call-site",
+        sourceId: "198",
+        eventType: "call_intent",
+        dwellMs: 0,
+        interacted: true,
+        hasHumanInput: true,
+        callIntent: true,
+        spend: 0,
+        revenue: 0,
+      },
+      {
+        eventId: "tel-1:eng",
+        clickId: "tel-1",
+        sig: "s1",
+        campaignId: "84",
+        siteId: "call-site",
+        sourceId: "198",
+        eventType: "engagement",
+        dwellMs: 16_000,
+        interacted: true,
+        hasHumanInput: true,
+        callIntent: true,
+        microEngaged: true,
+        maxScrollPct: 45,
+        spend: 0,
+        revenue: 0,
+      },
+    ]);
+
+    expect(upserts).toHaveLength(2);
+    const botParams = upserts[0].params;
+    expect(botParams[1]).toBe("bot-site");
+    expect(botParams[5]).toBe(0); // interactiveVisitors blocked by hasHumanInput=false
+    expect(botParams[7]).toBe(0); // scrollToOffer1Count not credited for unverified microEngaged
+
+    const callParams = upserts[1].params;
+    expect(callParams[1]).toBe("call-site");
+    expect(callParams[5]).toBe(1); // interactiveVisitors counted exactly once across call_intent + exit engagement
+    expect(callParams[7]).toBe(1); // verified micro_engaged credited
+    expect(callParams[8]).toBe(1); // lpClicks counted exactly once (not double-counted)
   });
 });

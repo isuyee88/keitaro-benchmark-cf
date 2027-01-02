@@ -13,6 +13,9 @@ import { signTelemetryClickId, verifyTelemetryClickId } from "./placement-teleme
 
 export { signTelemetryClickId, verifyTelemetryClickId };
 
+export const MICRO_ENGAGED_DWELL_MS = 15_000;
+export const MICRO_ENGAGED_SCROLL_PCT = 40;
+
 export const placementTelemetryEventSchema = z.object({
   eventId: z.string().min(1).max(128),
   clickId: z.string().min(1).max(128),
@@ -20,9 +23,20 @@ export const placementTelemetryEventSchema = z.object({
   campaignId: z.string().min(1).max(64),
   siteId: z.string().min(1).max(128),
   sourceId: z.string().max(64).default(""),
-  eventType: z.enum(["pageview", "engagement", "scroll_offer1", "lp_click", "conversion"]),
+  eventType: z.enum([
+    "pageview",
+    "engagement",
+    "scroll_offer1",
+    "lp_click",
+    "conversion",
+    "call_intent",
+    "micro_engaged",
+  ]),
   dwellMs: z.number().min(0).max(3_600_000).default(0),
   interacted: z.boolean().default(false),
+  hasHumanInput: z.boolean().optional(),
+  callIntent: z.boolean().optional(),
+  microEngaged: z.boolean().optional(),
   scrolledOffer1: z.boolean().optional(),
   lpClicked: z.boolean().optional(),
   maxScrollPct: z.number().min(0).max(100).optional(),
@@ -35,6 +49,18 @@ export const placementTelemetryEventSchema = z.object({
   exp: z.number().int().positive().optional(),
   ts: z.number().int().positive().optional(),
 });
+
+/** 服务端复核微转化达标条件：活跃停留 >= 15s、最大滚动 >= 40%、且确认存在真实人类输入（event.isTrusted）。 */
+export function isVerifiedMicroEngagement(
+  evt: Pick<PlacementTelemetryEvent, "dwellMs" | "maxScrollPct" | "hasHumanInput">,
+): boolean {
+  return (
+    evt.hasHumanInput === true &&
+    evt.dwellMs >= MICRO_ENGAGED_DWELL_MS &&
+    typeof evt.maxScrollPct === "number" &&
+    evt.maxScrollPct >= MICRO_ENGAGED_SCROLL_PCT
+  );
+}
 
 export type PlacementTelemetryEvent = z.infer<typeof placementTelemetryEventSchema>;
 
@@ -110,16 +136,14 @@ function createEmptyDelta(evt: PlacementTelemetryEvent): PlacementDelta {
   };
 }
 
-function applyEngagementEvent(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
-  delta.totalActiveDwellMs += Math.round(evt.dwellMs);
-  if (evt.interacted || (evt.eventCount ?? 0) > 0 || evt.zoomed || (evt.zoomCount ?? 0) > 0) {
-    delta.interactiveVisitors += 1;
-  }
-  if (evt.scrolledOffer1) delta.scrollToOffer1Count += 1;
-  if (evt.lpClicked) delta.lpClicks += 1;
-  if (typeof evt.maxScrollPct === "number" && Number.isFinite(evt.maxScrollPct)) {
-    delta.totalMaxScrollPct += Math.round(Math.min(100, Math.max(0, evt.maxScrollPct)));
-  }
+function isHumanInteractionEvent(evt: PlacementTelemetryEvent): boolean {
+  if (evt.callIntent) return false;
+  const humanBlocked = evt.hasHumanInput === false && !evt.lpClicked && !evt.zoomed;
+  if (humanBlocked) return false;
+  return Boolean(evt.interacted || (evt.eventCount ?? 0) > 0 || evt.zoomed || (evt.zoomCount ?? 0) > 0);
+}
+
+function applyZoomMetrics(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
   const zooms = Math.max(evt.zoomCount ?? 0, evt.zoomed ? 1 : 0);
   if (zooms > 0) {
     delta.zoomVisitors += 1;
@@ -127,31 +151,58 @@ function applyEngagementEvent(delta: PlacementDelta, evt: PlacementTelemetryEven
   }
 }
 
+function applyEngagementEvent(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
+  delta.totalActiveDwellMs += Math.round(evt.dwellMs);
+  if (isHumanInteractionEvent(evt)) delta.interactiveVisitors += 1;
+  if (evt.scrolledOffer1 || isVerifiedMicroEngagement(evt)) delta.scrollToOffer1Count += 1;
+  if (evt.lpClicked) delta.lpClicks += 1;
+  if (typeof evt.maxScrollPct === "number" && Number.isFinite(evt.maxScrollPct)) {
+    delta.totalMaxScrollPct += Math.round(Math.min(100, Math.max(0, evt.maxScrollPct)));
+  }
+  applyZoomMetrics(delta, evt);
+}
+
+function applyConversionEvent(delta: PlacementDelta, evt: PlacementTelemetryEvent): void {
+  delta.conversions += 1;
+  delta.revenue += evt.revenue;
+  if (evt.payout && evt.payout > 0) delta.payoutSample = evt.payout;
+  else if (evt.revenue > 0) delta.payoutSample = evt.revenue;
+}
+
+const EVENT_HANDLERS: Record<
+  PlacementTelemetryEvent["eventType"],
+  (d: PlacementDelta, e: PlacementTelemetryEvent) => void
+> = {
+  pageview(delta) {
+    delta.clicks += 1;
+    delta.uniqueClicks += 1;
+  },
+  engagement: applyEngagementEvent,
+  scroll_offer1(delta) {
+    delta.scrollToOffer1Count += 1;
+  },
+  lp_click(delta) {
+    delta.lpClicks += 1;
+  },
+  call_intent(delta, evt) {
+    if (evt.hasHumanInput !== false) {
+      delta.lpClicks += 1;
+      delta.interactiveVisitors += 1;
+    }
+  },
+  micro_engaged(delta, evt) {
+    if (isVerifiedMicroEngagement(evt)) {
+      delta.interactiveVisitors += 1;
+      delta.scrollToOffer1Count += 1;
+    }
+  },
+  conversion: applyConversionEvent,
+};
+
 function applyEventToDelta(delta: PlacementDelta, evt: PlacementTelemetryEvent, allowClientSpend = false): void {
   if (evt.sourceId) delta.sourceId = evt.sourceId;
   if (allowClientSpend && evt.spend > 0) delta.spend += evt.spend;
-
-  switch (evt.eventType) {
-    case "pageview":
-      delta.clicks += 1;
-      delta.uniqueClicks += 1;
-      break;
-    case "engagement":
-      applyEngagementEvent(delta, evt);
-      break;
-    case "scroll_offer1":
-      delta.scrollToOffer1Count += 1;
-      break;
-    case "lp_click":
-      delta.lpClicks += 1;
-      break;
-    case "conversion":
-      delta.conversions += 1;
-      delta.revenue += evt.revenue;
-      if (evt.payout && evt.payout > 0) delta.payoutSample = evt.payout;
-      else if (evt.revenue > 0) delta.payoutSample = evt.revenue;
-      break;
-  }
+  EVENT_HANDLERS[evt.eventType](delta, evt);
 }
 
 /**
