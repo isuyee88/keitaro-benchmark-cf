@@ -130,7 +130,7 @@ export async function readClickAttributionFallback(
       db,
       `SELECT a.campaign_id AS campaignId, a.offer_id AS offerId, a.flow_id AS flowId,
                 a.landing_id AS landingId, a.source_id AS sourceId,
-                COALESCE(MIN(c.click_datetime), MIN(c.created_at)) AS clickAt
+                COALESCE(MIN(c.click_datetime), MIN(c.created_at), a.updated_at) AS clickAt
          FROM conversion_attribution a
          LEFT JOIN conversions c ON c.click_id = a.click_id
          WHERE a.click_id = ?

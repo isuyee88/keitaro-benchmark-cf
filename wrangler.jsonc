@@ -159,6 +159,8 @@
     // 全部联盟 URL 补齐 &status= 后可在 Workers 控制台改回 ignore（无需重发）。
     "POSTBACK_STATUS_MODE": "allow",
     "POSTBACK_OPTIONAL_TID": "true",
+    // #1947 Phase 2：Zero-DO 热路径总开关（off=默认，on=热路径 0 DO 调用；可控制台热切开启 7 天观察期）。
+    "ZERO_DO_HOT_PATH": "off",
   },
   // Cloudflare Flagship (`cf-track`) 秒级开关/灰度/A/B Test 绑定（env.FLAGS），不可达时自动降级到上面 vars。
   "services": [
@@ -324,6 +326,7 @@
       "CLICK_CONFIG_KV_CACHE_TTL_SEC": "86400",
       "BOT_IPDB_SYNC_BUDGET_MS": "80",
       "CLICK_IPDB_READ_MODE": "flat",
+      "ZERO_DO_HOT_PATH": "off",
       "CLICK_RAW_CONTEXT_MODE": "off",
       "GLOBAL_UNIQUE_DO_MODE": "off",
     },

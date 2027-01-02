@@ -10,6 +10,7 @@ import type { FlowConfig } from "../../lib/flow-config";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { classifyCampaignClickTier } from "../../lib/click-state-tier";
 import { clickStateModeOverride, globalUniqueDoEnabled } from "../../lib/env-tuning";
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { flowUsesUniquenessFilter, visitorShardName } from "../../lib/click-flow-select";
 import {
   evaluateUniquenessCookie,
@@ -115,6 +116,7 @@ function computeCanSkipDo(
   ip: string,
   ua: string,
 ): boolean {
+  if (zeroDoHotPathEnabled(state.env)) return true;
   if (state.options.onDecision || entryHasV2) return false;
   if (isBaseClickBot(state, ua, ip, runtime) && !entryUsesVisitorBinding) return true;
   const entryUsesUniqueness = activeFlows.some((flow) => flowUsesUniquenessFilter(flow));

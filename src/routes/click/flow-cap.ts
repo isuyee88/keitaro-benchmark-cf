@@ -4,6 +4,7 @@
  * @module routes/click/flow-cap
  */
 
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { createFlowCapLeaseD1Store } from "../../infra/db/flow-cap-lease-store";
 import type { FlowConfig } from "../../lib/flow-config";
 import { parseFlowFilters } from "../../../shared/flow-filters";
@@ -76,7 +77,7 @@ function recordCapMemoExhausted(capMemoKey: string, capMemoTtl: number): void {
  * @returns Whether the cap is reached and the reservation receipt ID if admitted.
  */
 function isD1LeaseBackend(env: ClickRuntimeState["env"]): boolean {
-  return env.FLOW_CAP_BACKEND?.trim().toLowerCase() === "d1_lease";
+  return zeroDoHotPathEnabled(env) || env.FLOW_CAP_BACKEND?.trim().toLowerCase() === "d1_lease";
 }
 
 function mapFlowCapWindowToLeaseWindow(window: FlowCapWindow): FlowCapLeaseWindow {
