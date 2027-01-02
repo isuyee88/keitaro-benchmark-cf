@@ -17,6 +17,24 @@ import {
 
 export const placementTelemetry = new Hono<{ Bindings: Env }>();
 
+const SAFE_CLICK_ID_RE = /^[A-Za-z0-9_-]{8,120}$/;
+
+function readFirstPartyClickIdFromCookie(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    if (!trimmed.startsWith("__kcf_cid=")) continue;
+    const raw = trimmed.slice("__kcf_cid=".length).trim();
+    try {
+      const decoded = decodeURIComponent(raw);
+      return SAFE_CLICK_ID_RE.test(decoded) ? decoded : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 placementTelemetry.post("/", async (c) => {
   c.header("Cache-Control", "no-store");
 
@@ -27,7 +45,18 @@ placementTelemetry.post("/", async (c) => {
     return c.json({ ok: false, error: "invalid_json" }, 400);
   }
 
-  const parsed = placementTelemetryEventSchema.safeParse(body);
+  let candidate: unknown = body;
+  if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
+    const rec = candidate as Record<string, unknown>;
+    if (typeof rec.clickId !== "string" || rec.clickId.trim().length === 0) {
+      const cookieClickId = readFirstPartyClickIdFromCookie(c.req.header("cookie"));
+      if (cookieClickId) {
+        candidate = { ...rec, clickId: cookieClickId };
+      }
+    }
+  }
+
+  const parsed = placementTelemetryEventSchema.safeParse(candidate);
   if (!parsed.success) {
     return c.json({ ok: false, error: "invalid_payload" }, 400);
   }

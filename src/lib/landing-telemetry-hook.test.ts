@@ -116,5 +116,9 @@ describe("landing-telemetry-hook", () => {
     expect(text).toContain("visualViewport");
     expect(text).toContain("p.zoomed=zoomed");
     expect(text).toContain("p.zoomCount=zoomCnt");
+    expect(text).toContain("e.isTrusted===true");
+    expect(text).toContain('a[href^="tel:"]');
+    expect(text).toContain("p.hasHumanInput=human");
+    expect(text).toContain("p.microEngaged=human&&dMs>=15000&&maxPct>=40");
   });
 });
