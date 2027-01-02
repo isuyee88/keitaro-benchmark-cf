@@ -127,7 +127,11 @@ function buildPlacementColumns({
     { accessor: "zoomVisitors", title: "Zoom", render: (item) => formatPct(item.zoomVisitors ?? 0, denomOf(item)) },
     { accessor: "lpClicks", title: "LP CTR", render: (item) => formatPct(item.lpClicks, denomOf(item)) },
     { accessor: "callIntents", title: "Tel Clicks", render: (item) => formatOptionalCount(item.callIntents) },
-    { accessor: "qualifiedCalls", title: "Qualified Calls", render: (item) => formatOptionalCount(item.qualifiedCalls) },
+    {
+      accessor: "qualifiedCalls",
+      title: "Qualified Calls",
+      render: (item) => formatOptionalCount(item.qualifiedCalls),
+    },
     {
       accessor: "conversions",
       title: "Conv / Spend",
