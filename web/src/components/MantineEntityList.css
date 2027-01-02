@@ -56,7 +56,7 @@
 }
 
 /* Keep row/header selection cells at >= 44px touch target width on narrow/coarse viewports. */
-@media (max-width: 40em), (pointer: coarse) {
+@media (max-width: 48em), (pointer: coarse) {
   .tc-mantine-table .mantine-datatable-row-selector-cell,
   .tc-mantine-table .mantine-datatable-header-selector-cell {
     width: 48px;

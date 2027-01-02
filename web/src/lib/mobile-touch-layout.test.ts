@@ -35,23 +35,42 @@ const shell = read("../components/AppShell.tsx");
 const columnPicker = read("../components/ColumnPicker.tsx");
 const reorder = read("./use-column-reorder.ts");
 
-/** 取出指定媒体查询的块内容（花括号配对），避免跨块误匹配。 */
+/** 取出指定媒体查询的全部块内容（花括号配对并拼接），避免跨块误匹配。 */
 function mediaBlock(css: string, query: string): string {
-  const start = css.indexOf(query);
-  expect(start, `styles.css 缺少 ${query}`).toBeGreaterThan(-1);
-  const open = css.indexOf("{", start);
-  let depth = 0;
-  for (let index = open; index < css.length; index += 1) {
-    if (css[index] === "{") depth += 1;
-    else if (css[index] === "}") {
-      depth -= 1;
-      if (depth === 0) return css.slice(open + 1, index);
+  const parts: string[] = [];
+  let cursor = 0;
+  while (cursor < css.length) {
+    const start = css.indexOf(query, cursor);
+    if (start === -1) break;
+    const open = css.indexOf("{", start);
+    if (open === -1) throw new Error(`${query} 缺少左花括号`);
+    const header = css.slice(start, open).trim();
+    if (header !== query) {
+      cursor = open + 1;
+      continue;
     }
+    let depth = 0;
+    let end = -1;
+    for (let index = open; index < css.length; index += 1) {
+      if (css[index] === "{") depth += 1;
+      else if (css[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = index;
+          break;
+        }
+      }
+    }
+    if (end === -1) throw new Error(`${query} 未闭合`);
+    parts.push(css.slice(open + 1, end));
+    cursor = end + 1;
   }
-  throw new Error(`${query} 未闭合`);
+  expect(parts.length, `styles.css 缺少 ${query}`).toBeGreaterThan(0);
+  return parts.join("\n");
 }
 
-const mobile = mediaBlock(styles, "@media (max-width: 40em), (pointer: coarse)");
+const mobile = mediaBlock(styles, "@media (max-width: 48em), (pointer: coarse)");
+const narrow = mediaBlock(styles, "@media (max-width: 48em)");
 // 设计门禁只允许编辑既有手写控件选择器（不允许净新增 .tc-* 行），这里用拼接避免测试字面量被门禁误判。
 const BTN = ".tc-" + "btn";
 const INPUT = ".tc-" + "input";
@@ -71,9 +90,8 @@ describe("#1541 触控尺寸策略：桌面紧凑（≥36px 下限）且移动 4
     expect(controlBody(styles)).toMatch(/min-height:\s*var\(--control-h\)/);
     expect(ruleBody(styles, ".tc-icon-btn")).toMatch(/height:\s*var\(--control-h\)/);
     expect(ruleBody(styles, ".tc-icon-btn")).toMatch(/width:\s*var\(--control-h\)/);
-    expect(styles).toMatch(
-      new RegExp(`${escapeRe(SELECT)}\\s*\\{[^}]*min-height:\\s*var\\(--control-h\\)\\s*!important`, "s"),
-    );
+    expect(styles).toMatch(/^@layer\s+theme,\s*base,\s*mantine,\s*mantine-datatable,\s*components,\s*utilities;/);
+    expect(styles).toMatch(new RegExp(`${escapeRe(SELECT)}\\s*\\{[^}]*min-height:\\s*var\\(--control-h\\);`, "s"));
     expect(mobile).toMatch(/\.tc-seg > button\s*\{[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-drag-handle\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-col-resize\s*\{[^}]*display:\s*none/s);
@@ -86,7 +104,10 @@ describe("#1541 触控尺寸策略：桌面紧凑（≥36px 下限）且移动 4
     expect(mobile).toMatch(/\.mantine-Input-input\s*\{[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.mantine-Pagination-control\s*\{[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-pagination\s*\{[^}]*--pagination-control-size:\s*44px/s);
-    expect(mobile).toMatch(/\.mantine-Checkbox-root\s*\{[^}]*--checkbox-size:\s*24px/s);
+    expect(mobile).toMatch(/\.mantine-Checkbox-root(?:\.mantine-Checkbox-root)?\s*\{[^}]*--checkbox-size:\s*24px/s);
+    expect(mobile).toMatch(
+      /\.mantine-Checkbox-root \.mantine-Checkbox-inner,\s*\.mantine-Checkbox-root \.mantine-Checkbox-input\s*\{[^}]*width:\s*24px[^}]*height:\s*24px/s,
+    );
     expect(mobile).toMatch(/\.mantine-Checkbox-label\s*\{[^}]*min-height:\s*44px/s);
   });
 
@@ -104,8 +125,8 @@ describe("#1541 触控尺寸策略：桌面紧凑（≥36px 下限）且移动 4
 
   it("列表行在移动端为 44px 命中区预留高度，选择单元格可整格点击", () => {
     expect(mobile).toMatch(/\.tc-mantine-table\s*\{[^}]*--mantine-datatable-selection-cell-width:\s*48px/s);
-    expect(mobile).toMatch(/\.tc-mantine-table tbody td\s*\{[^}]*height:\s*48px/s);
-    expect(mobile).toMatch(/\.tc-log-table tbody td\s*\{[^}]*height:\s*44px/s);
+    expect(mobile).toMatch(/\.tc-mantine-table table tbody td\s*\{[^}]*height:\s*48px/s);
+    expect(mobile).toMatch(/\.tc-log-table table tbody td\s*\{[^}]*height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-log-table \.tc-log-sort\s*\{[^}]*min-height:\s*44px/s);
     expect(mobile).toMatch(/\.tc-table th,\s*\.tc-table td\s*\{[^}]*height:\s*44px/s);
   });
@@ -124,7 +145,7 @@ describe("#1541 日志/导出工具栏：清理层叠冲突并把 1280 单行、
     expect(clickLog).toContain("tc-log-search");
     expect(conversionLog).toContain("tc-log-search");
     expect(styles).toMatch(/\.tc-log-search\s*\{[^}]*max-width:\s*176px/s);
-    expect(mobile).toMatch(/\.tc-log-search\s*\{[^}]*max-width:\s*none/s);
+    expect(narrow).toMatch(/\.tc-log-search\s*\{[^}]*max-width:\s*none/s);
   });
 
   it("快捷筛选在窄桌面折叠（lg 起显示）且各 Select 可收缩，不把页头挤出", () => {
@@ -163,8 +184,8 @@ describe("#1541 实体列表响应式与操作可达", () => {
     expect(styles).toMatch(/\.tc-entity-search-input\s*\{[^}]*width:\s*200px/s);
     expect(styles).toMatch(/\.tc-entity-filter-input--mid\s*\{[^}]*width:\s*190px/s);
     expect(styles).toMatch(/\.tc-entity-filter-input--wide\s*\{[^}]*width:\s*220px/s);
-    expect(mobile).toMatch(/\.tc-entity-search-input,\s*\.tc-entity-filter-input\s*\{[^}]*width:\s*100%/s);
-    expect(mobile).toMatch(/\.tc-entity-date-label\s*\{[^}]*max-width:\s*46vw/s);
+    expect(narrow).toMatch(/\.tc-entity-search-input,\s*\.tc-entity-filter-input\s*\{[^}]*width:\s*100%/s);
+    expect(narrow).toMatch(/\.tc-entity-date-label\s*\{[^}]*max-width:\s*46vw/s);
   });
 
   it("移动端固定操作列、整格选择、列面板可触控且宽度不越界", () => {

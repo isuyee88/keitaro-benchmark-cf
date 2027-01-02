@@ -282,6 +282,7 @@ function renderSortTitle<T>(
   return (
     <button
       type="button"
+      data-col-key={accessor}
       data-testid={testId ? `${testId}-sort-${accessor}` : undefined}
       aria-label={directionLabel ?? undefined}
       title={directionLabel ?? sortByLabel}
@@ -324,8 +325,12 @@ function withSortTitles<T>(
   });
 }
 
-/** #1542：排序改由 th 内 button 触发后，经受支持的 tableRef 给真实 th 写 scope/aria-sort。 */
-function useTableHeaderSemantics<T>(columns: DataTableColumn<T>[], sortStatus: DataTableSortStatus<T> | null) {
+/** #1542 / #1956：排序改由 th 内 button 触发后，经受支持的 tableRef 给真实 th 写 scope/aria-sort。 */
+function useTableHeaderSemantics<T>(
+  columns: DataTableColumn<T>[],
+  sortStatus: DataTableSortStatus<T> | null,
+  skeletonActive: boolean,
+) {
   const tableRef = useRef<HTMLTableElement | null>(null);
   const setTableRef = useCallback((node: HTMLTableElement | null) => {
     tableRef.current = node;
@@ -343,7 +348,7 @@ function useTableHeaderSemantics<T>(columns: DataTableColumn<T>[], sortStatus: D
       semanticColumns,
       sortStatus ? { key: String(sortStatus.columnAccessor), dir: sortStatus.direction } : null,
     );
-  }, [semanticColumns, sortStatus]);
+  }, [semanticColumns, sortStatus, skeletonActive]);
   return setTableRef;
 }
 
@@ -414,7 +419,7 @@ export default function TcDataTable<T>({
     ? Array.from({ length: 6 }, (_, idx) => ({ __skeletonId: `skel-${idx}` }) as unknown as T)
     : sortedRows;
 
-  const setTableRef = useTableHeaderSemantics(effectiveColumns, sortStatus);
+  const setTableRef = useTableHeaderSemantics(effectiveColumns, sortStatus, skeletonActive);
   const sortByAccessor = useCallback((accessor: string) => {
     setSortStatus((prev) => nextSortStatus(prev, accessor));
   }, []);
