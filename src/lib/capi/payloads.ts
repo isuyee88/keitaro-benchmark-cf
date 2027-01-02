@@ -11,12 +11,21 @@ import {
   REDDIT_EVENTS_URL,
   TIKTOK_EVENTS_URL,
 } from "./runtime-config";
+import { normalizeEmail, normalizePhoneE164Digits, sha256PiiHex } from "./pii-normalize";
 import type { CapiConfig, CapiConversionEventInput, CapiEventPayload, CapiPlatform, CapiSecretEnv } from "./types";
 
 async function sha256Hex(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value.trim().toLowerCase());
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256PiiHex(value);
+}
+
+async function hashOptionalPii(event: CapiConversionEventInput): Promise<{ em?: string; ph?: string }> {
+  const normEmail = normalizeEmail(event.email);
+  const normPhone = normalizePhoneE164Digits(event.phone);
+  const [em, ph] = await Promise.all([
+    normEmail ? sha256PiiHex(normEmail) : Promise.resolve(undefined),
+    normPhone ? sha256PiiHex(normPhone) : Promise.resolve(undefined),
+  ]);
+  return { ...(em ? { em } : {}), ...(ph ? { ph } : {}) };
 }
 
 /** Formats a raw `fbclid` into Meta's `fb.1.<timestamp_ms>.<fbclid>` `fbc` cookie string. */
@@ -61,6 +70,20 @@ function baseEvent(event: CapiConversionEventInput, eventName: string) {
   };
 }
 
+async function buildFacebookUserData(event: CapiConversionEventInput): Promise<Record<string, unknown>> {
+  const userData: Record<string, unknown> = {};
+  if (event.clientIp) userData.client_ip_address = event.clientIp;
+  if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
+  const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
+  if (fbc) userData.fbc = fbc;
+  if (event.fbp) userData.fbp = event.fbp;
+  if (event.externalId) userData.external_id = await sha256Hex(event.externalId);
+  const pii = await hashOptionalPii(event);
+  if (pii.em) userData.em = [pii.em];
+  if (pii.ph) userData.ph = [pii.ph];
+  return userData;
+}
+
 /** Builds a Meta Conversions API (`graph.facebook.com/<version>/<pixel>/events`) payload. */
 export async function facebookEventPayload(
   events: CapiConversionEventInput[],
@@ -80,14 +103,7 @@ export async function facebookEventPayload(
       };
       const cleaned = sanitizeSubIds(event.subIds);
       if (Object.keys(cleaned).length > 0) customData.sub_ids = cleaned;
-
-      const userData: Record<string, unknown> = {};
-      if (event.clientIp) userData.client_ip_address = event.clientIp;
-      if (event.clientUserAgent) userData.client_user_agent = event.clientUserAgent;
-      const fbc = event.fbc || (event.fbclid ? formatFbc(event.fbclid, event.createdAt) : undefined);
-      if (fbc) userData.fbc = fbc;
-      if (event.fbp) userData.fbp = event.fbp;
-      if (event.externalId) userData.external_id = await sha256Hex(event.externalId);
+      const userData = await buildFacebookUserData(event);
 
       return {
         event_name: base.event,
@@ -132,6 +148,9 @@ export async function tiktokEventPayload(
       if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
       if (event.ttclid) user.ttclid = event.ttclid;
       if (event.externalId) user.external_id = await sha256Hex(event.externalId);
+      const pii = await hashOptionalPii(event);
+      if (pii.em) user.email = pii.em;
+      if (pii.ph) user.phone_number = pii.ph;
 
       return {
         event: base.event,
@@ -147,30 +166,38 @@ export async function tiktokEventPayload(
 }
 
 /** Builds a Google Enhanced Conversions / GA4 Measurement Protocol payload with `transaction_id = event_id = conversionId`. */
-export function googleEventPayload(
+export async function googleEventPayload(
   events: CapiConversionEventInput[],
   eventName: string,
   currency: string,
-): CapiEventPayload {
+): Promise<CapiEventPayload> {
   const firstClickId = events[0]?.clickId || "server";
-  const mapped = events.map((event) => {
-    const base = baseEvent(event, eventName);
-    const eventCurrency = event.currency?.trim().toUpperCase() || currency;
-    const cleaned = sanitizeSubIds(event.subIds);
-    return {
-      name: base.event,
-      params: {
-        transaction_id: base.event_id,
-        event_id: base.event_id,
-        value: base.value,
-        currency: eventCurrency,
-        click_id: event.clickId,
-        ...(event.campaignId ? { campaign_id: event.campaignId } : {}),
-        ...(event.offerId ? { offer_id: event.offerId } : {}),
-        ...(Object.keys(cleaned).length > 0 ? { sub_ids: cleaned } : {}),
-      },
-    };
-  });
+  const mapped = await Promise.all(
+    events.map(async (event) => {
+      const base = baseEvent(event, eventName);
+      const eventCurrency = event.currency?.trim().toUpperCase() || currency;
+      const cleaned = sanitizeSubIds(event.subIds);
+      const pii = await hashOptionalPii(event);
+      return {
+        name: base.event,
+        params: {
+          transaction_id: base.event_id,
+          event_id: base.event_id,
+          value: base.value,
+          currency: eventCurrency,
+          click_id: event.clickId,
+          ...(event.gclid ? { gclid: event.gclid } : {}),
+          ...(event.wbraid ? { wbraid: event.wbraid } : {}),
+          ...(event.gbraid ? { gbraid: event.gbraid } : {}),
+          ...(event.campaignId ? { campaign_id: event.campaignId } : {}),
+          ...(event.offerId ? { offer_id: event.offerId } : {}),
+          ...(Object.keys(cleaned).length > 0 ? { sub_ids: cleaned } : {}),
+          ...(pii.em ? { sha256_email_address: pii.em } : {}),
+          ...(pii.ph ? { sha256_phone_number: pii.ph } : {}),
+        },
+      };
+    }),
+  );
   return {
     raw: {
       client_id: firstClickId,
@@ -222,6 +249,10 @@ export async function redditEventPayload(
       if (event.clientIp) user.ip_address = event.clientIp;
       if (event.clientUserAgent) user.user_agent = event.clientUserAgent;
       if (event.externalId) user.external_id = await sha256Hex(event.externalId);
+      const pii = await hashOptionalPii(event);
+      if (pii.em) user.email = pii.em;
+      if (pii.ph) user.phone_number = pii.ph;
+      const eventCurrency = event.currency?.trim().toUpperCase() || currency;
       return {
         ...(clickId ? { click_id: clickId } : {}),
         event_at: eventAt,
@@ -230,7 +261,7 @@ export async function redditEventPayload(
         type,
         metadata: {
           conversion_id: base.event_id,
-          currency,
+          currency: eventCurrency,
           value: base.value,
         },
         ...(Object.keys(user).length > 0 ? { user } : {}),

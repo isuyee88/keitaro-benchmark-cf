@@ -66,8 +66,13 @@ export interface CapiConversionEventInput {
   fbc?: string | null;
   fbp?: string | null;
   ttclid?: string | null;
+  gclid?: string | null;
+  wbraid?: string | null;
+  gbraid?: string | null;
   rdtCid?: string | null;
   externalId?: string | null;
+  email?: string | null;
+  phone?: string | null;
 }
 
 /** Serialized platform request body paired with its deduplication event IDs. */
