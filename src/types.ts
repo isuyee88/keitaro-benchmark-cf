@@ -250,6 +250,8 @@ export interface Env {
   CLICK_KERNEL_BLOCKED_OFFERS?: string;
   /** #1746 C2-5：启用统一 postback_outbox 出站承载 CAPI（1/true/on 切换，停用旧 capi_config 游标轮询）。 */
   CAPI_USE_UNIFIED_OUTBOX?: string;
+  /** #1947 Phase 1：单行编译快照读取源，kv（默认）| d1_replica（Cache API + D1 全球读副本），可一键回退。 */
+  BUNDLE_READ_SOURCE?: string;
   /** Cloudflare Flagship (`cf-track`) binding — 秒级全球灰度与 A/B Test 分桶切换。 */
   FLAGS?: FlagshipBindingLike;
 }
