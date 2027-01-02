@@ -136,6 +136,8 @@ const MIGRATIONS = [
   "0102_placement_behavior_scroll_zoom.sql",
   // #1947 Phase 1：D1 全球读副本单行编译快照表（expand-only）。
   "0103_campaign_bundles.sql",
+  // #1955 Phase 3：Pay-Per-Call CSR 异步 DNI 号码租约池（expand-only）。
+  "0104_phone_pool.sql",
 ];
 
 interface SqliteStatement {

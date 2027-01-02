@@ -12,6 +12,8 @@ import { ctaVisitorBinding } from "./lib/cta-visitor-binding";
 import { readTrustedCapture } from "./lib/progression-capture";
 import { progressionCapture } from "./routes/progression-capture";
 import { postback } from "./routes/postback";
+import { postbackCallRouter } from "./routes/postback-call";
+import { dniRouter } from "./routes/dni";
 import { report } from "./routes/report";
 import { attribution } from "./routes/attribution";
 import { stats } from "./routes/stats";
@@ -260,6 +262,8 @@ app.route(
   }),
 );
 app.route("/api/postback", postback);
+app.route("/postback/call", postbackCallRouter);
+app.route("/api/dni", dniRouter);
 app.route("/api/report", report);
 app.route("/api/report/progression", reportProgression);
 app.route("/api/attribution", attribution);
