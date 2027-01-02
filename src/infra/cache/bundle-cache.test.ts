@@ -1,14 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { D1Database } from "@cloudflare/workers-types";
-import type { Env } from "../../types";
+import type { Ct3TokenPayload, Env } from "../../types";
 import type { LiveConfig } from "../../lib/live-config-cache/types";
+import type { CapacitySource } from "../../lib/offer-capacity-cache";
 import { createTestD1 } from "../../lib/testing/sqlite-d1";
+import { resolveTargetOfferAndLanding } from "../../routes/click/offer-landing-resolve";
+import type { ClickDecisionContext } from "../../routes/click/types";
 import { queryOne } from "../db";
 import {
   bundleReadSource,
   campaignBundleCacheUrl,
   deleteCampaignBundleCache,
   readCampaignBundleCached,
+  resetBundleCacheMemo,
   upsertCampaignBundle,
 } from "./bundle-cache";
 
@@ -46,7 +50,11 @@ const SAMPLE_CONFIG = {
   flows: [],
 } as unknown as NonNullable<LiveConfig>;
 
-describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)", () => {
+describe("#1947 Phase 1: bundle-cache (L0 Memo + L1 Cache API SWR + L2 D1 Replica)", () => {
+  beforeEach(() => {
+    resetBundleCacheMemo();
+  });
+
   it("defaults BUNDLE_READ_SOURCE to kv and enables d1_replica only when explicitly set", () => {
     expect(bundleReadSource(undefined)).toBe("kv");
     expect(bundleReadSource({ BUNDLE_READ_SOURCE: "" })).toBe("kv");
@@ -77,7 +85,7 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
     expect((JSON.parse(second?.bundle_json ?? "{}") as { state: string }).state).toBe("paused");
   });
 
-  it("reads from D1 replica via withSession('first-unconstrained') on L1 miss, then serves L1 Cache API hit with 0 D1 reads", async () => {
+  it("serves L2 D1 replica -> L0 memo -> L1 Cache API on cold isolate with 0 D1 reads", async () => {
     const rawDb = (await createTestD1()) as unknown as D1Database;
     await upsertCampaignBundle(rawDb, "camp-59", SAMPLE_CONFIG);
 
@@ -106,13 +114,19 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
       },
     } as unknown as D1Database;
 
-    const { cache, entries } = makeMemoryCache();
+    const { cache, entries, matchSpy } = makeMemoryCache();
     const deferred: Promise<unknown>[] = [];
     const observations: Array<{ stage: string; outcome: string; detail?: string | null }> = [];
     const loader = vi.fn(async () => null);
-    const env = { DB: replicaDb, CLICK_CONFIG_CACHE_TTL: "300", BUNDLE_READ_SOURCE: "d1_replica" } as unknown as Env;
+    const env = {
+      DB: replicaDb,
+      CLICK_CONFIG_CACHE_TTL: "300",
+      CLICK_CONFIG_L1_TTL_SEC: "86400",
+      BUNDLE_READ_SOURCE: "d1_replica",
+    } as unknown as Env;
+    const t0 = 1_800_000_000_000;
 
-    // 1st request: L1 miss -> D1 replica hit -> fills Cache API with CLICK_CONFIG_CACHE_TTL
+    // 1st request: L0/L1 miss -> L2 D1 replica hit -> seeds L0 memo + L1 Cache API (long max-age)
     const r1 = await readCampaignBundleCached({
       env,
       campaignId: "camp-59",
@@ -121,6 +135,7 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
       defer: (p) => deferred.push(p),
       observe: (stage, outcome, detail) => observations.push({ stage, outcome, detail }),
       cache,
+      nowMs: t0,
     });
     await Promise.all(deferred);
     expect(r1).toEqual(SAMPLE_CONFIG);
@@ -129,9 +144,10 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
     expect(d1QueryCount).toBe(1);
     expect(observations).toContainEqual({ stage: "d1", outcome: "hit", detail: "d1-replica:APAC" });
     const cacheKey = campaignBundleCacheUrl("camp-59", "https://p.isuyee.com");
-    expect(entries.get(cacheKey)?.cacheControl).toBe("public, max-age=300");
+    expect(entries.get(cacheKey)?.cacheControl).toBe("public, max-age=86400");
 
-    // 2nd request: L1 Cache API hit -> 0 D1 reads
+    // 2nd request (warm isolate): L0 memo hit -> 0 Cache API reads & 0 D1 reads
+    const matchCallsBeforeMemo = matchSpy.mock.calls.length;
     const r2 = await readCampaignBundleCached({
       env,
       campaignId: "camp-59",
@@ -139,14 +155,83 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
       loader,
       observe: (stage, outcome, detail) => observations.push({ stage, outcome, detail }),
       cache,
+      nowMs: t0 + 10_000,
     });
     expect(r2).toEqual(SAMPLE_CONFIG);
+    expect(matchSpy.mock.calls.length).toBe(matchCallsBeforeMemo);
+    expect(d1QueryCount).toBe(1);
+    expect(observations).toContainEqual({ stage: "memo", outcome: "hit", detail: "memo-hit" });
+
+    // 3rd request (cold isolate in same colo): L1 Cache API hit -> 0 D1 reads
+    resetBundleCacheMemo();
+    const r3 = await readCampaignBundleCached({
+      env,
+      campaignId: "camp-59",
+      cacheBase: "https://p.isuyee.com",
+      loader,
+      observe: (stage, outcome, detail) => observations.push({ stage, outcome, detail }),
+      cache,
+      nowMs: t0 + 20_000,
+    });
+    expect(r3).toEqual(SAMPLE_CONFIG);
     expect(d1QueryCount).toBe(1);
     expect(observations).toContainEqual({ stage: "cache_api", outcome: "hit", detail: "cache-hit" });
 
-    // Invalidation removes L1 cache entry
+    // Invalidation removes both L0 memo and L1 cache entry
     expect(await deleteCampaignBundleCache("camp-59", "https://p.isuyee.com", cache)).toBe(true);
     expect(entries.has(cacheKey)).toBe(false);
+  });
+
+  it("serves stale Cache API entry via SWR without blocking and refreshes from D1 replica in background", async () => {
+    const db = (await createTestD1()) as unknown as D1Database;
+    const v1 = { ...SAMPLE_CONFIG, state: "v1" } as unknown as NonNullable<LiveConfig>;
+    const v2 = { ...SAMPLE_CONFIG, state: "v2" } as unknown as NonNullable<LiveConfig>;
+    await upsertCampaignBundle(db, "camp-swr", v1);
+
+    const { cache } = makeMemoryCache();
+    const deferred: Promise<unknown>[] = [];
+    const observations: Array<{ stage: string; outcome: string; detail?: string | null }> = [];
+    const loader = vi.fn(async () => null);
+    const env = { DB: db, CLICK_CONFIG_CACHE_TTL: "300", BUNDLE_READ_SOURCE: "d1_replica" } as unknown as Env;
+    const t0 = 1_800_000_000_000;
+
+    await readCampaignBundleCached({
+      env,
+      campaignId: "camp-swr",
+      loader,
+      defer: (p) => deferred.push(p),
+      cache,
+      nowMs: t0,
+    });
+    await Promise.all(deferred);
+    deferred.length = 0;
+
+    // Update D1 to v2 and simulate cold isolate after TTL (300s) expired
+    await upsertCampaignBundle(db, "camp-swr", v2);
+    resetBundleCacheMemo();
+
+    const staleHit = await readCampaignBundleCached({
+      env,
+      campaignId: "camp-swr",
+      loader,
+      defer: (p) => deferred.push(p),
+      observe: (stage, outcome, detail) => observations.push({ stage, outcome, detail }),
+      cache,
+      nowMs: t0 + 400_000,
+    });
+    expect(staleHit).toEqual(v1);
+    expect(observations).toContainEqual({ stage: "cache_api", outcome: "stale", detail: "cache-swr" });
+
+    // Background SWR refresh finishes -> subsequent request gets v2 from L0 memo
+    await Promise.all(deferred);
+    const refreshed = await readCampaignBundleCached({
+      env,
+      campaignId: "camp-swr",
+      loader,
+      cache,
+      nowMs: Date.now(),
+    });
+    expect(refreshed).toEqual(v2);
   });
 
   it("falls back to loader on cold campaign_bundles table and lazily backfills D1 + Cache API", async () => {
@@ -174,5 +259,52 @@ describe("#1947 Phase 1: bundle-cache (D1 Global Read Replication + Cache API)",
     );
     expect(backfilled?.version).toBe(1);
     expect(entries.has(campaignBundleCacheUrl("camp-cold"))).toBe(true);
+  });
+
+  it("uses inline uncappedOffers fast path on d1_replica even when cfgSrc is d1 (0 KV/D1 capacity reads)", async () => {
+    const dbPrepareSpy = vi.fn();
+    const kvGetSpy = vi.fn();
+    const uncappedOffer = {
+      offerId: "143",
+      url: "https://example.com/offer",
+      status: "active",
+      redirectType: "302" as const,
+    };
+    const liveConfigsByCampaign = new Map<string, LiveConfig>([
+      ["61", { uncappedOffers: { "143": uncappedOffer } } as unknown as LiveConfig],
+    ]);
+    const state = {
+      env: {
+        DB: { prepare: dbPrepareSpy },
+        DOMAIN_CONFIG_CACHE: { get: kvGetSpy },
+        BUNDLE_READ_SOURCE: "d1_replica",
+      },
+      c: { json: vi.fn() },
+      cacheBase: "https://p.isuyee.com",
+      defer: vi.fn(),
+      timingOn: false,
+      observeConfig: () => undefined,
+      capacityReads: {},
+      landingReads: {},
+      liveConfigsByCampaign,
+      cfgSrc: "d1",
+      mark: vi.fn(),
+      offerCapacitySource: undefined,
+      landingSource: undefined,
+    };
+    const ctx = { state, recordClickSystemLog: vi.fn() } as unknown as ClickDecisionContext;
+    const payload = { campaignId: "61", offerId: "143" } as Ct3TokenPayload;
+    const capState: { src: CapacitySource } = { src: "none" };
+
+    const res = await resolveTargetOfferAndLanding(ctx, payload, null, "143", "86", "", capState);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.offerId).toBe("143");
+      expect(res.offer.url).toBe("https://example.com/offer");
+    }
+    expect(capState.src).toBe("memo");
+    expect(state.offerCapacitySource).toBe("inline");
+    expect(dbPrepareSpy).not.toHaveBeenCalled();
+    expect(kvGetSpy).not.toHaveBeenCalled();
   });
 });
