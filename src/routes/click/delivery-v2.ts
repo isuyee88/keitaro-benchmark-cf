@@ -20,6 +20,7 @@ import { prepareDeliveryEntry, type DeliveryRuntimeResult } from "../../lib/land
 import { readTrustedCapture } from "../../lib/progression-capture";
 import { independentVisitorBinding } from "../../lib/independent-visitor-binding";
 import { visitorShardName } from "../../lib/click-flow-select";
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { visitorCookie, type VisitorBundleStub } from "../../lib/visitor-binding";
 import { decimalClickCost } from "../../lib/runtime-outbound";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
@@ -220,7 +221,7 @@ function appendV2CookiesAndTiming(
   }
   const canSetCt =
     runtime.main.trackingCookies &&
-    uniqueness.uniqueStub &&
+    (Boolean(uniqueness.uniqueStub) || zeroDoHotPathEnabled(state.env)) &&
     selectedFlow.collectClicks !== false &&
     finalCookies &&
     privacyCollectionAllowed;
