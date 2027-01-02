@@ -129,6 +129,24 @@ describe("attachDomain：部分失败补偿（定向）", () => {
     expect(row.cf_status).toBe("error");
     expect(row.cf_err_note).toBe("zone CNAME conflict");
   });
+
+  it("CF 业务冲突（httpStatus=409，如 100117 既有 DNS 记录）→ 透传 409 而非 502", async () => {
+    await seed("1", "link.isenmy.com", "external");
+    const msg = "[100117] Hostname 'link.isenmy.com' already has externally managed DNS records";
+    const client = makeClient({
+      ensureAttached: vi.fn(async () => ({ ok: false as const, error: msg, httpStatus: 409 as const })),
+    });
+    const out = await attachDomain(DB, client, "1");
+    expect(out.ok).toBe(false);
+    expect(out.httpStatus).toBe(409);
+    expect(out.error).toBe(msg);
+    const row = await DB.prepare("SELECT cf_status, cf_err_note FROM domains WHERE id='1'").first();
+    expect(row.cf_status).toBe("error");
+    expect(row.cf_err_note).toBe(msg);
+    const log = await DB.prepare("SELECT status, error FROM admin_logs WHERE entity_id='1' ORDER BY id DESC").first();
+    expect(log.status).toBe(409);
+    expect(log.error).toBe(msg);
+  });
 });
 
 describe("detachDomain：状态机与部分失败补偿", () => {
@@ -149,6 +167,20 @@ describe("detachDomain：状态机与部分失败补偿", () => {
     const out = await detachDomain(DB, client, "1");
     expect(out.ok).toBe(true);
     expect(client.ensureDetached).not.toHaveBeenCalled();
+  });
+
+  it("所有权不符（httpStatus=409）→ 透传 409 而非 502", async () => {
+    await seed("1", "prod.example.com", "attached");
+    const client = makeClient({
+      ensureDetached: vi.fn(async () => ({
+        ok: false as const,
+        error: "refusing to detach 'prod.example.com': served by 'other-worker', not 'keitaro-benchmark-cf'",
+        httpStatus: 409 as const,
+      })),
+    });
+    const out = await detachDomain(DB, client, "1");
+    expect(out.ok).toBe(false);
+    expect(out.httpStatus).toBe(409);
   });
 
   it("CF 成功 + D1 写失败（含重试） → 置 error + drift 标记", async () => {
@@ -241,16 +273,17 @@ describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
     });
   });
 
-  it("attach：无归属 zone → 失败（明确文案），不打 create", async () => {
+  it("attach：无归属 zone → 失败（明确文案 + httpStatus=409），不打 create", async () => {
     const calls = mockFetch(() => ({ status: 200, body: { success: true, result: [] } }));
     const client = createCloudflareClient(ENV);
     const out = await client.ensureAttached("qa.example.com");
     expect(out.ok).toBe(false);
     expect(errOf(out)).toMatch(/no owned Cloudflare zone/);
+    if (!out.ok) expect(out.httpStatus).toBe(409);
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 
-  it("attach：业务校验错误（如 10092）→ error 回显 [code] 文案", async () => {
+  it("attach：业务校验错误（如 10092 / 409 100117）→ error 回显 [code] 文案 + httpStatus=409", async () => {
     mockFetch((url, _method) => {
       if (url.includes("/zones"))
         return { status: 200, body: { success: true, result: [{ id: "z", name: "qa.example.com" }] } };
@@ -260,9 +293,43 @@ describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
     const out = await client.ensureAttached("qa.example.com");
     expect(out.ok).toBe(false);
     expect(errOf(out)).toMatch(/\[10092\]/);
+    if (!out.ok) expect(out.httpStatus).toBe(409);
+
+    mockFetch((url, _method) => {
+      if (url.includes("/zones"))
+        return { status: 200, body: { success: true, result: [{ id: "z", name: "isenmy.com" }] } };
+      return {
+        status: 409,
+        body: {
+          success: false,
+          errors: [
+            {
+              code: 100117,
+              message: "Hostname 'link.isenmy.com' already has externally managed DNS records (A, CNAME, etc).",
+            },
+          ],
+        },
+      };
+    });
+    const conflict = await client.ensureAttached("link.isenmy.com");
+    expect(conflict.ok).toBe(false);
+    expect(errOf(conflict)).toMatch(/\[100117\]/);
+    if (!conflict.ok) expect(conflict.httpStatus).toBe(409);
   });
 
-  it("detach：所有权 pre-check——List 显示他人 service → 拒绝（不 DELETE）", async () => {
+  it("attach：Cloudflare 上游 5xx → httpStatus=502", async () => {
+    mockFetch((url, _method) => {
+      if (url.includes("/zones"))
+        return { status: 200, body: { success: true, result: [{ id: "z", name: "qa.example.com" }] } };
+      return { status: 503, body: { success: false, errors: [{ message: "service unavailable" }] } };
+    });
+    const client = createCloudflareClient(ENV);
+    const out = await client.ensureAttached("qa.example.com");
+    expect(out.ok).toBe(false);
+    if (!out.ok) expect(out.httpStatus).toBe(502);
+  });
+
+  it("detach：所有权 pre-check——List 显示他人 service → 拒绝（不 DELETE + httpStatus=409）", async () => {
     const calls = mockFetch(() => ({
       status: 200,
       body: { success: true, result: [{ id: "foreign-id", hostname: "prod.example.com", service: "other-worker" }] },
@@ -271,6 +338,7 @@ describe("createCloudflareClient（真实契约，stub fetch 定向）", () => {
     const out = await client.ensureDetached("prod.example.com");
     expect(out.ok).toBe(false);
     expect(errOf(out)).toMatch(/refusing to detach/);
+    if (!out.ok) expect(out.httpStatus).toBe(409);
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
   });
 
