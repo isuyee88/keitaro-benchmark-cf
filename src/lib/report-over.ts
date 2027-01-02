@@ -31,6 +31,11 @@ import {
   type ConversionTimeBasis,
 } from "./report-metrics";
 import { overlayCosts, queryAllDimensionClicks } from "./report-object";
+import {
+  mergeProgressionOfferClicks,
+  progressionRoleForEnv,
+  readProgressionOfferClicks,
+} from "./progression-offer-clicks";
 import { loadRumVitalsByBucket, loadRumVitalsGrouped, type RumGroupedRow } from "./rum-vitals-query";
 import { loadRuntimeSettings } from "./runtime-settings";
 
@@ -258,13 +263,25 @@ async function loadDimensionClicks(
   querySince: string,
   dataset: ReturnType<typeof clickAeDataset>,
 ): Promise<ReportRow[]> {
-  if (params.metrics) {
-    return queryAllDimensionClicks(env.ANALYTICS_SQL, params.dim, querySince, params.until, params.campaignId, dataset);
-  }
-  const query = params.until
-    ? dimensionRangeQuery(params.dim, querySince, params.until, params.campaignId, undefined, dataset)
-    : dimensionReportQuery(params.dim, querySince, params.campaignId, undefined, dataset);
-  return mapDimensionRows(await queryReport<Record<string, unknown>>(env.ANALYTICS_SQL, query), params.dim);
+  const baseRows = params.metrics
+    ? await queryAllDimensionClicks(env.ANALYTICS_SQL, params.dim, querySince, params.until, params.campaignId, dataset)
+    : mapDimensionRows(
+        await queryReport<Record<string, unknown>>(
+          env.ANALYTICS_SQL,
+          params.until
+            ? dimensionRangeQuery(params.dim, querySince, params.until, params.campaignId, undefined, dataset)
+            : dimensionReportQuery(params.dim, querySince, params.campaignId, undefined, dataset),
+        ),
+        params.dim,
+      );
+  if (params.dim !== "offerId") return baseRows;
+  const offerCtaClicks = await readProgressionOfferClicks(
+    env.ANALYTICS_SQL,
+    progressionRoleForEnv(env.ENVIRONMENT),
+    querySince,
+    { untilISO: params.until, campaignId: params.campaignId },
+  );
+  return mergeProgressionOfferClicks(baseRows, offerCtaClicks);
 }
 
 async function loadDimensionRangeOverReport(

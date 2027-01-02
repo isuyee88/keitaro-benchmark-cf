@@ -59,6 +59,32 @@ export function pickRumFields(r: Record<string, unknown>) {
   };
 }
 
+export function pickBehaviorFields(r: Record<string, unknown>) {
+  const avgDwellMs = optNum(r.avgDwellMs);
+  const avgScrollPct = optNum(r.avgScrollPct);
+  const scrollOffer1Rate = optNum(r.scrollOffer1Rate);
+  const interactiveRate = optNum(r.interactiveRate);
+  const zoomRate = optNum(r.zoomRate);
+  const behaviorSamples = optNum(r.behaviorSamples);
+  const lpClicks = optNum(r.lpClicks);
+  const rawLpCtr = optNum(r.lpCtr);
+  // placement_stats returns lpCtr as 0..1 ratio; workbench entity-metrics expects 0..100 pct.
+  const lpCtr =
+    rawLpCtr !== undefined && behaviorSamples !== undefined && optNum(r.lpViews) === undefined
+      ? Math.round(rawLpCtr * 1000) / 10
+      : rawLpCtr;
+  return {
+    ...(avgDwellMs !== undefined ? { avgDwellMs: Math.round(avgDwellMs) } : {}),
+    ...(avgScrollPct !== undefined ? { avgScrollPct } : {}),
+    ...(scrollOffer1Rate !== undefined ? { scrollOffer1Rate } : {}),
+    ...(interactiveRate !== undefined ? { interactiveRate } : {}),
+    ...(zoomRate !== undefined ? { zoomRate } : {}),
+    ...(behaviorSamples !== undefined ? { behaviorSamples: Math.round(behaviorSamples) } : {}),
+    ...(lpClicks !== undefined ? { lpClicks: Math.round(lpClicks) } : {}),
+    ...(lpCtr !== undefined ? { lpCtr } : {}),
+  };
+}
+
 /**
  * Extracts AE 90-day retention truncation metadata from a raw report payload (`#662`).
  *
@@ -107,6 +133,7 @@ export function normalizeReportRow(r: Record<string, unknown>, dim: Dim | "netwo
     revenueRejected: num(r.revenueRejected),
     revenueTrash: num(r.revenueTrash),
     ...pickRumFields(r),
+    ...pickBehaviorFields(r),
   };
 }
 

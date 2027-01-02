@@ -17,6 +17,16 @@ import {
 } from "../report-metrics";
 import { loadRumVitalsGrouped, type RumGroupedRow } from "../rum-vitals-query";
 import { loadRuntimeSettings } from "../runtime-settings";
+import {
+  loadPlacementBehaviorByDimension,
+  mergeBehaviorIntoDimensionRows,
+  type PlacementBehaviorMetrics,
+} from "../placement-behavior-report";
+import {
+  mergeProgressionOfferClicks,
+  progressionRoleForEnv,
+  readProgressionOfferClicks,
+} from "../progression-offer-clicks";
 import { networkReport, overlayCosts, queryAllClickGroups, queryAllDimensionClicks } from "./aggregations";
 import { WORKBENCH_DIM, type WorkbenchWindow } from "./types";
 import { cachedWorkbenchClicks, readWorkbenchMembers } from "./workbench-scope";
@@ -167,6 +177,48 @@ function filterByVisibleIds(
   return { scopedClicks, scopedConversions, scopedRum };
 }
 
+async function loadWorkbenchSupplementary(
+  env: Env,
+  db: D1Database,
+  name: WorkbenchEntityName,
+  dim: Dim,
+  window: WorkbenchWindow,
+  campaignId?: string,
+): Promise<{
+  rumRows: RumGroupedRow[];
+  offerCtaClicks: Map<string, number>;
+  behaviorByKey: Map<string, PlacementBehaviorMetrics>;
+  behaviorDim: "campaignId" | "landingId" | null;
+}> {
+  const hasDbPrepare = typeof (db as Partial<D1Database>)?.prepare === "function";
+  const behaviorDim: "campaignId" | "landingId" | null =
+    hasDbPrepare && (name === "campaigns" || name === "landings")
+      ? name === "landings"
+        ? "landingId"
+        : "campaignId"
+      : null;
+  const [rumRows, offerCtaClicks, behaviorByKey] = await Promise.all([
+    behaviorDim
+      ? loadRumVitalsGrouped(db, {
+          since: window.since,
+          until: window.until,
+          dimensions: [dim],
+          filters: campaignId ? { campaignId } : undefined,
+        })
+      : Promise.resolve([] as RumGroupedRow[]),
+    name === "offers"
+      ? readProgressionOfferClicks(env.ANALYTICS_SQL, progressionRoleForEnv(env.ENVIRONMENT), window.since, {
+          untilISO: window.until,
+          campaignId,
+        })
+      : Promise.resolve(new Map<string, number>()),
+    behaviorDim
+      ? loadPlacementBehaviorByDimension(db, behaviorDim, campaignId)
+      : Promise.resolve(new Map<string, PlacementBehaviorMetrics>()),
+  ]);
+  return { rumRows, offerCtaClicks, behaviorByKey, behaviorDim };
+}
+
 /**
  * Reads and merges workbench metrics (AE clicks, D1 conversions, cost overlays, and RUM vitals)
  * for the specified entity collection, scoped either by explicit `ids` or a `membershipFilter`.
@@ -235,43 +287,44 @@ export async function readWorkbenchMetrics(
     return networkReport(db, ai, since, until, dataset, types, { ids, clicks });
   }
   const dim = WORKBENCH_DIM[name];
-  const hasRumScope =
-    (name === "campaigns" || name === "landings") && typeof (db as Partial<D1Database>)?.prepare === "function";
-  const [clicks, conversions, rumRows] = await Promise.all([
+  const [rawClicks, conversions, sup] = await Promise.all([
     cachedWorkbenchClicks(env, name, window, campaignId, fresh, () =>
       queryAllDimensionClicks(ai, dim, since, until, campaignId, dataset),
     ),
     queryConversionDimension(db, dim, since, until, campaignId, types),
-    hasRumScope
-      ? loadRumVitalsGrouped(db, {
-          since,
-          until,
-          dimensions: [dim],
-          filters: campaignId ? { campaignId } : undefined,
-        })
-      : Promise.resolve([] as RumGroupedRow[]),
+    loadWorkbenchSupplementary(env, db, name, dim, window, campaignId),
   ]);
+  const clicks = name === "offers" ? mergeProgressionOfferClicks(rawClicks, sup.offerCtaClicks) : rawClicks;
+  let merged: ReportRow[];
   if (membershipFilter) {
     const members = await readWorkbenchMembers(
       db,
       name,
       membershipFilter,
-      collectCandidateIds(clicks, conversions, rumRows, dim),
+      collectCandidateIds(clicks, conversions, sup.rumRows, dim),
     );
-    return mergeRumIntoDimensionRows(
+    merged = mergeRumIntoDimensionRows(
       mergeDimensionMetrics(
         await overlayCosts(mergeWorkbenchClicks(clicks, dim, members), dim, db, since, until),
         mergeWorkbenchConversions(conversions, members),
         dim,
       ),
-      mergeWorkbenchRum(rumRows, dim, members),
+      mergeWorkbenchRum(sup.rumRows, dim, members),
+      dim,
+    );
+  } else {
+    const { scopedClicks, scopedConversions, scopedRum } = filterByVisibleIds(
+      clicks,
+      conversions,
+      sup.rumRows,
+      dim,
+      ids,
+    );
+    merged = mergeRumIntoDimensionRows(
+      mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim),
+      scopedRum,
       dim,
     );
   }
-  const { scopedClicks, scopedConversions, scopedRum } = filterByVisibleIds(clicks, conversions, rumRows, dim, ids);
-  return mergeRumIntoDimensionRows(
-    mergeDimensionMetrics(await overlayCosts(scopedClicks, dim, db, since, until), scopedConversions, dim),
-    scopedRum,
-    dim,
-  );
+  return sup.behaviorDim ? mergeBehaviorIntoDimensionRows(merged, sup.behaviorByKey, sup.behaviorDim) : merged;
 }
