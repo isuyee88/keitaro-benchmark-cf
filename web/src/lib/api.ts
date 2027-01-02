@@ -60,6 +60,8 @@ function validationDetails(value: unknown): ValidationIssue[] {
 export interface ApiFetchOptions extends RequestInit {
   /** 超时毫秒；默认 15s。 */
   timeoutMs?: number;
+  /** 为 true 时，401 不清 token、不跳登录（用于壳层/可选投影读取）。 */
+  skipAuthRedirect?: boolean;
 }
 
 /** #619：损坏 2xx 响应的稳定协议错误 code。 */
@@ -78,8 +80,22 @@ function invalidResponseError(path: string, status: number): ApiError {
   return new ApiError(`Invalid JSON API response from ${path}`, status, API_INVALID_RESPONSE_CODE);
 }
 
-export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
-  const { timeoutMs = 15_000, headers, ...rest } = options;
+function isD1SessionPath(path: string): boolean {
+  return (
+    path.startsWith("/api/admin/") ||
+    path.startsWith("/api/report") ||
+    path.startsWith("/api/dashboard") ||
+    path.startsWith("/api/stats") ||
+    path.startsWith("/api/attribution")
+  );
+}
+
+async function fetchWithDeadline<T>(
+  path: string,
+  options: ApiFetchOptions,
+  consume: (res: Response) => Promise<T>,
+): Promise<T> {
+  const { timeoutMs = 15_000, headers, skipAuthRedirect: _skip, ...rest } = options;
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -92,28 +108,19 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   callerSignal?.addEventListener("abort", abortFromCaller, { once: true });
   if (callerSignal?.aborted) abortFromCaller();
   const token = getToken();
-
-  const usesD1Session =
-    path.startsWith("/api/admin/") ||
-    path.startsWith("/api/report") ||
-    path.startsWith("/api/dashboard") ||
-    path.startsWith("/api/stats") ||
-    path.startsWith("/api/attribution");
-  let res: Response;
-  let text: string;
+  const usesD1Session = isD1SessionPath(path);
   try {
     const requestHeaders = new Headers(headers);
-    requestHeaders.set("accept", requestHeaders.get("accept") ?? "application/json");
     if (token && !requestHeaders.has("authorization")) requestHeaders.set("authorization", `Bearer ${token}`);
     const bookmark = usesD1Session ? getD1Bookmark() : null;
     if (bookmark && !requestHeaders.has("x-d1-bookmark")) requestHeaders.set("x-d1-bookmark", bookmark);
-    res = await fetch(path, {
+    const res = await fetch(path, {
       ...rest,
       headers: requestHeaders,
       signal: controller.signal,
     });
     if (usesD1Session) setD1Bookmark(res.headers.get("x-d1-bookmark"));
-    text = await res.text();
+    return await consume(res);
   } catch (e) {
     if (timedOut) throw new ApiError(`请求超时（${timeoutMs}ms）`, 0, "timeout");
     throw e;
@@ -121,6 +128,25 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     clearTimeout(timer);
     callerSignal?.removeEventListener("abort", abortFromCaller);
   }
+}
+
+/**
+ * 底层统一 HTTP 请求入口（Bearer token + D1 bookmark + 超时熔断 + 调用方取消信号）。
+ * 适用于 CSV/HTML 流式下载等非 JSON 信封端点；JSON 端点请使用 `apiFetch`。
+ */
+export async function apiFetchRaw(path: string, options: ApiFetchOptions = {}): Promise<Response> {
+  return fetchWithDeadline(path, options, async (res) => res);
+}
+
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  const { headers, skipAuthRedirect = false, ...rest } = options;
+  const token = getToken();
+  const requestHeaders = new Headers(headers);
+  if (!requestHeaders.has("accept")) requestHeaders.set("accept", "application/json");
+  const { res, text } = await fetchWithDeadline(path, { ...rest, headers: requestHeaders }, async (response) => ({
+    res: response,
+    text: await response.text(),
+  }));
 
   const method = (rest.method ?? "GET").toUpperCase();
 
@@ -139,7 +165,7 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   if (!res.ok || envelope?.ok === false) {
     const authAction = path === "/api/admin/auth/login" || path === "/api/admin/auth/refresh";
-    if (res.status === 401 && !authAction) {
+    if (res.status === 401 && !authAction && !skipAuthRedirect) {
       // 会话失效：仅当前会话发起的 401 才清 token 并回登录页。
       // #619/#614：旧请求（发起后令牌已被更换）的 401 不得清掉新会话或触发当前页跳转——
       // 同一文档下旧 writer 的 me 401 不再把已登录 reader 踢回 login；login 自身 401 仍不跳。
