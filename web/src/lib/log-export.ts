@@ -2,7 +2,7 @@
 // 行数上限与导出内容字节上限同时生效：后者与服务端 /api/admin/exports 的 2 MB 硬上限一致，
 // 超出即截断并在 UI 如实标注（不再只按行数估算字节，宽列导出不会被服务端 413 打回）。
 import type { FilterRule } from "../../../shared/table-filters";
-import { getToken } from "./auth";
+import { apiFetchRaw } from "./api";
 import { fetchClicks, type ClickCursor, type ClickRow } from "./clicks";
 import { fetchConversions, type ConversionCursor, type ConversionRow } from "./conversions";
 import { CSV_EXPORT_MAX_ROWS } from "./csv";
@@ -100,10 +100,7 @@ export async function downloadServerClicksExport(
   format: "csv" | "html",
   args: Pick<LogExportArgs, "sinceIso" | "untilIso" | "filters" | "idSearch">,
 ): Promise<void> {
-  const token = getToken();
-  const res = await fetch(serverClicksExportUrl(format, args), {
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-  });
+  const res = await apiFetchRaw(serverClicksExportUrl(format, args));
   if (!res.ok) throw new Error(`Server export failed (${res.status})`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

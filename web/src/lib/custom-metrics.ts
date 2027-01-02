@@ -1,6 +1,6 @@
 // custom-metrics.ts —— 报表页读取受管理员鉴权保护的自定义指标投影（#14、#230）。
 // 可选列读取失败时回退空列表，保留调用方取消信号；报表主请求负责会话失效导航。
-import { getToken } from "./auth";
+import { apiFetch } from "./api";
 import {
   evaluateFormula,
   formatMetricValue,
@@ -29,14 +29,11 @@ export interface CompiledMetric extends RuntimeMetric {
 
 export async function fetchCustomMetrics(signal?: AbortSignal): Promise<RuntimeMetric[]> {
   try {
-    const token = getToken();
-    const res = await fetch("/api/runtime/custom-metrics", {
+    const data = await apiFetch<{ ok?: boolean; items?: RuntimeMetric[] }>("/api/runtime/custom-metrics", {
       signal,
       cache: "no-store",
-      ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+      skipAuthRedirect: true,
     });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { ok?: boolean; items?: RuntimeMetric[] };
     return Array.isArray(data?.items) ? data.items : [];
   } catch {
     return [];
