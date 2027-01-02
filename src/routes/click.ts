@@ -9,6 +9,7 @@ import type { Ct3TokenPayload, Env } from "../types";
 import { normalizeEntityAlias } from "../../shared/entity-alias";
 import { createCt3 } from "../lib/ct3";
 import { resolveCampaignIdByAliasCached } from "../lib/campaign-alias";
+import { readLandingEntryBundleCached } from "../lib/landing-entry-bundle";
 import { liveConfigCacheTtlSeconds } from "../lib/live-config-cache";
 import { getRuntimeTunablesDebug, preloadRuntimeTunables } from "../lib/runtime-tunables";
 import { resolveClickCost, resolvePrivacyCollectionAllowed } from "../lib/click-route-helpers";
@@ -102,13 +103,24 @@ click.get("/:token", async (c) => {
     const reqUrl = new URL(c.req.url);
     const reqHost = (c.req.header("host") ?? reqUrl.hostname).toLowerCase().split(":")[0] ?? "";
     const cf = (c.req.raw as Request & { cf?: { continent?: string; colo?: string } }).cf;
-    const resolvedId = await resolveCampaignIdByAliasCached(env, token, reqHost, {
+    const bundleTarget = {
+      alias: token,
+      host: reqHost,
       allowAnyDomainFallback: true,
       cacheBase: reqUrl.origin,
-      defer,
       continent: cf?.continent,
       colo: cf?.colo,
-    }).catch(() => null);
+    };
+    const preloadedBundle = await readLandingEntryBundleCached(env, bundleTarget, defer).catch(() => null);
+    const resolvedId =
+      preloadedBundle?.campaignId ??
+      (await resolveCampaignIdByAliasCached(env, token, reqHost, {
+        allowAnyDomainFallback: true,
+        cacheBase: reqUrl.origin,
+        defer,
+        continent: cf?.continent,
+        colo: cf?.colo,
+      }).catch(() => null));
     if (resolvedId) {
       return executeClick(
         c,
@@ -122,7 +134,10 @@ click.get("/:token", async (c) => {
           variant: "",
           issuedAt: new Date().toISOString(),
         },
-        { publicCampaignEntry: true },
+        {
+          publicCampaignEntry: true,
+          ...(preloadedBundle ? { preloadedBundle } : { aliasBundleTarget: bundleTarget }),
+        },
       );
     }
   }

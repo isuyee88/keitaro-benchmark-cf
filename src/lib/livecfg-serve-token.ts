@@ -1,8 +1,6 @@
 /**
  * @module livecfg-serve-token
  * @description Single-path R2 Smart Tiered Cache snapshot & version manifest publisher/purger.
- * Uses a 10-minute edge cache (`max-age=600`) with 24h `stale-while-revalidate` when DB is idle
- * (zero KV R/W on hot/cold reads) and immediate Cloudflare Zone Cache Purge on DB writes (<=10s global freshness).
  */
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { Env } from "../types";
@@ -147,11 +145,6 @@ function resolveTieredRegion(continent?: string, colo?: string): "eu" | "ap" | "
   return "us";
 }
 
-/**
- * Picks the nearest regional R2 Smart Tiered Cache origin, preferring the executing
- * Cloudflare PoP (`request.cf.colo`) to avoid cross-continent fetches when a visitor IP
- * geolocates differently from the serving colo, and falling back to `request.cf.continent`.
- */
 export function pickLiveConfigTieredOrigin(env: Env, continent?: string, colo?: string): string | null {
   const o = resolveLiveConfigTieredOrigins(env);
   const region = resolveTieredRegion(continent, colo);
@@ -164,11 +157,6 @@ export function pickLiveConfigTieredOrigin(env: Env, continent?: string, colo?: 
   return order.find((x): x is string => Boolean(x)) ?? null;
 }
 
-/**
- * Resolves the dedicated external R2/CDN Smart Tiered Cache origin.
- * Never falls back to `TRACKER_ORIGIN` and rejects any origin sharing its hostname so the
- * Worker can never trigger same-zone self-fetch `522` / `bypass` loops.
- */
 export function resolveLiveConfigTieredOrigin(env: Env, continent?: string, colo?: string): string | null {
   return pickLiveConfigTieredOrigin(env, continent, colo);
 }
@@ -254,14 +242,10 @@ async function putToAllBuckets(
   const hasCasConflict = results.some(
     (r) => r.status === "rejected" && r.reason instanceof Error && r.reason.message === "r2_cas_conflict",
   );
-  if (hasCasConflict) {
-    return { outcome: summarizeBucketResults(buckets.length, 0), casConflict: true };
-  }
+  if (hasCasConflict) return { outcome: summarizeBucketResults(buckets.length, 0), casConflict: true };
   if (failedIndices.length > 0) {
     const retries = await Promise.allSettled(failedIndices.map((idx) => attempt(buckets[idx])));
-    for (let j = 0; j < failedIndices.length; j++) {
-      results[failedIndices[j]] = retries[j];
-    }
+    for (let j = 0; j < failedIndices.length; j++) results[failedIndices[j]] = retries[j];
   }
   const succeeded = results.filter((r) => r.status === "fulfilled").length;
   return { outcome: summarizeBucketResults(buckets.length, succeeded), casConflict: false };
@@ -332,10 +316,6 @@ function buildNextManifest(
   return { version, epochs, updatedAt: Math.max(Date.now(), prevUpdated + 1) };
 }
 
-/**
- * Publishes or updates the global version/epoch manifest in all configured regional R2 buckets
- * using in-isolate serialization + conditional R2 etag CAS retries to prevent lost updates.
- */
 export async function publishLiveConfigManifestDetailed(
   env: Env,
   version: string,
@@ -420,10 +400,14 @@ async function resolveZoneId(env: Env, origin: string, apiToken: string): Promis
 }
 
 /**
- * Purges the version manifest and any affected campaign snapshot URLs across all configured
- * regional origins concurrently in Free-plan-compatible batches of 30. Best-effort; never throws.
+ * Purges the version manifest, affected campaign snapshot URLs, and optional extra R2 object keys
+ * across all configured regional origins concurrently in batches of 30. Best-effort; never throws.
  */
-export async function purgeLiveConfigTieredUrls(env: Env, campaignIds: string[] = []): Promise<boolean> {
+export async function purgeLiveConfigTieredUrls(
+  env: Env,
+  campaignIds: string[] = [],
+  extraObjectKeys: string[] = [],
+): Promise<boolean> {
   const apiToken = extractCfApiToken(env);
   const secret = env.CLICK_TOKEN_SECRET?.trim();
   const origins = listLiveConfigPurgeOrigins(env);
@@ -436,10 +420,12 @@ export async function purgeLiveConfigTieredUrls(env: Env, campaignIds: string[] 
     const campaignTokens = await Promise.all(
       uniqueCids.map(async (cid) => ({ cid, tok: await liveConfigServeToken(secret, cid) })),
     );
+    const cleanExtra = [...new Set(extraObjectKeys.map((k) => k.replace(/^\/+/, "")).filter(Boolean))];
     const files: string[] = [];
     for (const origin of origins) {
       files.push(buildLiveConfigManifestUrl(origin, manifestToken));
       for (const { cid, tok } of campaignTokens) files.push(buildLiveConfigTieredUrl(origin, cid, tok));
+      for (const objKey of cleanExtra) files.push(`${origin}/${objKey}`);
     }
     const batches: string[][] = [];
     for (let i = 0; i < files.length; i += 30) batches.push(files.slice(i, i + 30));

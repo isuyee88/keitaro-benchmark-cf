@@ -8,6 +8,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { prepareStmt } from "../../infra/db";
 import type { Env } from "../../types";
 import { flowCampaignReferencesSql } from "../flow-visibility";
+import { computeLandingBundlePurgeKeys, resetLandingEntryBundleCache } from "../landing-entry-bundle";
 import { deleteL1Snapshot } from "../live-config-l1";
 import { publishLiveConfigManifest, purgeLiveConfigTieredUrls } from "../livecfg-serve-token";
 import { deleteCampaignMemoEntries, landingEpochMemo, offerEpochMemo, setVersionMemo } from "./memo-state";
@@ -25,6 +26,34 @@ import {
   type ReadRows,
 } from "./types";
 
+async function resolveLandingBundlePurgeKeysForCampaigns(env: Env, campaignIds: readonly string[]): Promise<string[]> {
+  const secret = env.CLICK_TOKEN_SECRET?.trim();
+  if (!secret || !env.DB || campaignIds.length === 0) return [];
+  try {
+    const placeholders = campaignIds.map(() => "?").join(",");
+    const [aliasRes, hostRes] = await Promise.all([
+      prepareStmt(
+        env.DB,
+        `SELECT alias FROM campaigns WHERE CAST(id AS TEXT) IN (${placeholders}) AND alias IS NOT NULL AND alias <> ''`,
+        [...campaignIds],
+      ).all<{ alias?: string | null }>(),
+      prepareStmt(env.DB, "SELECT hostname FROM domains WHERE archived_at IS NULL AND hostname IS NOT NULL LIMIT 20", []).all<{
+        hostname?: string | null;
+      }>(),
+    ]);
+    const aliases = (aliasRes.results ?? [])
+      .map((r) => (typeof r.alias === "string" ? r.alias.trim() : ""))
+      .filter(Boolean);
+    if (aliases.length === 0) return [];
+    const hosts = (hostRes.results ?? [])
+      .map((r) => (typeof r.hostname === "string" ? r.hostname.trim() : ""))
+      .filter(Boolean);
+    return await computeLandingBundlePurgeKeys(secret, aliases, hosts);
+  } catch {
+    return [];
+  }
+}
+
 async function clearCampaignL1AndTiered(
   env: Env,
   version: string | null,
@@ -33,18 +62,20 @@ async function clearCampaignL1AndTiered(
   const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
   const epochPatch: Record<string, string | null> = {};
   for (const { campaignId, token } of targets) epochPatch[campaignId] = token;
-  await Promise.all([
-    ...targets.map(({ campaignId }) => deleteL1Snapshot(campaignId, cacheBase)),
-    ...(version !== null ? [publishLiveConfigManifest(env, version, epochPatch).catch(() => false)] : []),
+  const cids = targets.map(({ campaignId }) => campaignId);
+  const [, extraBundleKeys] = await Promise.all([
+    Promise.all([
+      ...targets.map(({ campaignId }) => deleteL1Snapshot(campaignId, cacheBase)),
+      ...(version !== null ? [publishLiveConfigManifest(env, version, epochPatch).catch(() => false)] : []),
+    ]),
+    resolveLandingBundlePurgeKeysForCampaigns(env, cids),
   ]);
-  await purgeLiveConfigTieredUrls(
-    env,
-    targets.map(({ campaignId }) => campaignId),
-  ).catch(() => false);
+  await purgeLiveConfigTieredUrls(env, cids, extraBundleKeys).catch(() => false);
 }
 
 /** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键；若数量可控则主动推新配置到 R2/KV。 */
 async function invalidateCampaigns(env: Env, campaignIds: string[], caller: string = "invalidation"): Promise<void> {
+  resetLandingEntryBundleCache();
   const version = await readVersionForInvalidation(env);
   setVersionMemo({ at: Date.now(), value: version });
   const cache = kv(env);
@@ -68,18 +99,19 @@ async function invalidateCampaigns(env: Env, campaignIds: string[], caller: stri
   }
   const willPrewarm = version !== null && Boolean(env.DB) && prewarmTargets.length > 0 && prewarmTargets.length <= 5;
   if (willPrewarm && version !== null) {
-    await Promise.all(
-      prewarmTargets.map(({ campaignId, token }) =>
-        prewarmCampaignConfig(env, version, token, campaignId, { publishManifest: false, purgeTiered: false }),
+    const cids = prewarmTargets.map(({ campaignId }) => campaignId);
+    const [, extraBundleKeys] = await Promise.all([
+      Promise.all(
+        prewarmTargets.map(({ campaignId, token }) =>
+          prewarmCampaignConfig(env, version, token, campaignId, { publishManifest: false, purgeTiered: false }),
+        ),
       ),
-    );
+      resolveLandingBundlePurgeKeysForCampaigns(env, cids),
+    ]);
     const epochPatch: Record<string, string | null> = {};
     for (const { campaignId, token } of prewarmTargets) epochPatch[campaignId] = token;
     await publishLiveConfigManifest(env, version, epochPatch).catch(() => false);
-    await purgeLiveConfigTieredUrls(
-      env,
-      prewarmTargets.map(({ campaignId }) => campaignId),
-    ).catch(() => false);
+    await purgeLiveConfigTieredUrls(env, cids, extraBundleKeys).catch(() => false);
   } else {
     await clearCampaignL1AndTiered(env, version, prewarmTargets);
   }

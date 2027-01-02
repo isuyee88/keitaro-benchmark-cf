@@ -86,12 +86,24 @@ export async function loadEntryConfigPhase(
   | { ok: false; response: Response }
 > {
   const { env, c, options } = state;
-  const d1Res = await loadLiveConfigFromD1(state, entryPayload.campaignId);
-  if (!d1Res.ok) return d1Res;
-  const live = d1Res.live;
-  if (live) {
+  const bundle =
+    options.preloadedBundle && options.preloadedBundle.campaignId === entryPayload.campaignId
+      ? options.preloadedBundle
+      : null;
+  let live: LiveConfig;
+  if (bundle) {
+    live = bundle.liveConfig;
+    state.cfgSrc = "cache";
     state.liveConfigsByCampaign.set(entryPayload.campaignId, live);
-    collectClickSpan(c, `cfg-src:${state.cfgSrc}`, 0);
+    collectClickSpan(c, "cfg-src:lp-bundle", 0);
+  } else {
+    const d1Res = await loadLiveConfigFromD1(state, entryPayload.campaignId);
+    if (!d1Res.ok) return d1Res;
+    live = d1Res.live;
+    if (live) {
+      state.liveConfigsByCampaign.set(entryPayload.campaignId, live);
+      collectClickSpan(c, `cfg-src:${state.cfgSrc}`, 0);
+    }
   }
   state.mark("config-loaded");
   if (env.DB && !live) {

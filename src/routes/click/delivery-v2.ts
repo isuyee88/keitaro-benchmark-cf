@@ -13,9 +13,11 @@ import { loadFlowDeliveryVersionCached, loadFlowRuntimeVersionCached } from "../
 import { hotPathReadMode, hotPathSession } from "../../lib/hot-path-session";
 import {
   prepareIndependentEntry,
+  type IndependentBundleParts,
   type IndependentDimensions,
   type IndependentRuntimeResult,
 } from "../../lib/independent-runtime";
+import { publishLandingEntryBundle } from "../../lib/landing-entry-bundle";
 import { prepareDeliveryEntry, type DeliveryRuntimeResult } from "../../lib/landing-delivery-runtime";
 import { readTrustedCapture } from "../../lib/progression-capture";
 import { independentVisitorBinding } from "../../lib/independent-visitor-binding";
@@ -52,8 +54,10 @@ async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
   selectedFlow: FlowConfig,
 ): Promise<LoadedFlowVersion | null> {
-  const { env, c, timingOn, defer, cacheBase } = ctx.state;
+  const { env, c, timingOn, defer, cacheBase, options } = ctx.state;
   const { flowId, flowVersionId, flowDeliveryVersion } = selectedFlow;
+  const bundled = flowVersionId ? options.preloadedBundle?.flowVersions[flowVersionId] : undefined;
+  if (bundled && bundled.flowId === flowId) return bundled;
   return timed<LoadedFlowVersion | null>(timingOn, c, "flow-version", () =>
     flowDeliveryVersion === 2
       ? loadFlowDeliveryVersionCached(
@@ -112,6 +116,7 @@ async function resolveV2TargetBinding(
 async function resolveCaptureGeneration(ctx: ClickDecisionContext, version: LoadedFlowVersion): Promise<string | null> {
   const { env, c, options, timingOn, defer } = ctx.state;
   if (options.dryRun) return null;
+  if (options.preloadedBundle && options.preloadedBundle.captureEnabled === false) return null;
   const opts = { ...(version.v === 2 ? { verifiedDeliveryVersion: version } : {}), defer };
   const capture = await timed(timingOn, c, "capture-authority", () =>
     readTrustedCapture(
@@ -302,8 +307,14 @@ async function prepareEntryForVersion(
   ctx: ClickDecisionContext,
   version: LoadedFlowVersion,
   deliveryInput: Awaited<ReturnType<typeof buildV2DeliveryInput>>["deliveryInput"],
+  onBundleParts?: (parts: IndependentBundleParts) => void,
 ): Promise<PreparedV2Entry> {
-  const { env, c, timingOn } = ctx.state;
+  const { env, c, timingOn, options } = ctx.state;
+  const bundle = options.preloadedBundle;
+  const preloaded =
+    bundle && version.v !== 2
+      ? { meta: bundle.independentMeta[version.flowId], landings: bundle.landings }
+      : undefined;
   return version.v === 2
     ? {
         kind: "v2",
@@ -314,9 +325,40 @@ async function prepareEntryForVersion(
     : {
         kind: "legacy",
         result: await timed(timingOn, c, "delivery-prepare", () =>
-          prepareIndependentEntry(env, { ...deliveryInput, version }),
+          prepareIndependentEntry(env, { ...deliveryInput, version, preloaded, onBundleParts }),
         ),
       };
+}
+
+function scheduleBundlePublishIfColdMiss(
+  ctx: ClickDecisionContext,
+  payload: Ct3TokenPayload,
+  version: LoadedFlowVersion,
+  captureEnabled: boolean,
+  capturedParts: IndependentBundleParts | null,
+): void {
+  const { env, defer, options } = ctx.state;
+  if (options.preloadedBundle || !options.aliasBundleTarget || !ctx.live) return;
+  const independentMeta = capturedParts
+    ? {
+        [capturedParts.flowId]: {
+          currentFlow: capturedParts.currentFlow,
+          eligibleLandingIds: capturedParts.eligibleLandingIds,
+          eligibleOfferIds: capturedParts.eligibleOfferIds,
+        },
+      }
+    : {};
+  const landings = capturedParts?.landing ? { [capturedParts.landing.contentHash]: capturedParts.landing } : {};
+  defer(
+    publishLandingEntryBundle(env, options.aliasBundleTarget, {
+      campaignId: payload.campaignId,
+      liveConfig: ctx.live,
+      flowVersion: version,
+      independentMeta,
+      landings,
+      captureEnabled,
+    }).catch(() => {}),
+  );
 }
 
 async function maybeInjectV2LandingTelemetry(
@@ -384,7 +426,14 @@ export async function deliverV2OrIndependentFlow(
       runtime,
       version,
     );
-    const prepared = await prepareEntryForVersion(ctx, version, deliveryInput);
+    let capturedParts: IndependentBundleParts | null = null;
+    const collectParts =
+      !ctx.state.options.preloadedBundle && ctx.state.options.aliasBundleTarget
+        ? (parts: IndependentBundleParts) => {
+            capturedParts = parts;
+          }
+        : undefined;
+    const prepared = await prepareEntryForVersion(ctx, version, deliveryInput, collectParts);
     ctx.state.mark("delivery-ready");
     const routeReadyMs = ctx.state.elapsedMs();
     if (!prepared.result.ok) {
@@ -392,6 +441,7 @@ export async function deliverV2OrIndependentFlow(
       const status = prepared.result.reason === "storage_unavailable" ? 503 : 404;
       return version.v === 2 && status === 404 ? c.body(null, 404) : c.json({ ok: false, status }, status);
     }
+    scheduleBundlePublishIfColdMiss(ctx, payload, version, Boolean(deliveryInput.captureGeneration), capturedParts);
     await emitV2SuccessSideEffects(
       ctx,
       runtime,

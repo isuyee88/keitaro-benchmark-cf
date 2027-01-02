@@ -10,6 +10,7 @@ import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
 import type { OfferRecord } from "../../lib/click-legacy-snapshots";
 import type { LiveConfig, LiveConfigCacheSource, ObserveConfigCache } from "../../lib/live-config-cache";
+import type { AliasBundleTarget, LandingEntryBundleV1 } from "../../lib/landing-entry-bundle";
 import type { CapacitySource } from "../../lib/offer-capacity-cache";
 import type { IpdbOutcome, IpdbPart, IpdbSource, ObserveIpdbRead } from "../../lib/ip-reputation-lookup";
 import type { IpReputation } from "../../../shared/ip-reputation";
@@ -77,6 +78,10 @@ export interface ClickExecutionOptions {
    */
   dryRun?: boolean;
   onReputation?: (reputation: IpReputation) => void;
+  /** Pre-fetched 1-hop aggregated R2 bundle for `/c/:alias` landing entries. */
+  preloadedBundle?: LandingEntryBundleV1;
+  /** Alias metadata used to build & publish the aggregated R2 bundle in `waitUntil` after a cold miss. */
+  aliasBundleTarget?: AliasBundleTarget;
 }
 
 /** Per-part cache read telemetry map recorded during a single click. */
