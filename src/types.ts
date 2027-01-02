@@ -252,6 +252,8 @@ export interface Env {
   CAPI_USE_UNIFIED_OUTBOX?: string;
   /** #1947 Phase 1：单行编译快照读取源，kv（默认）| d1_replica（Cache API + D1 全球读副本），可一键回退。 */
   BUNDLE_READ_SOURCE?: string;
+  /** #1947 Phase 2：Zero-DO 点击热路径总开关（off=默认，on=跳过 UNIQUE_DO/GLOBAL_UNIQUE_DO/CLICK_CONTEXT_DO，纯 Cookie + D1 租约）。 */
+  ZERO_DO_HOT_PATH?: string;
   /** Cloudflare Flagship (`cf-track`) binding — 秒级全球灰度与 A/B Test 分桶切换。 */
   FLAGS?: FlagshipBindingLike;
 }

@@ -161,6 +161,8 @@
     "POSTBACK_OPTIONAL_TID": "true",
     // #1947 Phase 1：单行编译快照读取源（kv=默认旧路径，d1_replica=Cache API + D1 全球读副本；可控制台热切一键回退）。
     "BUNDLE_READ_SOURCE": "kv",
+    // #1947 Phase 2：Zero-DO 热路径总开关（off=默认，on=热路径 0 DO 调用；可控制台热切开启 7 天观察期）。
+    "ZERO_DO_HOT_PATH": "off",
   },
   // Cloudflare Flagship (`cf-track`) 秒级开关/灰度/A/B Test 绑定（env.FLAGS），不可达时自动降级到上面 vars。
   "services": [
@@ -327,6 +329,7 @@
       "BOT_IPDB_SYNC_BUDGET_MS": "80",
       "CLICK_IPDB_READ_MODE": "flat",
       "BUNDLE_READ_SOURCE": "kv",
+      "ZERO_DO_HOT_PATH": "off",
       "CLICK_RAW_CONTEXT_MODE": "off",
       "GLOBAL_UNIQUE_DO_MODE": "off",
     },
