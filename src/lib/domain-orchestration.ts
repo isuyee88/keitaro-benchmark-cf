@@ -62,10 +62,13 @@ export interface CloudflareClient {
   /** 把 hostname 附挂为当前 Worker 的自定义域名（POST + zone_id；已存在且属本 Worker 视为已附挂）。 */
   ensureAttached(
     hostname: string,
-  ): Promise<{ ok: true; zoneId: string; domainId?: string } | { ok: false; error: string }>;
+  ): Promise<{ ok: true; zoneId: string; domainId?: string } | { ok: false; error: string; httpStatus?: 409 | 502 }>;
   /** 解除附挂：先确认 hostname 的 worker-domain 记录属本 Worker（所有权 pre-check）再 DELETE；
    *  记录不存在/已移除 → ok（确认「本就不存在」才幂等）；所有权不符 → ok:false（拒绝误删他人服务域）。 */
-  ensureDetached(hostname: string, opts?: { domainId?: string }): Promise<{ ok: true } | { ok: false; error: string }>;
+  ensureDetached(
+    hostname: string,
+    opts?: { domainId?: string },
+  ): Promise<{ ok: true } | { ok: false; error: string; httpStatus?: 409 | 502 }>;
 }
 
 export interface DomainOrchestrationOutcome {
@@ -245,10 +248,12 @@ export async function attachDomain(
   const attached = await client.ensureAttached(row.hostname);
   if (!attached.ok) {
     // D1(attaching) 成功 + CF 失败 → 补偿 D1 语义：status=error + 明确文案（CF 未残留）。
+    // 业务冲突（如 CF 409/100117 既有 DNS 记录冲突、400/422 校验拒绝、无归属 Zone）透传 409，避免误报 502。
     const note = attached.error;
+    const httpStatus = attached.httpStatus ?? 502;
     await applyCfPatch(db, id, { status: "error", errNote: note });
-    await audit(db, id, "domain_attach", { ok: false, status: "error", error: note, httpStatus: 502 });
-    return { ok: false, id, hostname: row.hostname, status: "error", httpStatus: 502, error: note };
+    await audit(db, id, "domain_attach", { ok: false, status: "error", error: note, httpStatus });
+    return { ok: false, id, hostname: row.hostname, status: "error", httpStatus, error: note };
   }
 
   // CF 成功 → 落 D1 attached。
@@ -328,9 +333,10 @@ export async function detachDomain(
   const detached = await client.ensureDetached(row.hostname);
   if (!detached.ok) {
     const note = detached.error;
+    const httpStatus = detached.httpStatus ?? 502;
     await applyCfPatch(db, id, { status: "error", errNote: note });
-    await audit(db, id, "domain_detach", { ok: false, status: "error", error: note, httpStatus: 502 });
-    return { ok: false, id, hostname: row.hostname, status: "error", httpStatus: 502, error: note };
+    await audit(db, id, "domain_detach", { ok: false, status: "error", error: note, httpStatus });
+    return { ok: false, id, hostname: row.hostname, status: "error", httpStatus, error: note };
   }
 
   // CF 成功 → 落 D1 detached。
@@ -421,6 +427,8 @@ export function createCloudflareClient(env: Env): CloudflareClient {
   const headers = { Authorization: `Bearer ${token!}`, "Content-Type": "application/json" };
   // #679：所有 Cloudflare API 出站调用统一 8s 超时；超时返回可区分错误，写操作提示远端状态未知（不自动重试写入）。
   const cfSignal = () => AbortSignal.timeout(CF_API_TIMEOUT_MS);
+  const classifyHttpStatus = (status: number): 409 | 502 =>
+    status === 400 || status === 409 || status === 422 ? 409 : 502;
   const thrownText = (e: unknown, write = false): string => {
     if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
       return `Cloudflare API timeout after ${CF_API_TIMEOUT_MS}ms${write ? " (result unknown; verify remote state)" : ""}`;
@@ -438,7 +446,7 @@ export function createCloudflareClient(env: Env): CloudflareClient {
   // hostname → 归属 zone_id（列 zones，取最长后缀匹配；本仓多 Zone 场景）。
   const resolveZoneId = async (
     hostname: string,
-  ): Promise<{ ok: true; zoneId: string } | { ok: false; error: string }> => {
+  ): Promise<{ ok: true; zoneId: string } | { ok: false; error: string; httpStatus?: 409 | 502 }> => {
     try {
       const res = await fetch(`${base}/zones?per_page=100`, { headers, signal: cfSignal() });
       const body = (await res.json().catch(() => null)) as {
@@ -446,15 +454,15 @@ export function createCloudflareClient(env: Env): CloudflareClient {
         result?: { id: string; name: string }[];
         errors?: { message?: string; code?: number }[];
       } | null;
-      if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
+      if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status), httpStatus: 502 };
       const h = hostname.toLowerCase();
       const match = (body.result ?? [])
         .filter((z) => h === z.name.toLowerCase() || h.endsWith(`.${z.name.toLowerCase()}`))
         .sort((a, b) => b.name.length - a.name.length)[0];
-      if (!match) return { ok: false, error: `no owned Cloudflare zone for hostname '${hostname}'` };
+      if (!match) return { ok: false, error: `no owned Cloudflare zone for hostname '${hostname}'`, httpStatus: 409 };
       return { ok: true, zoneId: match.id };
     } catch (e) {
-      return { ok: false, error: thrownText(e) };
+      return { ok: false, error: thrownText(e), httpStatus: 502 };
     }
   };
 
@@ -482,7 +490,9 @@ export function createCloudflareClient(env: Env): CloudflareClient {
   return {
     ensureAttached: async (hostname) => {
       const zone = await resolveZoneId(hostname);
-      if (!zone.ok) return { ok: false, error: zone.error };
+      if (!zone.ok) {
+        return { ok: false, error: zone.error, ...(zone.httpStatus ? { httpStatus: zone.httpStatus } : {}) };
+      }
       try {
         // 真实契约（2026-11-16 实测）：attach = 集合级 PUT（body 含 hostname/service/zone_id/environment），
         // 返回 200 + 记录 id；POST 在该 API Token 认证方案下返回 405/10405。
@@ -502,26 +512,29 @@ export function createCloudflareClient(env: Env): CloudflareClient {
           result?: { id?: string; zone_id?: string; status?: string; hostname?: string };
           errors?: { message?: string; code?: number }[];
         } | null;
-        if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
+        if (!res.ok || !body?.success) {
+          return { ok: false, error: errorText(body, res.status), httpStatus: classifyHttpStatus(res.status) };
+        }
         return {
           ok: true,
           zoneId: body.result?.zone_id ?? zone.zoneId,
           domainId: body.result?.id ?? body.result?.hostname ?? hostname,
         };
       } catch (e) {
-        return { ok: false, error: thrownText(e, true) };
+        return { ok: false, error: thrownText(e, true), httpStatus: 502 };
       }
     },
     ensureDetached: async (hostname, opts) => {
       // ① List 确认存在性与所有权。
       const list = await listDomains();
-      if (!list.ok) return { ok: false, error: list.error };
+      if (!list.ok) return { ok: false, error: list.error, httpStatus: 502 };
       const rec = list.domains.find((d) => d.hostname === hostname);
       if (rec && rec.service && rec.service !== workerName) {
         // 所有权不符：拒绝误删他人服务域。
         return {
           ok: false,
           error: `refusing to detach '${hostname}': served by '${rec.service}', not '${workerName}'`,
+          httpStatus: 409,
         };
       }
       const idToDelete = rec?.id ?? opts?.domainId;
@@ -541,10 +554,12 @@ export function createCloudflareClient(env: Env): CloudflareClient {
           success?: boolean;
           errors?: { message?: string; code?: number }[];
         } | null;
-        if (!res.ok || !body?.success) return { ok: false, error: errorText(body, res.status) };
+        if (!res.ok || !body?.success) {
+          return { ok: false, error: errorText(body, res.status), httpStatus: classifyHttpStatus(res.status) };
+        }
         return { ok: true };
       } catch (e) {
-        return { ok: false, error: thrownText(e, true) };
+        return { ok: false, error: thrownText(e, true), httpStatus: 502 };
       }
     },
   };
