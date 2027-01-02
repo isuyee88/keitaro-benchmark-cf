@@ -20,14 +20,17 @@ import { prepareDeliveryEntry, type DeliveryRuntimeResult } from "../../lib/land
 import { readTrustedCapture } from "../../lib/progression-capture";
 import { independentVisitorBinding } from "../../lib/independent-visitor-binding";
 import { visitorShardName } from "../../lib/click-flow-select";
-import { buildFirstPartyClickCookie } from "../../lib/attribution-extractor";
-import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
-import { visitorCookie, type VisitorBundleStub } from "../../lib/visitor-binding";
+import type { VisitorBundleStub } from "../../lib/visitor-binding";
 import { decimalClickCost } from "../../lib/runtime-outbound";
 import { INBOUND_PARAMETER_KEYS } from "../../../shared/flow-filters";
 import { clickPhaseSegments, timedClickPhase as timed } from "../../lib/click-telemetry";
-import { injectLandingTelemetryResponse } from "../../lib/landing-telemetry-hook";
 import { captureClickObservation, captureFailedDeliveryParents, loadCurrentParentCampaignIds } from "./context-capture";
+import {
+  appendV2CookiesAndTiming,
+  maybeInjectV2LandingTelemetry,
+  type PreparedV2Entry,
+  type V2CookieBinding,
+} from "./delivery-v2-headers";
 import type { ClickDecisionContext, ClickDecisionInfo, FlowSelectionResult, RuntimeSettings } from "./types";
 
 const IMMUTABLE_FLOW_TTL_SEC = 30 * 86_400;
@@ -46,9 +49,6 @@ export type StreamUniqueBitFn = (campaignId: string, flowId: string | null | und
 type LoadedFlowVersion = NonNullable<
   Awaited<ReturnType<typeof loadFlowRuntimeVersion | typeof loadFlowDeliveryVersion>>
 >;
-
-type PreparedV2Entry =
-  { kind: "v2"; result: DeliveryRuntimeResult } | { kind: "legacy"; result: IndependentRuntimeResult };
 
 async function loadV2OrLegacyVersion(
   ctx: ClickDecisionContext,
@@ -206,36 +206,6 @@ function writeV2ClickRow(
   });
 }
 
-type V2TargetBinding = Awaited<ReturnType<typeof resolveV2TargetBinding>>;
-
-function appendV2CookiesAndTiming(
-  ctx: ClickDecisionContext,
-  runtime: RuntimeSettings,
-  selectedFlow: FlowConfig,
-  binding: V2TargetBinding,
-  finalCookies: boolean,
-  workerMsV2: number,
-): void {
-  const { state, clickId, privacyCollectionAllowed, uniqueness } = ctx;
-  const { c } = state;
-  if (binding.browser && binding.targetBinding && finalCookies && privacyCollectionAllowed) {
-    c.header("Set-Cookie", visitorCookie(binding.browser.token), { append: true });
-  }
-  const hasUnique = Boolean(uniqueness.uniqueStub) || zeroDoHotPathEnabled(state.env);
-  if (
-    runtime.main.trackingCookies &&
-    hasUnique &&
-    selectedFlow.collectClicks !== false &&
-    finalCookies &&
-    privacyCollectionAllowed
-  ) {
-    const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
-    if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
-    c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
-  }
-  c.header("Server-Timing", `worker;dur=${workerMsV2.toFixed(1)}`);
-}
-
 async function emitV2SuccessSideEffects(
   ctx: ClickDecisionContext,
   runtime: RuntimeSettings,
@@ -245,7 +215,7 @@ async function emitV2SuccessSideEffects(
   observedParents: readonly FlowSelectionResult[],
   prepared: PreparedV2Entry,
   result: Extract<DeliveryRuntimeResult | IndependentRuntimeResult, { ok: true }>,
-  binding: V2TargetBinding,
+  binding: V2CookieBinding,
   routeReadyMs: number,
   entryCost: number,
   globalUniqueBit: number,
@@ -322,34 +292,6 @@ async function prepareEntryForVersion(
           prepareIndependentEntry(env, { ...deliveryInput, version }),
         ),
       };
-}
-
-async function maybeInjectV2LandingTelemetry(
-  ctx: ClickDecisionContext,
-  payload: Ct3TokenPayload,
-  selectedFlow: FlowConfig,
-  prepared: PreparedV2Entry,
-): Promise<Response> {
-  if (!prepared.result.ok) throw new Error("unreachable");
-  const finalObserve = prepared.kind !== "v2" || prepared.result.deliveryControls?.observe === true;
-  const result = prepared.result;
-  const shouldInject =
-    Boolean(result.landingId) &&
-    !result.url &&
-    !ctx.state.options.dryRun &&
-    ctx.privacyCollectionAllowed &&
-    ctx.uniqueness.canCollectClick &&
-    selectedFlow.collectClicks !== false &&
-    finalObserve;
-  if (!shouldInject) return result.response;
-  const { sub_id_1: subId1, sub_id_2: subId2 } = ctx.normalizedInput.canonical;
-  return injectLandingTelemetryResponse(result.response, {
-    secret: ctx.state.env.TELEMETRY_SIGNING_SECRET,
-    clickId: ctx.clickId,
-    campaignId: payload.campaignId,
-    sourceId: ctx.sourceId,
-    siteIdFields: { subId1, subId2, source: ctx.sourceId },
-  });
 }
 
 /** Executes version 2 or independent landing/offer flow delivery. */
