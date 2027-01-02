@@ -2,8 +2,9 @@ import { useTranslation } from "react-i18next";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
 import { deltaText, type Delta } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
-import { fmtInt, fmtMetricMoney, fmtPct } from "../lib/report";
+import { fmtInt, fmtMetricMoney, fmtPct, type TimeSeriesPoint } from "../lib/report";
 import type { Summary } from "../lib/stats";
+import { KpiSparkline } from "./KpiSparkline";
 import { KpiStatCard, type KpiTone, type MetricTrendPolarity } from "./ui-blocks/barrel";
 
 export interface KpiDef {
@@ -78,15 +79,40 @@ function KpiMixedNote({ currencies }: { currencies: string[] }) {
   );
 }
 
+function extractSparklineValues(key: string, rows: readonly TimeSeriesPoint[] | undefined): number[] {
+  if (!rows || rows.length < 2) return [];
+  switch (key) {
+    case "clicks":
+      return rows.map((r) => r.clicks);
+    case "uniques":
+      return rows.map((r) => r.uniques);
+    case "conversions":
+      return rows.map((r) => r.conversions);
+    case "cost":
+      return rows.map((r) => r.cost);
+    case "revenue":
+      return rows.map((r) => r.revenue);
+    case "profit":
+      return rows.map((r) => r.profit);
+    case "roi":
+      return rows.map((r) => r.roi);
+    default:
+      return [];
+  }
+}
+
 export default function KpiCards({
   summary,
   hidden = [],
   deltas = [],
+  seriesRows,
 }: {
   summary?: Summary;
   hidden?: string[];
   /** #51 对比区间差值（与 DASHBOARD_KPIS 同 key 对齐）；空 = 不显示差值行。 */
   deltas?: Delta[];
+  /** #1956 PR-4 可选时间序列点，用于在 KPI 卡片底部渲染零依赖 SVG 趋势迷你图。 */
+  seriesRows?: readonly TimeSeriesPoint[];
 }) {
   const { t } = useTranslation();
   useDisplayCurrency();
@@ -112,6 +138,7 @@ export default function KpiCards({
           const text = d ? deltaText(d) : "";
           const polarity = KPI_POLARITY[k.key] ?? "neutral";
           const deltaTone = kpiDeltaTone(d, polarity);
+          const sparkValues = extractSparklineValues(k.key, seriesRows);
           return (
             <KpiStatCard
               key={k.key}
@@ -127,7 +154,11 @@ export default function KpiCards({
               polarity={polarity}
               deltaText={text || undefined}
               deltaTone={deltaTone}
-            />
+            >
+              {sparkValues.length >= 2 ? (
+                <KpiSparkline values={sparkValues} color={palette[i]} testId={`kpi-sparkline-${k.key}`} />
+              ) : null}
+            </KpiStatCard>
           );
         })}
       </div>

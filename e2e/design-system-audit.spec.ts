@@ -1,5 +1,5 @@
-// #881 Phase 4：gstack-design-review & impeccable-critique 自动化回归门禁。
-// 覆盖 390×844 移动端与 1280×800 桌面端的零横向溢出、流式标题等比缩放与无障碍主操作可达性。
+// #881 Phase 4 & #1956 PR-4：gstack-design-review & impeccable-critique 自动化回归门禁。
+// 覆盖 320/375/390/640/1280 视口的零横向溢出、流式标题等比缩放与 TcDataTable 统一页面。
 import { expect, test } from "@playwright/test";
 import { mockBrandingApi, mockDashboardApi, mockEntityApi, mockSettingsApi } from "./helpers";
 
@@ -7,6 +7,7 @@ const ROUTES = [
   { path: "/", title: "Dashboard" },
   { path: "/campaigns", title: "Campaigns" },
   { path: "/offers", title: "Offers" },
+  { path: "/users", title: "Users" },
   { path: "/reports/clicks", title: "Clicks log" },
   { path: "/trends", title: "Trends" },
 ];
@@ -27,8 +28,14 @@ for (const vp of [
     await mockEntityApi(page);
     await mockSettingsApi(page);
     await mockBrandingApi(page);
+    await page.route("**/api/admin/auth/me**", (r) =>
+      r.fulfill({ json: { ok: true, sub: "admin", role: "administrator", iat: 1, exp: 9999999999 } }),
+    );
     await page.route("**/api/admin/clicks**", (r) =>
       r.fulfill({ json: { ok: true, rows: [], has_more: false, next_before: null } }),
+    );
+    await page.route("**/api/admin/users**", (r) =>
+      r.fulfill({ json: { ok: true, users: [], environmentAdmin: null } }),
     );
 
     for (const route of ROUTES) {
