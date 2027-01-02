@@ -61,12 +61,12 @@ export function buildProgressionOfferClicksQuery(
     params.campaignId = opts.campaignId;
   }
   return {
-    query: `SELECT blob7 AS offerId,
-  SUM(double1) AS clicks
+    query: `SELECT blob7 AS progOfferId,
+  SUM(double1) AS offerCtaClicks
 FROM events.analyticsEngine."${PROGRESSION_DATASETS[role]}"
 WHERE ${where.join("\n  AND ")}
 GROUP BY blob7
-ORDER BY clicks DESC, blob7
+ORDER BY offerCtaClicks DESC, blob7
 LIMIT ${PROGRESSION_OFFER_MAX_GROUPS}`,
     params,
   };
@@ -77,8 +77,8 @@ export function decodeProgressionOfferClicks(value: unknown): Map<string, number
   if (!record(value) || !Array.isArray(value.data)) return out;
   for (const raw of value.data) {
     if (!record(raw)) continue;
-    const offerId = raw.offerId == null ? "" : String(raw.offerId).trim();
-    const clicks = numeric(raw.clicks);
+    const offerId = raw.progOfferId == null ? "" : String(raw.progOfferId).trim();
+    const clicks = numeric(raw.offerCtaClicks);
     if (!offerId || clicks === null || clicks <= 0) continue;
     out.set(offerId, (out.get(offerId) ?? 0) + Math.round(clicks));
   }

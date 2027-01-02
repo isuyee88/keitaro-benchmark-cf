@@ -44,13 +44,14 @@ describe("progression-offer-clicks", () => {
     });
   });
 
-  it("decodes valid offer rows and ignores empty/invalid entries", () => {
+  it("decodes valid offer rows and ignores empty/invalid/click-AE entries", () => {
     const map = decodeProgressionOfferClicks({
       data: [
-        { offerId: "167", clicks: 12 },
-        { offerId: "169", clicks: "5" },
-        { offerId: "", clicks: 3 },
-        { offerId: "164", clicks: 0 },
+        { progOfferId: "167", offerCtaClicks: 12 },
+        { progOfferId: "169", offerCtaClicks: "5" },
+        { progOfferId: "", offerCtaClicks: 3 },
+        { progOfferId: "164", offerCtaClicks: 0 },
+        { offerId: "offer-1", clicks: "100" },
       ],
     });
     expect([...map.entries()]).toEqual([
