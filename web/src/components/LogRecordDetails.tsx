@@ -1,9 +1,9 @@
 /**
  * @module web/src/components/LogRecordDetails
- * Right-side detail drawer for click and conversion log records with grouped fields and one-click copy.
+ * Right-side detail drawer for click and conversion log records with grouped fields, Raw JSON inspector, and one-click copy.
  */
-import { useId, useState, type ReactNode } from "react";
-import { Button } from "@mantine/core";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { Button, Code, Group, SegmentedControl } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import TcDetailDrawer from "./TcDetailDrawer";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
@@ -125,8 +125,40 @@ function MissingFields({
   );
 }
 
+function RawJsonInspector({
+  jsonText,
+  copied,
+  onCopyJson,
+}: {
+  jsonText: string;
+  copied: boolean;
+  onCopyJson: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div data-testid="log-raw-json-panel" className="min-w-0">
+      <Group justify="flex-end" mb="xs">
+        <Button
+          type="button"
+          variant="default"
+          size="compact-xs"
+          data-testid="log-copy-raw-json"
+          onClick={() => void onCopyJson()}
+        >
+          {copied
+            ? t("common.copied", { defaultValue: "Copied" })
+            : t("logs.detail.copyJson", { defaultValue: "Copy JSON" })}
+        </Button>
+      </Group>
+      <Code block className="max-h-[65vh] overflow-auto text-xs leading-relaxed">
+        {jsonText}
+      </Code>
+    </div>
+  );
+}
+
 /**
- * Displays a right-side drawer with grouped log record details, timezone context, and copyable identifiers.
+ * Displays a right-side drawer with grouped log record details, Raw JSON view, timezone context, and copyable identifiers.
  */
 export default function LogRecordDetails({
   title,
@@ -141,53 +173,93 @@ export default function LogRecordDetails({
 }) {
   const { t } = useTranslation();
   const fieldText = useFieldText();
+  const [viewMode, setViewMode] = useState<"formatted" | "json">("formatted");
   const [copyStatus, setCopyStatus] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const zoneLabel = utcOffsetLabel(useDisplayTimezone()) ?? "UTC";
-  async function copy(field: LogDetailField) {
+
+  const rawJsonText = useMemo(() => {
+    const payload: Record<string, string | null> = {};
+    for (const f of fields) {
+      payload[f.key] = f.state === "available" ? f.value : null;
+    }
+    return JSON.stringify(payload, null, 2);
+  }, [fields]);
+
+  async function copyText(key: string, label: string, text: string) {
     try {
-      await navigator.clipboard.writeText(field.value);
-      setCopyStatus(t("logs.detail.copiedField", { label: field.label, defaultValue: `Copied ${field.label}.` }));
-      setCopiedKey(field.key);
-      window.setTimeout(() => setCopiedKey((cur) => (cur === field.key ? null : cur)), 1600);
+      await navigator.clipboard.writeText(text);
+      setCopyStatus(t("logs.detail.copiedField", { label, defaultValue: `Copied ${label}.` }));
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1600);
     } catch {
       setCopyStatus(
         t("logs.detail.copyFailed", {
-          label: field.label,
-          defaultValue: `Could not copy ${field.label}. Select the value and copy it manually.`,
+          label,
+          defaultValue: `Could not copy ${label}. Select the value and copy it manually.`,
         }),
       );
     }
   }
+
   const available = fields.filter((field) => field.state === "available");
   const missing = fields.filter((field) => field.state !== "available");
   const context = fields.find((field) => field.key === "contextState");
+
   return (
     <TcDetailDrawer title={title} onClose={onClose}>
-      <p className="mb-3 text-sm text-[var(--tc-text)]">
-        {t("logs.detail.reflect", { defaultValue: "Details reflect the displayed record." })}{" "}
-        {t("logs.detail.timesZone", { zone: zoneLabel, defaultValue: `Times are ${zoneLabel}.` })}
-      </p>
+      <Group justify="space-between" align="center" gap="xs" mb="sm" wrap="wrap">
+        <p className="text-sm text-[var(--tc-text)]">
+          {t("logs.detail.reflect", { defaultValue: "Details reflect the displayed record." })}{" "}
+          {t("logs.detail.timesZone", { zone: zoneLabel, defaultValue: `Times are ${zoneLabel}.` })}
+        </p>
+        <SegmentedControl
+          size="xs"
+          data-testid="log-detail-view-mode"
+          value={viewMode}
+          onChange={(v) => setViewMode(v === "json" ? "json" : "formatted")}
+          data={[
+            { value: "formatted", label: t("logs.detail.viewFormatted", { defaultValue: "Formatted" }) },
+            { value: "json", label: t("logs.detail.viewJson", { defaultValue: "Raw JSON" }) },
+          ]}
+        />
+      </Group>
       <p role="status" className={copyStatus ? "mb-2 text-sm text-[var(--tc-text)]" : "sr-only"}>
         {copyStatus}
       </p>
-      <div className="min-w-0">
-        {context && (
-          <p className="mb-3 rounded bg-[var(--tc-active)] p-3 text-sm">
-            {t("logs.detail.visitorContext", {
-              value: fieldText(context),
-              defaultValue: `Visitor context: ${fieldText(context)}.`,
-            })}
-          </p>
-        )}
-        {available.length > 0 ? (
-          <Groups fields={available} copiedKey={copiedKey} onCopy={copy} />
-        ) : (
-          <p>{t("logs.detail.noDetails", { defaultValue: "No captured details" })}</p>
-        )}
-        {children}
-        <MissingFields missing={missing} copiedKey={copiedKey} onCopy={copy} />
-      </div>
+      {viewMode === "json" ? (
+        <RawJsonInspector
+          jsonText={rawJsonText}
+          copied={copiedKey === "__raw_json"}
+          onCopyJson={() => copyText("__raw_json", "JSON", rawJsonText)}
+        />
+      ) : (
+        <div className="min-w-0">
+          {context && (
+            <p className="mb-3 rounded bg-[var(--tc-active)] p-3 text-sm">
+              {t("logs.detail.visitorContext", {
+                value: fieldText(context),
+                defaultValue: `Visitor context: ${fieldText(context)}.`,
+              })}
+            </p>
+          )}
+          {available.length > 0 ? (
+            <Groups
+              fields={available}
+              copiedKey={copiedKey}
+              onCopy={(field) => copyText(field.key, field.label, field.value)}
+            />
+          ) : (
+            <p>{t("logs.detail.noDetails", { defaultValue: "No captured details" })}</p>
+          )}
+          {children}
+          <MissingFields
+            missing={missing}
+            copiedKey={copiedKey}
+            onCopy={(field) => copyText(field.key, field.label, field.value)}
+          />
+        </div>
+      )}
     </TcDetailDrawer>
   );
 }

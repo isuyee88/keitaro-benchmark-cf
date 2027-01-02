@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { CHART_SERIES, useChartTheme } from "../lib/chart-palette";
 import { deltaText, type Delta } from "../lib/comparison";
 import { useDisplayCurrency } from "../lib/display-currency";
-import { fmtInt, fmtMetricMoney, fmtPct } from "../lib/report";
+import { fmtInt, fmtMetricMoney, fmtPct, type TimeSeriesPoint } from "../lib/report";
 import type { Summary } from "../lib/stats";
 import { KpiStatCard, type KpiTone, type MetricTrendPolarity } from "./ui-blocks/barrel";
 
@@ -52,6 +52,16 @@ function kpiDeltaTone(delta: Delta | undefined, polarity: MetricTrendPolarity): 
   return isUp ? "negative" : "positive";
 }
 
+function extractSparkline(points: readonly TimeSeriesPoint[] | undefined, key: string): number[] | undefined {
+  if (!points || points.length < 2) return undefined;
+  const values: number[] = [];
+  for (const pt of points) {
+    const raw = (pt as unknown as Record<string, unknown>)[key];
+    if (typeof raw === "number" && Number.isFinite(raw)) values.push(raw);
+  }
+  return values.length >= 2 ? values : undefined;
+}
+
 const EMPTY_SUMMARY: Summary = {
   since: "",
   clicks: 0,
@@ -82,11 +92,14 @@ export default function KpiCards({
   summary,
   hidden = [],
   deltas = [],
+  seriesPoints,
 }: {
   summary?: Summary;
   hidden?: string[];
   /** #51 对比区间差值（与 DASHBOARD_KPIS 同 key 对齐）；空 = 不显示差值行。 */
   deltas?: Delta[];
+  /** Optional time-series points reused from the main chart for inline KPI sparklines (#1956). */
+  seriesPoints?: readonly TimeSeriesPoint[];
 }) {
   const { t } = useTranslation();
   useDisplayCurrency();
@@ -121,6 +134,7 @@ export default function KpiCards({
               // #346：多币种混算时在金额卡片上给出原生 tooltip 说明口径。
               title={mixedTitle}
               accentColor={palette[i]}
+              sparklineData={extractSparkline(seriesPoints, k.key)}
               label={t(`kpi.${k.key}`, { defaultValue: k.label })}
               value={k.value(s)}
               valueTone={kpiValueTone(k.key, s)}

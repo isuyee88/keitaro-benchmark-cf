@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from "react";
 import { Badge, Group, Progress, Stack, Text } from "@mantine/core";
+import { buildMonotonePath } from "../../lib/chart-model";
 import { evaluateKpiDelta, formatKpiStatValue, type MetricTrendPolarity } from "./kpiStat";
 
 /** Semantic tone for delta text, value text and status badges. */
@@ -52,6 +53,8 @@ export interface KpiStatCardProps {
   title?: string;
   /** Keeps the Dashboard series colour bar at the top edge of the tile. */
   accentColor?: string;
+  /** Optional inline trend sparkline values rendered below the metric value. */
+  sparklineData?: readonly number[];
   testId?: string;
   valueTestId?: string;
   deltaTestId?: string;
@@ -77,6 +80,34 @@ function progressToneColor(tone: KpiTone, polarity: MetricTrendPolarity): string
   return "var(--tc-primary)";
 }
 
+function KpiSparkline({ data, color }: { data?: readonly number[]; color?: string }) {
+  if (!data || data.length < 2) return null;
+  const finite = data.filter((v) => Number.isFinite(v));
+  if (finite.length < 2) return null;
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  const span = max - min;
+  const width = 96;
+  const height = 18;
+  const pad = 2;
+  const coords = finite.map((val, idx) => ({
+    x: pad + (idx / (finite.length - 1)) * (width - pad * 2),
+    y: span === 0 ? height / 2 : height - pad - ((val - min) / span) * (height - pad * 2),
+  }));
+  const d = buildMonotonePath(coords);
+  const stroke = color ?? "var(--tc-primary)";
+  return (
+    <svg
+      aria-hidden="true"
+      data-testid="kpi-sparkline"
+      viewBox={`0 0 ${width} ${height}`}
+      className="mt-1 h-[18px] w-[96px] overflow-visible opacity-85"
+    >
+      <path d={d} fill="none" stroke={stroke} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 const COMPACT_ROOT_CLASS =
   "relative flex min-h-[56px] min-w-[136px] flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-[var(--tc-border)] bg-[var(--tc-surface)] px-2.5 py-1.5 text-[var(--tc-text)]";
 const CARD_ROOT_CLASS =
@@ -90,6 +121,8 @@ function CompactBody({
   valueTone,
   valueTestId,
   deltaTestId,
+  sparklineData,
+  sparklineColor,
 }: {
   label: string;
   formattedValue: string;
@@ -98,6 +131,8 @@ function CompactBody({
   valueTone?: KpiTone;
   valueTestId?: string;
   deltaTestId?: string;
+  sparklineData?: readonly number[];
+  sparklineColor?: string;
 }) {
   const valueClass = valueTone ? TONE_TEXT_CLASS[valueTone] : "text-[var(--tc-text)]";
   return (
@@ -117,6 +152,7 @@ function CompactBody({
           {shownDelta}
         </span>
       ) : null}
+      <KpiSparkline data={sparklineData} color={sparklineColor} />
     </>
   );
 }
@@ -192,6 +228,8 @@ function CardBody({
   progress,
   valueTestId,
   deltaTestId,
+  sparklineData,
+  sparklineColor,
   children,
 }: {
   label: string;
@@ -206,6 +244,8 @@ function CardBody({
   progress?: { value: number; label?: string } | null;
   valueTestId?: string;
   deltaTestId?: string;
+  sparklineData?: readonly number[];
+  sparklineColor?: string;
   children?: ReactNode;
 }) {
   const clampedProgress = progress ? Math.max(0, Math.min(100, progress.value)) : null;
@@ -221,6 +261,7 @@ function CardBody({
         valueTestId={valueTestId}
         deltaTestId={deltaTestId}
       />
+      <KpiSparkline data={sparklineData} color={sparklineColor} />
       {clampedProgress !== null && progress ? (
         <div className="space-y-1">
           {progress.label ? (
@@ -271,6 +312,7 @@ export function KpiStatCard({
   hint,
   title,
   accentColor,
+  sparklineData,
   testId,
   valueTestId,
   deltaTestId,
@@ -285,6 +327,12 @@ export function KpiStatCard({
   const shownDelta = deltaText ?? evaluated?.deltaText ?? null;
   const tone = deltaTone ?? (evaluated ? outcomeTone(evaluated.isPositiveOutcome) : "neutral");
   const rootClass = `${compact ? COMPACT_ROOT_CLASS : CARD_ROOT_CLASS} ${className ?? ""}`.trim();
+  const sparklineColor =
+    valueTone === "positive"
+      ? "var(--tc-pos)"
+      : valueTone === "negative"
+        ? "var(--tc-neg)"
+        : accentColor;
 
   return (
     <article data-testid={testId} data-polarity={polarity} data-outcome={tone} title={title} className={rootClass}>
@@ -304,6 +352,8 @@ export function KpiStatCard({
           valueTone={valueTone}
           valueTestId={valueTestId}
           deltaTestId={deltaTestId}
+          sparklineData={sparklineData}
+          sparklineColor={sparklineColor}
         />
       ) : (
         <CardBody
@@ -319,6 +369,8 @@ export function KpiStatCard({
           progress={progress}
           valueTestId={valueTestId}
           deltaTestId={deltaTestId}
+          sparklineData={sparklineData}
+          sparklineColor={sparklineColor}
         >
           {children}
         </CardBody>

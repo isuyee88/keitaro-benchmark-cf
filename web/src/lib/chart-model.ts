@@ -7,6 +7,8 @@ import { finiteChartValue, formatChartTooltipValue } from "./chart-tooltip";
 import type { ResolvedTheme } from "./theme";
 import { isReportMetricAvailable } from "../../../shared/report-capabilities";
 
+export const DEFAULT_MAX_CHART_POINTS = 280;
+
 export const CHART_SERIES_DEFS = [
   { key: "clicks", label: "Clicks" },
   { key: "uniques", label: "UC (campaign)" },
@@ -56,6 +58,7 @@ export interface DashboardChartModelInput {
   groupSeries?: GroupSeriesInput[];
   groupMetricKey?: ChartSeriesKey;
   selectedMetric?: ChartSeriesKey | "all";
+  maxPoints?: number;
 }
 
 export interface ChartSeriesDescriptor {
@@ -87,6 +90,69 @@ export interface DashboardChartModel {
   rightTicks: readonly number[];
   groupMode: boolean;
   groupMetricKey?: ChartSeriesKey;
+  downsampled?: boolean;
+  originalPointCount?: number;
+}
+
+function rowEnvelopeY(row: ChartDataRow): number {
+  let peak = 0;
+  for (const val of Object.values(row.values)) {
+    if (typeof val === "number" && Number.isFinite(val)) {
+      const mag = Math.abs(val);
+      if (mag > peak) peak = mag;
+    }
+  }
+  return peak;
+}
+
+/**
+ * Largest-Triangle-Three-Buckets (LTTB) downsampling for SVG chart rows (#1956).
+ * Preserves first/last points and visually salient peaks while capping SVG DOM nodes.
+ */
+export function downsampleChartRows(
+  rows: readonly ChartDataRow[],
+  maxPoints: number = DEFAULT_MAX_CHART_POINTS,
+): ChartDataRow[] {
+  const n = rows.length;
+  if (maxPoints < 3 || n <= maxPoints) return [...rows];
+
+  const sampled: ChartDataRow[] = [rows[0]];
+  const bucketSize = (n - 2) / (maxPoints - 2);
+  let a = 0;
+
+  for (let i = 0; i < maxPoints - 2; i++) {
+    const avgStart = Math.floor((i + 1) * bucketSize) + 1;
+    const avgEnd = Math.min(Math.floor((i + 2) * bucketSize) + 1, n);
+    let avgX = 0;
+    let avgY = 0;
+    const avgLen = Math.max(1, avgEnd - avgStart);
+    for (let j = avgStart; j < avgEnd; j++) {
+      avgX += j;
+      avgY += rowEnvelopeY(rows[j]);
+    }
+    avgX /= avgLen;
+    avgY /= avgLen;
+
+    const rangeOffs = Math.floor(i * bucketSize) + 1;
+    const rangeTo = Math.min(Math.floor((i + 1) * bucketSize) + 1, n - 1);
+    const pointAX = a;
+    const pointAY = rowEnvelopeY(rows[a]);
+
+    let maxArea = -1;
+    let nextA = rangeOffs;
+    for (let j = rangeOffs; j < rangeTo; j++) {
+      const area = Math.abs((pointAX - avgX) * (rowEnvelopeY(rows[j]) - pointAY) - (pointAX - j) * (avgY - pointAY));
+      if (area > maxArea) {
+        maxArea = area;
+        nextA = j;
+      }
+    }
+    sampled.push(rows[nextA]);
+    a = nextA;
+  }
+
+  sampled.push(rows[n - 1]);
+  return sampled;
 }
 
 /** #498 分组模式：单个指标（tooltip 口径由 baseMetric 决定）跨维度值对比。 */
@@ -236,10 +302,15 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
   const conversionsAvailable = input.conversionsAvailable ?? true;
   const palette = CHART_SERIES[input.theme];
   const chrome = CHART_CHROME[input.theme];
+  const maxPoints = input.maxPoints ?? DEFAULT_MAX_CHART_POINTS;
   const groupMode = input.groupSeries !== undefined && input.groupMetricKey !== undefined;
 
   if (groupMode) {
-    const { rows, plotSeries, hasNegative } = buildGroupModelData(
+    const {
+      rows: rawRows,
+      plotSeries,
+      hasNegative,
+    } = buildGroupModelData(
       input.groupSeries!,
       input.groupMetricKey!,
       input.bucket,
@@ -247,6 +318,8 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
       input.sinceIso,
       input.untilIso,
     );
+    const downsampled = rawRows.length > maxPoints;
+    const rows = downsampled ? downsampleChartRows(rawRows, maxPoints) : rawRows;
     return {
       rows,
       plotSeries,
@@ -260,6 +333,8 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
       rightTicks: [-1, -0.5, 0, 0.5, 1],
       groupMode: true,
       groupMetricKey: input.groupMetricKey,
+      downsampled,
+      originalPointCount: rawRows.length,
     };
   }
 
@@ -279,7 +354,7 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
   const max = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(filled, s.key)]));
   const compareMax = Object.fromEntries(series.map((s) => [s.key, seriesMaxAbs(comparison, s.key)]));
   const hasNegative = series.some((s) => filled.some((p) => (finiteChartValue(p[s.key]) ?? 0) < 0));
-  const rows = filled.map((p, index) =>
+  const rawRows = filled.map((p, index) =>
     buildStandardRow(
       p,
       comparison[index],
@@ -290,6 +365,8 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
       conversionsAvailable && !singleMetric,
     ),
   );
+  const downsampled = rawRows.length > maxPoints;
+  const rows = downsampled ? downsampleChartRows(rawRows, maxPoints) : rawRows;
   const plotSeries = buildStandardSeriesDescriptors(series, palette, !!input.comparePoints, input.seriesLabels);
   const showRightAxis = conversionsAvailable && !singleMetric;
   const tooltipSeries: ChartSeriesDescriptor[] = showRightAxis
@@ -308,6 +385,8 @@ export function buildDashboardChartModel(input: DashboardChartModelInput): Dashb
     rightDomain: [-1, 1],
     rightTicks: [-1, -0.5, 0, 0.5, 1],
     groupMode: false,
+    downsampled,
+    originalPointCount: rawRows.length,
   };
 }
 
