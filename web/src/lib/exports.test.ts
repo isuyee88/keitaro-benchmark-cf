@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { apiFetch } from "./api";
+import { apiFetch, apiFetchRaw } from "./api";
 import { CSV_EXPORT_MAX_BYTES } from "./csv";
 import { queryClient } from "./query";
 import {
@@ -15,7 +15,7 @@ import {
   recordExport,
 } from "./exports";
 
-vi.mock("./api", () => ({ apiFetch: vi.fn() }));
+vi.mock("./api", () => ({ apiFetch: vi.fn(), apiFetchRaw: vi.fn() }));
 
 afterEach(() => {
   queryClient.clear();
@@ -200,20 +200,16 @@ it("encodes an export identifier before deleting its history record", async () =
 
 it("downloads the original CSV text with the current session and surfaces failed downloads", async () => {
   const original = "\uFEFFcurrency,date,name\r\nEUR,2026-11-10,报告\r\n";
-  const fetchMock = vi.fn().mockResolvedValue(new Response(original));
-  const storage = { getItem: vi.fn().mockReturnValue("session-token") };
-  vi.stubGlobal("fetch", fetchMock);
-  vi.stubGlobal("localStorage", storage);
+  vi.mocked(apiFetchRaw).mockResolvedValueOnce(new Response(original));
   await expect(fetchExportContent("old/report")).resolves.toBe(original);
-  expect(fetchMock).toHaveBeenCalledWith("/api/admin/exports/old%2Freport/download", {
-    headers: { accept: "text/csv", authorization: "Bearer session-token" },
+  expect(apiFetchRaw).toHaveBeenCalledWith("/api/admin/exports/old%2Freport/download", {
+    headers: { accept: "text/csv" },
   });
-  fetchMock.mockResolvedValue(new Response("currency\r\nEUR\r\n"));
+  vi.mocked(apiFetchRaw).mockResolvedValueOnce(new Response("currency\r\nEUR\r\n"));
   await expect(fetchExportContent("without-bom")).resolves.toBe("currency\r\nEUR\r\n");
-  storage.getItem.mockReturnValue(null);
-  fetchMock.mockResolvedValue(new Response("Download unavailable", { status: 503 }));
+  vi.mocked(apiFetchRaw).mockResolvedValueOnce(new Response("Download unavailable", { status: 503 }));
   await expect(fetchExportContent("1")).rejects.toThrow("Download unavailable");
-  expect(fetchMock).toHaveBeenLastCalledWith("/api/admin/exports/1/download", { headers: { accept: "text/csv" } });
+  expect(apiFetchRaw).toHaveBeenLastCalledWith("/api/admin/exports/1/download", { headers: { accept: "text/csv" } });
 });
 
 it("preserves UTF-8 CSV bytes and formats exported file sizes", async () => {

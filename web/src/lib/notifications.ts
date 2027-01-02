@@ -2,8 +2,7 @@
 // 纯函数（unread/标记/路由）可在 node 单测覆盖；fetchNotifications 是只读获取。
 // 未读语义：打开面板时把当前时刻写入 localStorage 标记，比标记新的条目为未读；
 // 服务端零写入（后端只 SELECT 现有信号表），满足验收「不引入新的写放大」。
-import { API_INVALID_RESPONSE_CODE, ApiError } from "./api";
-import { getToken } from "./auth";
+import { API_INVALID_RESPONSE_CODE, ApiError, apiFetch } from "./api";
 
 export type NotificationKind = "rollup" | "postback" | "domain" | "alarm";
 
@@ -113,43 +112,18 @@ function isAdminNotification(value: unknown): value is AdminNotification {
  * 失败统一由组件渲染「不可用」空态，不产出 console error。
  */
 export async function fetchNotifications(): Promise<AdminNotification[]> {
-  const token = getToken();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch(NOTIFICATIONS_PATH, {
-      headers: {
-        accept: "application/json",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      signal: controller.signal,
+    const response = await apiFetch<NotificationsResponse>(NOTIFICATIONS_PATH, {
+      skipAuthRedirect: true,
     });
-    const text = await res.text();
-    let parsed: unknown = null;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // 损坏 2xx 走下方协议错误，不把坏 JSON 当成功。
-      }
-    }
-    const envelope =
-      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as { ok?: boolean; error?: string })
-        : undefined;
-    if (!res.ok || envelope?.ok === false) {
-      throw new ApiError(envelope?.error ?? `HTTP ${res.status}`, res.status);
-    }
-    const response = parsed as NotificationsResponse;
     if (!response || !Array.isArray(response.items)) {
-      throw new ApiError("Invalid notifications response", res.status, API_INVALID_RESPONSE_CODE);
+      throw new ApiError("Invalid notifications response", 200, API_INVALID_RESPONSE_CODE);
     }
     return response.items.filter(isAdminNotification);
   } catch (e) {
-    if (e instanceof ApiError) throw e;
-    if (controller.signal.aborted) throw new ApiError("通知读取超时", 0, "timeout");
+    if (e instanceof ApiError && e.code === "timeout") {
+      throw new ApiError("通知读取超时", 0, "timeout");
+    }
     throw e;
-  } finally {
-    clearTimeout(timer);
   }
 }
