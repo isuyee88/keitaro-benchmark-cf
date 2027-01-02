@@ -7,6 +7,7 @@
 import type { Ct3TokenPayload } from "../../types";
 import type { CampaignConfig } from "../../lib/campaign-config";
 import type { FlowConfig } from "../../lib/flow-config";
+import { buildFirstPartyClickCookie } from "../../lib/attribution-extractor";
 import { createCt3 } from "../../lib/ct3";
 import { emitOutboundSubId } from "../../lib/outbound-subid";
 import type { CapacitySource } from "../../lib/offer-capacity-cache";
@@ -274,8 +275,11 @@ async function emitStandardSuccessAndCookies(
     requestUrl,
     { campaignId: payload.campaignId, offerId, landingId: resolvedLandingId },
   );
-  if (privacyCollectionAllowed)
+  if (privacyCollectionAllowed) {
+    const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: requestUrl.protocol === "https:" });
+    if (kcfCookie) state.c.header("Set-Cookie", kcfCookie, { append: true });
     state.c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
+  }
 }
 
 async function buildAndEmitStandardSuccess(
