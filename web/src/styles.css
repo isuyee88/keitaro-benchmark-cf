@@ -1,3 +1,4 @@
+@layer theme, base, mantine, mantine-datatable, components, utilities;
 @import "tailwindcss";
 
 /* #57/#58：dark: 变体绑定 data-theme（dark 与 dark-hc 两档；组件里既有 dark:* 类随主题开关生效，
@@ -423,8 +424,8 @@ textarea {
 }
 .tc-select {
   padding-right: 30px;
-  /* 覆盖组件内联 minHeight:32（FilterDialog 日期触发按钮）；移动端随 --control-h 升到 44px。 */
-  min-height: var(--control-h) !important;
+  /* 桌面保持紧凑，窄屏/粗指针随 --control-h 升到 44px。 */
+  min-height: var(--control-h);
 }
 .tc-seg {
   display: inline-flex;
@@ -802,9 +803,9 @@ textarea {
   overflow: auto;
 }
 
-/* ══ #1541 移动端触控热区与响应式布局 ══
+/* ══ #1541 / #1956 移动端触控热区与响应式布局 ══
    非分层 .tc-* 是控件尺寸的单一来源：桌面保持紧凑（项目 36px 下限，参考基线 36.8px），
-   窄屏 (<640px) 与粗指针统一 44px 命中区。组件里不再叠加会被静默覆盖的 h-[30px]/text-xs。 */
+   窄屏 (<=48em) 与粗指针统一 44px 命中区；纯窄屏布局规则单独限定在 max-width: 48em，避免平板横屏误触。 */
 .tc-entity-search-input {
   width: 200px;
 }
@@ -1013,7 +1014,7 @@ textarea {
   --pagination-control-size: 36px;
 }
 
-@media (max-width: 40em), (pointer: coarse) {
+@media (max-width: 48em), (pointer: coarse) {
   /* 主交互控件命中区 ≥44px（目标 44，最低不低于项目 36 / WCAG 2.2 AA 24）：
      通过 --control-h 统一抬高既有 .tc-* 规则（含内联 minHeight 的日期按钮）。 */
   :root {
@@ -1095,8 +1096,13 @@ textarea {
   .tc-pager .mantine-Input-input {
     min-height: 44px;
   }
-  .mantine-Checkbox-root {
-    --checkbox-size: 24px !important;
+  .mantine-Checkbox-root.mantine-Checkbox-root {
+    --checkbox-size: 24px;
+  }
+  .mantine-Checkbox-root .mantine-Checkbox-inner,
+  .mantine-Checkbox-root .mantine-Checkbox-input {
+    width: 24px;
+    height: 24px;
   }
   .mantine-Checkbox-body {
     min-height: 44px;
@@ -1111,28 +1117,28 @@ textarea {
   .tc-mantine-table {
     --mantine-datatable-selection-cell-width: 48px;
   }
-  .tc-mantine-table thead th {
-    padding-top: 4px !important;
-    padding-bottom: 4px !important;
+  .tc-mantine-table table thead th {
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
-  .tc-mantine-table tbody td {
+  .tc-mantine-table table tbody td {
     height: 48px;
-    padding-top: 2px !important;
-    padding-bottom: 2px !important;
+    padding-top: 2px;
+    padding-bottom: 2px;
   }
   .tc-mantine-table .mantine-datatable-row-selector-cell,
   .tc-mantine-table .mantine-datatable-header-selector-cell {
     padding-left: 0;
     padding-right: 0;
   }
-  .tc-log-table thead th {
-    padding-top: 4px !important;
-    padding-bottom: 4px !important;
+  .tc-log-table table thead th {
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
-  .tc-log-table tbody td {
+  .tc-log-table table tbody td {
     height: 44px;
-    padding-top: 2px !important;
-    padding-bottom: 2px !important;
+    padding-top: 2px;
+    padding-bottom: 2px;
   }
   .tc-log-table .tc-log-sort {
     min-height: 44px;
@@ -1145,6 +1151,36 @@ textarea {
     min-width: 44px;
     min-height: 44px;
   }
+  .tc-column-picker-row {
+    min-height: 44px;
+  }
+  .tc-column-picker-row > label {
+    min-height: 44px;
+    align-items: center;
+  }
+  .tc-column-picker-select-all {
+    min-height: 44px;
+  }
+  .tc-check-hit {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+  }
+  .tc-row-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  [data-testid="flows-filter-favourite"] label {
+    min-height: 44px;
+  }
+  [data-testid="flows-filter-favourite"] input[type="checkbox"] {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* #1956：纯窄屏（<=48em）布局堆叠规则，与 pointer: coarse 解耦，防止平板横屏被拉成 100% 单列堆叠。 */
+@media (max-width: 48em) {
   /* 日志/导出页头：搜索整行、工具栏可收缩；1280 单行、768 折叠为预期行数。 */
   .tc-log-toolbar {
     min-width: 0;
@@ -1180,36 +1216,10 @@ textarea {
   .tc-entity-date-label {
     max-width: 46vw;
   }
-  .tc-column-picker-row {
-    min-height: 44px;
-  }
-  .tc-column-picker-row > label {
-    min-height: 44px;
-    align-items: center;
-  }
-  .tc-column-picker-select-all {
-    min-height: 44px;
-  }
-  .tc-check-hit {
-    width: 24px;
-    height: 24px;
-    flex: 0 0 auto;
-  }
-  .tc-row-link {
-    min-height: 44px;
-    min-width: 44px;
-  }
-  [data-testid="flows-filter-favourite"] label {
-    min-height: 44px;
-  }
-  [data-testid="flows-filter-favourite"] input[type="checkbox"] {
-    width: 24px;
-    height: 24px;
-  }
 }
 
-/* #1854 A1：带鼠标/触控板的混合桌面（如触屏笔记本）保留列宽拖拽手柄；仅纯触屏或窄屏隐藏。 */
-@media (min-width: 40.0625em) and (hover: hover) {
+/* #1854 A1 / #1956：带鼠标/触控板的混合桌面（>48em）保留列宽拖拽手柄；仅纯触屏或窄屏隐藏。 */
+@media (min-width: 48.0625em) and (hover: hover) {
   .tc-col-resize {
     display: block;
   }

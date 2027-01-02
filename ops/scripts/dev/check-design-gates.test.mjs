@@ -147,3 +147,79 @@ test("CI 环境无法解析 base 时 fail-closed（不再静默跳过）", () =>
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+function diffFor(filePath, newFileLines) {
+  return [
+    `diff --git a/${filePath} b/${filePath}`,
+    `--- a/${filePath}`,
+    `+++ b/${filePath}`,
+    hunk(20),
+    ...newFileLines,
+  ].join("\n");
+}
+
+test("#1956 禁止业务 CSS 新增 !important，但豁免 prefers-reduced-motion 规则", () => {
+  const bad = scanAddedLines(diffFor("web/src/styles.css", ["+  padding-top: 4px !important;"]));
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].kind, "important");
+
+  const allowed = scanAddedLines(
+    diffFor("web/src/styles.css", [
+      "+    animation-duration: 0.01ms !important;",
+      "+    scroll-behavior: auto !important;",
+    ]),
+  );
+  assert.equal(allowed.length, 0);
+});
+
+test("#1956 禁止新增 40em / 40.0625em 断点漂移，放行 48em", () => {
+  const bad = scanAddedLines(
+    diffFor("web/src/styles.css", [
+      "+@media (max-width: 40em) {",
+      "+@media (min-width: 40.0625em) and (hover: hover) {",
+    ]),
+  );
+  assert.equal(bad.length, 2);
+  assert.ok(bad.every((v) => v.kind === "breakpoint"));
+
+  const ok = scanAddedLines(
+    diffFor("web/src/styles.css", [
+      "+@media (max-width: 48em) {",
+      "+@media (min-width: 48.0625em) and (hover: hover) {",
+    ]),
+  );
+  assert.equal(ok.length, 0);
+});
+
+test("#1956 禁止业务页新增裸 <Table> 或绕过 TcDataTable 的裸 <DataTable>", () => {
+  const bad = scanAddedLines(
+    diffFor("web/src/pages/Demo.tsx", ["+      <Table striped>", "+      <DataTable<Row> records={rows} />"]),
+  );
+  assert.deepEqual(
+    bad.map((v) => v.kind),
+    ["raw-table", "raw-datatable"],
+  );
+
+  const allowed = scanAddedLines(
+    diffFor("web/src/components/TcDataTable.tsx", ["+      <DataTable<T> records={rows} />"]),
+  );
+  assert.equal(allowed.length, 0);
+});
+
+test("#1956 禁止业务文件新增裸 fetch()，豁免 api/auth/bootstrap/rum 与单测", () => {
+  const bad = scanAddedLines(diffFor("web/src/lib/custom.ts", ['+  const res = await fetch("/api/foo");']));
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].kind, "raw-fetch");
+
+  const allowedAuth = scanAddedLines(diffFor("web/src/lib/auth.ts", ['+  const res = await fetch("/api/auth");']));
+  assert.equal(allowedAuth.length, 0);
+
+  const allowedMethod = scanAddedLines(
+    diffFor("web/src/lib/custom.ts", ["+  const res = await apiFetch('/api/foo');", "+  async fetch(id: string) {"]),
+  );
+  assert.equal(allowedMethod.length, 0);
+
+  const cssWildcard = scanAddedLines(diffFor("web/src/styles.css", ["+  * { color: red !important; }"]));
+  assert.equal(cssWildcard.length, 1);
+  assert.equal(cssWildcard[0].kind, "important");
+});

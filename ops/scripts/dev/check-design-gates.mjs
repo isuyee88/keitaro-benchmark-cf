@@ -1,7 +1,8 @@
-// check-design-gates.mjs —— #881 Phase 4 工程门禁：禁止「新增」手写控件类与手写全屏浮层。
+// check-design-gates.mjs —— #881 / #1956 工程门禁：禁止「净新增」手写控件类、手写全屏浮层、
+// 业务 CSS `!important`、40em 断点漂移、业务裸 `<Table>`/`<DataTable>` 与业务裸 `fetch()`。
 //
 // 只拦新增，不扫存量：本脚本只对 `git diff <base>...HEAD` 的**新增行**做正则检查，
-// 存量 `.tc-*` / `fixed inset-0` 不在本轮收敛范围（后续 Phase 收敛），避免一次全仓爆红。
+// 同文件删除同 token 可抵扣，避免修改既有行时误报。
 //
 // 检查模式（命中任一 → exit 1，阻止 merge）：
 //   1. 新增 `.tc-btn` / `.tc-select` / `.tc-input` / `.tc-modal` 类 token —— 手写控件，
@@ -23,10 +24,82 @@ import { basename } from "node:path";
 const TC_TOKEN = /(?<![\w-])tc-(?:btn|select|input|modal)(?![A-Za-z0-9])/g;
 // 手写全屏浮层：Tailwind `fixed inset-0`。
 const OVERLAY = /\bfixed\s+inset-0\b/g;
+// 业务 CSS `!important`（豁免 prefers-reduced-motion 的 0.01ms / auto 规则与注释）。
+const CSS_IMPORTANT = /!important\b/g;
+const REDUCED_MOTION_IMPORTANT =
+  /^\s*(?:animation-duration:\s*0\.01ms|animation-iteration-count:\s*1|transition-duration:\s*0\.01ms|scroll-behavior:\s*auto)\s*!important\s*;?\s*$/;
+// 断点漂移：统一使用 48em / 48.0625em，禁新增 40em / 40.0625em。
+const LEGACY_BREAKPOINT = /\b(?:max-width:\s*40em|min-width:\s*40\.0625em)\b/g;
+// 裸 Mantine <Table> 与绕过 TcDataTable 的裸 <DataTable>（强制统一走 TcDataTable 以保证 aria-sort/列宽）。
+const RAW_TABLE = /<Table(?:\s|>|$)/g;
+const RAW_DATATABLE = /<DataTable(?:<|\s|>|$)/g;
+// 业务裸 fetch()（强制统一走 apiFetch / apiFetchRaw）。
+const RAW_FETCH = /(?<![.\w$])fetch\s*\(/g;
+
+const TEST_FILE_RE = /\.(?:test|spec|stories)\.[tj]sx?$/;
+const RAW_DATATABLE_ALLOWLIST = new Set([
+  "web/src/components/TcDataTable.tsx",
+  "web/src/components/MantineLogTable.tsx",
+  "web/src/components/entity-list/EntityListTable.tsx",
+]);
+const RAW_FETCH_ALLOWLIST = new Set([
+  "web/src/lib/api.ts",
+  "web/src/lib/auth.ts",
+  "web/src/lib/bootstrap.ts",
+  "web/src/lib/rum.ts",
+]);
+
+function isCommentLine(content) {
+  return /^\s*(?:\/\/|\/\*|\*(?!\s*[{,:[])|\{\/\*)/.test(content);
+}
+
+function isFetchMethodDecl(content) {
+  return /\b(?:async\s+)?fetch\s*\([^)]*\)\s*(?::[^{=]+)?\{/.test(content);
+}
 
 const PATTERNS = [
   { re: TC_TOKEN, kind: "tc", msg: "新增手写控件类 token（#881 禁止，改用 Mantine/令牌体系）" },
   { re: OVERLAY, kind: "overlay", msg: "新增手写 `fixed inset-0` 全屏浮层（#881 禁止，改用 Mantine Modal/Drawer）" },
+  {
+    re: CSS_IMPORTANT,
+    kind: "important",
+    msg: "新增业务 CSS `!important`（#1956 禁止，请用 @layer 顺序或选择器权重替代）",
+    applies: (file, content) =>
+      file.endsWith(".css") && !isCommentLine(content) && !REDUCED_MOTION_IMPORTANT.test(content),
+  },
+  {
+    re: LEGACY_BREAKPOINT,
+    kind: "breakpoint",
+    msg: "新增 `40em`/`40.0625em` 断点漂移（#1956 统一使用 `48em`/`48.0625em`）",
+    applies: (file, content) => !TEST_FILE_RE.test(file) && !isCommentLine(content),
+  },
+  {
+    re: RAW_TABLE,
+    kind: "raw-table",
+    msg: "新增裸 `<Table>`（#1956 禁止，请统一使用 `TcDataTable` 或带汇总行的 `ReportGrid`）",
+    applies: (file, content) => file.endsWith(".tsx") && !TEST_FILE_RE.test(file) && !isCommentLine(content),
+  },
+  {
+    re: RAW_DATATABLE,
+    kind: "raw-datatable",
+    msg: "新增绕过 `TcDataTable` 的裸 `<DataTable>`（#1956 禁止，确保可排序表统一接入 `aria-sort` 语义）",
+    applies: (file, content) =>
+      file.endsWith(".tsx") &&
+      !TEST_FILE_RE.test(file) &&
+      !RAW_DATATABLE_ALLOWLIST.has(file) &&
+      !isCommentLine(content),
+  },
+  {
+    re: RAW_FETCH,
+    kind: "raw-fetch",
+    msg: "新增业务裸 `fetch()`（#1956 禁止，请统一走 `apiFetch` / `apiFetchRaw`）",
+    applies: (file, content) =>
+      /\.[tj]sx?$/.test(file) &&
+      !TEST_FILE_RE.test(file) &&
+      !RAW_FETCH_ALLOWLIST.has(file) &&
+      !isCommentLine(content) &&
+      !isFetchMethodDecl(content),
+  },
 ];
 
 /**
@@ -79,11 +152,13 @@ export function scanAddedLines(diffText) {
   const violations = [];
   const budget = collectRemovedTokens(diffText);
   for (const { file, line, content } of iterAddedLines(diffText)) {
-    for (const { re, kind, msg } of PATTERNS) {
+    for (const { re, kind, msg, applies } of PATTERNS) {
+      if (applies && !applies(file, content)) continue;
       re.lastIndex = 0;
       const hit = re.exec(content);
       if (hit) {
-        const key = `${file}\u0000${hit[0]}`;
+        const normalized = hit[0].replace(/\s+/g, "");
+        const key = `${file}\u0000${kind}\u0000${normalized}`;
         const remaining = budget.get(key) ?? 0;
         if (remaining > 0) {
           budget.set(key, remaining - 1);
@@ -108,11 +183,13 @@ function collectRemovedTokens(diffText) {
     if (line.startsWith("---") || line.startsWith("@@") || !file) continue;
     if (!line.startsWith("-")) continue;
     const content = line.slice(1);
-    for (const { re } of PATTERNS) {
+    for (const { re, kind, applies } of PATTERNS) {
+      if (applies && !applies(file, content)) continue;
       re.lastIndex = 0;
       const hit = re.exec(content);
       if (hit) {
-        const key = `${file}\u0000${hit[0]}`;
+        const normalized = hit[0].replace(/\s+/g, "");
+        const key = `${file}\u0000${kind}\u0000${normalized}`;
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
     }
@@ -181,15 +258,15 @@ function main() {
   }
   const violations = scanAddedLines(diff);
   if (violations.length > 0) {
-    console.error("[design-gates] #881 禁止新增的手写控件类 / 手写全屏浮层（存量不在本轮收敛）：");
+    console.error("[design-gates] #881/#1956 检测到禁止净新增的设计门禁违规（存量不在本轮收敛）：");
     for (const v of violations) {
       const at = v.line == null ? v.file : `${v.file}:${v.line}`;
       console.error(`  ${at}  命中「${v.token}」— ${v.msg}`);
     }
-    console.error("[design-gates] 请改用 Mantine（Button/Select/TextInput/Modal/Drawer）或统一令牌体系。");
+    console.error("[design-gates] 请改用 Mantine / TcDataTable / apiFetch / 48em 断点与 @layer 体系。");
     return 1;
   }
-  console.log("[design-gates] 无新增 .tc-* / fixed inset-0 → PASS");
+  console.log("[design-gates] 无净新增设计门禁违规 → PASS");
   return 0;
 }
 
