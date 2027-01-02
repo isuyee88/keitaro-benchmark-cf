@@ -5,6 +5,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { JsonViewer } from "./JsonViewer";
 import TcDetailDrawer from "./TcDetailDrawer";
 import { groupLogDetails, type LogDetailField } from "../lib/log-details";
 import { logCellText, logGroupLabel } from "../lib/log-columns";
@@ -125,6 +126,12 @@ function MissingFields({
   );
 }
 
+function buildRawLogPayload(fields: readonly LogDetailField[]): Record<string, string> {
+  return Object.fromEntries(
+    fields.map((field) => [field.key, field.state === "available" ? field.value : `[${field.state}]`]),
+  );
+}
+
 /**
  * Displays a right-side drawer with grouped log record details, timezone context, and copyable identifiers.
  */
@@ -162,6 +169,7 @@ export default function LogRecordDetails({
   const available = fields.filter((field) => field.state === "available");
   const missing = fields.filter((field) => field.state !== "available");
   const context = fields.find((field) => field.key === "contextState");
+  const rawPayload = buildRawLogPayload(fields);
   return (
     <TcDetailDrawer title={title} onClose={onClose}>
       <p className="mb-3 text-sm text-[var(--tc-text)]">
@@ -187,6 +195,15 @@ export default function LogRecordDetails({
         )}
         {children}
         <MissingFields missing={missing} copiedKey={copiedKey} onCopy={copy} />
+        <div className="mt-4">
+          <JsonViewer
+            value={rawPayload}
+            title={t("logs.detail.tabRawJson", { defaultValue: "Raw JSON" })}
+            defaultCollapsed
+            testId="log-detail-json-viewer"
+            maxHeight={420}
+          />
+        </div>
       </div>
     </TcDetailDrawer>
   );

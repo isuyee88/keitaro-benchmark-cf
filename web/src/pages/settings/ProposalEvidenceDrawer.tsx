@@ -1,5 +1,6 @@
 import { Badge, Button, Drawer, Group, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { JsonViewer } from "../../components/JsonViewer";
 
 export interface ProposalMetrics {
   clicks: number;
@@ -130,6 +131,13 @@ function ProposalEvidenceBody({ proposal, onClose }: { proposal: ProposalItem; o
       <Text size="xs" c="dimmed">
         Created: {proposal.createdAt}
       </Text>
+      <JsonViewer
+        value={proposal}
+        title={t("settings.proposals.rawEvidence", { defaultValue: "Raw Evidence JSON" })}
+        defaultCollapsed
+        testId="proposal-evidence-json"
+        maxHeight={300}
+      />
       <Group justify="flex-end" mt="sm">
         <Button variant="default" mih={36} onClick={onClose} data-testid="proposal-evidence-close">
           {t("common.close", { defaultValue: "Close" })}
