@@ -1,6 +1,6 @@
 /**
  * @module web/src/pages/placements/PlacementsTable
- * Table view for placement behavioral telemetry and per-row stop-loss actions.
+ * Table view for placement behavioral telemetry, micro-conversion/Pay-Per-Call funnel columns, and stop-loss actions.
  */
 import { Badge, Button, Group, Text } from "@mantine/core";
 import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
@@ -18,6 +18,10 @@ export interface PlacementsTableProps {
 
 function formatPct(num: number, denom: number): string {
   return denom > 0 ? `${((num / denom) * 100).toFixed(1)}%` : "—";
+}
+
+function formatOptionalCount(val: number | undefined): string {
+  return typeof val === "number" && Number.isFinite(val) ? String(val) : "—";
 }
 
 function formatDwell(totalMs: number, clicks: number): string {
@@ -109,6 +113,11 @@ function buildPlacementColumns({
       title: "Interactive",
       render: (item) => formatPct(item.interactiveVisitors, denomOf(item)),
     },
+    {
+      accessor: "engagedVisitors",
+      title: "Engaged%",
+      render: (item) => formatPct(item.engagedVisitors ?? item.scrollToOffer1Count, denomOf(item)),
+    },
     { accessor: "avgMaxScrollPct", title: "Avg Scroll", render: (item) => formatAvgScroll(item, denomOf(item)) },
     {
       accessor: "scrollToOffer1Count",
@@ -117,6 +126,8 @@ function buildPlacementColumns({
     },
     { accessor: "zoomVisitors", title: "Zoom", render: (item) => formatPct(item.zoomVisitors ?? 0, denomOf(item)) },
     { accessor: "lpClicks", title: "LP CTR", render: (item) => formatPct(item.lpClicks, denomOf(item)) },
+    { accessor: "callIntents", title: "Tel Clicks", render: (item) => formatOptionalCount(item.callIntents) },
+    { accessor: "qualifiedCalls", title: "Qualified Calls", render: (item) => formatOptionalCount(item.qualifiedCalls) },
     {
       accessor: "conversions",
       title: "Conv / Spend",
