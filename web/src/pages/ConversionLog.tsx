@@ -83,7 +83,10 @@ export default function ConversionLog() {
   };
   const urlCols = parseVisibleColsParam(params, ALL_CONVERSION_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
+    void navigate(
+      { search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash },
+      { flushSync: true },
+    );
   };
   return <ConversionLogView sort={sort} onSortChange={onSortChange} urlCols={urlCols} onColsChange={onColsChange} />;
 }
@@ -104,17 +107,10 @@ function ConversionLogView({
   const { t } = useTranslation();
   const [savedColumns] = useState(loadConversionColumns);
   const columnSource = urlCols?.join(",") ?? "";
-  const [columnState, setColumnState] = useState(() => ({
-    source: columnSource,
-    visible: urlCols?.length ? (urlCols as ConversionColumnKey[]) : savedColumns,
-  }));
-  if (columnState.source !== columnSource) {
-    setColumnState({
-      source: columnSource,
-      visible: urlCols?.length ? (urlCols as ConversionColumnKey[]) : savedColumns,
-    });
-  }
-  const visible = columnState.visible;
+  const visible = useMemo<ConversionColumnKey[]>(
+    () => (columnSource ? (columnSource.split(",") as ConversionColumnKey[]) : savedColumns),
+    [columnSource, savedColumns],
+  );
   const log = useLogQuery<ConversionCursor & { contextSnapshotIso?: string }>(
     "conversions",
     parseConversionCursor,
@@ -183,7 +179,6 @@ function ConversionLogView({
     const ordered = [...new Set(next)].filter((key) => ALL_CONVERSION_COLUMN_KEYS.includes(key));
     const finalCols: ConversionColumnKey[] = ordered.length > 0 ? ordered : ["createdAt"];
     columns.preserve();
-    setColumnState({ source: columnSource, visible: finalCols });
     saveConversionColumns(finalCols);
     onColsChange(finalCols);
   };
@@ -386,7 +381,6 @@ function ConversionLogView({
               onChange={changeColumns}
               onReorder={columns.reorder}
               onReset={() => {
-                setColumnState({ source: columnSource, visible: DEFAULT_CONVERSION_COLUMNS });
                 saveConversionColumns(DEFAULT_CONVERSION_COLUMNS);
                 onColsChange(DEFAULT_CONVERSION_COLUMNS);
                 columns.reset(DEFAULT_CONVERSION_COLUMNS);

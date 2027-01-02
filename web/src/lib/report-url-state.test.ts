@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { DIMS } from "./report";
@@ -199,5 +201,12 @@ describe("#170 visible-columns URL state", () => {
   });
   it("returns null when cols is absent", () => {
     expect(parseVisibleColsParam(new URLSearchParams("x=1"), KEYS)).toBeNull();
+  });
+  it("derives log page visible columns directly from URL with flushSync navigation", () => {
+    for (const page of ["ConversionLog.tsx", "ClickLog.tsx"]) {
+      const source = readFileSync(resolve(process.cwd(), "web/src/pages", page), "utf8");
+      expect(source).not.toContain("setColumnState");
+      expect(source).toMatch(/onColsChange[\s\S]*?flushSync:\s*true/);
+    }
   });
 });
