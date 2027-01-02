@@ -90,6 +90,7 @@ function CompactBody({
   valueTone,
   valueTestId,
   deltaTestId,
+  children,
 }: {
   label: string;
   formattedValue: string;
@@ -98,6 +99,7 @@ function CompactBody({
   valueTone?: KpiTone;
   valueTestId?: string;
   deltaTestId?: string;
+  children?: ReactNode;
 }) {
   const valueClass = valueTone ? TONE_TEXT_CLASS[valueTone] : "text-[var(--tc-text)]";
   return (
@@ -117,6 +119,7 @@ function CompactBody({
           {shownDelta}
         </span>
       ) : null}
+      {children}
     </>
   );
 }
@@ -304,7 +307,9 @@ export function KpiStatCard({
           valueTone={valueTone}
           valueTestId={valueTestId}
           deltaTestId={deltaTestId}
-        />
+        >
+          {children}
+        </CompactBody>
       ) : (
         <CardBody
           label={label}
