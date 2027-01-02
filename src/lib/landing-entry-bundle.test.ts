@@ -47,7 +47,7 @@ describe("src/lib/landing-entry-bundle", () => {
     const l1Store = new Map<string, Response>();
     const r2Store = new Map<string, string>();
     const putOpts: Array<Record<string, unknown> | undefined> = [];
-    let manifestVersion = "v-10";
+    const manifestVersion = "v-10";
     let manifestEpoch = "ep-1";
 
     vi.stubGlobal("caches", {
@@ -108,6 +108,7 @@ describe("src/lib/landing-entry-bundle", () => {
       captureEnabled: false,
       landings: {
         hash1: {
+          v: 1,
           landingId: "50",
           contentHash: "hash1",
           html: "<html><a href='{offer}'>Go</a></html>",
@@ -163,6 +164,7 @@ describe("src/lib/landing-entry-bundle", () => {
       independentMeta: {},
       landings: {
         big: {
+          v: 1,
           landingId: "50",
           contentHash: "big",
           html: "x".repeat(BUNDLE_MAX_BYTES + 4096),
