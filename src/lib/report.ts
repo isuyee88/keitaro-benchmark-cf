@@ -16,7 +16,7 @@ import type { PlacementBehaviorMetrics } from "./placement-behavior-report";
 import { BLOCKED_INDEX_EXCLUSION, CLICK_AE_DATASETS, clickAeTable, type ClickAeDataset } from "./ae-dataset";
 import { utcOffsetMs } from "./time";
 
-export interface ReportRow extends RumVitalsMetrics {
+export interface ReportRow extends RumVitalsMetrics, PlacementBehaviorMetrics {
   campaignId: string;
   offerId: string;
   flowId: string | null;
@@ -587,6 +587,14 @@ export function mapGroupRows(rows: Array<Record<string, unknown>>, dims: Groupin
       ...(r.epc == null ? {} : { epc: +r.epc || 0 }),
       ...(r.roi == null ? {} : { roi: +r.roi || 0 }),
       ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
+      ...(r.avgDwellMs == null ? {} : { avgDwellMs: Math.round(+r.avgDwellMs || 0) }),
+      ...(r.avgScrollPct == null ? {} : { avgScrollPct: +r.avgScrollPct || 0 }),
+      ...(r.scrollOffer1Rate == null ? {} : { scrollOffer1Rate: +r.scrollOffer1Rate || 0 }),
+      ...(r.interactiveRate == null ? {} : { interactiveRate: +r.interactiveRate || 0 }),
+      ...(r.lpClicks == null ? {} : { lpClicks: Math.round(+r.lpClicks || 0) }),
+      ...(r.lpCtr == null ? {} : { lpCtr: +r.lpCtr || 0 }),
+      ...(r.zoomRate == null ? {} : { zoomRate: +r.zoomRate || 0 }),
+      ...(r.behaviorSamples == null ? {} : { behaviorSamples: Math.round(+r.behaviorSamples || 0) }),
       ...pickRumVitals(r),
     };
   });
@@ -635,6 +643,14 @@ export function mapRows(rows: unknown[]): ReportRow[] {
     ...(r.revenueRejected == null ? {} : { revenueRejected: +r.revenueRejected || 0 }),
     ...(r.revenueTrash == null ? {} : { revenueTrash: +r.revenueTrash || 0 }),
     ...(r.ttbAvg == null ? {} : { ttbAvg: Math.round(+r.ttbAvg || 0) }),
+    ...(r.avgDwellMs == null ? {} : { avgDwellMs: Math.round(+r.avgDwellMs || 0) }),
+    ...(r.avgScrollPct == null ? {} : { avgScrollPct: +r.avgScrollPct || 0 }),
+    ...(r.scrollOffer1Rate == null ? {} : { scrollOffer1Rate: +r.scrollOffer1Rate || 0 }),
+    ...(r.interactiveRate == null ? {} : { interactiveRate: +r.interactiveRate || 0 }),
+    ...(r.lpClicks == null ? {} : { lpClicks: Math.round(+r.lpClicks || 0) }),
+    ...(r.lpCtr == null ? {} : { lpCtr: +r.lpCtr || 0 }),
+    ...(r.zoomRate == null ? {} : { zoomRate: +r.zoomRate || 0 }),
+    ...(r.behaviorSamples == null ? {} : { behaviorSamples: Math.round(+r.behaviorSamples || 0) }),
     ...(r.bucket == null ? {} : { bucket: String(r.bucket) }),
     ...pickRumVitals(r),
   }));

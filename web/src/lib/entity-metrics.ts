@@ -42,6 +42,13 @@ export function metricText(metric: MetricKey | undefined, stats: ReportRow | und
     case "lpCtr":
       // lpCtr 已是 100 * clicks/views 的百分比值（与 progression-report 同口径），直接带 % 展示。
       return stats.lpCtr == null ? "—" : `${fmtInt(stats.lpCtr)}%`;
+    case "avgScrollPct":
+    case "scrollOffer1Rate":
+    case "interactiveRate":
+      return stats[metric] == null ? "—" : fmtPct(stats[metric]);
+    case "avgDwellMs":
+      if (stats.avgDwellMs == null) return "—";
+      return stats.avgDwellMs >= 1000 ? `${(stats.avgDwellMs / 1000).toFixed(1)}s` : `${fmtInt(stats.avgDwellMs)}ms`;
     case "ttbAvg":
       return stats.ttbAvg == null ? "—" : fmtInt(stats.ttbAvg);
     case "ttfbP75":
@@ -124,6 +131,10 @@ export function totalsText(metric: MetricKey, all: ReportRow[]): string | null {
     case "clsP75":
     case "inpP75":
     case "fcpP75":
+    case "avgDwellMs":
+    case "avgScrollPct":
+    case "scrollOffer1Rate":
+    case "interactiveRate":
       return null; // 均值/分位指标不可求和；总行省略。
     case "rumSamples":
       return all.some((row) => row.rumSamples != null) ? fmtInt(sum("rumSamples")) : null;

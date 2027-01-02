@@ -35,10 +35,17 @@ export interface ReportRow {
   rumSamples?: number;
   /** Landing page views from progression AE (`#465`). */
   lpViews?: number;
-  /** Landing page clicks from progression AE (`#465`). */
+  /** Landing page clicks from progression AE (`#465`) or placement telemetry. */
   lpClicks?: number;
-  /** Landing page CTR (`#465`). */
+  /** Landing page CTR (`#465` or placement telemetry, 0..100). */
   lpCtr?: number;
+  /** Placement telemetry micro-conversion metrics (`placement_stats`). */
+  avgDwellMs?: number;
+  avgScrollPct?: number;
+  scrollOffer1Rate?: number;
+  interactiveRate?: number;
+  zoomRate?: number;
+  behaviorSamples?: number;
   /** Bot click count (`#491`). */
   bots?: number;
   /** Stream-level unique clicks (`#491`). */

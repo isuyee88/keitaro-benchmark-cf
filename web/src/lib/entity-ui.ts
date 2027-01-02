@@ -23,6 +23,10 @@ export type MetricKey =
   | "lpViews"
   | "lpClicks"
   | "lpCtr"
+  | "avgDwellMs"
+  | "avgScrollPct"
+  | "scrollOffer1Rate"
+  | "interactiveRate"
   // #491 Sources 补充运营列。
   | "bots"
   | "streamUniques"
@@ -80,6 +84,29 @@ export interface EntityUi {
 
 const STATE_OPTIONS = ["active", "paused", "archived"];
 
+const MICRO_CONVERSION_COLUMNS: ListColumn[] = [
+  { key: "lpClicks", label: "LP clicks", metric: "lpClicks", align: "right" },
+  { key: "lpCtr", label: "LP CTR", metric: "lpCtr", align: "right" },
+  { key: "avgScrollPct", label: "Scroll depth", metric: "avgScrollPct", align: "right" },
+  { key: "avgDwellMs", label: "Avg dwell", metric: "avgDwellMs", align: "right", defaultVisible: false },
+  {
+    key: "scrollOffer1Rate",
+    label: "Offer #1 reach",
+    metric: "scrollOffer1Rate",
+    align: "right",
+    defaultVisible: false,
+  },
+  { key: "interactiveRate", label: "Interactive", metric: "interactiveRate", align: "right", defaultVisible: false },
+];
+
+const CWV_COLUMNS: ListColumn[] = [
+  { key: "ttfbP75", label: "TTFB P75 (ms)", metric: "ttfbP75", align: "right", defaultVisible: false },
+  { key: "lcpP75", label: "LCP P75 (ms)", metric: "lcpP75", align: "right", defaultVisible: false },
+  { key: "clsP75", label: "CLS P75", metric: "clsP75", align: "right", defaultVisible: false },
+  { key: "inpP75", label: "INP P75 (ms)", metric: "inpP75", align: "right", defaultVisible: false },
+  { key: "fcpP75", label: "FCP P75 (ms)", metric: "fcpP75", align: "right", defaultVisible: false },
+];
+
 export const ENTITY_UI: Record<EntityName, EntityUi> = {
   campaigns: {
     createLabel: "Create",
@@ -101,6 +128,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "source", label: "Source" },
       { key: "flows", label: "Flows", kind: "count", align: "right", defaultVisible: false },
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
+      ...MICRO_CONVERSION_COLUMNS,
       { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
       { key: "cr", label: "CR (sales)", metric: "cr", align: "right", defaultVisible: false },
       { key: "revenue", label: "Revenue (confirmed)", metric: "revenue", align: "right" },
@@ -115,11 +143,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
       { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
-      { key: "ttfbP75", label: "TTFB P75 (ms)", metric: "ttfbP75", align: "right", defaultVisible: false },
-      { key: "lcpP75", label: "LCP P75 (ms)", metric: "lcpP75", align: "right", defaultVisible: false },
-      { key: "clsP75", label: "CLS P75", metric: "clsP75", align: "right", defaultVisible: false },
-      { key: "inpP75", label: "INP P75 (ms)", metric: "inpP75", align: "right", defaultVisible: false },
-      { key: "fcpP75", label: "FCP P75 (ms)", metric: "fcpP75", align: "right", defaultVisible: false },
+      ...CWV_COLUMNS,
     ],
     tabs: ["General", "Lists", "Tracking", "Parameters", "S2S postbacks", "Notes"],
     editor: "campaign",
@@ -189,8 +213,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "offer_count", label: "Offers", align: "right", defaultVisible: false },
       // #465：落地页专属指标——LP views 与 LP clicks 来自 progression AE（landing_view /
       // offer_visit + fromLanding），LP CTR = 100 * LP clicks / LP views（docs/progression-metrics.md）。
-      { key: "lpClicks", label: "LP clicks", metric: "lpClicks", align: "right", defaultVisible: false },
-      { key: "lpCtr", label: "LP CTR", metric: "lpCtr", align: "right", defaultVisible: false },
+      ...MICRO_CONVERSION_COLUMNS,
       { key: "clicks", label: "Clicks", metric: "clicks", align: "right" },
       { key: "conversions", label: "Conv.", metric: "conversions", align: "right" },
       { key: "cr", label: "CR", metric: "cr", align: "right" },
@@ -205,11 +228,7 @@ export const ENTITY_UI: Record<EntityName, EntityUi> = {
       { key: "leads", label: "Leads", metric: "leads", align: "right", defaultVisible: false },
       { key: "rejected", label: "Rejected", metric: "rejected", align: "right", defaultVisible: false },
       { key: "cpc", label: "CPC", metric: "cpc", align: "right", defaultVisible: false },
-      { key: "ttfbP75", label: "TTFB P75 (ms)", metric: "ttfbP75", align: "right", defaultVisible: false },
-      { key: "lcpP75", label: "LCP P75 (ms)", metric: "lcpP75", align: "right", defaultVisible: false },
-      { key: "clsP75", label: "CLS P75", metric: "clsP75", align: "right", defaultVisible: false },
-      { key: "inpP75", label: "INP P75 (ms)", metric: "inpP75", align: "right", defaultVisible: false },
-      { key: "fcpP75", label: "FCP P75 (ms)", metric: "fcpP75", align: "right", defaultVisible: false },
+      ...CWV_COLUMNS,
     ],
     editor: "landing",
     submitLabel: "Save",

@@ -79,6 +79,10 @@ export const BASE_WIDTH_BY_KEY: Record<string, number> = {
   lpViews: 96,
   lpClicks: 96,
   lpCtr: 92,
+  avgDwellMs: 96,
+  avgScrollPct: 108,
+  scrollOffer1Rate: 112,
+  interactiveRate: 104,
 };
 
 /** Supported bulk action types in the entity list. */
