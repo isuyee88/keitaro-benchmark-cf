@@ -6,6 +6,7 @@
 
 import type { FlowConfig } from "../../lib/flow-config";
 import { buildClickContext, captureClickContext } from "../../lib/click-context-store";
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { shouldCaptureRawClickContext } from "../../lib/env-tuning";
 import { ipReputationContext } from "../../lib/ip-reputation";
 import { timedClickPhase as timed } from "../../lib/click-telemetry";
@@ -39,6 +40,19 @@ function resolveObservationCampaignIds(
   return [...parentCampaignIds, ...(capturesTerminal ? [terminalCampaignId] : [])];
 }
 
+function canCaptureObservation(ctx: ClickDecisionContext, runtime: RuntimeSettings, privacyAllowed: boolean): boolean {
+  const { state, entryStateTier } = ctx;
+  const { env, options } = state;
+  return (
+    !options.dryRun &&
+    !zeroDoHotPathEnabled(env) &&
+    entryStateTier.tier !== "edge" &&
+    Boolean(env.CLICK_CONTEXT_DO) &&
+    privacyAllowed &&
+    Boolean(runtime.privacySnapshotConfirmed)
+  );
+}
+
 /**
  * Captures raw click context to `CLICK_CONTEXT_DO` when privacy and sampling settings allow.
  *
@@ -63,15 +77,9 @@ export async function captureClickObservation(
     .filter((parent) => parent.selectedFlow?.collectClicks !== false)
     .map((parent) => parent.payload.campaignId),
 ): Promise<void> {
-  const { state, clickId, requestUrl, dims, isBot, collection, entryStateTier } = ctx;
-  const { env, c, input, options, timingOn } = state;
-  if (
-    options.dryRun ||
-    entryStateTier.tier === "edge" ||
-    !env.CLICK_CONTEXT_DO ||
-    !privacyAllowed ||
-    !runtime.privacySnapshotConfirmed
-  ) {
+  const { state, clickId, requestUrl, dims, isBot, collection } = ctx;
+  const { env, c, input, timingOn } = state;
+  if (!canCaptureObservation(ctx, runtime, privacyAllowed)) {
     return;
   }
   if (!shouldCaptureRawClickContext(env, clickId)) return;

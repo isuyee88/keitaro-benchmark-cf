@@ -15,9 +15,11 @@ import { fetchFlowClickCounts, ZERO_FLOW_CLICKS, type FlowClickCountMap } from "
 import { matchesNormalizedFlow } from "../../lib/flow-filter-match";
 import type { FlowRecentVisits } from "../../lib/flow-filter-runtime";
 import { parseFlowFilters } from "../../../shared/flow-filters";
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { bindingTtlSeconds, visitorCookie } from "../../lib/visitor-binding";
 import { timedClickPhase as timed } from "../../lib/click-telemetry";
 import { reserveFlowCap } from "./flow-cap";
+import { isVisitorBindingEnabled, resolveCookieStickyBindingRegular } from "./sticky-binding";
 import {
   assertSelectedFlowAvailable,
   buildCookieRecentVisits,
@@ -98,28 +100,6 @@ function buildEffectiveCountsFn(
   };
 }
 
-function isSideEffectBindingAllowed(sideEffectControls: DeliverySideEffectControls | null): boolean {
-  if (!sideEffectControls) return true;
-  if (sideEffectControls.status === "partial") return false;
-  return sideEffectControls.privacy !== false && sideEffectControls.cookies !== false;
-}
-
-function isVisitorBindingEnabled(
-  payload: Ct3TokenPayload,
-  campaignCfg: CampaignConfig | null,
-  forcedFlow: FlowConfig | undefined,
-  uniqueStub: UniqueStub | null,
-  runtime: RuntimeSettings,
-  sideEffectControls: DeliverySideEffectControls | null,
-  rotation: string,
-): boolean {
-  const blocked = Boolean(payload.flowId) || Boolean(forcedFlow) || !uniqueStub || !runtime.main.trackingCookies;
-  if (blocked || rotation !== "weighted") return false;
-  if (!campaignCfg?.bindingGeneration || campaignCfg.campaignId !== payload.campaignId) return false;
-  if (!isSideEffectBindingAllowed(sideEffectControls)) return false;
-  return campaignCfg.bindVisitors === "s" || campaignCfg.bindVisitors === "sl" || campaignCfg.bindVisitors === "slo";
-}
-
 async function resolveVisitorBindingRegular(
   ctx: ClickDecisionContext,
   payload: Ct3TokenPayload,
@@ -134,12 +114,15 @@ async function resolveVisitorBindingRegular(
   const bindingAllowed = (flow: FlowConfig) =>
     flow.flowDeliveryVersion !== 2 ||
     (sideEffectControls?.status === "ok" && sideEffectControls.collectingFlowIds.includes(flow.flowId));
-  if (!uniqueness.uniqueStub || !campaignCfg.bindingGeneration || (pickedRegular && !bindingAllowed(pickedRegular))) {
+  const zeroDo = zeroDoHotPathEnabled(env);
+  if (
+    (!uniqueness.uniqueStub && !zeroDo) ||
+    !campaignCfg.bindingGeneration ||
+    (pickedRegular && !bindingAllowed(pickedRegular))
+  ) {
     return pickedRegular;
   }
   if (pickedRegular && flowRuntimeUnavailable(pickedRegular)) throw new Error("Flow unavailable");
-  const browser = await identity();
-  const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
   const eligible = flows.filter(
     (flow) =>
       flow.campaignId === payload.campaignId &&
@@ -149,6 +132,12 @@ async function resolveVisitorBindingRegular(
       bindingAllowed(flow) &&
       !flowRuntimeUnavailable(flow),
   );
+  if (zeroDo) {
+    return resolveCookieStickyBindingRegular(ctx, payload, campaignCfg, eligible, pickedRegular);
+  }
+  if (!uniqueness.uniqueStub) return pickedRegular;
+  const browser = await identity();
+  const ttlSeconds = bindingTtlSeconds(campaignCfg.cookiesTtl);
   const bindingStub =
     payload.campaignId === entryPayload.campaignId
       ? uniqueness.uniqueStub
@@ -274,6 +263,7 @@ async function selectTerminalFlowCandidate(
   const rotation = campaignCfg?.flowRotation ?? "weighted";
   const { hasV2, controls: sideEffectControls } = await loadV2ControlsForSelection(ctx, payload.campaignId, flows);
   const bindingEnabled = isVisitorBindingEnabled(
+    state.env,
     payload,
     campaignCfg,
     forcedFlow,

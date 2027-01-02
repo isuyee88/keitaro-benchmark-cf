@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import { dbSession, queryOne } from "../infra/db";
+import { zeroDoHotPathEnabled } from "./sticky-binding-cookie";
 import { visitorShardName } from "./click-flow-select";
 import type { CtaTokenPayload, CtaDeliveryTokenPayload } from "./cta-token";
 import type { IndependentTargetBinding } from "./independent-runtime";
@@ -91,6 +92,7 @@ export async function ctaVisitorBinding(
   capability: CtaTokenPayload | CtaDeliveryTokenPayload,
 ): Promise<IndependentTargetBinding | undefined> {
   if (!capability.privacy || !capability.collectClicks) return undefined;
+  if (zeroDoHotPathEnabled(env)) return undefined;
   try {
     const visitorKey = await existingVisitor(request, env);
     if (!visitorKey || typeof env.DB.withSession !== "function") return undefined;

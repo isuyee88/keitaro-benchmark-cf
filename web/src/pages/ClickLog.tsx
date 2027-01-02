@@ -83,7 +83,10 @@ export default function ClickLog() {
   };
   const urlCols = parseVisibleColsParam(params, ALL_COLUMN_KEYS);
   const onColsChange = (cols: string[] | null) => {
-    void navigate({ search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash });
+    void navigate(
+      { search: appendVisibleColsParams(new URLSearchParams(params), cols).toString(), hash },
+      { flushSync: true },
+    );
   };
   return <ClickLogView sort={sort} onSortChange={onSortChange} urlCols={urlCols} onColsChange={onColsChange} />;
 }
@@ -105,14 +108,10 @@ function ClickLogView({
   const { t } = useTranslation();
   const [savedColumns] = useState(loadVisibleColumns);
   const columnSource = urlCols?.join(",") ?? "";
-  const [columnState, setColumnState] = useState(() => ({
-    source: columnSource,
-    visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns,
-  }));
-  if (columnState.source !== columnSource) {
-    setColumnState({ source: columnSource, visible: urlCols?.length ? (urlCols as ClickColumnKey[]) : savedColumns });
-  }
-  const visible = columnState.visible;
+  const visible = useMemo<ClickColumnKey[]>(
+    () => (columnSource ? (columnSource.split(",") as ClickColumnKey[]) : savedColumns),
+    [columnSource, savedColumns],
+  );
   const log = useLogQuery<ClickCursor>("clicks", parseClickCursor, Boolean(sort), visible);
   const { filters, dateRange, pageSize, page, cursor, since, until, search } = log;
   const [searchInput, setSearchInput] = useLogSearchInput(log.search, log.applySearch);
@@ -163,7 +162,6 @@ function ClickLogView({
     const ordered = [...new Set(next)].filter((key) => ALL_COLUMN_KEYS.includes(key));
     const finalCols: ClickColumnKey[] = ordered.length > 0 ? ordered : ["ts"];
     columns.preserve();
-    setColumnState({ source: columnSource, visible: finalCols });
     saveVisibleColumns(finalCols);
     onColsChange(finalCols);
   };
@@ -369,7 +367,6 @@ function ClickLogView({
               onChange={changeColumns}
               onReorder={columns.reorder}
               onReset={() => {
-                setColumnState({ source: columnSource, visible: DEFAULT_CLICK_COLUMNS });
                 saveVisibleColumns(DEFAULT_CLICK_COLUMNS);
                 onColsChange(DEFAULT_CLICK_COLUMNS);
                 columns.reset(DEFAULT_CLICK_COLUMNS);

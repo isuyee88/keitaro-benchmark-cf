@@ -11,6 +11,7 @@ import { matchBlockingRule } from "../../lib/list-rules";
 import type { DeliverySideEffectControls } from "../../lib/landing-delivery-runtime";
 import { mergeUniquenessState, signUniquenessCookieHeader } from "../../lib/uniqueness-cookie";
 import { buildClickVisitorHistorySetCookie, readClickVisitorHistory } from "../../lib/click-visitor-history";
+import { zeroDoHotPathEnabled } from "../../lib/sticky-binding-cookie";
 import { globalShardName } from "../../lib/uniqueness";
 import type {
   ClickDimensions,
@@ -240,6 +241,7 @@ export function createGlobalUniqueChecker(
   colo: unknown,
   ttlMs: number | undefined,
 ): () => Promise<boolean | null> {
+  if (zeroDoHotPathEnabled(env)) return () => Promise.resolve(null);
   return () =>
     env.GLOBAL_UNIQUE_DO
       ? (
