@@ -10,7 +10,7 @@
  *
  * @module routes/postback-call
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { safeEqual } from "../lib/auth";
 import { resolveClickIdByDialedNumber } from "../lib/dni-pool";
@@ -32,6 +32,12 @@ const callWebhookSchema = z.object({
   status: z.string().min(1).max(40).default("completed"),
 });
 
+type CallWebhookPayload = z.infer<typeof callWebhookSchema>;
+
+function extractClientIp(c: Context<{ Bindings: Env }>): string {
+  return c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
 function extractCallAuthKey(req: Request, url: URL): string {
   const header = req.headers.get("x-postback-key") || req.headers.get("authorization") || "";
   if (header) return header.replace(/^Bearer\s+/i, "").trim();
@@ -48,37 +54,70 @@ function mapCallStatus(rawStatus: string, duration: number, payout: number): { s
   return { status: lower || "lead", conversionType: "call_intent" };
 }
 
-postbackCallRouter.post("/", async (c) => {
-  c.header("Cache-Control", "no-store");
+async function checkCallRateLimit(c: Context<{ Bindings: Env }>, ip: string): Promise<Response | null> {
+  if (!c.env.POSTBACK_RATE_LIMITER) return null;
+  const rl = await c.env.POSTBACK_RATE_LIMITER.limit({ key: `postback-call:${ip}` });
+  if (rl.success) return null;
+  c.header("Retry-After", "60");
+  return c.json({ ok: false, error: "rate_limited" }, 429);
+}
 
-  const ip = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (c.env.POSTBACK_RATE_LIMITER) {
-    const rl = await c.env.POSTBACK_RATE_LIMITER.limit({ key: `postback-call:${ip}` });
-    if (!rl.success) {
-      c.header("Retry-After", "60");
-      return c.json({ ok: false, error: "rate_limited" }, 429);
-    }
-  }
-
-  const reqUrl = new URL(c.req.url);
-  const presentedKey = extractCallAuthKey(c.req.raw, reqUrl);
-  if (!presentedKey || !c.env.POSTBACK_KEY || !safeEqual(presentedKey, c.env.POSTBACK_KEY)) {
-    return c.json({ ok: false, error: "unauthorized" }, 401);
-  }
-
+async function parseCallWebhookBody(
+  c: Context<{ Bindings: Env }>,
+): Promise<{ ok: true; data: CallWebhookPayload } | { ok: false; response: Response }> {
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();
   } catch {
-    return c.json({ ok: false, error: "invalid_json" }, 400);
+    return { ok: false, response: c.json({ ok: false, error: "invalid_json" }, 400) };
   }
-
   const parsed = callWebhookSchema.safeParse(rawBody);
   if (!parsed.success) {
-    return c.json({ ok: false, error: "invalid_payload" }, 400);
+    return { ok: false, response: c.json({ ok: false, error: "invalid_payload" }, 400) };
+  }
+  return { ok: true, data: parsed.data };
+}
+
+function buildPostbackForwardRequest(
+  data: CallWebhookPayload,
+  resolvedClickId: string,
+  presentedKey: string,
+  ip: string,
+): Request {
+  const mapped = mapCallStatus(data.status, data.duration, data.payout);
+  const forwardUrl = new URL("https://internal.local/");
+  forwardUrl.searchParams.set("subid", resolvedClickId);
+  forwardUrl.searchParams.set("tid", `call:${data.call_uuid.trim()}`);
+  forwardUrl.searchParams.set("payout", String(data.payout));
+  forwardUrl.searchParams.set("status", mapped.status);
+  forwardUrl.searchParams.set("conversion_type", mapped.conversionType);
+  if (data.currency) forwardUrl.searchParams.set("currency", data.currency.trim().toUpperCase());
+
+  return new Request(forwardUrl.toString(), {
+    method: "POST",
+    headers: {
+      "x-postback-key": presentedKey,
+      "cf-connecting-ip": ip,
+    },
+  });
+}
+
+postbackCallRouter.post("/", async (c) => {
+  c.header("Cache-Control", "no-store");
+
+  const ip = extractClientIp(c);
+  const limited = await checkCallRateLimit(c, ip);
+  if (limited) return limited;
+
+  const presentedKey = extractCallAuthKey(c.req.raw, new URL(c.req.url));
+  if (!presentedKey || !c.env.POSTBACK_KEY || !safeEqual(presentedKey, c.env.POSTBACK_KEY)) {
+    return c.json({ ok: false, error: "unauthorized" }, 401);
   }
 
-  const data = parsed.data;
+  const parsed = await parseCallWebhookBody(c);
+  if (!parsed.ok) return parsed.response;
+
+  const { data } = parsed;
   const directClickId = (data.click_id ?? data.clickId ?? "").trim();
   const resolvedClickId =
     directClickId || (data.dialed_number ? await resolveClickIdByDialedNumber(c.env.DB, data.dialed_number) : null);
@@ -87,23 +126,6 @@ postbackCallRouter.post("/", async (c) => {
     return c.json({ ok: false, error: "click_id_not_found" }, 404);
   }
 
-  const mapped = mapCallStatus(data.status, data.duration, data.payout);
-  const tid = `call:${data.call_uuid.trim()}`;
-  const forwardUrl = new URL("https://internal.local/");
-  forwardUrl.searchParams.set("subid", resolvedClickId);
-  forwardUrl.searchParams.set("tid", tid);
-  forwardUrl.searchParams.set("payout", String(data.payout));
-  forwardUrl.searchParams.set("status", mapped.status);
-  forwardUrl.searchParams.set("conversion_type", mapped.conversionType);
-  if (data.currency) forwardUrl.searchParams.set("currency", data.currency.trim().toUpperCase());
-
-  const forwardReq = new Request(forwardUrl.toString(), {
-    method: "POST",
-    headers: {
-      "x-postback-key": presentedKey,
-      "cf-connecting-ip": ip,
-    },
-  });
-
+  const forwardReq = buildPostbackForwardRequest(data, resolvedClickId, presentedKey, ip);
   return postback.fetch(forwardReq, c.env, c.executionCtx);
 });
