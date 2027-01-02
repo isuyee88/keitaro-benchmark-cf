@@ -1,12 +1,13 @@
 /**
  * @module web/src/pages/Users
- * #70 多用户管理页：用户列表、新建/编辑（Account/Access）、逐对象权限矩阵与 API key 管理。\n */
+ * #70 多用户管理页：用户列表、新建/编辑（Account/Access）、逐对象权限矩阵与 API key 管理。
+ */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Checkbox, NativeSelect, TextInput } from "@mantine/core";
 import type { DataTableColumn } from "mantine-datatable";
-import { useBlocker } from "react-router";
+import { useBlocker, useSearchParams } from "react-router";
 
 import TcDataTable from "../components/TcDataTable";
 import Modal from "../components/Modal";
@@ -49,9 +50,14 @@ type TableRow =
   | ({ kind: "environment-admin"; admin: EnvironmentAdmin } & SortableUserFields)
   | ({ kind: "user"; user: User } & SortableUserFields);
 
+function parseRoleFilter(raw: string | null): UserRoleFilter {
+  return raw === "administrator" || raw === "member" ? raw : "";
+}
+
 /** 多用户与权限管理页面。 */
 export default function Users() {
   const { t } = useTranslation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const roleLabel = (role: User["role"] | undefined) =>
     t(`users.role.${role ?? "administrator"}`, {
       defaultValue: (role ?? "administrator") === "administrator" ? "Administrator" : "Member",
@@ -70,8 +76,33 @@ export default function Users() {
   const [pendingArchive, setPendingArchive] = useState<User | null>(null);
   const [archivingId, setArchivingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<UserRoleFilter>("");
+  const searchQuery = searchParams.get("q") ?? "";
+  const roleFilter = parseRoleFilter(searchParams.get("role"));
+
+  const updateFilterParams = useCallback(
+    (nextQ: string, nextRole: UserRoleFilter) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextQ) next.set("q", nextQ);
+          else next.delete("q");
+          if (nextRole) next.set("role", nextRole);
+          else next.delete("role");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  const setSearchQuery = useCallback(
+    (val: string) => updateFilterParams(val, roleFilter),
+    [roleFilter, updateFilterParams],
+  );
+  const setRoleFilter = useCallback(
+    (val: UserRoleFilter) => updateFilterParams(searchQuery, val),
+    [searchQuery, updateFilterParams],
+  );
 
   // F-INT-05：编辑器有未保存变更时，路由离开（浏览器后退/程序化导航）需确认；页面关闭由编辑器 beforeunload 兜底。
   const blocker = useBlocker(
@@ -228,10 +259,7 @@ export default function Users() {
         totalCount={rows.length}
         onQueryChange={setSearchQuery}
         onRoleFilterChange={setRoleFilter}
-        onClear={() => {
-          setSearchQuery("");
-          setRoleFilter("");
-        }}
+        onClear={() => updateFilterParams("", "")}
       />
 
       <div className="mt-3 overflow-x-auto border-y border-[var(--tc-border)]" data-testid="users-table">
