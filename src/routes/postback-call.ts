@@ -44,7 +44,11 @@ function extractCallAuthKey(req: Request, url: URL): string {
   return (url.searchParams.get("key") ?? "").trim();
 }
 
-function mapCallStatus(rawStatus: string, duration: number, payout: number): { status: string; conversionType: string } {
+function mapCallStatus(
+  rawStatus: string,
+  duration: number,
+  payout: number,
+): { status: string; conversionType: string } {
   const lower = rawStatus.trim().toLowerCase();
   if (lower === "rejected" || lower === "refund" || lower === "clawback" || payout < 0) {
     return { status: "rejected", conversionType: "call_qualified" };
