@@ -2,7 +2,8 @@
  * @module web/src/pages/placements/PlacementsTable
  * Table view for placement behavioral telemetry and per-row stop-loss actions.
  */
-import { Badge, Button, Group, ScrollArea, Table, Text } from "@mantine/core";
+import { Badge, Button, Group, Text } from "@mantine/core";
+import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 import type { PlacementEvaluationMatch, PlacementStatItem } from "../../lib/placements-api";
 
 export interface PlacementsTableProps {
@@ -37,12 +38,13 @@ function StatusBadge({ item, match }: { item: PlacementStatItem; match?: Placeme
   if (match?.tier === "L2") return <Badge color="orange">L2 Low Intent</Badge>;
   if (match?.tier === "L3") return <Badge color="grape">L3 ROI Stop</Badge>;
   if (item.status === "bid_lowered") return <Badge color="yellow">Bid Lowered</Badge>;
-  if (item.status === "alerted")
+  if (item.status === "alerted") {
     return (
       <Badge color="orange" variant="light">
         Alerted
       </Badge>
     );
+  }
   return (
     <Badge color="teal" variant="light">
       Healthy
@@ -50,64 +52,109 @@ function StatusBadge({ item, match }: { item: PlacementStatItem; match?: Placeme
   );
 }
 
-function PlacementRow({
+function PlacementActionsCell({
   item,
-  match,
-  rowKey,
   copiedId,
   unblockPending,
   onCopy,
   onUnblock,
 }: {
   item: PlacementStatItem;
-  match?: PlacementEvaluationMatch;
-  rowKey: string;
   copiedId: string | null;
   unblockPending: boolean;
   onCopy: (key: string, text: string) => void;
   onUnblock: (campaignId: string, siteId: string) => void;
 }) {
-  const denom = item.uniqueClicks || item.clicks;
+  const rowKey = `${item.campaignId}\0${item.siteId}`;
   return (
-    <Table.Tr>
-      <Table.Td fw={600}>{item.siteId}</Table.Td>
-      <Table.Td>{item.campaignId}</Table.Td>
-      <Table.Td>{item.clicks}</Table.Td>
-      <Table.Td>{formatDwell(item.totalActiveDwellMs, denom)}</Table.Td>
-      <Table.Td>{formatPct(item.interactiveVisitors, denom)}</Table.Td>
-      <Table.Td>{formatAvgScroll(item, denom)}</Table.Td>
-      <Table.Td>{formatPct(item.scrollToOffer1Count, denom)}</Table.Td>
-      <Table.Td>{formatPct(item.zoomVisitors ?? 0, denom)}</Table.Td>
-      <Table.Td>{formatPct(item.lpClicks, denom)}</Table.Td>
-      <Table.Td>{`${item.conversions} / $${item.spend.toFixed(2)}`}</Table.Td>
-      <Table.Td>
-        <StatusBadge item={item} match={match} />
-      </Table.Td>
-      <Table.Td>
-        <Text size="xs" c={match ? "red" : "dimmed"} lineClamp={2}>
-          {match?.reason || (item.lastRuleTier ? `Last triggered: ${item.lastRuleTier} (${item.status})` : "—")}
-        </Text>
-      </Table.Td>
-      <Table.Td>
-        <Group gap="xs" wrap="nowrap">
-          <Button size="sm" variant="default" onClick={() => onCopy(rowKey, item.siteId)}>
-            {copiedId === rowKey ? "Copied" : "Copy ID"}
-          </Button>
-          {item.status === "blocked" && (
-            <Button
-              size="sm"
-              variant="light"
-              color="teal"
-              loading={unblockPending}
-              onClick={() => onUnblock(item.campaignId, item.siteId)}
-            >
-              Unblock
-            </Button>
-          )}
-        </Group>
-      </Table.Td>
-    </Table.Tr>
+    <Group gap="xs" wrap="nowrap">
+      <Button size="sm" variant="default" onClick={() => onCopy(rowKey, item.siteId)}>
+        {copiedId === rowKey ? "Copied" : "Copy ID"}
+      </Button>
+      {item.status === "blocked" && (
+        <Button
+          size="sm"
+          variant="light"
+          color="teal"
+          loading={unblockPending}
+          onClick={() => onUnblock(item.campaignId, item.siteId)}
+        >
+          Unblock
+        </Button>
+      )}
+    </Group>
   );
+}
+
+function buildPlacementColumns({
+  matchMap,
+  copiedId,
+  unblockPending,
+  onCopy,
+  onUnblock,
+}: Omit<PlacementsTableProps, "rows" | "isPending">): TcDataTableColumn<PlacementStatItem>[] {
+  const denomOf = (item: PlacementStatItem) => item.uniqueClicks || item.clicks;
+  const keyOf = (item: PlacementStatItem) => `${item.campaignId}\0${item.siteId}`;
+  return [
+    { accessor: "siteId", title: "Site ID", render: (item) => <Text fw={600}>{item.siteId}</Text> },
+    { accessor: "campaignId", title: "Campaign" },
+    { accessor: "clicks", title: "Clicks" },
+    {
+      accessor: "totalActiveDwellMs",
+      title: "Avg Dwell",
+      render: (item) => formatDwell(item.totalActiveDwellMs, denomOf(item)),
+    },
+    {
+      accessor: "interactiveVisitors",
+      title: "Interactive",
+      render: (item) => formatPct(item.interactiveVisitors, denomOf(item)),
+    },
+    { accessor: "avgMaxScrollPct", title: "Avg Scroll", render: (item) => formatAvgScroll(item, denomOf(item)) },
+    {
+      accessor: "scrollToOffer1Count",
+      title: "Scroll #1",
+      render: (item) => formatPct(item.scrollToOffer1Count, denomOf(item)),
+    },
+    { accessor: "zoomVisitors", title: "Zoom", render: (item) => formatPct(item.zoomVisitors ?? 0, denomOf(item)) },
+    { accessor: "lpClicks", title: "LP CTR", render: (item) => formatPct(item.lpClicks, denomOf(item)) },
+    {
+      accessor: "conversions",
+      title: "Conv / Spend",
+      render: (item) => `${item.conversions} / $${item.spend.toFixed(2)}`,
+    },
+    {
+      accessor: "status",
+      title: "Status",
+      render: (item) => <StatusBadge item={item} match={matchMap.get(keyOf(item))} />,
+    },
+    {
+      accessor: "lastRuleTier",
+      title: "Reason",
+      sortable: false,
+      render: (item) => {
+        const match = matchMap.get(keyOf(item));
+        return (
+          <Text size="xs" c={match ? "red" : "dimmed"} lineClamp={2}>
+            {match?.reason || (item.lastRuleTier ? `Last triggered: ${item.lastRuleTier} (${item.status})` : "—")}
+          </Text>
+        );
+      },
+    },
+    {
+      accessor: "__actions",
+      title: "Actions",
+      sortable: false,
+      render: (item) => (
+        <PlacementActionsCell
+          item={item}
+          copiedId={copiedId}
+          unblockPending={unblockPending}
+          onCopy={onCopy}
+          onUnblock={onUnblock}
+        />
+      ),
+    },
+  ];
 }
 
 export function PlacementsTable({
@@ -119,56 +166,18 @@ export function PlacementsTable({
   onCopy,
   onUnblock,
 }: PlacementsTableProps) {
+  const columns = buildPlacementColumns({ matchMap, copiedId, unblockPending, onCopy, onUnblock });
   return (
-    <ScrollArea>
-      <Table striped highlightOnHover withTableBorder>
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Site ID</Table.Th>
-            <Table.Th>Campaign</Table.Th>
-            <Table.Th>Clicks</Table.Th>
-            <Table.Th>Avg Dwell</Table.Th>
-            <Table.Th>Interactive</Table.Th>
-            <Table.Th>Avg Scroll</Table.Th>
-            <Table.Th>Scroll #1</Table.Th>
-            <Table.Th>Zoom</Table.Th>
-            <Table.Th>LP CTR</Table.Th>
-            <Table.Th>Conv / Spend</Table.Th>
-            <Table.Th>Status</Table.Th>
-            <Table.Th>Reason</Table.Th>
-            <Table.Th>Actions</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {rows.length === 0 ? (
-            <Table.Tr>
-              <Table.Td colSpan={13}>
-                <Text size="sm" c="dimmed" ta="center" py="lg">
-                  {isPending
-                    ? "Loading placement telemetry…"
-                    : "No placement telemetry data yet. Once visitors load a local landing page, /t/e metrics appear here."}
-                </Text>
-              </Table.Td>
-            </Table.Tr>
-          ) : (
-            rows.map((item) => {
-              const key = `${item.campaignId}\0${item.siteId}`;
-              return (
-                <PlacementRow
-                  key={key}
-                  item={item}
-                  match={matchMap.get(key)}
-                  rowKey={key}
-                  copiedId={copiedId}
-                  unblockPending={unblockPending}
-                  onCopy={onCopy}
-                  onUnblock={onUnblock}
-                />
-              );
-            })
-          )}
-        </Table.Tbody>
-      </Table>
-    </ScrollArea>
+    <TcDataTable<PlacementStatItem>
+      testId="placements-table"
+      rows={[...rows]}
+      getKey={(item) => `${item.campaignId}\0${item.siteId}`}
+      columns={columns}
+      fetching={isPending}
+      emptyText="No placement telemetry data yet. Once visitors load a local landing page, /t/e metrics appear here."
+      resizableColumns
+      storeColumnsKey="placements.columns.v1"
+      columnToggleKey="placements.columns-visible.v1"
+    />
   );
 }
