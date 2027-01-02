@@ -90,15 +90,8 @@ function PlacementActionsCell({
   );
 }
 
-function buildPlacementColumns({
-  matchMap,
-  copiedId,
-  unblockPending,
-  onCopy,
-  onUnblock,
-}: Omit<PlacementsTableProps, "rows" | "isPending">): TcDataTableColumn<PlacementStatItem>[] {
+function buildTelemetryMetricColumns(): TcDataTableColumn<PlacementStatItem>[] {
   const denomOf = (item: PlacementStatItem) => item.uniqueClicks || item.clicks;
-  const keyOf = (item: PlacementStatItem) => `${item.campaignId}\0${item.siteId}`;
   return [
     { accessor: "siteId", title: "Site ID", render: (item) => <Text fw={600}>{item.siteId}</Text> },
     { accessor: "campaignId", title: "Campaign" },
@@ -137,6 +130,19 @@ function buildPlacementColumns({
       title: "Conv / Spend",
       render: (item) => `${item.conversions} / $${item.spend.toFixed(2)}`,
     },
+  ];
+}
+
+function buildPlacementColumns({
+  matchMap,
+  copiedId,
+  unblockPending,
+  onCopy,
+  onUnblock,
+}: Omit<PlacementsTableProps, "rows" | "isPending">): TcDataTableColumn<PlacementStatItem>[] {
+  const keyOf = (item: PlacementStatItem) => `${item.campaignId}\0${item.siteId}`;
+  return [
+    ...buildTelemetryMetricColumns(),
     {
       accessor: "status",
       title: "Status",
