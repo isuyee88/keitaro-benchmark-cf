@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, NumberInput, Switch, Table, TextInput } from "@mantine/core";
+import { Button, NumberInput, Switch, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -10,14 +10,13 @@ import { safeErrorMessage } from "../../lib/safe-error";
 import {
   ALARM_SCOPE_ALL,
   ALARM_SCOPE_TYPES,
-  alarmRuleTogglePayload,
   alarmMetricLabel,
-  alarmScopeLabel,
-  alarmThresholdText,
+  alarmRuleTogglePayload,
   validateAlarmRuleDraft,
   type AlarmRuleFormResolver,
   type AlarmScopeType,
 } from "../../lib/alarm-rule-form";
+import { AlarmRulesList } from "./AlarmRulesTable";
 import { ChannelCooldownField, ScopeTargetSelect } from "./AlarmRuleTargetFields";
 
 export interface AlarmRuleDto {
@@ -184,120 +183,6 @@ function RuleCreateForm({
           {t("settings.alarms.saveRule", { defaultValue: "Save Rule" })}
         </Button>
       </div>
-    </div>
-  );
-}
-
-function AlarmRuleRow({
-  rule: r,
-  busy,
-  onRequestDelete,
-  onToggleEnabled,
-}: {
-  rule: AlarmRuleDto;
-  busy: boolean;
-  onRequestDelete: (id: string) => void;
-  onToggleEnabled: (rule: AlarmRuleDto, enabled: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Table.Tr>
-      <Table.Td w={60}>
-        <Switch
-          size="xs"
-          checked={r.enabled !== false}
-          disabled={busy}
-          aria-label={t("settings.alarms.toggleAria", { id: r.id, defaultValue: `Enable alarm rule ${r.id}` })}
-          onChange={(e) => onToggleEnabled(r, e.currentTarget.checked)}
-          data-testid={`alarm-rule-enabled-${r.id}`}
-        />
-      </Table.Td>
-      <Table.Td>
-        <strong className="font-mono">{r.id}</strong> · {alarmScopeLabel(trOf(t), r)} ·{" "}
-        {alarmMetricLabel(trOf(t), r.metric)} ({alarmThresholdText(trOf(t), r)}) ·{" "}
-        {t(`settings.alarms.channel.${r.channel}`, { defaultValue: r.channel })} ·{" "}
-        {t("settings.alarms.cooldownSuffix", {
-          minutes: Math.round(r.cooldownMs / 60_000),
-          defaultValue: `${Math.round(r.cooldownMs / 60_000)}m cooldown`,
-        })}
-      </Table.Td>
-      <Table.Td w={90} style={{ textAlign: "right" }}>
-        <Button
-          size="xs"
-          variant="default"
-          disabled={busy}
-          onClick={() => onRequestDelete(r.id)}
-          data-testid={`alarm-rule-delete-${r.id}`}
-        >
-          {t("common.delete", { defaultValue: "Delete" })}
-        </Button>
-      </Table.Td>
-    </Table.Tr>
-  );
-}
-
-function AlarmRulesList({
-  rules,
-  isLoading,
-  isError,
-  errorMessage,
-  busy,
-  onRetry,
-  onRequestDelete,
-  onToggleEnabled,
-}: {
-  rules: AlarmRuleDto[];
-  isLoading: boolean;
-  isError: boolean;
-  errorMessage?: string;
-  busy: boolean;
-  onRetry: () => void;
-  onRequestDelete: (id: string) => void;
-  onToggleEnabled: (rule: AlarmRuleDto, enabled: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  if (isLoading)
-    return (
-      <p className="text-xs text-[var(--tc-muted)]">
-        {t("settings.alarms.loading", { defaultValue: "Loading alarm rules…" })}
-      </p>
-    );
-  if (isError) {
-    return (
-      <div role="alert" className="flex items-center gap-2 text-xs text-[var(--tc-neg)]">
-        <span>
-          {t("settings.alarms.loadFailed", {
-            message: errorMessage ?? "",
-            defaultValue: `Failed to load alarm rules: ${errorMessage}`,
-          })}
-        </span>
-        <Button size="xs" variant="default" onClick={onRetry}>
-          {t("common.retry", { defaultValue: "Retry" })}
-        </Button>
-      </div>
-    );
-  }
-  if (rules.length === 0)
-    return (
-      <p className="text-xs text-[var(--tc-muted)]">
-        {t("settings.alarms.empty", { defaultValue: "No alarm rules configured." })}
-      </p>
-    );
-  return (
-    <div className="overflow-x-auto">
-      <Table striped horizontalSpacing="sm" verticalSpacing="xs" withTableBorder>
-        <Table.Tbody>
-          {rules.map((r) => (
-            <AlarmRuleRow
-              key={r.id}
-              rule={r}
-              busy={busy}
-              onRequestDelete={onRequestDelete}
-              onToggleEnabled={onToggleEnabled}
-            />
-          ))}
-        </Table.Tbody>
-      </Table>
     </div>
   );
 }

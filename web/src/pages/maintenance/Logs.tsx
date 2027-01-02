@@ -2,7 +2,7 @@
 // S2S task/attempt records have separate read-only views.
 // Clean log：仅 System（D1 rollup_runs）可删；Received（D1 conversions）无清理入口，Traffic（AE）无删除 API（#14）。
 import { useMemo } from "react";
-import { Anchor, Table, UnstyledButton } from "@mantine/core";
+import { Anchor, UnstyledButton } from "@mantine/core";
 
 import { formatDateTime } from "../../lib/display-format";
 import CursorPager from "../../components/CursorPager";
@@ -216,15 +216,13 @@ export default function Logs() {
                 // 保留真实表格 cell 角色，并在 loading/error 时抑制空态渲染。
                 emptyState={
                   !loading && !error && rows.length === 0 ? (
-                    <Table w="100%">
-                      <Table.Tbody>
-                        <Table.Tr>
-                          <Table.Td className="py-6 text-center text-[var(--tc-muted)]">
-                            {t("common.noData", { defaultValue: "No data" })}
-                          </Table.Td>
-                        </Table.Tr>
-                      </Table.Tbody>
-                    </Table>
+                    <div role="table" className="w-full">
+                      <div role="row">
+                        <div role="cell" className="py-6 text-center text-[var(--tc-muted)]">
+                          {t("common.noData", { defaultValue: "No data" })}
+                        </div>
+                      </div>
+                    </div>
                   ) : (
                     <></>
                   )

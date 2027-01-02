@@ -3,8 +3,10 @@
 // #1549：全量 i18n + 时间按 Settings → Main 展示时区统一格式化（title 保留原始 ISO）。
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Button, NativeSelect, Table, TextInput } from "@mantine/core";
+import { Button, NativeSelect, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+
+import TcDataTable, { type TcDataTableColumn } from "../../components/TcDataTable";
 
 import { fetchSettingsAudit, type SettingsAuditEntry } from "../../lib/settings";
 import { formatSettingsError } from "../../lib/settings-retry";
@@ -16,44 +18,60 @@ function fmtTime(iso: string): string {
   return formatDateTime(iso) || iso;
 }
 
-/** #1148：审计只读列表用共享 Mantine Table（替代手写 ul），testid/文案与 e2e 契约不变。 */
+/** #1956：审计只读列表收口至 TcDataTable，保留 testid/文案与 e2e 契约。 */
 function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
   const { t } = useTranslation();
+  const columns: TcDataTableColumn<SettingsAuditEntry>[] = [
+    {
+      accessor: "changedAt",
+      title: t("settings.audit.colTime", { defaultValue: "Time" }),
+      render: (r) => (
+        <span className="whitespace-nowrap text-[var(--tc-muted)]">
+          <time dateTime={r.changedAt} title={r.changedAt}>
+            {fmtTime(r.changedAt)}
+          </time>
+        </span>
+      ),
+    },
+    {
+      accessor: "key",
+      title: t("settings.audit.colField", { defaultValue: "Field" }),
+      render: (r) => <span className="font-medium">{r.key}</span>,
+    },
+    {
+      accessor: "actor",
+      title: t("settings.audit.colActor", { defaultValue: "Actor" }),
+    },
+    {
+      accessor: "firstSave",
+      title: t("settings.audit.colBadge", { defaultValue: "Type" }),
+      sortable: false,
+      render: (r) =>
+        r.firstSave ? (
+          <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">
+            {t("settings.audit.firstSave", { defaultValue: "First save" })}
+          </span>
+        ) : null,
+    },
+    {
+      accessor: "changedFields",
+      title: t("settings.audit.colChangedFields", { defaultValue: "Changed fields" }),
+      sortable: false,
+      render: (r) => (
+        <span className="text-[var(--tc-muted)]">{r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}</span>
+      ),
+    },
+  ];
   return (
-    <Table data-testid="settings-audit-list" horizontalSpacing="sm">
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>{t("settings.audit.colTime", { defaultValue: "Time" })}</Table.Th>
-          <Table.Th>{t("settings.audit.colField", { defaultValue: "Field" })}</Table.Th>
-          <Table.Th>{t("settings.audit.colActor", { defaultValue: "Actor" })}</Table.Th>
-          <Table.Th />
-          <Table.Th>{t("settings.audit.colChangedFields", { defaultValue: "Changed fields" })}</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {rows.map((r) => (
-          <Table.Tr key={r.id}>
-            <Table.Td className="whitespace-nowrap text-[var(--tc-muted)]">
-              <time dateTime={r.changedAt} title={r.changedAt}>
-                {fmtTime(r.changedAt)}
-              </time>
-            </Table.Td>
-            <Table.Td className="font-medium">{r.key}</Table.Td>
-            <Table.Td>{r.actor}</Table.Td>
-            <Table.Td>
-              {r.firstSave && (
-                <span className="rounded bg-[var(--tc-active)] px-1.5 py-0.5 text-xs">
-                  {t("settings.audit.firstSave", { defaultValue: "First save" })}
-                </span>
-              )}
-            </Table.Td>
-            <Table.Td className="text-[var(--tc-muted)]">
-              {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
-            </Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
+    <TcDataTable<SettingsAuditEntry>
+      testId="settings-audit-list"
+      rows={rows}
+      getKey={(r) => String(r.id)}
+      columns={columns}
+      emptyText={t("settings.audit.empty", { defaultValue: "No settings changes recorded yet." })}
+      resizableColumns
+      storeColumnsKey="settings-audit.columns.v1"
+    />
   );
 }
 

@@ -124,16 +124,11 @@ describe("FE-P1b theme wiring and migration guard", () => {
         'variant="default"',
       ],
     ],
+    ["web/src/pages/Users.tsx", ['data-testid="user-create"']],
+    ["web/src/pages/users/users-columns.tsx", ['variant="light"', 'color="red"']],
     [
-      "web/src/pages/Users.tsx",
-      [
-        'data-testid="user-create"',
-        'variant="light"',
-        'color="red"',
-        'data-testid="user-save"',
-        "onClick={requestClose}",
-        "disabled={submitting}",
-      ],
+      "web/src/pages/users/UserEditorModal.tsx",
+      ['data-testid="user-save"', "onClick={form.requestClose}", "disabled={form.submitting}"],
     ],
     [
       "web/src/pages/Trends.tsx",

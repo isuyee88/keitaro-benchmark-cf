@@ -392,9 +392,9 @@ describe("#1545 残余：CampaignMabDialog 改走共享 Modal footer/守卫/重�
 
 describe("#1545 残余：Users / ApiKeysModal footer、守卫与重试", () => {
   it("Users EditorModal：操作区移入 footer、提交中阻止关闭、既有未保存确认保留", () => {
-    const source = read("../pages/Users.tsx");
+    const source = read("../pages/users/UserEditorModal.tsx");
     expect(source).toContain("footer=");
-    expect(source).toContain("closeDisabled={submitting}");
+    expect(source).toContain("closeDisabled={form.submitting}");
     expect(source).toContain("closeIntent(");
     expect(source).toContain("ConfirmDialog");
     expect(source).toContain('data-testid="user-editor"');
