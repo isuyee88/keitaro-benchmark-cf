@@ -5,8 +5,10 @@
  * and conservative global version bump fallback.
  */
 import type { D1Database } from "@cloudflare/workers-types";
+import { deleteCampaignBundleCache, upsertCampaignBundle } from "../../infra/cache/bundle-cache";
 import { prepareStmt } from "../../infra/db";
 import type { Env } from "../../types";
+import { loadLiveClickConfig } from "../live-click-config";
 import { flowCampaignReferencesSql } from "../flow-visibility";
 import { deleteL1Snapshot } from "../live-config-l1";
 import { publishLiveConfigManifest, purgeLiveConfigTieredUrls } from "../livecfg-serve-token";
@@ -41,6 +43,26 @@ async function clearCampaignL1AndTiered(
     env,
     targets.map(({ campaignId }) => campaignId),
   ).catch(() => false);
+}
+
+async function syncCampaignBundlesOnInvalidation(
+  env: Env,
+  campaignIds: readonly string[],
+  refreshBundles: boolean,
+): Promise<void> {
+  const cacheBase = env.TRACKER_ORIGIN ? env.TRACKER_ORIGIN.replace(/\/$/, "") : undefined;
+  await Promise.all(campaignIds.map((campaignId) => deleteCampaignBundleCache(campaignId, cacheBase)));
+  if (!refreshBundles || !env.DB) return;
+  await Promise.all(
+    campaignIds.map(async (campaignId) => {
+      try {
+        const config = await loadLiveClickConfig(env.DB, campaignId, "primary");
+        if (config) await upsertCampaignBundle(env.DB, campaignId, config);
+      } catch {
+        // 快照表尚未迁移或瞬时异常时不影响既有主链路失效；读路径具备冷表懒回填兜底。
+      }
+    }),
+  );
 }
 
 /** 批量定向失效：一次版本直读；每个受影响 Campaign 换新代次并清理旧键；若数量可控则主动推新配置到 R2/KV。 */
@@ -83,6 +105,7 @@ async function invalidateCampaigns(env: Env, campaignIds: string[], caller: stri
   } else {
     await clearCampaignL1AndTiered(env, version, prewarmTargets);
   }
+  await syncCampaignBundlesOnInvalidation(env, campaignIds, willPrewarm);
 }
 
 /**

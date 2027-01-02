@@ -134,6 +134,8 @@ const MIGRATIONS = [
   "0101_placement_rule_platform_ext.sql",
   // 落地页行为遥测扩展列：平均滚动深度与缩放行为（expand-only）。
   "0102_placement_behavior_scroll_zoom.sql",
+  // #1947 Phase 1：D1 全球读副本单行编译快照表（expand-only）。
+  "0103_campaign_bundles.sql",
 ];
 
 interface SqliteStatement {

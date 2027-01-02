@@ -3,6 +3,7 @@
  * @description Multi-tier hot-path reader (`readLiveClickConfigCached`) for the
  * single-track `livecfg:v3` shared-block cache.
  */
+import { bundleReadSource, readCampaignBundleCached } from "../../infra/cache/bundle-cache";
 import type { HotPathReadMode } from "../../infra/db";
 import type { Env } from "../../types";
 import { recordCacheOutcome } from "../cache-telemetry";
@@ -187,12 +188,11 @@ async function fillFreshConfig(
   return loadConfigSingleflight(a, observe, onSource);
 }
 
-/** 读 live-config：L1 快照 → 三区 R2 Smart Tiered Cache → 单键 KV latest → 选择器 → memo/Cache/KV/D1（v3 共享块单轨）。 */
-export async function readLiveClickConfigCached(
+async function readLiveClickConfigLegacy(
   env: Env,
   campaignId: string,
-  readMode: HotPathReadMode = "replica",
-  loader: LiveConfigLoader = defaultLoader,
+  readMode: HotPathReadMode,
+  loader: LiveConfigLoader,
   onSource?: (source: LiveConfigCacheSource) => void,
   cacheBase?: string,
   defer?: DeferTask,
@@ -200,7 +200,6 @@ export async function readLiveClickConfigCached(
   continent?: string,
   colo?: string,
 ): Promise<LiveConfig> {
-  if (!campaignId) return null;
   const state = captureSelectorState(env, campaignId, defer);
   const swrMs = configSelectorSwrSeconds(env) * 1000;
   const ttlMs = liveConfigCacheTtlSeconds(env) * 1000;
@@ -263,4 +262,44 @@ export async function readLiveClickConfigCached(
     return memo.config;
   }
   return fillFresh();
+}
+
+/** 读 live-config：按 `BUNDLE_READ_SOURCE` 路由至 D1 全球读副本+Cache API（#1947）或既有 v3 共享块单轨。 */
+export function readLiveClickConfigCached(
+  env: Env,
+  campaignId: string,
+  readMode: HotPathReadMode = "replica",
+  loader: LiveConfigLoader = defaultLoader,
+  onSource?: (source: LiveConfigCacheSource) => void,
+  cacheBase?: string,
+  defer?: DeferTask,
+  observe?: ObserveConfigCache,
+  continent?: string,
+  colo?: string,
+): Promise<LiveConfig> {
+  if (!campaignId) return Promise.resolve(null);
+  if (bundleReadSource(env) === "d1_replica") {
+    return readCampaignBundleCached({
+      env,
+      campaignId,
+      readMode,
+      cacheBase,
+      loader,
+      defer,
+      observe,
+      onSource,
+    });
+  }
+  return readLiveClickConfigLegacy(
+    env,
+    campaignId,
+    readMode,
+    loader,
+    onSource,
+    cacheBase,
+    defer,
+    observe,
+    continent,
+    colo,
+  );
 }

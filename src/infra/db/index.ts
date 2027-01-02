@@ -72,6 +72,30 @@ export async function queryAll<T = Record<string, unknown>>(
   return res.results ?? [];
 }
 
+export interface QueryOneMetaResult<T> {
+  row: T | null;
+  servedByRegion: string | null;
+  rowsRead: number | null;
+}
+
+/** 查询单行并返回 D1 执行元数据（served_by_region / rows_read），供全球读副本可观测打点。 */
+export async function queryOneWithMeta<T = Record<string, unknown>>(
+  db: DbLike,
+  sql: string,
+  params: readonly unknown[] = [],
+): Promise<QueryOneMetaResult<T>> {
+  const res = await prepareStmt(db, sql, params).all<T>();
+  const meta = (res.meta ?? {}) as Record<string, unknown>;
+  const servedByRegion =
+    typeof meta.served_by_region === "string" && meta.served_by_region ? meta.served_by_region : null;
+  const rowsRead = typeof meta.rows_read === "number" && Number.isFinite(meta.rows_read) ? meta.rows_read : null;
+  return {
+    row: res.results?.[0] ?? null,
+    servedByRegion,
+    rowsRead,
+  };
+}
+
 /** 查询单行（无结果返回 `null`）。 */
 export async function queryOne<T = Record<string, unknown>>(
   db: DbLike,
