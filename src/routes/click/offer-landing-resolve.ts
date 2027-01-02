@@ -7,6 +7,7 @@
 import type { Ct3TokenPayload } from "../../types";
 import type { OfferRecord } from "../../lib/click-legacy-snapshots";
 import { loadOffer } from "../../lib/click-legacy-snapshots";
+import { bundleReadSource } from "../../infra/cache/bundle-cache";
 import { readLandingHtmlCached, type LandingHtmlValue } from "../../lib/live-config-cache";
 import { capacityCacheEnabled, resolveCapacityOfferCached, type CapacitySource } from "../../lib/offer-capacity-cache";
 import { timedClickPhase as timed } from "../../lib/click-telemetry";
@@ -31,8 +32,9 @@ async function resolveOfferWithCapacity(
     const offer = selectedOfferId === payload.offerId ? tokenOffer : await loadOffer(env, selectedOfferId);
     return { ok: true, offer, offerId: selectedOfferId };
   }
+  const allowInlineUncapped = cfgSrc !== "d1" || bundleReadSource(env) === "d1_replica";
   const uncapped =
-    capacityCacheEnabled(env) && cfgSrc !== "d1" && selectedOfferId
+    capacityCacheEnabled(env) && allowInlineUncapped && selectedOfferId
       ? liveConfigsByCampaign.get(payload.campaignId)?.uncappedOffers?.[selectedOfferId]
       : undefined;
   if (uncapped) {
