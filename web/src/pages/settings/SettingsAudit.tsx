@@ -57,7 +57,9 @@ function AuditRows({ rows }: { rows: SettingsAuditEntry[] }) {
         title: t("settings.audit.colChangedFields", { defaultValue: "Changed fields" }),
         sortable: false,
         render: (r) => (
-          <span className="text-[var(--tc-muted)]">{r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}</span>
+          <span className="text-[var(--tc-muted)]">
+            {r.changedFields.length > 0 ? r.changedFields.join(", ") : "—"}
+          </span>
         ),
       },
     ],

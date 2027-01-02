@@ -115,9 +115,20 @@ function buildColumns({
   unblockPending,
   onCopy,
   onUnblock,
-}: Pick<PlacementsTableProps, "copiedId" | "unblockPending" | "onCopy" | "onUnblock">): DataTableColumn<PlacementTableRow>[] {
+}: Pick<
+  PlacementsTableProps,
+  "copiedId" | "unblockPending" | "onCopy" | "onUnblock"
+>): DataTableColumn<PlacementTableRow>[] {
   return [
-    { accessor: "siteId", title: "Site ID", render: (r) => <Text fw={600} size="sm">{r.siteId}</Text> },
+    {
+      accessor: "siteId",
+      title: "Site ID",
+      render: (r) => (
+        <Text fw={600} size="sm">
+          {r.siteId}
+        </Text>
+      ),
+    },
     { accessor: "campaignId", title: "Campaign" },
     { accessor: "clicks", title: "Clicks", textAlign: "right" },
     {
