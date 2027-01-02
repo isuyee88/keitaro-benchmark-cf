@@ -206,27 +206,29 @@ function writeV2ClickRow(
   });
 }
 
+type V2TargetBinding = Awaited<ReturnType<typeof resolveV2TargetBinding>>;
+
 function appendV2CookiesAndTiming(
   ctx: ClickDecisionContext,
   runtime: RuntimeSettings,
   selectedFlow: FlowConfig,
-  browser: Awaited<ReturnType<typeof resolveV2TargetBinding>>["browser"],
-  targetBinding: Awaited<ReturnType<typeof resolveV2TargetBinding>>["targetBinding"],
+  binding: V2TargetBinding,
   finalCookies: boolean,
   workerMsV2: number,
 ): void {
   const { state, clickId, privacyCollectionAllowed, uniqueness } = ctx;
   const { c } = state;
-  if (browser && targetBinding && finalCookies && privacyCollectionAllowed) {
-    c.header("Set-Cookie", visitorCookie(browser.token), { append: true });
+  if (binding.browser && binding.targetBinding && finalCookies && privacyCollectionAllowed) {
+    c.header("Set-Cookie", visitorCookie(binding.browser.token), { append: true });
   }
-  const canSetCt =
+  const hasUnique = Boolean(uniqueness.uniqueStub) || zeroDoHotPathEnabled(state.env);
+  if (
     runtime.main.trackingCookies &&
-    (Boolean(uniqueness.uniqueStub) || zeroDoHotPathEnabled(state.env)) &&
+    hasUnique &&
     selectedFlow.collectClicks !== false &&
     finalCookies &&
-    privacyCollectionAllowed;
-  if (canSetCt) {
+    privacyCollectionAllowed
+  ) {
     const kcfCookie = buildFirstPartyClickCookie(clickId, { secure: ctx.requestUrl.protocol === "https:" });
     if (kcfCookie) c.header("Set-Cookie", kcfCookie, { append: true });
     c.header("Set-Cookie", `ct=${clickId}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax`, { append: true });
@@ -243,8 +245,7 @@ async function emitV2SuccessSideEffects(
   observedParents: readonly FlowSelectionResult[],
   prepared: PreparedV2Entry,
   result: Extract<DeliveryRuntimeResult | IndependentRuntimeResult, { ok: true }>,
-  browser: Awaited<ReturnType<typeof resolveV2TargetBinding>>["browser"],
-  targetBinding: Awaited<ReturnType<typeof resolveV2TargetBinding>>["targetBinding"],
+  binding: V2TargetBinding,
   routeReadyMs: number,
   entryCost: number,
   globalUniqueBit: number,
@@ -289,7 +290,7 @@ async function emitV2SuccessSideEffects(
       streamUniqueFor,
     );
   }
-  appendV2CookiesAndTiming(ctx, runtime, selectedFlow, browser, targetBinding, finalCookies, workerMsV2);
+  appendV2CookiesAndTiming(ctx, runtime, selectedFlow, binding, finalCookies, workerMsV2);
   reportDecision({
     campaignId: payload.campaignId,
     flowId: selectedFlow.flowId,
@@ -405,8 +406,7 @@ export async function deliverV2OrIndependentFlow(
       observedParents,
       prepared,
       prepared.result,
-      browser,
-      targetBinding,
+      { browser, targetBinding },
       routeReadyMs,
       entryCost,
       globalUniqueBit,
